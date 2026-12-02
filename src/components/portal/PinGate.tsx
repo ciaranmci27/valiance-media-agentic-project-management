@@ -64,11 +64,11 @@ export function PinGate({
 
             <div className="mt-4 min-h-6" aria-live="polite">
               {lockMessage ? (
-                <p className="text-[14px]" style={{ color: 'var(--vm-error)' }}>
+                <p className="text-sm" style={{ color: 'var(--vm-error)' }}>
                   {lockMessage}
                 </p>
               ) : error && (
-                <p className="text-[14px]" style={{ color: 'var(--vm-error)' }}>
+                <p className="text-sm" style={{ color: 'var(--vm-error)' }}>
                   Incorrect PIN. Please try again.
                 </p>
               )}

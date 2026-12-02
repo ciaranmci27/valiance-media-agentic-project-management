@@ -112,7 +112,7 @@ function ColumnFooter({
       {...dragHandlers}
       // The negative margins undo the column's side padding so it runs edge
       // to edge.
-      className={`flex flex-col min-h-0 overflow-hidden -mx-2 lg:-mx-3 rounded-b-xl border-t ${
+      className={`flex flex-col min-h-0 overflow-hidden -mx-4 rounded-b-xl border-t ${
         animates ? 'transition-[flex-basis,background-color,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none' : ''
       } ${
         open ? `lg:shrink ${openBasis}` : 'shrink-0 lg:basis-11'
@@ -131,7 +131,7 @@ function ColumnFooter({
         onClick={onToggle}
         aria-expanded={open}
         aria-controls={listId}
-        className="group flex h-11 flex-shrink-0 items-center gap-2 px-3 lg:px-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
+        className="group flex h-11 flex-shrink-0 items-center gap-2 px-5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
       >
         <span className={`w-2.5 h-2.5 rounded-full transition-colors ${dot}`} aria-hidden="true" />
         <span className={`text-sm font-semibold ${dropping ? 'text-brand-200' : 'text-zinc-200 group-hover:text-zinc-100 transition-colors'}`}>
@@ -153,7 +153,7 @@ function ColumnFooter({
       {open && (
         // Same side padding as the column, so these cards line up with the
         // column's cards above them.
-        <div id={listId} className="flex-1 min-h-0 flex flex-col px-2 lg:px-3 animate-fadeIn">
+        <div id={listId} className="flex-1 min-h-0 flex flex-col px-4 animate-fadeIn">
           <div
             ref={scrollRef}
             className="flex-1 min-h-0 overflow-y-auto max-h-[50vh] lg:max-h-none pt-2.5 pb-6 [mask-image:linear-gradient(to_bottom,#000_calc(100%-1.5rem),transparent)] board-column-scroll"
@@ -507,13 +507,13 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
           <section
             key={column.id}
             aria-label={`${column.title}, ${columnTasks.length} ${columnTasks.length === 1 ? 'task' : 'tasks'}`}
-            className="glass-card w-full lg:flex-1 lg:min-w-[260px] flex flex-col bg-white/[0.06] rounded-xl p-2 pb-0 lg:p-3 lg:pb-0"
+            className="glass-card w-full lg:flex-1 lg:min-w-[260px] flex flex-col bg-white/[0.06] rounded-xl p-4 pb-0"
             onDragOver={(e) => handleColumnDragOver(e, column.id)}
             onDragLeave={handleDragLeave}
             onDrop={(e) => handleDrop(e, column.id)}
           >
             {/* Column header */}
-            <div className="flex items-center gap-2 mb-2 lg:mb-3 px-1 flex-shrink-0">
+            <div className="flex items-center gap-2 mb-3 px-1 flex-shrink-0">
               <div className={`w-2.5 h-2.5 rounded-full ${column.color}`} aria-hidden="true" />
               <h3 className="font-semibold text-zinc-100 text-lg">{column.title}</h3>
               <span className="text-xs text-zinc-400 bg-white/[0.06] px-1.5 py-0.5 rounded" aria-hidden="true">

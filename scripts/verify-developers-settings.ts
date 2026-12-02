@@ -9,7 +9,7 @@
  *   npm run -s test:developers-settings
  */
 import {
-  agentKeyLifetimeSettingOptions, agentKeyRow, ownKeysInSettings, keysInScope, seesDevelopers, deliveryDetailLine, endpointHealth, eventSummary, firstWebhookProblem, groupApiKeys, groupEventsFor, keyEnded, keyExpiry, keyPauseAction, keyScopeGroups,
+  agentKeyLifetimeSettingOptions, agentKeyRow, browseKeys, ownKeysInSettings, keysInScope, seesDevelopers, deliveryDetailLine, endpointHealth, eventSummary, firstWebhookProblem, groupApiKeys, groupEventsFor, keyEnded, keyExpiry, keyPauseAction, keyScopeGroups,
   parseAgentEventTypes, replacedKeyIds, rotateOverlapOptions, rotatedKeyExpiryLine, rotationLifetimeNote, webhookEventGroups, webhookFields,
   webhookSaveError, webhooksSectionState, webhookStepProblem, ENDPOINT_HEALTH_DELIVERIES, ROTATE_OVERLAP_DEFAULT_HOURS,
   WEBHOOK_EVENT_GROUPS, WEBHOOK_EVENT_LABELS, type WebhookDraft,
@@ -339,10 +339,10 @@ const draft = (fields: Partial<WebhookDraft> = {}): WebhookDraft => ({
 }
 
 {
-  // P1: your own keys in your own area, everyone else's in Developers, which is for Owners, key managers and webhook managers.
+  // Your own keys in AI > Your assistant; every key you may see in Developers.
   const keys = [key('mine'), key('mate', { team_member_id: 'mate' }), key('nova-key', { team_member_id: 'nova' }), key('old', { revoked_at: hoursFromNow(-2) })];
   check('your own area lists only your keys, ended ones too', keysInScope(keys, 'mine', 'me').map((k) => k.id).join() === 'mine,old', keysInScope(keys, 'mine', 'me').map((k) => k.id));
-  check('Developers lists everyone else\'s, people and agents', keysInScope(keys, 'workspace', 'me').map((k) => k.id).join() === 'mate,nova-key');
+  check('Developers lists every key you may see, yours, people\'s and agents\'', keysInScope(keys, 'workspace', 'me').map((k) => k.id).join() === 'mine,mate,nova-key,old');
   check('signed out, nothing is yours', keysInScope(keys, 'mine', null).length === 0);
   const member = { isOwner: false, isGuest: false, canManageAllKeys: false, holdsWebhooks: false };
   check('a member without key or webhook management does not see Developers', !seesDevelopers(member));
@@ -352,9 +352,39 @@ const draft = (fields: Partial<WebhookDraft> = {}): WebhookDraft => ({
 }
 
 {
-  check('own keys: in the AI area while AI agents is on', !ownKeysInSettings({ agentsOn: true, isGuest: false, isDemoMode: false }));
-  check('own keys: in Settings > Developers for every member while AI agents is off (the AI area is closed)', ownKeysInSettings({ agentsOn: false, isGuest: false, isDemoMode: false }));
-  check('own keys: never for a guest or in the demo', !ownKeysInSettings({ agentsOn: false, isGuest: true, isDemoMode: false }) && !ownKeysInSettings({ agentsOn: false, isGuest: false, isDemoMode: true }));
+  // Settings > Developers groups keys: Mine, People (only people with keys), Agents, each drilled into by holder.
+  const names: Record<string, string> = { me: 'Me', ana: 'Ana Lopez', ben: 'Ben Ode', zed: 'Zed Park', nova: 'Nova', atlas: 'Atlas' };
+  const nameOf = (id: string | null) => (id && names[id]) || 'Unknown member';
+  const agentIds = new Set(['nova', 'atlas']);
+  const keys = [
+    key('mine-1'), key('mine-2', { paused_at: hoursFromNow(-1) }), key('mine-old', { revoked_at: hoursFromNow(-3) }),
+    key('ana-1', { team_member_id: 'ana', last_used_at: hoursFromNow(-5) }), key('ana-2', { team_member_id: 'ana', last_used_at: hoursFromNow(-1) }),
+    key('zed-old', { team_member_id: 'zed', revoked_at: hoursFromNow(-10) }),
+    key('ben-1', { team_member_id: 'ben' }),
+    key('ben-tool', { team_member_id: 'ben', permissions: 'connection' }),
+    key('nova-1', { team_member_id: 'nova' }), key('atlas-gone', { team_member_id: 'atlas', expires_at: hoursFromNow(-1) }),
+  ];
+  const owner = browseKeys(keys, { me: 'me', agentIds, seesEveryone: true, agentsOn: true, nameOf, now: NOW });
+  check('keys browse: an Owner gets Mine, People and Agents', owner.groups.join() === 'mine,people,agents', owner.groups);
+  check('keys browse: Mine holds your keys, ended ones too', owner.mine.map((k) => k.id).join() === 'mine-1,mine-2,mine-old');
+  check('keys browse: People lists only people with keys, working first, then by name', owner.people.map((h) => h.memberId).join() === 'ana,ben,zed', owner.people.map((h) => h.memberId));
+  check('keys browse: a person\'s row counts working keys and their latest use', owner.people[0].working === 2 && owner.people[0].lastUsedAt === hoursFromNow(-1) && owner.people[2].working === 0);
+  check('keys browse: a connected AI tool\'s key is never listed or counted', owner.people[1].keys.map((k) => k.id).join() === 'ben-1' && owner.people[1].working === 1);
+  check('keys browse: Agents lists each agent with keys', owner.agents.map((h) => h.memberId).join() === 'nova,atlas' && owner.agents[1].working === 0, owner.agents.map((h) => h.memberId));
+  check('keys browse: group counts are working keys (paused included)', owner.counts.mine === 2 && owner.counts.people === 3 && owner.counts.agents === 1, owner.counts);
+  const member = browseKeys(keys, { me: 'me', agentIds, seesEveryone: false, agentsOn: true, nameOf, now: NOW });
+  check('keys browse: someone who sees only their own keys gets just Mine', member.groups.join() === 'mine' && member.people.length === 0 && member.agents.length === 0 && member.counts.people === 0);
+  const agentsOff = browseKeys(keys.filter((k) => !agentIds.has(k.team_member_id ?? '')), { me: 'me', agentIds, seesEveryone: true, agentsOn: false, nameOf, now: NOW });
+  check('keys browse: with AI agents off and no agent keys, no Agents group', agentsOff.groups.join() === 'mine,people');
+  const agentsOffWithKeys = browseKeys(keys, { me: 'me', agentIds, seesEveryone: true, agentsOn: false, nameOf, now: NOW });
+  check('keys browse: with AI agents off, an agent that still has keys keeps Agents (to revoke them)', agentsOffWithKeys.groups.includes('agents'));
+  const orphan = browseKeys([key('lost', { team_member_id: null })], { me: 'me', agentIds, seesEveryone: true, agentsOn: true, nameOf, now: NOW });
+  check('keys browse: a key with no member is under People as Unknown member', orphan.people.length === 1 && orphan.people[0].name === 'Unknown member' && orphan.people[0].memberId === null);
+}
+
+{
+  check('own keys: in Settings > Developers for every member, so anyone can make one there', ownKeysInSettings({ isGuest: false, isDemoMode: false }));
+  check('own keys: never for a guest or in the demo', !ownKeysInSettings({ isGuest: true, isDemoMode: false }) && !ownKeysInSettings({ isGuest: false, isDemoMode: true }));
 }
 
 if (failures.length) {

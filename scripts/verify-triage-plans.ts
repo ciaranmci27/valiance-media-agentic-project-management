@@ -102,6 +102,29 @@ async function message(db: PGlite, fields: {
 }
 
 async function main() {
+  // One table of plan item kinds (plan-item-kinds.ts) drives the card and the server: what it says
+  // can be undone or restored must be exactly what undoItem and restoreItem in plans.ts handle.
+  {
+    const { readFileSync } = await import('node:fs');
+    const { PLAN_ITEM_KINDS } = await import('../src/lib/communications/plan-item-kinds');
+    const { PLAN_ITEM_TYPES } = await import('../src/lib/communications/triage-policy');
+    const source = readFileSync(new URL('../src/lib/communications/plans.ts', import.meta.url), 'utf8');
+    const casesIn = (fn: string) => {
+      const start = source.indexOf(`export async function ${fn}(`);
+      const body = source.slice(start, source.indexOf('\n}\n', start));
+      return new Set([...body.matchAll(/case '([a-z_]+)'/g)].map((m) => m[1]));
+    };
+    const undoCases = casesIn('undoItem');
+    const restoreCases = casesIn('restoreItem');
+    const kinds = Object.entries(PLAN_ITEM_KINDS);
+    check('every plan item type has a kind', PLAN_ITEM_TYPES.every((type) => type in PLAN_ITEM_KINDS));
+    const undoWrong = kinds.filter(([type, kind]) => kind.undo !== undoCases.has(type)).map(([type]) => type);
+    check('a kind marked undoable is exactly one undoItem handles', undoWrong.length === 0, undoWrong);
+    const restoreWrong = kinds.filter(([type, kind]) => kind.restore !== restoreCases.has(type)).map(([type]) => type);
+    check('a kind marked restorable is exactly one restoreItem handles', restoreWrong.length === 0, restoreWrong);
+    check('nothing restores that cannot first be undone', kinds.every(([, kind]) => !kind.restore || kind.undo));
+  }
+
   // Who the work is aimed at: owner, company, teammate, client or other.
   {
     const { planItemSchema } = await import('../src/lib/communications/plan-schemas');

@@ -49,10 +49,10 @@ function InvoiceRow({ invoice, onOpen }: { invoice: Invoice; onOpen: (invoiceNum
         className="-mx-3 grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-1.5 rounded-xl px-3 py-4 text-left transition-colors hover:bg-white/[0.03] sm:grid-cols-12"
       >
         <span className="flex min-w-0 items-center gap-3 sm:col-span-4">
-          <span className="vm-mono truncate text-[15px]">{invoice.invoice_number}</span>
+          <span className="vm-mono truncate text-sm">{invoice.invoice_number}</span>
           <span className={`vm-chip ${chip}`}>{statusLabel}</span>
         </span>
-        <span className="vm-faint order-last col-span-3 text-[13px] sm:order-none sm:col-span-4">
+        <span className="vm-faint order-last col-span-3 text-xs sm:order-none sm:col-span-4">
           {invoice.paid_date ? (
             <span>Paid {formatDay(invoice.paid_date)}</span>
           ) : (
@@ -67,7 +67,7 @@ function InvoiceRow({ invoice, onOpen }: { invoice: Invoice; onOpen: (invoiceNum
             </>
           )}
         </span>
-        <span className="vm-mono text-right text-[17px] sm:col-span-3">{amount}</span>
+        <span className="vm-mono text-right text-base sm:col-span-3">{amount}</span>
         <ChevronRight size={16} className="vm-faint justify-self-end sm:col-span-1" aria-hidden="true" />
       </button>
       {invoice.file_url && (
@@ -124,9 +124,9 @@ function BalanceSummary({
     <div className="vm-tile mb-7 px-5 py-5 sm:px-6">
       <p className="vm-label">Balance due</p>
       <p className={`vm-stat mt-2.5 ${balanceDue > 0 ? 'text-(--vm-copper-300)' : ''}`}>{whole(balanceDue)}</p>
-      <p className="vm-faint mt-2.5 max-w-[46ch] text-[13px] leading-relaxed">{note}</p>
+      <p className="vm-faint mt-2.5 max-w-[46ch] text-xs leading-relaxed">{note}</p>
       {excluded > 0 && (
-        <p className="vm-faint mt-1 max-w-[46ch] text-[13px] leading-relaxed">{excludedNote(excluded)}</p>
+        <p className="vm-faint mt-1 max-w-[46ch] text-xs leading-relaxed">{excludedNote(excluded)}</p>
       )}
     </div>
   );
@@ -157,7 +157,7 @@ export function InvoicesSection({
       <BalanceSummary invoices={invoices} billing={billing} />
 
       {sorted.length === 0 && (
-        <p className="vm-muted text-[15px]">No invoices yet.</p>
+        <p className="vm-muted text-sm">No invoices yet.</p>
       )}
 
       <ul>

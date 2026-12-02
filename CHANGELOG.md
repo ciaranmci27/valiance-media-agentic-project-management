@@ -9,6 +9,24 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.58 (2026-12-02)
+
+### Added
+
+- **A shared bar chart** (`BarChart`): stacked series, series toggles, drill from a range to a day to its hours, a tooltip the caller draws, loading and empty states, sideways scroll on phones. It is on the design page.
+- **`StepNumber`**, the one numbered step circle.
+- The shared table can pin a totals row (`footer` on a column) and sit inside another card (`bare`).
+
+### Changed
+
+- **The inbox agent card holds everything the agent does on an email.** Beside its name it says what it is doing right now (reading the email, planning again, acting on your answer, writing a draft). Its question is answered in place and stays there with your answer, and the reply draft is a section of the same card. The separate waiting line, the answered strip at the end of the thread, the toolbar spinner and the second question box are gone. An answer shows the moment you send it. Show more appears only when a summary is cut off. A plan with only suggestions no longer shows an empty question, and the Agent label uses the agent icon.
+- **One table of plan item kinds** (`src/lib/communications/plan-item-kinds.ts`) says how each kind groups on the card, whether it can be undone and restored, and its row's words; the server's restore check reads it too. Leads have their own section on the card.
+- **My Tasks is the same personal list for everyone, Owners included:** Needs you, In progress, Assigned to you and Reminders. Agent work still being built is not on it; it lands in Needs you once it waits on you.
+- **Settings > Developers lists every API key you may see, grouped as Mine, People and Agents.** People and Agents show only those with keys, each opening their own keys. Every member but a guest makes their own keys there; AI > Your assistant keeps your keys beside Connect AI, and agent keys are on each agent's Access tab too.
+- **The sidebar's AI entry is AI Agents**, with the agent icon.
+- **Finances** uses the shared table and bar chart, with the same numbers; My earnings scrolls sideways on phones.
+- **Screens follow the design rules everywhere:** the client portal's type, chips, step numbers, filters, card padding and tooltips (a link in an email shows its real address in the app's tooltip). The design check's backlog is zero. On phones a settings section's buttons sit under its title.
+
 ## 2.0.57 (2026-11-27)
 
 ### Changed

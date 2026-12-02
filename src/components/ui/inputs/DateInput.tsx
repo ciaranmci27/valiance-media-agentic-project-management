@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { mergeRefs, labelSizeClass } from './_shared';
 import { useRegion } from '@/lib/region/context';
+import { Tooltip } from '@/components/ui/Tooltip';
 
 /** Accessible, token-based DateInput configuration. */
 export interface DateInputProps {
@@ -395,59 +396,61 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
         />
       )}
 
-      <button
-        ref={mergeRefs(triggerRef, forwardedRef)}
-        id={inputId}
-        type="button"
-        role="combobox"
-        disabled={disabled}
-        aria-expanded={isOpen}
-        aria-haspopup="dialog"
-        aria-controls={isOpen ? `${inputId}-popup` : undefined}
-        aria-required={required}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy}
-        aria-label={ariaLabel || nativeLabel}
-        title={title}
-        aria-labelledby={labelledBy || (label ? `${inputId}-label` : undefined)}
-        onClick={() => {
-          if (isOpen) setIsOpen(false);
-          else openPicker();
-        }}
-        onKeyDown={readOnly ? undefined : handleTriggerKeyDown}
-        onFocus={onFocus}
-        onBlur={() => {
-          if (!isOpen) onBlur?.();
-        }}
-        className={`w-full ${sizeClasses} outline-none flex items-center justify-between gap-2 text-left ${fieldChrome(error, disabled)} ${inputClassName || ''}`}
-      >
-        <span
-          className={`truncate ${parsedValue ? 'text-input-text' : 'text-input-text-placeholder'}`}
+      {/* A hint on hover is the shared Tooltip (DESIGN.md Rule 11), never a native title. */}
+      <Tooltip content={title} disabled={!title} className="w-full">
+        <button
+          ref={mergeRefs(triggerRef, forwardedRef)}
+          id={inputId}
+          type="button"
+          role="combobox"
+          disabled={disabled}
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          aria-controls={isOpen ? `${inputId}-popup` : undefined}
+          aria-required={required}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy}
+          aria-label={ariaLabel || nativeLabel}
+          aria-labelledby={labelledBy || (label ? `${inputId}-label` : undefined)}
+          onClick={() => {
+            if (isOpen) setIsOpen(false);
+            else openPicker();
+          }}
+          onKeyDown={readOnly ? undefined : handleTriggerKeyDown}
+          onFocus={onFocus}
+          onBlur={() => {
+            if (!isOpen) onBlur?.();
+          }}
+          className={`w-full ${sizeClasses} outline-none flex items-center justify-between gap-2 text-left ${fieldChrome(error, disabled)} ${inputClassName || ''}`}
         >
-          {displayLabel}
-        </span>
-        <div className="flex items-center gap-1 flex-shrink-0">
-          {showClear && (
-            <span
-              role="button"
-              tabIndex={0}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onChange('');
-                }
-              }}
-              onClick={handleClear}
-              aria-label="Clear date"
-              className="p-1 -m-0.5 rounded-input-sm hover:bg-input-bg-hover text-input-text-placeholder hover:text-input-text transition-colors duration-150"
-            >
-              <X size={clearIconSize} />
-            </span>
-          )}
-          <Calendar size={calIconSize} className="text-input-text-placeholder" />
-        </div>
-      </button>
+          <span
+            className={`truncate ${parsedValue ? 'text-input-text' : 'text-input-text-placeholder'}`}
+          >
+            {displayLabel}
+          </span>
+          <div className="flex items-center gap-1 flex-shrink-0">
+            {showClear && (
+              <span
+                role="button"
+                tabIndex={0}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onChange('');
+                  }
+                }}
+                onClick={handleClear}
+                aria-label="Clear date"
+                className="p-1 -m-0.5 rounded-input-sm hover:bg-input-bg-hover text-input-text-placeholder hover:text-input-text transition-colors duration-150"
+              >
+                <X size={clearIconSize} />
+              </span>
+            )}
+            <Calendar size={calIconSize} className="text-input-text-placeholder" />
+          </div>
+        </button>
+      </Tooltip>
 
       {description && (
         <p id={descId} className="text-xs text-input-text-subtle">

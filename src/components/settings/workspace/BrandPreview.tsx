@@ -97,7 +97,7 @@ export function BrandPreview({ brand, dirty }: { brand: Brand; dirty: boolean })
                   {/* eslint-disable-next-line @next/next/no-img-element -- a user upload on another host, shown as is */}
                   <img src={sidebarLogo} alt="" className={`h-9 w-full object-contain ${brand.invertLogoInSidebar ? 'invert' : ''}`} />
                   {brand.showNameUnderLogo && (
-                    <span className="w-full truncate text-center text-[7px] font-semibold uppercase tracking-[0.2em] text-white">{brand.name}</span>
+                    <span className="w-full truncate text-center text-[11px] font-semibold uppercase tracking-[0.2em] text-white">{brand.name}</span>
                   )}
                 </div>
               ) : (

@@ -225,10 +225,10 @@ export default async function ApiDocsPage() {
                 <code className="px-1.5 py-0.5 bg-zinc-100 rounded text-xs font-mono">x-api-key</code>{' '}
                 header of every request. Make your own keys in{' '}
                 <a
-                  href="/ai?tab=assistant#my-keys"
+                  href="/settings/developers#my-keys"
                   className="text-brand-600 hover:text-brand-700 underline underline-offset-2"
                 >
-                  AI &gt; Your assistant
+                  Settings &gt; Developers
                 </a>
                 , where a key&apos;s name and scopes can also be edited. The key itself stays the same, and the
                 new scopes apply from its next request.

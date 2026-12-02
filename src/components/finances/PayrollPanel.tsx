@@ -3,6 +3,7 @@
 import { Pill } from '@/components/ui/Pill';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
+import { DataTable, type Column } from '@/components/ui/DataTable';
 import {
   Clock3,
   DollarSign,
@@ -151,10 +152,6 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
   const payableMembers = useMemo(
     () => team.filter((member) => member.role !== 'owner' && member.role !== 'agent'),
     [team],
-  );
-  const payableMemberIds = useMemo(
-    () => new Set(payableMembers.map((member) => member.id)),
-    [payableMembers],
   );
   // Approval covers every non-owner, agents included: approval gates whether
   // time becomes client-billable, which is separate from payroll (agents cost
@@ -905,61 +902,54 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
         </div>
       </div>
     );
+    type PayRow = (typeof rows)[number];
+    const columns: Column<PayRow>[] = [
+      { key: 'person', header: 'Person', className: 'lg:pl-5', render: person },
+      { key: 'earned', header: 'Earned', align: 'right', render: (row) => amount(row.balance.earned, 'text-zinc-200') },
+      { key: 'paid', header: 'Paid', align: 'right', render: (row) => amount(row.balance.paid, 'text-zinc-300') },
+      { key: 'owed', header: 'Owed', align: 'right', render: (row) => amount(row.balance.owed, owedClass(row.balance.owed)) },
+      {
+        key: 'actions',
+        header: <span className="sr-only">Actions</span>,
+        align: 'right',
+        width: 'w-12',
+        render: (row) =>
+          row.actions.length > 0 && (
+            <RowActionsMenu actions={row.actions} label={`Pay actions for ${row.member.name}`} />
+          ),
+      },
+    ];
     return (
-      <>
-        <table className="hidden w-full border-collapse text-left md:table">
-          <thead>
-            <tr className="border-b border-white/[0.06]">
-              <th scope="col" className="px-5 py-2.5 text-xs font-semibold text-zinc-400">Person</th>
-              <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-400">Earned</th>
-              <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-400">Paid</th>
-              <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-400">Owed</th>
-              <th scope="col" className="w-12 px-4 py-2.5"><span className="sr-only">Actions</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.member.id} className="border-b border-white/[0.05] last:border-0">
-                <td className="px-5 py-3 align-middle">{person(row)}</td>
-                <td className="px-4 py-3 text-right align-middle text-sm">{amount(row.balance.earned, 'text-zinc-200')}</td>
-                <td className="px-4 py-3 text-right align-middle text-sm">{amount(row.balance.paid, 'text-zinc-300')}</td>
-                <td className="px-4 py-3 text-right align-middle text-sm">{amount(row.balance.owed, owedClass(row.balance.owed))}</td>
-                <td className="px-4 py-3 text-right align-middle">
-                  {row.actions.length > 0 && (
-                    <RowActionsMenu actions={row.actions} label={`Pay actions for ${row.member.name}`} />
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <ul className="divide-y divide-white/[0.06] md:hidden">
-          {rows.map((row) => (
-            <li key={row.member.id} className="px-4 py-3">
-              <div className="flex items-start justify-between gap-3">
-                {person(row)}
-                {row.actions.length > 0 && (
-                  <RowActionsMenu actions={row.actions} label={`Pay actions for ${row.member.name}`} />
-                )}
+      <DataTable
+        bare
+        columns={columns}
+        data={rows}
+        keyExtractor={(row) => row.member.id}
+        mobileCard={(row) => (
+          <div className="px-4 py-3">
+            <div className="flex items-start justify-between gap-3">
+              {person(row)}
+              {row.actions.length > 0 && (
+                <RowActionsMenu actions={row.actions} label={`Pay actions for ${row.member.name}`} />
+              )}
+            </div>
+            <dl className="mt-2.5 grid grid-cols-3 gap-3 text-sm">
+              <div>
+                <dt className="text-xs text-zinc-500">Earned</dt>
+                <dd className="mt-0.5">{amount(row.balance.earned, 'text-zinc-200')}</dd>
               </div>
-              <dl className="mt-2.5 grid grid-cols-3 gap-3 text-sm">
-                <div>
-                  <dt className="text-xs text-zinc-500">Earned</dt>
-                  <dd className="mt-0.5">{amount(row.balance.earned, 'text-zinc-200')}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-zinc-500">Paid</dt>
-                  <dd className="mt-0.5">{amount(row.balance.paid, 'text-zinc-300')}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-zinc-500">Owed</dt>
-                  <dd className="mt-0.5">{amount(row.balance.owed, owedClass(row.balance.owed))}</dd>
-                </div>
-              </dl>
-            </li>
-          ))}
-        </ul>
-      </>
+              <div>
+                <dt className="text-xs text-zinc-500">Paid</dt>
+                <dd className="mt-0.5">{amount(row.balance.paid, 'text-zinc-300')}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-zinc-500">Owed</dt>
+                <dd className="mt-0.5">{amount(row.balance.owed, owedClass(row.balance.owed))}</dd>
+              </div>
+            </dl>
+          </div>
+        )}
+      />
     );
   };
 

@@ -9,7 +9,7 @@ import { appLocale } from '@/lib/region';
 import Link from 'next/link';
 import {
   AlertTriangle, ArrowDown, ArrowLeft, AlignLeft, Bell, Bot, Check, CheckCircle2, ChevronDown, Copy, Download, ExternalLink, Eye, FileText, Filter, Flame, Forward, Hash, HelpCircle, Image as ImageIcon, Inbox, MoreHorizontal,
-  CircleSlash, CornerUpLeft, FolderInput, Link2, ListChecks, Loader2, MessageSquare, MessageSquareReply, Paperclip, PenLine, Plus, RefreshCw, RotateCcw, ShieldOff, Sparkles, Square, SquareCheck, SquarePlus, Tag, Trash2, Undo2, Unlink, Video, X,
+  CircleSlash, CornerUpLeft, FolderInput, Link2, ListChecks, Loader2, MessageSquare, MessageSquareReply, Paperclip, PenLine, Plus, RefreshCw, RotateCcw, ShieldOff, Sparkles, Square, SquareCheck, Tag, Trash2, Undo2, Unlink, Video, X,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -25,19 +25,21 @@ import { announceInboxChange, inboxClient } from '@/lib/communications/inbox-cli
 import { MEETING_PACKAGE_LABELS, skippedReasonLabel, type AgentWorkUndo, type InboxAnswer, type MeetingDismissUndo, type InboxAttachment, type InboxLinkedTask, type InboxMessage, type InboxPlanItem, type InboxReminder, type InboxReplyPoint, type InboxThreadDetail, type InboxTriage, type ThreadProject, type TriageOutcome } from '@/lib/communications/inbox-types';
 import { hasQuotedHtml, inlineImageIds, linkParts, opensAsHtml } from '@/lib/communications/email/display';
 import { FilePreviewModal } from '@/components/ui/FilePreviewModal';
-import { Textarea } from '@/components/ui/inputs/Textarea';
 import { outreachReason } from '@/lib/communications/outreach';
 import { EmailBodyFrame } from './EmailBodyFrame';
 import { ProjectChips, ThreadStateDot, TrustBadge, TrustNote, formatBytes, formatFullTime, formatListTime } from './inbox-badges';
 import { ThreadProjectDialog } from './ThreadProjectDialog';
 import { LinkTaskDialog } from './LinkTaskDialog';
 import { SenderRuleDialog } from './SenderRuleDialog';
-import { DraftRequestDialog, ReplyDraftCard } from './ReplyDraft';
+import { DRAFT_STATUS, DraftRequestDialog, ReplyDraftCard } from './ReplyDraft';
+import { asksDecision, decisionsOf } from '@/lib/communications/inbox-decisions';
 import { AgentCardHeader, CARD_INSET, CardSummary, NoteCardHeader, NotePill, cardChrome, quietCardChrome, useAgentFace } from './agent-card';
 import { MeetingDetails, meetingNoteLines, SuggestionRow, TranscriptReader, type MeetingSuggestion, type SuggestionEdits, type SuggestionsOutcome } from './MeetingParts';
 import { DecisionCard } from './DecisionCard';
 import { ThreadAttachmentsDialog, threadAttachments } from './ThreadAttachmentsDialog';
 import { useInboxUpdates } from './use-inbox-updates';
+import { ICONS } from '@/lib/icons';
+import { PLAN_GROUPS, PLAN_GROUP_WORDS, planItemKind, type PlanGroup } from '@/lib/communications/plan-item-kinds';
 import { MoveTaskDialog, TaskMoveDialog, canMoveTask, type LostAccessChoice, type MovableTask, type MoveRunner } from '@/components/tasks/MoveTaskDialog';
 
 interface ThreadViewProps {
@@ -165,11 +167,6 @@ interface PlanActions {
   bulk: 'add_all' | 'nothing' | null;
 }
 const PlanActionsContext = createContext<PlanActions>({ pending: null, undone: {}, bulk: null });
-/** Item types an undo can be taken back for: their records return from Trash (mirrors RESTORABLE in plans.ts). */
-const RESTORABLE = new Set(['create_task', 'comment', 'attach_file', 'add_reminder', 'link_task', 'create_lead', 'log_interaction']);
-/** Item types whose effect can be put back. */
-const UNDOABLE = new Set(['create_task', 'update_task', 'comment', 'attach_file', 'add_reminder', 'update_reminder', 'complete_reminder',
-  'link_task', 'reply_owed', 'mute_conversation', 'add_context', 'create_lead', 'log_interaction']);
 
 export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: ThreadViewProps) {
   const { isDemoMode } = useDemo();
@@ -289,18 +286,30 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
   }, [detail, threadId]);
 
   // An answer to the agent's question sends the email back to it with the answer.
+  // The card shows the answer, and the agent acting on it, the moment it is sent; a failure puts the question back.
   const answerQuestion = useCallback(async (messageId: string, text: string): Promise<boolean> => {
+    const me = team.find((member) => member.id === teamMemberId);
+    const answer = { text, at: new Date().toISOString(), by: me ? { id: me.id, name: me.name } : null };
+    let before: InboxThreadDetail | null = null;
+    setDetail((current) => {
+      before = current;
+      if (!current) return current;
+      const messages = current.messages.map((m) => (m.id === messageId ? { ...m, answer, status: 'new' as const } : m));
+      // Back with the agent: the thread no longer needs you unless another email still does.
+      const state = current.state === 'needs_you' && !messages.some((m) => m.status === 'needs_human') ? 'new' as const : current.state;
+      return { ...current, messages, state };
+    });
     try {
       await client.answerQuestion(threadId, messageId, text);
-      toast('success', 'Answer sent. It goes back to the agent to act on.');
       announceInboxChange({ threadId });
-      await load(true);
+      void load(true);
       return true;
     } catch (err) {
+      if (before) setDetail(before);
       toast('error', err instanceof Error ? err.message : 'Could not send the answer');
       return false;
     }
-  }, [client, threadId, load]);
+  }, [client, threadId, load, team, teamMemberId]);
 
   // This thread's session state, starting clean on another thread.
   const ownTrash = useCallback((prev: typeof trashedIn) => (prev.threadId === threadId ? prev : { threadId, tasks: {}, reminders: {}, links: {} }), [threadId]);
@@ -851,11 +860,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
   const ownReplyReminder = detail.messages.some((m) => m.reminders.some((r) => r.mine && r.status === 'open' && /^reply to /i.test(r.title)));
   // The newest email whose question still waits: answered in the card at the end of the thread.
   const asking = canTriage && !isDemoMode && detail.state === 'needs_you'
-    ? [...detail.messages].reverse().find((m) => m.status === 'needs_human' && !!m.triage?.question_for_human && !m.answer && !m.reviewed_at) ?? null
-    : null;
-  // An answered decision stays as one line at the end until the thread is done.
-  const answered = !asking && canHandle
-    ? [...detail.messages].reverse().find((m) => !!m.triage?.question_for_human && !!m.answer) ?? null
+    ? [...detail.messages].reverse().find((m) => m.status === 'needs_human' && !!m.triage && asksDecision(m.triage) && !m.answer && !m.reviewed_at) ?? null
     : null;
   // A meeting: no sender to filter or trust, no mail to reply to; a recap email to the attendees instead.
   const meeting = detail.channel === 'meeting' ? detail.meeting : null;
@@ -864,13 +869,13 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
   // A meeting's, or one a newer email overtook, closes the thread.
   const newestId = detail.messages[detail.messages.length - 1]?.id ?? null;
   const draftUnderNewest = !!draft && !isMeeting && draftFolded !== 'outdated';
-  const draftCard = (quiet: InboxTriage | null) => draft && (
+  const draftCard = (embedded: boolean) => draft && (
     <ReplyDraftCard
       key={draft.id}
       draft={draft}
-      agentName={drafterName}
+      agentName={embedded ? agentName : drafterName}
       viewerId={teamMemberId}
-      triage={quiet}
+      embedded={embedded}
       standalone={isMeeting}
       folded={draftFolded}
       onAskAgain={canTriage ? () => setDraftDialog(true) : undefined}
@@ -881,6 +886,12 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
       purpose={isMeeting ? 'follow_up' : 'reply'}
     />
   );
+  // The draft as a section of the agent's card that answers it: under the newest email, or in a meeting's card.
+  const cardDraft: CardDraft | undefined = draft && (draftUnderNewest || isMeeting) ? {
+    node: draftCard(true),
+    status: DRAFT_STATUS[isMeeting ? 'follow_up' : 'reply'][draft.status],
+    writing: draft.status === 'requested',
+  } : undefined;
   // A meeting's card: every package's plan items in one place, said by its newest triage.
   const meetingItems = isMeeting ? detail.messages.flatMap((m) => m.plan?.items ?? []) : [];
   const meetingTriaged = isMeeting ? [...detail.messages].reverse().find((m) => !!m.triage) ?? null : null;
@@ -1007,14 +1018,6 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
           </div>
           {canTriage ? (
             <div className="order-2 ml-auto flex flex-shrink-0 items-center gap-1.5">
-              {drafting && (
-                <Tooltip content={`${drafterName} is writing a draft`}>
-                  <span className="inline-flex px-1 text-zinc-400">
-                    <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                    <span className="sr-only">{drafterName} is writing a draft</span>
-                  </span>
-                </Tooltip>
-              )}
               {busy === 'send_back' && <Loader2 size={14} className="mx-1 animate-spin text-zinc-400 motion-reduce:animate-none" aria-label={`Sending back to ${agentName}`} />}
               {/* The thread's completion action, only offered when there is something to clear. Phones: the check alone. */}
               {canHandle && (
@@ -1102,13 +1105,11 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
                     match_kind: 'address', match_value: address, topic: null, action: 'ignore', reason: 'Pitched more than once.',
                   }), `Mail from ${address} goes straight to Filtered from now on.`, 'send_back') : undefined}
                   onRule={canManageRules && message.channel !== 'meeting' ? () => setRuleFor(message) : undefined}
-                  onAnswer={canTriage && !isDemoMode ? (text) => answerQuestion(message.id, text) : undefined}
-                  questionInPanel={asking?.id === message.id}
                   decision={!isMeeting && asking?.id === message.id ? decisionCard : undefined}
                   inMeetingCard={isMeeting}
                   busy={busy !== null}
                   onDownload={(attachment) => void downloadAttachment(attachment)}
-                  draftSlot={draftUnderNewest && message.id === newestId ? draftCard : undefined}
+                  draft={draftUnderNewest && message.id === newestId ? cardDraft : undefined}
                 />
               </li>
             );
@@ -1127,9 +1128,12 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
             points={detail.messages.flatMap((m) => m.reply_points ?? [])}
             handled={!!meetingTriaged?.reviewed_at}
             answer={meetingTriaged?.answer ?? null}
-            waiting={meetingTriaged?.status === 'new'}
-            onAnswer={canTriage && !isDemoMode && meetingTriaged ? (text) => answerQuestion(meetingTriaged.id, text) : undefined}
-            questionInPanel={!!meetingTriaged && asking?.id === meetingTriaged.id}
+            activity={[
+              detail.messages.some((m) => m.status === 'new' && !m.triage) ? 'Reading the notes'
+                : meetingTriaged?.status === 'new' ? (meetingTriaged.answer ? 'Acting on your answer' : 'Planning it again') : null,
+              cardDraft?.writing ? 'Writing a follow-up email' : null,
+            ].filter(Boolean).join(' · ') || null}
+            draft={cardDraft}
             decision={decisionInMeetingCard ? decisionCard : undefined}
             meeting={{
               // With its decision inside, the decision's own Nothing to do is the one button (it does this).
@@ -1147,23 +1151,9 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
         </MoveTaskContext.Provider>
         </TaskUndoContext.Provider>
         {/* The end of the thread reads, then acts: a draft not under its email, and last the decision that waits. */}
-        {draft && !draftUnderNewest && draftCard(null)}
+        {draft && !draftUnderNewest && !isMeeting && draftCard(false)}
         {/* A meeting whose question came from an older note than the one its card speaks for: asked on its own here. */}
         {asking?.triage && isMeeting && !decisionInMeetingCard && <div className="mt-4">{decisionCard}</div>}
-        {answered?.answer && (
-          <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-2.5 text-xs">
-            <HelpCircle size={13} className="text-zinc-400" aria-hidden="true" />
-            <span className="font-medium text-zinc-200">{answered.answer.by && answered.answer.by.id !== teamMemberId ? `${answered.answer.by.name} answered` : 'You answered'}</span>
-            <span className="min-w-0 flex-1 truncate text-zinc-300" title={answered.answer.text}>{answered.answer.text.split(/\r?\n/)[0]}</span>
-            <span className="text-[11px] text-zinc-400">{formatFullTime(answered.answer.at)}</span>
-            {answered.status === 'new' && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400" role="status">
-                <Loader2 size={11} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                With {agentName}
-              </span>
-            )}
-          </div>
-        )}
         {/* While the decision card is out of view, a pill brings it back. */}
         {asking && !decisionInView && (
           <div className="pointer-events-none sticky bottom-2 z-10 mt-3 flex justify-center">
@@ -1392,25 +1382,27 @@ function previewType(attachment: InboxAttachment): string {
 function EmailText({ text }: { text: string }) {
   const parts = useMemo(() => linkParts(text), [text]);
   return (
-    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-200 [overflow-wrap:anywhere]">
+    // A div, not a p: each link's tooltip wraps it in a block.
+    <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-200 [overflow-wrap:anywhere]">
       {parts.map((part, index) => 'url' in part ? (
+        // The real address on hover, so a link's words never hide where it goes.
+        <Tooltip key={index} content={<span className="block max-w-xs whitespace-normal break-all">{part.url}</span>}>
         <a
-          key={index}
           href={part.url}
           target="_blank"
           rel="noopener noreferrer nofollow"
-          title={part.url}
           className="inline-flex items-baseline gap-0.5 rounded text-brand-300 underline decoration-brand-300/30 underline-offset-2 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           {part.label}
           <ExternalLink size={10} className="flex-shrink-0 self-center" aria-hidden="true" />
         </a>
+        </Tooltip>
       ) : <span key={index}>{part.text}</span>)}
-    </p>
+    </div>
   );
 }
 
-function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent, onMoveToInbox, onAlwaysFilter, onRule, onAnswer, questionInPanel, decision, inMeetingCard, onDownload, onPreview, draftSlot }: {
+function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent, onMoveToInbox, onAlwaysFilter, onRule, decision, inMeetingCard, onDownload, onPreview, draft }: {
   message: InboxMessage;
   agentName: string;
   focused: boolean;
@@ -1425,16 +1417,12 @@ function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent
   onAlwaysFilter?: (address: string) => void;
   /** Make or change the sender rule for this email's sender. */
   onRule?: () => void;
-  /** Answer the agent's question; absent for members who only view. */
-  onAnswer?: (text: string) => Promise<boolean>;
-  /** Its question is open in the decision card, so the note leaves it out. */
-  questionInPanel?: boolean;
   /** The decision this email's agent reply waits on, shown inside that reply. */
   decision?: React.ReactNode;
   /** A meeting's package: the meeting's one card, after its words, holds what the agent made of it. */
   inMeetingCard?: boolean;
-  /** The reply draft that answers this email: the agent's card after its read of it. */
-  draftSlot?: (quiet: InboxTriage | null) => ReactNode;
+  /** The reply draft that answers this email, shown inside the agent's card. */
+  draft?: CardDraft;
   onDownload: (attachment: InboxAttachment) => void;
   onPreview?: (attachment: InboxAttachment) => void;
 }) {
@@ -1621,34 +1609,29 @@ function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent
       {message.sorting?.superseded_by && (
         <p className="mx-4 mb-3 text-[11px] text-zinc-400">Replaced by a newer alert from the same sender, so it no longer waits on anyone.</p>
       )}
-      {(!message.triage || replanning) && message.status === 'new' && (
-        <p className="mx-4 mb-3 flex items-center gap-1.5 text-xs text-zinc-400" role="status">
-          <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-          {replanning ? `Waiting for ${agentName} to plan it again` : `Waiting for ${agentName} to read it`}
-        </p>
-      )}
     </article>
-    {message.triage && !inMeetingCard && !replanning && (
+    {!inMeetingCard && (message.triage || message.status === 'new' || draft) && (
       <AgentCard
         cardKey={message.id}
         scope={[message.id]}
-        triage={message.triage}
+        // Sent back: the earlier plan is superseded, so the card shows only that it is planning again.
+        triage={replanning ? null : message.triage}
         agentName={agentName}
-        items={message.plan?.items ?? []}
+        items={replanning ? [] : message.plan?.items ?? []}
         // An email with a plan is its plan's; an older triage shows what it linked and set.
-        tasks={message.plan ? [] : agentLinks.map((task) => ({ messageId: message.id, task }))}
-        reminders={message.plan ? [] : reminders.map((reminder) => ({ messageId: message.id, reminder }))}
-        points={message.reply_points ?? []}
+        tasks={message.plan || replanning ? [] : agentLinks.map((task) => ({ messageId: message.id, task }))}
+        reminders={message.plan || replanning ? [] : reminders.map((reminder) => ({ messageId: message.id, reminder }))}
+        points={replanning ? [] : message.reply_points ?? []}
         handled={!!message.reviewed_at}
         answer={message.answer ?? null}
-        waiting={message.status === 'new'}
-        onAnswer={onAnswer}
-        questionInPanel={!!questionInPanel}
+        activity={[
+          message.status === 'new' ? (replanning ? 'Planning it again' : !message.triage ? 'Reading this email' : message.answer ? 'Acting on your answer' : null) : null,
+          draft?.writing ? 'Writing a reply draft' : null,
+        ].filter(Boolean).join(' · ') || null}
         decision={decision}
-        draftSlot={draftSlot}
+        draft={draft}
       />
     )}
-    {(!message.triage || inMeetingCard || replanning) && draftSlot?.(null)}
     </>
   );
 }
@@ -1736,102 +1719,56 @@ function TaskProjectLabel({ task }: { task: InboxLinkedTask }) {
 }
 
 /**
- * Under the agent's question: the answer someone gave, or a box to give one.
- * "Go with your default" takes the default the question proposes. Either way
- * the email goes back to the agent, which acts on the answer.
+ * The agent's question once it is no longer open here: answered (the answer,
+ * who gave it and when), handled without one, or waiting on someone who can
+ * answer. While it is open the decision itself shows instead (DecisionCard).
  */
-function QuestionAnswer({ agentName, answer, waiting, onAnswer }: {
-  agentName: string;
+function QuestionRecord({ triage, answer, handled, viewerId }: {
+  triage: InboxTriage;
   answer: InboxAnswer | null;
-  waiting: boolean;
-  onAnswer?: (text: string) => Promise<boolean>;
+  handled: boolean;
+  viewerId: string | null;
 }) {
-  const [text, setText] = useState('');
-  const [sending, setSending] = useState<'default' | 'answer' | null>(null);
-  if (answer) {
-    return (
-      <div className="mt-3 rounded-lg bg-white/[0.03] px-3 py-2.5">
-        <p className="mb-1 text-[11px] font-semibold text-zinc-400">
-          {answer.by?.name ?? 'Someone'} answered, {formatFullTime(answer.at)}
-        </p>
-        <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">{answer.text}</p>
-        {waiting && (
-          <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
-            <Loader2 size={11} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            With {agentName} to act on
-          </p>
-        )}
-      </div>
-    );
-  }
-  if (!onAnswer) return null;
-  const send = async (kind: 'default' | 'answer', value: string) => {
-    setSending(kind);
-    try {
-      if (await onAnswer(value)) setText('');
-    } finally {
-      setSending(null);
-    }
-  };
+  const { questions } = decisionsOf(triage);
+  if (!questions.length) return null;
+  const answeredBy = answer ? (!answer.by || answer.by.id === viewerId ? 'You answered' : `${answer.by.name} answered`) : null;
   return (
-    <div className="mt-3 space-y-2">
-      <Textarea
-        label="Your answer"
-        value={text}
-        onChange={setText}
-        size="sm"
-        rows={2}
-        autoResize
-        maxHeight={160}
-        maxLength={2000}
-        placeholder={`Tell ${agentName} what to do`}
-        disabled={sending !== null}
-      />
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button size="sm" variant="ghost" disabled={sending !== null} onClick={() => void send('default', 'Go with your proposed default.')}
-          icon={sending === 'default' ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}>
-          Go with your default
-        </Button>
-        <Button size="sm" disabled={sending !== null || !text.trim()} onClick={() => void send('answer', text.trim())}
-          icon={sending === 'answer' ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Forward size={12} aria-hidden="true" />}>
-          Send answer
-        </Button>
-      </div>
-    </div>
+    <section aria-label="Question" className="border-t border-white/[0.06] pt-3">
+      <h4 className={`flex items-center gap-1.5 text-[11px] font-semibold ${answer || handled ? 'text-zinc-400' : 'text-amber-300'}`}>
+        <HelpCircle size={12} aria-hidden="true" />
+        {answer ? (questions.length > 1 ? 'Decisions' : 'Decision') : handled ? 'Handled without an answer' : 'Waiting on an answer'}
+      </h4>
+      <ul className="mt-1.5 space-y-1">
+        {questions.map((question, index) => (
+          <li key={index} className="text-sm leading-snug text-zinc-300">{question.question}</li>
+        ))}
+      </ul>
+      {answer && (
+        <figure className="mt-2 rounded-lg bg-white/[0.04] px-3 py-2">
+          <figcaption className="mb-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-400">
+            <span className="font-medium text-zinc-300">{answeredBy}</span>
+            <time dateTime={answer.at}>{formatFullTime(answer.at)}</time>
+          </figcaption>
+          <blockquote className="whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">{answer.text}</blockquote>
+        </figure>
+      )}
+    </section>
   );
 }
 
-type CardGroup = 'task' | 'reminder' | 'comment' | 'existing' | 'other';
+type CardGroup = PlanGroup;
 
-/** The card in the order a person settles it: new work, follow-ups, notes on work that exists, then the rest. */
-const CARD_GROUPS: { key: CardGroup; one: string; many: string; icon: ReactNode }[] = [
-  { key: 'task', one: 'New task', many: 'New tasks', icon: <SquarePlus size={12} aria-hidden="true" /> },
-  { key: 'reminder', one: 'Reminder', many: 'Reminders', icon: <Bell size={12} aria-hidden="true" /> },
-  { key: 'comment', one: 'Comment on a task', many: 'Comments on tasks', icon: <MessageSquare size={12} aria-hidden="true" /> },
-  { key: 'existing', one: 'Existing task', many: 'Existing tasks', icon: <Link2 size={12} aria-hidden="true" /> },
-  { key: 'other', one: 'Other change', many: 'Other changes', icon: <ListChecks size={12} aria-hidden="true" /> },
-];
-
-/** What waits, said as nouns: "2 new tasks and 1 reminder". */
-const GROUP_NOUN: Record<CardGroup, [string, string]> = {
-  task: ['new task', 'new tasks'], reminder: ['reminder', 'reminders'], comment: ['comment', 'comments'],
-  existing: ['link to an existing task', 'links to existing tasks'], other: ['other change', 'other changes'],
-};
-/** What was done, said as verbs: "created 3 tasks and set 3 reminders". */
-const GROUP_DONE: Record<CardGroup, [string, string]> = {
-  task: ['created 1 task', 'created # tasks'], reminder: ['set 1 reminder', 'set # reminders'], comment: ['commented on 1 task', 'commented on # tasks'],
-  existing: ['linked 1 existing task', 'linked # existing tasks'], other: ['made 1 other change', 'made # other changes'],
+/** Each section's mark; a new group in plan-item-kinds.ts needs one here. */
+const GROUP_ICON: Record<CardGroup, (size: number, className?: string) => ReactNode> = {
+  task: (size, className = 'text-zinc-400') => <Square size={size} className={className} aria-hidden="true" />,
+  reminder: (size, className = 'text-amber-300') => <Bell size={size} className={className} aria-hidden="true" />,
+  comment: (size, className = 'text-zinc-400') => <MessageSquare size={size} className={className} aria-hidden="true" />,
+  existing: (size, className = 'text-zinc-400') => <Link2 size={size} className={className} aria-hidden="true" />,
+  lead: (size, className = 'text-zinc-400') => <ICONS.lead size={size} className={className} aria-hidden="true" />,
+  other: (size, className = 'text-zinc-400') => <ListChecks size={size} className={className} aria-hidden="true" />,
 };
 
-function itemGroup(item: InboxPlanItem): CardGroup {
-  switch (item.type) {
-    case 'create_task': return 'task';
-    case 'add_reminder': case 'update_reminder': case 'complete_reminder': return 'reminder';
-    case 'comment': return 'comment';
-    case 'link_task': case 'update_task': case 'attach_file': return 'existing';
-    default: return 'other';
-  }
-}
+const itemGroup = (item: InboxPlanItem): CardGroup => planItemKind(item.type).group;
 
 /** A row's title under its group: the task or reminder itself, without the "Link " or "New task: " the group already says. */
 function rowTitle(item: InboxPlanItem): string {
@@ -1842,15 +1779,18 @@ function joinWords(parts: string[]): string {
   return parts.length <= 1 ? parts[0] ?? '' : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-function countPhrase(groups: CardGroup[], words: Record<CardGroup, [string, string]>, withCount: boolean): string {
+function countPhrase(groups: CardGroup[], words: 'noun' | 'done', withCount: boolean): string {
   const counts = new Map<CardGroup, number>();
   for (const group of groups) counts.set(group, (counts.get(group) ?? 0) + 1);
-  return joinWords(CARD_GROUPS.filter((g) => counts.has(g.key)).map((g) => {
-    const n = counts.get(g.key)!;
-    const [one, many] = words[g.key];
+  return joinWords(PLAN_GROUPS.filter((g) => counts.has(g)).map((g) => {
+    const n = counts.get(g)!;
+    const [one, many] = PLAN_GROUP_WORDS[g][words];
     return withCount ? `${n} ${n === 1 ? one : many}` : (n === 1 ? one : many.replace('#', String(n)));
   }));
 }
+
+/** The reply draft as a section of the agent's card, with what it says in the card's status line. */
+type CardDraft = { node: ReactNode; status: string; writing: boolean };
 
 /** One row of the card: a plan item, or what an older triage left (a linked task, a reminder). */
 type CardRow =
@@ -1859,15 +1799,17 @@ type CardRow =
   | { kind: 'reminder'; key: string; group: CardGroup; messageId: string; reminder: InboxReminder };
 
 /**
- * The agent's reply to an email (under it) or a meeting (after its words):
- * who, what it suggests or did ("Created 3 tasks and set 3 reminders"), its
- * summary, then each thing grouped by kind with its own action (Add, Change,
- * Skip; Undo, Not a task, Not needed, Unlink). What was taken back folds at
- * the bottom with Restore. The footer holds its question, suggested reply and
+ * Everything the agent does on an email (under it) or a meeting (after its
+ * words), in one card: who, what it is doing right now (reading, planning
+ * again, acting on an answer, writing a draft) and what it suggests or did
+ * ("Created 3 tasks and set 3 reminders"), its summary, each thing grouped by
+ * kind with its own action (Add, Change, Skip; Undo, Not a task, Unlink), what
+ * was taken back (folded, with Restore), its question (open as a decision, or
+ * answered), and the reply draft. The footer holds the suggested reply and
  * replies owed, and the actions for the lot: Undo all, Add all. An email it
- * left alone gets one quiet line.
+ * left alone, with nothing else here, gets one quiet line.
  */
-function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders, points, handled, answer, waiting, onAnswer, questionInPanel, meeting, decision, draftSlot }: {
+function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders, points, handled, answer, activity = null, meeting, decision, draft }: {
   /** The email's id, or "meeting": what Undo all and Add all are kept under. */
   cardKey: string;
   /** The emails Undo all covers; the whole thread when null. */
@@ -1882,16 +1824,16 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
   points: InboxReplyPoint[];
   handled: boolean;
   answer: InboxAnswer | null;
-  waiting: boolean;
-  onAnswer?: (text: string) => Promise<boolean>;
-  questionInPanel: boolean;
+  /** What it is doing right now, said with a spinner beside its name. */
+  activity?: string | null;
   /** A meeting's card: Nothing to do, and the line Add all or Nothing to do leaves. */
   meeting?: { onNothingToDo?: () => void; outcome: SuggestionsOutcome | null };
   /** The decision the agent waits on, answered right here as part of its reply. */
   decision?: React.ReactNode;
-  /** The reply draft that answers this email, as the agent's next card; given the quiet read it replaces. */
-  draftSlot?: (quiet: InboxTriage | null) => ReactNode;
+  /** The reply draft that answers this email or meeting, a section of this card. */
+  draft?: CardDraft;
 }) {
+  const { teamMemberId } = useAuth();
   const { trashed, trashedReminders, unlinked, notNeeded } = useContext(TaskUndoContext);
   const { pending, add, skip, addAll, undoAll, restoreAll, undone, bulk } = useContext(PlanActionsContext);
   const projectLabels = useContext(ProjectLabelsContext);
@@ -1919,11 +1861,12 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
     (trashedReminders[reminder.id] ? settled : rows).push({ kind: 'reminder', key: reminder.id, group: 'reminder', messageId, reminder });
   }
   const owed = points.filter((point) => point.state === 'open');
-  const question = triage?.question_for_human && !questionInPanel ? triage.question_for_human : null;
+  // The question shows as the open decision, or as its record once answered or handled.
+  const hasQuestion = !!triage && asksDecision(triage);
 
   const busy = pending !== null || bulk !== null;
   const undoableCount = rows.filter((row) => row.kind === 'item'
-    ? (row.item.state === 'done' || row.item.state === 'accepted') && UNDOABLE.has(row.item.type)
+    ? (row.item.state === 'done' || row.item.state === 'accepted') && planItemKind(row.item.type).undo
     : row.kind === 'task'
       ? row.task.by === 'agent' && row.task.title !== null && !(row.task.relation === 'created' && row.task.status === 'done')
       : !!notNeeded(row.reminder)).length;
@@ -1963,14 +1906,11 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
   );
 
   // Nothing done, nothing waiting, nothing to answer: one quiet line, the summary a click away.
-  const quiet = !meeting && !decision && !!triage && triage.outcome === 'no_action' && !triage.urgent && !triage.question_for_human
+  const quiet = !meeting && !decision && !draft && !activity && !!triage && triage.outcome === 'no_action' && !triage.urgent && !hasQuestion
     && !waitingItems.length && !rows.length && !settled.length && !owed.length && !tookBack;
   if (quiet && triage) {
-    // A draft that answers this email says more than "No action needed": it takes this line's place, its summary in tow.
-    if (draftSlot && !triage.suggested_reply) return <>{draftSlot(triage)}</>;
     return (
-      <>
-      <section aria-label={`${who}: no action needed`} className={quietCardChrome(false)}>
+      <section data-agent-card aria-label={`${who}: no action needed`} className={quietCardChrome(false)}>
         <Avatar name={who} src={avatar} size="xs" />
         <span className="hidden text-xs font-semibold text-zinc-200 sm:inline">{who}</span>
         <span className="inline-flex min-w-0 items-center gap-1 truncate text-xs text-zinc-400">
@@ -1985,31 +1925,30 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
           {replyPill}
         </span>
       </section>
-      {draftSlot?.(null)}
-      </>
     );
   }
-  if (meeting && !triage && !shown.length && !meeting.outcome && !meeting.onNothingToDo) return null;
+  if (meeting && !triage && !shown.length && !meeting.outcome && !meeting.onNothingToDo && !draft && !activity) return null;
 
   // What it is doing here, in one line under its name.
   const activeRows = rows.filter((row) => !(row.kind === 'item' && row.item.state === 'failed'));
   const status = [
-    waitingItems.length ? `Suggests ${countPhrase(waitingItems.map(itemGroup), GROUP_NOUN, true)}` : '',
-    activeRows.length ? countPhrase(activeRows.map((row) => row.group), GROUP_DONE, false).replace(/^./, (c) => c.toUpperCase()) : '',
+    waitingItems.length ? `Suggests ${countPhrase(waitingItems.map(itemGroup), 'noun', true)}` : '',
+    activeRows.length ? countPhrase(activeRows.map((row) => row.group), 'done', false).replace(/^./, (c) => c.toUpperCase()) : '',
+    draft && !draft.writing ? draft.status : '',
   ].filter(Boolean).join(' · ')
-    || (settled.length || tookBack ? 'Everything here was taken back or skipped' : triage ? OUTCOME[triage.outcome].label : 'Nothing to add');
-  const heading = `${who}: ${status}`;
+    || (settled.length || tookBack ? 'Everything here was taken back or skipped' : triage ? OUTCOME[triage.outcome].label : activity ? '' : 'Nothing to add');
+  const heading = `${who}: ${[activity, status].filter(Boolean).join(', ')}`;
   const renderRow = (row: CardRow) => row.kind === 'item'
     ? (row.item.state === 'undone' || row.item.state === 'dismissed' ? <SettledItemRow key={row.key} item={row.item} /> : <PlanItemRow key={row.key} item={row.item} />)
     : row.kind === 'task'
       ? <TaskReceipt key={row.key} task={row.task} messageId={row.messageId} />
       : <ReminderReceipt key={row.key} reminder={row.reminder} messageId={row.messageId} />;
   const canUndoAll = !!undoAll && undoable;
-  const otherFooter = (!!addAll && addable.length > 0) || !!meeting?.onNothingToDo || !!question || !!replyPill || owed.length > 0;
+  const otherFooter = (!!addAll && addable.length > 0) || !!meeting?.onNothingToDo || !!replyPill || owed.length > 0;
   // Alone, Undo all sits beside the line that says what it undoes; with other actions, in the footer.
   const undoInHeader = canUndoAll && !otherFooter;
   const hasActions = (canUndoAll && !undoInHeader) || (!!addAll && addable.length > 0) || !!meeting?.onNothingToDo;
-  const hasFooter = hasActions || !!question || !!replyPill || owed.length > 0;
+  const hasFooter = hasActions || !!replyPill || owed.length > 0;
   const undoAllButton = canUndoAll && (
     <Tooltip content={`Takes back everything ${who} did here. Restore all puts it back.`}>
       <Button size="sm" variant="ghost" className={undoInHeader ? '!-my-1 !px-2 !py-1' : ''} disabled={busy} onClick={() => void undoAll!(cardKey, scope)}
@@ -2020,14 +1959,17 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
   );
   const listClass = 'divide-y divide-white/[0.05] overflow-hidden rounded-lg border border-white/[0.06] bg-white/[0.02]';
 
+  const hasBody = !!triage?.summary || !!tookBack || !!meeting || waitingItems.length > 0 || rows.length > 0 || settled.length > 0
+    || !!decision || hasQuestion || !!draft;
+
   return (
-    <>
-    <section aria-label={heading} className={cardChrome(!!meeting)}>
+    <section data-agent-card aria-label={heading} aria-busy={!!activity} className={cardChrome(!!meeting)}>
       <AgentCardHeader
         who={who}
         avatar={avatar}
         at={at}
         status={status}
+        activity={activity}
         marks={triage?.urgent && (
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-300">
             <Flame size={11} aria-hidden="true" />
@@ -2037,6 +1979,8 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
         aside={undoInHeader && undoAllButton}
       />
 
+      {!hasBody && !hasFooter && <div className="pb-3" />}
+      {hasBody && (
       <div className={`${CARD_INSET} ${hasFooter ? '' : 'pb-3'} mt-2.5 space-y-3`}>
         {triage?.summary && <CardSummary text={triage.summary} />}
 
@@ -2076,19 +2020,20 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
           </p>
         )}
 
-        {CARD_GROUPS.map((group) => {
-          const waitingIn = waitingItems.filter((item) => itemGroup(item) === group.key);
-          const doneIn = rows.filter((row) => row.group === group.key);
+        {PLAN_GROUPS.map((group) => {
+          const waitingIn = waitingItems.filter((item) => itemGroup(item) === group);
+          const doneIn = rows.filter((row) => row.group === group);
+          const [one, many] = PLAN_GROUP_WORDS[group].heading;
           const count = waitingIn.length + doneIn.length;
           if (!count) return null;
           return (
-            <div key={group.key} className="min-w-0">
+            <div key={group} className="min-w-0">
               <h4 className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                {group.icon}
-                {count === 1 ? group.one : group.many}
+                {GROUP_ICON[group](12, '')}
+                {count === 1 ? one : many}
                 <span className="tabular-nums text-zinc-500">{count}</span>
               </h4>
-              <ul className={listClass} aria-label={count === 1 ? group.one : group.many}>
+              <ul className={listClass} aria-label={count === 1 ? one : many}>
                 {waitingIn.map((item) => (
                   <SuggestionRow key={item.id} item={item} onAdd={add} onSkip={skip} pending={pending === item.id} busy={busy}
                     showProject={mixedProjects || projectLabels} showReason={!meeting} className="px-3 py-2.5" />
@@ -2114,28 +2059,18 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
           </div>
         )}
 
-        {/* The decision it waits on, asked in its own reply: a rule, then the question and its answer. */}
-        {decision && <div className="border-t border-white/[0.06] pt-3">{decision}</div>}
+        {/* Its question: the open decision, answered right here, or what was answered. */}
+        {decision
+          ? <div className="border-t border-white/[0.06] pt-3">{decision}</div>
+          : hasQuestion && triage && <QuestionRecord triage={triage} answer={answer} handled={handled} viewerId={teamMemberId} />}
+
+        {/* The reply draft: asked for, being written, ready to copy, or used. */}
+        {draft && <div className="border-t border-white/[0.06] pt-3">{draft.node}</div>}
       </div>
+      )}
 
       {hasFooter && (
         <div className={`mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.06] py-2.5 ${CARD_INSET}`}>
-          {question && triage && (
-            // Amber until the thread is handled or answered: a decision waits on you.
-            <NotePill
-              label={handled ? 'Question' : answer ? 'Answered' : 'Question for you'}
-              icon={<HelpCircle size={11} aria-hidden="true" />}
-              width={420}
-              className={handled || answer ? '' : '!bg-amber-500/[0.14] !text-amber-300 hover:!bg-amber-500/[0.22]'}
-            >
-              <NoteCardHeader name={who} avatar={avatar} at={triage.created_at} />
-              <p className={`mb-1 text-[11px] font-semibold ${handled ? 'text-zinc-400' : 'text-amber-300'}`}>
-                {handled ? 'Question (handled)' : 'Question for you'}
-              </p>
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">{question}</p>
-              <QuestionAnswer agentName={who} answer={answer} waiting={waiting} onAnswer={handled || waiting ? undefined : onAnswer} />
-            </NotePill>
-          )}
           {replyPill}
           {owed.length > 0 && <RepliesOwedPill points={owed} who={who} avatar={avatar} at={at ?? new Date().toISOString()} />}
           {hasActions && (
@@ -2160,8 +2095,6 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
         </div>
       )}
     </section>
-    {draftSlot?.(null)}
-    </>
   );
 }
 
@@ -2318,14 +2251,6 @@ function ReminderReceipt({ reminder, messageId }: { reminder: InboxReminder; mes
   );
 }
 
-const ITEM_ICON: Record<CardGroup, (className: string) => ReactNode> = {
-  task: (className) => <Square size={13} className={className || 'text-zinc-400'} />,
-  reminder: (className) => <Bell size={13} className={className || 'text-amber-300'} />,
-  comment: (className) => <MessageSquare size={13} className={className || 'text-zinc-400'} />,
-  existing: (className) => <Link2 size={13} className={className || 'text-zinc-400'} />,
-  other: (className) => <ListChecks size={13} className={className || 'text-zinc-400'} />,
-};
-
 /** One thing a plan did: what, where, unsure or approved, and Undo. */
 function PlanItemRow({ item }: { item: InboxPlanItem }) {
   const { act, pending } = useContext(PlanActionsContext);
@@ -2333,7 +2258,8 @@ function PlanItemRow({ item }: { item: InboxPlanItem }) {
   const moveTask = useContext(MoveTaskContext);
   const failed = item.state === 'failed';
   const title = rowTitle(item);
-  const href = !!item.task_id && !!item.project_id && ['create_task', 'update_task', 'comment', 'attach_file', 'link_task'].includes(item.type)
+  const kind = planItemKind(item.type);
+  const href = !!item.task_id && !!item.project_id && kind.opensTask
     ? `/projects/${item.project_id}?task=${item.task_id}` : null;
   const unsure = item.decision === 'apply_unsure' && !failed;
   const finished = !!item.target_done;
@@ -2346,15 +2272,17 @@ function PlanItemRow({ item }: { item: InboxPlanItem }) {
     unsure ? item.decision_reason ?? 'Applied without being sure: check it, or undo it.' : null,
   ].filter(Boolean).join(' · ');
   // The same words as an older email's rows: what undoing it does to this kind of thing.
-  const undoAction = item.type === 'create_task' ? { label: 'Not a task', icon: <Trash2 size={13} aria-hidden="true" />, tip: 'Moves it to Trash. Restore brings it back.' }
-    : item.type === 'add_reminder' ? { label: 'Not needed', icon: <Trash2 size={13} aria-hidden="true" />, tip: 'Moves it to Trash. Restore brings it back.' }
-      : item.type === 'link_task' ? { label: 'Unlink', icon: <Unlink size={13} aria-hidden="true" />, tip: 'Takes this email off the task. The task stays.' }
-        : { label: 'Undo', icon: <Undo2 size={13} aria-hidden="true" />, tip: undefined };
+  const words = kind.undoWords ?? { label: 'Undo' };
+  const undoAction = {
+    label: words.label,
+    icon: words.trash ? <Trash2 size={13} aria-hidden="true" /> : item.type === 'link_task' ? <Unlink size={13} aria-hidden="true" /> : <Undo2 size={13} aria-hidden="true" />,
+    tip: words.tip,
+  };
   return (
     <CardRowShell
       icon={failed ? <AlertTriangle size={13} className="text-red-300" />
         : finished && item.type === 'create_task' ? <SquareCheck size={13} className="text-emerald-300" />
-          : ITEM_ICON[itemGroup(item)](finished ? 'text-zinc-500' : '')}
+          : GROUP_ICON[itemGroup(item)](13, finished ? 'text-zinc-500' : undefined)}
       title={<TaskLink href={href}>{title}</TaskLink>}
       meta={meta || undefined}
       tag={finished ? <DoneTag /> : unsure ? <Pill tone="waiting">Unsure</Pill> : undefined}
@@ -2364,7 +2292,7 @@ function PlanItemRow({ item }: { item: InboxPlanItem }) {
           <RowButton label="Move" icon={<FolderInput size={13} aria-hidden="true" />} aria={`Move "${title}" to another project`} running={false}
             disabled={pending !== null} onClick={() => moveTask({ id: item.task_id!, title, project_id: item.project_id! })} tooltip="Move it to another project" />
         ) : null;
-        const undo = act && !finished && (item.state === 'done' || item.state === 'accepted') && UNDOABLE.has(item.type) ? (
+        const undo = act && !finished && (item.state === 'done' || item.state === 'accepted') && kind.undo ? (
           <RowButton label={undoAction.label} icon={undoAction.icon} aria={`${undoAction.label}: ${title}`} running={pending === item.id}
             disabled={pending !== null} onClick={() => void act('undo', item.id)} tooltip={undoAction.tip} />
         ) : null;
@@ -2378,7 +2306,7 @@ function PlanItemRow({ item }: { item: InboxPlanItem }) {
 function SettledItemRow({ item }: { item: InboxPlanItem }) {
   const { restore, pending } = useContext(PlanActionsContext);
   const skipped = item.state === 'dismissed';
-  const restorable = skipped || RESTORABLE.has(item.type);
+  const restorable = skipped || planItemKind(item.type).restore;
   const title = rowTitle(item);
   return (
     <CardRowShell

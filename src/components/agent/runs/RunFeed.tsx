@@ -244,9 +244,9 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
       </div>
 
       {feed.loading ? (
-        <Skeleton label="Loading runs" className="glass-card space-y-1 rounded-xl p-2">
+        <Skeleton label="Loading runs" className="glass-card divide-y divide-white/[0.05] rounded-xl p-0">
           {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-4 rounded-lg px-3 py-3">
+            <div key={i} className="flex items-center gap-4 px-4 py-3">
               <Bone className="h-5 w-20 rounded-full" />
               <Bone className="h-3.5 w-24" />
               <Bone className="h-3.5 flex-1" />

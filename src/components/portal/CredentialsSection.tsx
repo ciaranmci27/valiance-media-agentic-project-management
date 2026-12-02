@@ -199,7 +199,7 @@ function CredentialForm({
           autoComplete="off"
           data-1p-ignore
           data-lpignore="true"
-          className="vm-input vm-mono text-[13px]"
+          className="vm-input vm-mono text-sm"
         />
       );
     } else if (def.sensitive) {
@@ -274,7 +274,7 @@ function CredentialForm({
         >
           <ArrowLeft size={17} aria-hidden="true" />
         </button>
-        <h2 className="vm-h2 text-[1.35rem] sm:text-[1.6rem]">
+        <h2 className="vm-h2 text-2xl lg:text-title">
           {isEditing ? 'Update credential' : 'New credential'}
         </h2>
       </div>
@@ -299,7 +299,7 @@ function CredentialForm({
                     type="button"
                     onClick={() => setCategory(cat.value)}
                     aria-pressed={selected}
-                    className={`vm-tile flex items-center gap-2.5 px-3.5 py-3 text-left text-[13.5px] transition-colors ${
+                    className={`vm-tile flex items-center gap-2.5 px-3.5 py-3 text-left text-sm transition-colors ${
                       selected ? 'vm-tile-teal' : 'vm-soft hover:bg-white/[0.05]'
                     }`}
                   >
@@ -335,7 +335,7 @@ function CredentialForm({
           {/* Type-specific fields; half-width fields pair up from sm */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{fieldDefs.map(renderField)}</div>
           {isEditing && fieldDefs.some((d) => d.sensitive) && (
-            <p className="vm-faint text-[13px]">
+            <p className="vm-faint text-xs">
               Secret fields stay hidden. Leave them blank to keep the current values.
             </p>
           )}
@@ -445,8 +445,8 @@ export function CredentialsSection({
                       <CatIcon size={17} strokeWidth={1.75} />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[15px] font-medium">{cred.label}</p>
-                      <div className="vm-faint mt-1 flex flex-wrap items-center gap-x-2 text-[13px]">
+                      <p className="truncate text-sm font-medium">{cred.label}</p>
+                      <div className="vm-faint mt-1 flex flex-wrap items-center gap-x-2 text-xs">
                         <span>{catMeta?.label || cred.category}</span>
                         <span className="opacity-50" aria-hidden="true">
                           /
@@ -472,7 +472,7 @@ export function CredentialsSection({
               })}
             </ul>
           ) : (
-            <p className="vm-muted text-[15px]">
+            <p className="vm-muted text-sm">
               Nothing shared yet. Use Add to hand us access securely.
             </p>
           )}

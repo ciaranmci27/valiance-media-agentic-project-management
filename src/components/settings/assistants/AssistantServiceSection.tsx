@@ -8,6 +8,7 @@ import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHead
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
+import { StepNumber } from '@/components/ui/StepNumber';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables, useRead } from '@/lib/query-cache';
@@ -158,9 +159,7 @@ export function AssistantServiceSection() {
 function Step({ n, done, title, line, children }: { n: number; done: boolean; title: string; line: string; children?: React.ReactNode }) {
   return (
     <li className="flex items-start gap-3">
-      <span className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums ${done ? 'bg-emerald-500/[0.14] text-emerald-300' : 'bg-white/[0.06] text-zinc-300'}`} aria-hidden="true">
-        {done ? <CheckCircle2 size={13} /> : n}
-      </span>
+      <StepNumber n={n} done={done} className="mt-0.5" />
       <div className="min-w-0">
         <p className="text-sm font-medium text-zinc-100">{title}{done && <span className="sr-only"> (done)</span>}</p>
         <p className="text-xs text-zinc-500">{line}</p>

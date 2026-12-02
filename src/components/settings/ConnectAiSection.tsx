@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/Button';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
+import { StepNumber } from '@/components/ui/StepNumber';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { workspaceApi } from '@/lib/agent-workspace';
@@ -150,7 +151,7 @@ export function ConnectAiSection({ canMakeKeys }: { canMakeKeys: boolean }) {
                     <ol className="space-y-3">
                       {guide.steps.map((step, index) => (
                         <li key={step} className="flex gap-3 text-sm text-zinc-200">
-                          <span aria-hidden="true" className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-brand-500/15 text-[11px] font-semibold tabular-nums text-brand-200">{index + 1}</span>
+                          <StepNumber n={index + 1} size="sm" />
                           <span className="min-w-0 flex-1">
                             {step}
                             {guide.snippet?.step === index && <Snippet snippet={guide.snippet} />}

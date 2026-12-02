@@ -28,6 +28,7 @@ import { PriorityBadge, StatusBadge } from '@/components/ui/Badge';
 import { SaveBar } from '@/components/ui/SaveBar';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { LineChart } from '@/components/ui/LineChart';
+import { BarChart, type BarSeries } from '@/components/ui/BarChart';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { IconButton } from '@/components/ui/IconButton';
 import { Avatar } from '@/components/ui/Avatar';
@@ -133,6 +134,7 @@ export default function DesignPatternsPage() {
           <TabsBlock />
           <ListsBlock now={now} />
           <DataBlock now={now} />
+          <BarsBlock now={now} />
           <RhythmBlock />
           <CardRowBlock />
           <DialogBlock />
@@ -463,6 +465,80 @@ function DataBlock({ now }: { now: number }) {
         <LineChart points={points} format={metric.format} unit={metric.unit} label={metric.question} empty="Runs show here once an agent has worked" loading={loading} />
       </Card>
       <p className="text-xs text-zinc-400">Pick a number to chart it. Spend going up is red; runs going up has no good or bad side, so it stays neutral. On a phone the strip becomes a list.</p>
+    </Block>
+  );
+}
+
+type SampleBar = { key: string; label: string; title: string; hourly: number; fixed: number; payments: number };
+
+const SAMPLE_BAR_SERIES: BarSeries[] = [
+  { key: 'hourly', label: 'Hourly', fill: 'bg-sky-400', hoverFill: 'group-hover:bg-sky-500', chip: 'bg-sky-500/15' },
+  { key: 'fixed', label: 'Fixed', fill: 'bg-violet-500', hoverFill: 'group-hover:bg-violet-600', chip: 'bg-violet-500/15' },
+  { key: 'payments', label: 'Payments', fill: 'bg-emerald-500', hoverFill: 'group-hover:bg-emerald-600', chip: 'bg-emerald-500/15' },
+];
+
+const sampleMoney = (v: number) => '$' + v.toLocaleString();
+
+function BarsBlock({ now }: { now: number }) {
+  const [visible, setVisible] = useState<Record<string, boolean>>({ hourly: true, fixed: true, payments: true });
+  const [day, setDay] = useState<SampleBar | null>(null);
+  const days = useMemo<SampleBar[]>(() => {
+    const hourly = sampleSeries(900, 10, 700, 3);
+    const fixed = sampleSeries(300, 0, 100, 6);
+    return hourly.map((h, i) => {
+      const date = new Date(now - (29 - i) * 24 * HOUR);
+      return {
+        key: 'd' + i,
+        label: date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+        title: date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
+        hourly: h,
+        fixed: fixed[i],
+        payments: i % 9 === 4 ? 4000 : 0,
+      };
+    });
+  }, [now]);
+  // A day opens as its 24 hours: the day's hourly work spread over the working day.
+  const hours = useMemo<SampleBar[] | null>(() => day && Array.from({ length: 24 }, (_, h) => {
+    const working = h >= 9 && h < 17;
+    const label = new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' });
+    return { key: day.key + 'h' + h, label, title: day.title + ', ' + label, hourly: working ? Math.round(day.hourly / 8) : 0, fixed: Math.round(day.fixed / 24), payments: 0 };
+  }), [day]);
+  const title = day ? 'Hourly earnings, ' + day.title : 'Daily earnings, last 30 days';
+  return (
+    <Block title="Bars that stack and drill" components="BarChart" rule="Rule 16">
+      <Card
+        title={title}
+        icon={<Activity />}
+        action={day ? <Button size="sm" variant="ghost" onClick={() => setDay(null)}>Back</Button> : undefined}
+      >
+        <BarChart
+          label={title}
+          icon={<Activity />}
+          empty={{ title: 'No earnings in this range', description: 'Logged time and invoices show here.' }}
+          bars={hours ?? days}
+          barKey={(b) => b.key}
+          barLabel={(b) => b.label}
+          series={SAMPLE_BAR_SERIES}
+          stackOrder={['fixed', 'hourly', 'payments']}
+          value={(b, key) => b[key as 'hourly' | 'fixed' | 'payments']}
+          visible={visible}
+          onToggle={(key) => setVisible((v) => ({ ...v, [key]: !v[key] }))}
+          formatTick={(v) => (v >= 1000 ? sampleMoney(v / 1000) + 'K' : sampleMoney(v))}
+          labelEvery={hours ? 6 : undefined}
+          sheen
+          canDrill={() => !hours}
+          onDrill={setDay}
+          renderTooltip={(b, v) => (
+            <>
+              <p className="mb-1 font-semibold text-zinc-200">{b.title}</p>
+              {SAMPLE_BAR_SERIES.filter((s) => v[s.key] > 0).map((s) => (
+                <p key={s.key} className="flex justify-between gap-3"><span className="text-zinc-400">{s.label}</span><span className="font-semibold">{sampleMoney(v[s.key])}</span></p>
+              ))}
+            </>
+          )}
+        />
+      </Card>
+      <p className="text-xs text-zinc-400">Hover a bar for its numbers, tap to pin them, click a day to open its hours. The legend switches a series off. On a phone the bars scroll sideways.</p>
     </Block>
   );
 }

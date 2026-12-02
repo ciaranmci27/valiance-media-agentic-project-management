@@ -28,13 +28,13 @@ function UpdateContent({ content }: { content: string }) {
 
   return (
     <div className="mt-2.5">
-      <p className="vm-muted whitespace-pre-line text-[15px] leading-relaxed">{shown}</p>
+      <p className="vm-muted whitespace-pre-line text-sm leading-relaxed">{shown}</p>
       {needsTruncation && (
         <button
           type="button"
           onClick={() => setExpanded(!expanded)}
           aria-expanded={expanded}
-          className="mt-1.5 text-[13px] font-medium text-(--vm-teal-200) transition-colors hover:text-(--vm-ink)"
+          className="mt-1.5 text-xs font-medium text-(--vm-teal-200) transition-colors hover:text-(--vm-ink)"
         >
           {expanded ? 'Show less' : 'Read more'}
         </button>
@@ -73,8 +73,8 @@ function AttachmentRow({
         </span>
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14px]">{attachment.name}</span>
-        <span className="vm-faint block text-[13px]">{formatFileSize(attachment.file_size)}</span>
+        <span className="block truncate text-sm">{attachment.name}</span>
+        <span className="vm-faint block text-xs">{formatFileSize(attachment.file_size)}</span>
       </span>
       <Tooltip content="Preview">
         <button type="button" onClick={() => onPreview(file)} aria-label={`Preview ${attachment.name}`} className="vm-icon-btn h-9 w-9">
@@ -154,7 +154,7 @@ export function UpdatesSection({
               />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  <h3 className="text-[16px] font-medium leading-snug">{update.title}</h3>
+                  <h3 className="text-sm font-medium leading-snug">{update.title}</h3>
                   {chip && <span className={`vm-chip ${chip.className}`}>{chip.label}</span>}
                   {update.pinned && (
                     <span className="vm-chip vm-chip-copper">
@@ -163,7 +163,7 @@ export function UpdatesSection({
                     </span>
                   )}
                 </div>
-                <div className="vm-faint mt-1.5 flex flex-wrap items-center gap-x-2 text-[13px]">
+                <div className="vm-faint mt-1.5 flex flex-wrap items-center gap-x-2 text-xs">
                   <span>{update.author_name}</span>
                   <span className="opacity-50" aria-hidden="true">/</span>
                   <Tooltip content={fullDate}>

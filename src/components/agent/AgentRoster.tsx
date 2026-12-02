@@ -225,7 +225,7 @@ export function AgentRoster({ onHire }: { onHire?: () => void }) {
   }, [entries]);
   // Clear shows only when the view differs from where the roster opens.
   const filtered = !!q || JSON.stringify(prefs?.filters ?? defaultFilters) !== JSON.stringify(defaultFilters);
-  const extraFilters = [filters.projectId, filters.templateKey, filters.owner && filters.owner !== 'me' ? filters.owner : null].filter(Boolean).length;
+  const extraFilters = [filters.role, filters.projectId, filters.templateKey, filters.owner && filters.owner !== 'me' ? filters.owner : null].filter(Boolean).length;
 
   if (entries.length === 0) {
     return (
@@ -284,7 +284,11 @@ export function AgentRoster({ onHire }: { onHire?: () => void }) {
       </div>
 
       {moreOpen && (
-            <div id="roster-more-filters" className="animate-slideDown grid gap-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.06] sm:grid-cols-2 lg:grid-cols-5">
+            <div id="roster-more-filters" className="animate-slideDown grid gap-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.06] sm:grid-cols-2 lg:grid-cols-3">
+              {roleFacets.length > 0 && (
+                <Select label="Role" size="sm" searchable value={filters.role ?? ''} onChange={(v) => update({ role: v || null })}
+                  options={[{ value: '', label: 'Any role' }, ...roleFacets.map((f) => ({ value: f.value, label: `${roleLabel(f.value)} (${f.count})` }))]} />
+              )}
               <Select label="Project" size="sm" searchable value={filters.projectId ?? ''} onChange={(v) => update({ projectId: v || null })}
                 options={[{ value: '', label: 'Any project' }, ...projectFacets.map((f) => ({ value: f.value, label: `${projectNames.get(f.value) ?? 'Project'} (${f.count})` }))]} />
               <Select label="Owner" size="sm" searchable value={filters.owner ?? ''} onChange={(v) => update({ owner: v || null })}
@@ -296,32 +300,6 @@ export function AgentRoster({ onHire }: { onHire?: () => void }) {
                 <Select label="Group" size="sm" value={group} onChange={(v) => { setGroup(v as RosterGroup); setPages(1); }}
                   options={[{ value: 'none', label: 'None' }, { value: 'role', label: 'Role' }, { value: 'status', label: 'Status' }, { value: 'owner', label: 'Owner' }, { value: 'template', label: 'Template' }]} />
             </div>
-      )}
-
-      {roleFacets.length > 0 && (
-        roleFacets.length <= 8 ? (
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Role">
-            {roleFacets.map((f) => {
-              const on = filters.role === f.value;
-              return (
-                <button
-                  key={f.value}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => update({ role: on ? null : f.value })}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${on ? 'bg-brand-500/20 text-brand-100' : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.07]'}`}
-                >
-                  {roleLabel(f.value)} <span className="tabular-nums text-zinc-500">{f.count}</span>
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="w-full sm:w-64">
-            <Select ariaLabel="Role" size="sm" searchable value={filters.role ?? ''} onChange={(v) => update({ role: v || null })}
-              options={[{ value: '', label: 'Any role' }, ...roleFacets.map((f) => ({ value: f.value, label: `${roleLabel(f.value)} (${f.count})` }))]} />
-          </div>
-        )
       )}
 
       {visible.length === 0 ? (

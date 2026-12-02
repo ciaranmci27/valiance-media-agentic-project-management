@@ -78,7 +78,7 @@ export function Label({ children, id }: { children: ReactNode; id?: string }) {
 
 /** Inline mono for versions, repos and file paths. */
 export function Mono({ children }: { children: ReactNode }) {
-  return <span className="font-mono text-[0.92em] text-zinc-100">{children}</span>;
+  return <span className="font-mono text-zinc-100">{children}</span>;
 }
 
 /** "5 min ago", "yesterday", "Oct 24": a time read mid-sentence (dates stay capitalised). */

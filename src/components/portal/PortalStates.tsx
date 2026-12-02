@@ -51,7 +51,7 @@ export function PortalError({
         <div className="vm-glass vm-card vm-rise w-full max-w-[26rem] p-8 sm:p-10">
           <Logo variant="dark" className="h-6 w-auto" />
           <h1 className="vm-h2 mt-8">{title}</h1>
-          <p className="vm-muted mt-2.5 text-[15px] leading-relaxed">{message}</p>
+          <p className="vm-muted mt-2.5 text-sm leading-relaxed">{message}</p>
           {backHref && (
             <Link href={backHref} className="vm-btn vm-btn-ghost vm-btn-sm mt-7">
               <ArrowLeft size={15} aria-hidden="true" />
@@ -69,7 +69,7 @@ export function PortalEmpty() {
   return (
     <div className="vm-glass vm-card vm-rise p-8 text-center sm:p-12">
       <h2 className="vm-h2">Nothing here yet</h2>
-      <p className="vm-muted mt-2.5 text-[15px]">Check back soon for updates.</p>
+      <p className="vm-muted mt-2.5 text-sm">Check back soon for updates.</p>
     </div>
   );
 }

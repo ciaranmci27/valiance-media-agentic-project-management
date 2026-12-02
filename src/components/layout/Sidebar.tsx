@@ -344,7 +344,7 @@ export function Sidebar() {
             <Logo variant="dark" className="h-9 w-full flex items-center text-lg text-white" invert={brand.invertLogoInSidebar} />
             {/* With no logo the name already stands in its place. */}
             {brand.showNameUnderLogo && brand.logos.dark && (
-              <span className="text-white font-semibold text-[7px] tracking-[0.2em] uppercase w-full text-center">{brand.name}</span>
+              <span className="text-white font-semibold text-[11px] tracking-[0.2em] uppercase w-full text-center">{brand.name}</span>
             )}
           </Link>
           <button

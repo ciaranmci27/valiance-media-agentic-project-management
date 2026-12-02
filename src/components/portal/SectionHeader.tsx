@@ -18,7 +18,7 @@ export function SectionHeader({
 }) {
   return (
     <div className="mb-6 flex items-center justify-between gap-4 sm:mb-7">
-      <h2 id={id} className="vm-h2 min-w-0 text-[1.35rem] sm:text-[1.6rem]">
+      <h2 id={id} className="vm-h2 min-w-0 text-2xl lg:text-title">
         {title}
         {serif && (
           <>
@@ -55,5 +55,5 @@ export function SectionCard({
 
 /** A count or short figure for the header's right slot. */
 export function SectionCount({ children }: { children: ReactNode }) {
-  return <span className="vm-mono vm-faint text-[13px]">{children}</span>;
+  return <span className="vm-mono vm-faint text-xs">{children}</span>;
 }

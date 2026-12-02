@@ -11,19 +11,19 @@ import { DeveloperDocsSection } from '@/components/settings/DeveloperDocsSection
 import { useSettingsAccess } from '@/components/settings/settings-groups';
 
 /**
- * Settings > Developers, for Owners, whoever manages every key and webhook
- * managers: everyone else's keys, how long new keys last (Owners), webhooks
- * (shown while the module is off too, with the way to turn it on), then the
- * MCP and API addresses and docs. Your own keys are in AI > Your assistant,
- * or here while AI agents is off (that area is closed then).
+ * Settings > Developers. Every member but a guest sees API keys: their own,
+ * and for Owners and whoever manages every key, other people's and agents'
+ * too, grouped (ApiKeysSection). Then how long new keys last (Owners),
+ * webhooks (shown while the module is off too, with the way to turn it on)
+ * and the MCP and API addresses and docs, for those who manage them.
  */
 export default function DeveloperSettingsPage() {
   const { access } = useAuth();
   const { show, webhooksState } = useSettingsAccess();
   return (
     <>
-      {show.myKeys && <ApiKeysSection scope="mine" />}
-      {show.apiKeys && <ApiKeysSection scope="workspace" />}
+      {/* One section for every key this person may see: Mine, plus People and Agents for key managers. */}
+      {(show.myKeys || show.apiKeys) && <ApiKeysSection scope="workspace" />}
 
       {show.keyLifetimes && <KeyLifetimeSection agentsOn={isModuleEnabled(access, 'agents')} />}
 

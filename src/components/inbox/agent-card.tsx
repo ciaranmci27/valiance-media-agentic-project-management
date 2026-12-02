@@ -1,8 +1,9 @@
 'use client';
 
 import { Pill } from '@/components/ui/Pill';
-import { useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Sparkles } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Loader2 } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { Avatar } from '@/components/ui/Avatar';
 import { Popover } from '@/components/ui/Popover';
@@ -34,7 +35,7 @@ export function quietCardChrome(meeting: boolean): string {
 export function AgentTag() {
   return (
     <Pill tone="info">
-      <Sparkles size={11} aria-hidden="true" />
+      <ICONS.agent size={11} aria-hidden="true" />
       Agent
     </Pill>
   );
@@ -48,13 +49,15 @@ export function useAgentFace(member: { id: string; name: string } | null | undef
   return { name, avatar: row?.avatar || undefined };
 }
 
-/** The top of an agent card: who, the Agent pill, any marks, the time, and what it did in one line. */
-export function AgentCardHeader({ who, avatar, at, status, marks, aside }: {
+/** The top of an agent card: who, the Agent pill, any marks, the time, what it is doing now and what it did, in one line. */
+export function AgentCardHeader({ who, avatar, at, status, activity = null, marks, aside }: {
   who: string;
   avatar?: string;
   at: string | null;
   /** What it did here, in one line: "Created 1 task", "Drafted a reply". */
   status: ReactNode;
+  /** What it is doing right now ("Reading this email"), with a spinner, before what it did. */
+  activity?: string | null;
   /** Beside the Agent pill (Urgent). */
   marks?: ReactNode;
   /** At the end of the status line (Undo all). */
@@ -76,7 +79,15 @@ export function AgentCardHeader({ who, avatar, at, status, marks, aside }: {
           )}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <p className="min-w-0 flex-1 text-xs text-zinc-300">{status}</p>
+          <p className="min-w-0 flex-1 text-xs text-zinc-300">
+            {activity && (
+              <span role="status" className="mr-2 inline-flex items-center gap-1.5 font-medium text-brand-300">
+                <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                {activity}
+              </span>
+            )}
+            {status}
+          </p>
           {aside}
         </div>
       </div>
@@ -84,15 +95,26 @@ export function AgentCardHeader({ who, avatar, at, status, marks, aside }: {
   );
 }
 
-/** A summary longer than this folds to three lines with "Show more". */
-const SUMMARY_FOLD = 240;
-
+/**
+ * A summary folds to three lines with "Show more", only when it is actually
+ * cut off at this width: measured, and measured again when the card resizes.
+ */
 export function CardSummary({ text, className = 'text-sm leading-relaxed text-zinc-200' }: { text: string; className?: string }) {
   const [open, setOpen] = useState(false);
-  const long = text.length > SUMMARY_FOLD;
+  const [long, setLong] = useState(false);
+  const ref = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || open) return;
+    const measure = () => setLong(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, open]);
   return (
     <div>
-      <p className={`whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${className} ${long && !open ? 'line-clamp-3' : ''}`}>{text}</p>
+      <p ref={ref} className={`whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${className} ${open ? '' : 'line-clamp-3'}`}>{text}</p>
       {long && (
         <button type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open}
           className="mt-1 inline-flex items-center gap-1 rounded text-xs font-medium text-brand-300 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">

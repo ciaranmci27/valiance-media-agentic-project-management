@@ -73,10 +73,10 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       'mail-rules': EMAIL_PAGES.rules,
     },
   },
-  // Assistants, chat apps and the agent service moved to AI > Setup; Connect AI, chat accounts and your own keys to AI > Your assistant (AI_SECTION_HREFS).
-  // Developers is for Owners, whoever manages every key and webhook managers: everyone's keys, key lifetimes, webhooks, the addresses.
-  // Anyone else following an old link to it lands on their own keys.
-  { key: 'developers', href: '/settings/developers', label: 'Developers', icon: Code2, sectionIds: ['api-keys', 'key-lifetimes', 'webhooks', 'webhook-retries', 'developer-docs'], fallbackHref: AI_SECTION_HREFS['my-keys'] },
+  // Assistants, chat apps and the agent service moved to AI > Setup; Connect AI and chat accounts to AI > Your assistant (AI_SECTION_HREFS).
+  // Developers: one API keys section for every member but a guest (their own keys; Owners and whoever manages every key also get People and Agents),
+  // then key lifetimes, webhooks and the addresses for Owners, key managers and webhook managers.
+  { key: 'developers', href: '/settings/developers', label: 'Developers', icon: Code2, sectionIds: ['my-keys', 'api-keys', 'key-lifetimes', 'webhooks', 'webhook-retries', 'developer-docs'] },
   // The kill switch for every agent, whether people may connect AI tools, the audit log and how long it is kept (Owners only).
   { key: 'security', href: '/settings/security', label: 'Security', icon: ShieldCheck, sectionIds: ['agents-pause', 'connect-ai-setting', 'audit-log', 'audit-settings', 'data-retention'] },
   { key: 'data', href: '/settings/data', label: 'Data', icon: Database, sectionIds: ['trash', 'demo-mode'] },
@@ -156,11 +156,10 @@ export function useSettingsAccess() {
     // hour approvals only while hours wait for review (either money module).
     invoiceDetails: canManageSettings && isModuleEnabled(access, 'billing'),
     hourApprovals: canManageSettings && hourApprovalsExist(access),
-    // Other people's and agents' keys: Owners and whoever manages every key; none in demo mode.
-    // Your own keys live in AI > Your assistant (ApiKeysSection scope="mine").
+    // Other people's and agents' keys (People and Agents in the one API keys section): Owners and whoever manages every key; none in demo mode.
     apiKeys: !isDemoMode && (isOwner || canManageAllKeys),
-    // Your own keys, here only while the AI area (their home) is closed with AI agents off.
-    myKeys: ownKeysInSettings({ agentsOn: isModuleEnabled(access, 'agents'), isGuest, isDemoMode }),
+    // Your own keys: every member but a guest, AI agents on or off.
+    myKeys: ownKeysInSettings({ isGuest, isDemoMode }),
     // How long new keys last, for people and agents: Owners only.
     keyLifetimes: isOwner && !isDemoMode,
     webhooks: webhooksState !== 'hidden',

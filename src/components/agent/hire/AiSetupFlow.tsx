@@ -22,6 +22,8 @@ import { Pill } from '@/components/ui/Pill';
 import Modal from '@/components/ui/Modal';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { FlowShell, Stepper } from '@/components/ui/Stepper';
+import { StepNumber } from '@/components/ui/StepNumber';
+import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { ConnectSnippets, CopyButton, SecretOnce } from '@/components/agent/ConnectPanel';
@@ -300,12 +302,7 @@ function Part({ n, done, title, description, children }: { n: number; done: bool
   return (
     <section aria-labelledby={`ai-part-${n}`} className="rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06] sm:p-5">
       <div className="flex items-start gap-3">
-        <span
-          className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums ${done ? 'bg-brand-500/20 text-brand-200' : 'bg-white/[0.06] text-zinc-300'}`}
-          aria-hidden="true"
-        >
-          {done ? <Check size={12} strokeWidth={3} /> : n}
-        </span>
+        <StepNumber n={n} done={done} className="mt-0.5" />
         <div className="min-w-0 flex-1">
           <h2 id={`ai-part-${n}`} className="text-base font-semibold tracking-tight text-white">{title}</h2>
           <p className="mt-0.5 text-sm leading-relaxed text-zinc-400">{description}</p>
@@ -427,20 +424,21 @@ function PromptBox({ projectName }: { projectName: string | null }) {
   const [text, setText] = useState(() => aiSetupPrompt(first.request));
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Start from an example">
-        {examples.map((e) => (
-          <button
-            key={e.id}
-            type="button"
-            aria-pressed={example === e.id}
-            onClick={() => { setExample(e.id); setText(aiSetupPrompt(e.request)); }}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${example === e.id ? 'bg-brand-500/20 text-brand-200 ring-1 ring-inset ring-brand-400/50' : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white'}`}
-          >
-            {e.label}
-          </button>
-        ))}
+      <Tabs
+        label="Start from an example"
+        idPrefix="ai-example"
+        tabs={examples.map((e) => ({ key: e.id, label: e.label }))}
+        active={example}
+        onChange={(id) => {
+          const next = examples.find((e) => e.id === id);
+          if (!next) return;
+          setExample(next.id);
+          setText(aiSetupPrompt(next.request));
+        }}
+      />
+      <div id={tabPanelId('ai-example', example)} role="tabpanel" aria-labelledby={tabId('ai-example', example)}>
+        <Textarea aria-label="Prompt for your AI tool" value={text} onChange={setText} rows={7} autoResize maxHeight={360} />
       </div>
-      <Textarea aria-label="Prompt for your AI tool" value={text} onChange={setText} rows={7} autoResize maxHeight={360} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-zinc-500">Change the names, projects and people to yours.</p>
         <CopyButton text={text} what="Prompt" label="Copy prompt" />

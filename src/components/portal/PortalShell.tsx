@@ -104,7 +104,7 @@ export function PortalFooter() {
   return (
     <footer className={`${STAGE} pb-10 pt-16 sm:pt-20`}>
       <div className="vm-hr" aria-hidden="true" />
-      <div className="mt-6 flex flex-col gap-2 text-[13px] sm:flex-row sm:items-center sm:justify-between">
+      <div className="mt-6 flex flex-col gap-2 text-xs sm:flex-row sm:items-center sm:justify-between">
         <span className="vm-mono vm-faint">Prepared by {brand.name}</span>
         <span className="vm-faint">Questions? Reply to any email from us.</span>
       </div>

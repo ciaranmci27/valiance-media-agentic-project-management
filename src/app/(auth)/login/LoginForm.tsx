@@ -57,7 +57,7 @@ export function LoginView({
           <Logo variant="dark" className="hidden h-12 w-auto dark:block" />
           {/* With no logo the name already stands in its place. */}
           {brand.showNameUnderLogo && brand.logos.light && (
-            <span className="text-white font-semibold text-[7px] tracking-[0.2em] uppercase">{brand.name}</span>
+            <span className="text-white font-semibold text-[11px] tracking-[0.2em] uppercase">{brand.name}</span>
           )}
         </div>
         <h1 className="text-2xl font-bold text-white">Welcome back</h1>

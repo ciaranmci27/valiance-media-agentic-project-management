@@ -1,5 +1,17 @@
 import type { InboxQuestion, InboxTriage } from './inbox-types';
 
+/**
+ * What a plan with only proposals stores as its question, so the waiting
+ * counts see it. It asks nothing a person can answer (each proposal has its
+ * own Add and Skip), so it is never shown as a decision.
+ */
+export const PROPOSALS_WAITING = 'Some of this waits for you: see the proposals.';
+
+/** True when the triage asks a real question a person can answer. */
+export function asksDecision(triage: Pick<InboxTriage, 'question_for_human' | 'questions'>): boolean {
+  return decisionsOf(triage).questions.length > 0;
+}
+
 /** The longest answer a person can send the agent (the answer endpoint's limit). */
 export const ANSWER_MAX = 2000;
 
@@ -18,7 +30,7 @@ export function decisionsOf(triage: Pick<InboxTriage, 'question_for_human' | 'qu
     };
   }
   const text = (triage.question_for_human ?? '').trim();
-  if (!text) return { questions: [], legacy: true };
+  if (!text || text === PROPOSALS_WAITING) return { questions: [], legacy: true };
   // The last "Proposed default:" wins; a bare "default:" only when there is none (never "default-branch").
   const proposed = [...text.matchAll(/\s*\bproposed\s+default\s*:\s*/gi)].pop();
   const match = proposed ?? /\s*\bdefault\s*:\s*/i.exec(text);

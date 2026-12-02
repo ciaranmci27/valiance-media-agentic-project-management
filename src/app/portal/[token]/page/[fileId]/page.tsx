@@ -173,7 +173,7 @@ export default function PortalFilePage() {
           <ArrowLeft size={18} aria-hidden="true" />
         </Link>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[15px] font-medium">{file.name}</h1>
+          <h1 className="truncate text-base font-medium">{file.name}</h1>
           <p className="vm-mono vm-faint text-[11px] uppercase tracking-[0.14em]">{describeMime(file.mime_type)}</p>
         </div>
       </header>

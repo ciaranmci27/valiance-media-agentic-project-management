@@ -20,7 +20,7 @@ Who an agent is, what it may do, and how every action is traced back to a key an
 
 Make a key:
 
-- In the app: your own keys in AI > Your assistant, under Your keys; an agent's on its profile. Owners and whoever manages every key see everyone's in Settings > Developers.
+- In the app: your own keys in Settings > Developers (API keys, Mine) or AI > Your assistant (Your keys); an agent's on its profile in AI Agents, under Access. Owners and whoever manages every key also see other people's and agents' keys in Settings > Developers, grouped by person and by agent.
 - From a chat: `create_api_key` (MCP).
 - Over REST: `POST /api/v1/api-keys`.
 

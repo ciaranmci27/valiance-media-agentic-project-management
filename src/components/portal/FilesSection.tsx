@@ -50,8 +50,8 @@ export function FilesSection({
                 <FileTypeIcon mimeType={file.mime_type} size={17} strokeWidth={1.75} />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] font-medium">{file.name}</p>
-                <p className="vm-faint mt-0.5 text-[13px]">
+                <p className="truncate text-sm font-medium">{file.name}</p>
+                <p className="vm-faint mt-0.5 text-xs">
                   {formatFileSize(file.file_size)}
                   <span className="opacity-50" aria-hidden="true">
                     {' '}
@@ -86,13 +86,13 @@ export function FilesSection({
           ))}
         </ul>
       ) : (
-        <p className="vm-muted text-[15px]">No files shared yet.</p>
+        <p className="vm-muted text-sm">No files shared yet.</p>
       )}
 
       <div className="mt-7 flex flex-col items-center gap-4 rounded-2xl border border-dashed border-(--vm-line-strong) px-5 py-6 text-center sm:flex-row sm:justify-between sm:text-left">
         <div>
-          <p className="text-[15px] font-medium">Send us a file</p>
-          <p className="vm-muted mt-0.5 text-[13px]">Uploads go straight to the project team.</p>
+          <p className="text-sm font-medium">Send us a file</p>
+          <p className="vm-muted mt-0.5 text-xs">Uploads go straight to the project team.</p>
         </div>
         <button
           type="button"

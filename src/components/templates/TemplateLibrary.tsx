@@ -16,6 +16,7 @@ import {
 } from '@/lib/task-templates';
 import { canEditTemplate, canWriteTemplateIn, keyDatesSummary, rolesSummary } from '@/lib/template-ui';
 import Modal from '@/components/ui/Modal';
+import { Pill } from '@/components/ui/Pill';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Select } from '@/components/ui/inputs/Select';
 import { toast } from '@/components/ui/Toast';
@@ -34,20 +35,18 @@ const errorText = (error: unknown, fallback: string) => (error instanceof Error 
 export function ScopeChip({ template }: { template: Pick<TaskTemplateSummary, 'project_id' | 'project_name'> }) {
   const Icon = template.project_id ? FolderKanban : Globe;
   return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300">
-      <Icon size={11} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />
-      <span className="truncate">{template.project_id ? template.project_name ?? 'One project' : 'Company-wide'}</span>
-    </span>
+    <Pill icon={<Icon />} className="min-w-0 flex-shrink">
+      {template.project_id ? template.project_name ?? 'One project' : 'Company-wide'}
+    </Pill>
   );
 }
 
-/** "Repeats" beside a template that runs on a schedule, in the scope chip's style. */
+/** "Repeats" beside a template that runs on a schedule. */
 export function RepeatsChip({ label }: { label?: string }) {
   return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-brand-500/[0.12] px-2 py-0.5 text-[11px] text-brand-200">
-      <Repeat size={11} className="flex-shrink-0" aria-hidden="true" />
-      <span className="truncate">{label ?? 'Repeats'}</span>
-    </span>
+    <Pill tone="info" icon={<Repeat />} className="min-w-0 flex-shrink">
+      {label ?? 'Repeats'}
+    </Pill>
   );
 }
 

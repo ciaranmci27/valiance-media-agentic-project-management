@@ -10,6 +10,8 @@ import { DateInput } from '@/components/ui/inputs/DateInput';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { DataTable, type Column } from '@/components/ui/DataTable';
+import { BarChart, type BarSeries } from '@/components/ui/BarChart';
 import { Popover } from '@/components/ui/Popover';
 import { ensureLineItems, spreadLineItem } from '@/lib/invoice-utils';
 import {
@@ -18,6 +20,7 @@ import {
   invoiceInCurrency,
   projectTimeEntryForBilling,
   serviceAccrualLines,
+  type ProjectFinanceRow,
 } from '@/lib/finance/summary';
 import { useRetainerFinanceInputs } from '@/lib/finance/use-retainer-finance';
 import { computeAgentAnalytics, trackedAgentUsageCostByMember } from '@/lib/agent-analytics';
@@ -78,30 +81,6 @@ function fmtDate(dateStr: string, withWeekday = false, locale = appLocale()): st
 /** "12 AM" / "9 AM" / "12 PM" / "11 PM" in en-US: an hour 0..23 on the workspace locale's clock. */
 function fmtHourLabel(hour: number, locale = appLocale()): string {
   return new Date(2000, 0, 1, hour).toLocaleTimeString(locale, { hour: 'numeric' });
-}
-
-/** Return ~4 nicely rounded tick values from 0 to ceiling */
-function niceAxisTicks(maxVal: number, count = 4): number[] {
-  if (maxVal <= 0) return [0];
-  // Find a "nice" step: 1, 2, 5, 10, 20, 50, 100, 200, 500, ...
-  const rawStep = maxVal / count;
-  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
-  const residual = rawStep / mag;
-  let niceStep: number;
-  if (residual <= 1.5) niceStep = 1 * mag;
-  else if (residual <= 3.5) niceStep = 2 * mag;
-  else if (residual <= 7.5) niceStep = 5 * mag;
-  else niceStep = 10 * mag;
-
-  const ticks: number[] = [0];
-  let v = niceStep;
-  while (v <= maxVal * 1.05) {
-    ticks.push(v);
-    v += niceStep;
-  }
-  // Always include a top tick that covers the max
-  if (ticks[ticks.length - 1] < maxVal) ticks.push(v);
-  return ticks;
 }
 
 // ---------------------------------------------------------------------------
@@ -362,6 +341,144 @@ function LiveTickIndicator({
 }
 
 // ---------------------------------------------------------------------------
+// Earnings chart: series, values and tooltip for the shared BarChart
+// ---------------------------------------------------------------------------
+
+type EarningsSeriesKey = 'hourly' | 'recurring' | 'fixed' | 'team' | 'payments';
+
+const EARNINGS_SERIES: (BarSeries & { key: EarningsSeriesKey })[] = [
+  { key: 'hourly', label: 'Hourly', fill: 'bg-sky-400', hoverFill: 'group-hover:bg-sky-500', chip: 'bg-sky-500/15' },
+  { key: 'recurring', label: 'Recurring', fill: 'bg-amber-400', hoverFill: 'group-hover:bg-amber-500', chip: 'bg-amber-500/15' },
+  { key: 'fixed', label: 'Fixed', fill: 'bg-violet-500', hoverFill: 'group-hover:bg-violet-600', chip: 'bg-violet-500/15' },
+  {
+    key: 'team',
+    label: 'Team contribution',
+    fill: 'bg-teal-500',
+    hoverFill: 'group-hover:bg-teal-600',
+    negativeFill: 'bg-rose-400',
+    negativeHoverFill: 'group-hover:bg-rose-500',
+    chip: 'bg-teal-500/15',
+    swatch: <span className="flex w-2.5 h-2.5 overflow-hidden rounded-sm"><span className="w-1/2 bg-teal-500" /><span className="w-1/2 bg-rose-400" /></span>,
+  },
+  { key: 'payments', label: 'Payments', fill: 'bg-emerald-500', hoverFill: 'group-hover:bg-emerald-600', chip: 'bg-emerald-500/15' },
+];
+
+/** Bottom to top: recurring, fixed, hourly, team, then payments on top. */
+const EARNINGS_STACK: EarningsSeriesKey[] = ['recurring', 'fixed', 'hourly', 'team', 'payments'];
+
+function earningsValue(day: DayBar, key: string): number {
+  switch (key) {
+    case 'hourly': return day.hourlyValue;
+    case 'recurring': return day.recurringRevenue;
+    case 'fixed': return day.fixedRevenue;
+    case 'team': return day.teamContribution;
+    case 'payments': return day.paymentReceived;
+    default: return 0;
+  }
+}
+
+/**
+ * One bar's tooltip: the date, then each earning category's projects (with
+ * hours for hourly work), a total when it sums more than one row, and the
+ * payments received that day.
+ */
+function EarningsTooltip({ day, visible }: { day: DayBar; visible: Record<string, number> }) {
+  const money = useMoney();
+  const visHourlyVal = visible.hourly ?? 0;
+  const visFixedVal = visible.fixed ?? 0;
+  const visRecurringVal = visible.recurring ?? 0;
+  const visPaymentVal = visible.payments ?? 0;
+  const visTeamVal = visible.team ?? 0;
+  const totalEarnedDay = visHourlyVal + visFixedVal + visRecurringVal + visTeamVal;
+
+  // Grouped by earning category so each amount maps to exactly one category.
+  // A one-category day skips the category headers.
+  type CategorySection = {
+    key: 'hourly' | 'fixed' | 'recurring' | 'team';
+    label: string;
+    totalAmount: number;
+    rows: { projectId: string; projectName: string; color?: string; hours?: number; amount: number }[];
+  };
+  const sections: CategorySection[] = [];
+  if (visHourlyVal > 0) {
+    const rows = day.projectWork
+      .filter(pw => pw.value > 0)
+      .map(pw => ({ projectId: pw.projectId, projectName: pw.projectName, color: pw.color, hours: pw.hours, amount: pw.value }));
+    if (rows.length > 0) sections.push({ key: 'hourly', label: 'Hourly', totalAmount: visHourlyVal, rows });
+  }
+  if (visFixedVal > 0) {
+    const rows = day.projectWork
+      .filter(pw => pw.fixed > 0)
+      .map(pw => ({ projectId: pw.projectId, projectName: pw.projectName, color: pw.color, amount: pw.fixed }));
+    if (rows.length > 0) sections.push({ key: 'fixed', label: 'Fixed', totalAmount: visFixedVal, rows });
+  }
+  if (visRecurringVal > 0) {
+    const rows = day.projectWork
+      .filter(pw => pw.recurring > 0)
+      .map(pw => ({ projectId: pw.projectId, projectName: pw.projectName, color: pw.color, amount: pw.recurring }));
+    if (rows.length > 0) sections.push({ key: 'recurring', label: 'Recurring', totalAmount: visRecurringVal, rows });
+  }
+  if (Math.abs(visTeamVal) > 0.005) {
+    const rows = day.projectWork
+      .filter(pw => Math.abs(pw.teamContribution) > 0.005)
+      .map(pw => ({ projectId: pw.projectId, projectName: pw.projectName, color: pw.color, amount: pw.teamContribution }));
+    if (rows.length > 0) sections.push({ key: 'team', label: 'Team contribution', totalAmount: visTeamVal, rows });
+  }
+
+  const isMultiCategory = sections.length > 1;
+  // A total only when it sums more than one row.
+  const showGrandTotal = sections.reduce((n, s) => n + s.rows.length, 0) > 1;
+
+  return (
+    <>
+      <p className="font-semibold text-zinc-200 mb-1 flex-shrink-0 truncate">{day.tooltipDate}</p>
+      {day.projectWork.length > 0 && (
+        <div className="flex flex-col min-h-0 flex-1">
+          {/* Only this middle part scrolls when the project list is long. */}
+          <div className="overflow-y-auto flex-1 min-h-0">
+            {sections.map((section, idx) => (
+              <div key={section.key} className={idx > 0 ? 'mt-1.5' : ''}>
+                {isMultiCategory && (
+                  <div className="flex items-baseline gap-1">
+                    <span className="text-[11px] text-zinc-500 font-semibold">{section.label}</span>
+                    {section.rows.length > 1 && (
+                      <span className="text-[11px] text-zinc-500">({money(section.totalAmount)})</span>
+                    )}
+                  </div>
+                )}
+                <div className={`space-y-0.5 ${isMultiCategory ? 'mt-0.5' : ''}`}>
+                  {section.rows.map(row => (
+                    <div key={`${section.key}-${row.projectId}`} className={`flex items-center gap-1.5 ${isMultiCategory ? 'pl-2' : ''}`}>
+                      {row.color && (
+                        <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: row.color }} />
+                      )}
+                      <span className="text-zinc-500 flex-1 min-w-0 truncate" title={row.projectName}>{row.projectName}</span>
+                      {row.hours !== undefined && row.hours > 0 && (
+                        <span className="text-zinc-300 flex-shrink-0">{formatHours(row.hours)}</span>
+                      )}
+                      <span className={`font-semibold flex-shrink-0 ${row.amount < 0 ? 'text-rose-300' : ''}`}>{money(row.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          {showGrandTotal && (
+            <div className="mt-1.5 pt-1.5 border-t border-white/10 flex items-center justify-between gap-3 text-zinc-100 flex-shrink-0">
+              <span className="text-[11px] text-zinc-500">Total earned</span>
+              <span className="font-semibold">{money(totalEarnedDay)}</span>
+            </div>
+          )}
+        </div>
+      )}
+      {visPaymentVal > 0 && (
+        <p className="text-emerald-300 mt-0.5 flex-shrink-0">Payments: <span className="font-semibold">{money(visPaymentVal)}</span></p>
+      )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Bar building
 // ---------------------------------------------------------------------------
 
@@ -565,11 +682,6 @@ function CompanyOverview() {
   const [sourceMemberId, setSourceMemberId] = useState<string | null>(null);
   const [sourceFilterOpen, setSourceFilterOpen] = useState(false);
   const sourceFilterDropdownRef = useRef<HTMLDivElement>(null);
-
-  // Chart bars scroll horizontally on mobile (fixed ~30-bar window); the day
-  // labels row mirrors that scroll so labels stay aligned to their bars.
-  const chartBarsScrollRef = useRef<HTMLDivElement>(null);
-  const chartLabelsScrollRef = useRef<HTMLDivElement>(null);
 
   // Invoice line splits and not-yet-invoiced retainer months, so the counter
   // shows the company's real take and keeps ticking for arrears retainers.
@@ -782,7 +894,6 @@ function CompanyOverview() {
   const [showFixed, setShowFixed] = useState(true);
   const [showTeam, setShowTeam] = useState(true);
   const [showPayments, setShowPayments] = useState(true);
-  const [selectedBar, setSelectedBar] = useState<string | null>(null);
   // Drilldown is a two-level stack on top of the main range view:
   //   - drilldownBucket: a [startKey, endKey] window (set when the user clicks
   //     a week/month bar). The chart then shows day-granularity bars inside it.
@@ -806,7 +917,6 @@ function CompanyOverview() {
     setPrevFilterKey(filterKey);
     setDrilldownDay(null);
     setDrilldownBucket(null);
-    setSelectedBar(null);
   }
 
   // Restore toggle state from localStorage on mount
@@ -1079,37 +1189,6 @@ function CompanyOverview() {
   const isHourView = hourlyBars !== null;
   const isBucketView = !isHourView && bucketDayBars !== null;
   const isDrilledDown = isHourView || isBucketView;
-
-  // Positive employee margin stacks with revenue. Internal or included-work
-  // labor can be negative, so the chart reserves space below the zero line.
-  const axisTicks = useMemo(() => {
-    const positiveMax = Math.max(
-      ...chartBars.map(d =>
-        (showHourly ? d.hourlyValue : 0)
-        + (showRecurring ? d.recurringRevenue : 0)
-        + (showFixed ? d.fixedRevenue : 0)
-        + (showPayments ? d.paymentReceived : 0)
-        + (showTeam ? Math.max(0, d.teamContribution) : 0)),
-      1,
-    );
-    const negativeMin = showTeam
-      ? Math.min(...chartBars.map(d => Math.min(0, d.teamContribution)), 0)
-      : 0;
-    const positiveTicks = niceAxisTicks(positiveMax, negativeMin < 0 ? 3 : 4);
-    if (negativeMin >= 0) return positiveTicks;
-    const negativeTicks = niceAxisTicks(Math.abs(negativeMin), 2)
-      .slice(1)
-      .map(value => -value)
-      .reverse();
-    return [...negativeTicks, ...positiveTicks];
-  }, [chartBars, showHourly, showRecurring, showFixed, showPayments, showTeam]);
-
-  const axisMin = Math.min(0, axisTicks[0] || 0);
-  const axisMax = Math.max(1, axisTicks[axisTicks.length - 1] || 1);
-  const axisRange = axisMax - axisMin;
-  const zeroBottomPct = Math.abs(axisMin) / axisRange * 100;
-  const positiveAreaPct = axisMax / axisRange * 100;
-  const negativeAreaPct = Math.abs(axisMin) / axisRange * 100;
 
   const hasAnyChartData = useMemo(
     () => chartBars.some(d => d.hourlyValue > 0 || d.fixedRevenue > 0 || d.recurringRevenue > 0 || d.paymentReceived > 0 || Math.abs(d.teamContribution) > 0.005),
@@ -1535,415 +1614,40 @@ function CompanyOverview() {
               </span>
             </div>
 
-            <div className="chart-vivid px-5 pt-5 pb-4 flex-1 flex flex-col">
-              {(!showHourly && !showRecurring && !showFixed && !showTeam && !showPayments) ? (
-                /* Empty state when both series are toggled off */
-                <EmptyState compact icon={<TrendingUp />} title="No data series selected" description="Toggle a legend below to view earnings data." className="flex-1" />
-              ) : !hasAnyChartData ? (
-                /* Empty state when there's no data in the selected range */
-                <EmptyState compact icon={<TrendingUp />} title="No earnings in this range" description="Try a different date range or log some billable time." className="flex-1" />
-              ) : (
-                <>
-                  {/* Chart area with Y-axis */}
-                  <div className="flex gap-0 flex-1 min-h-[160px]">
-                    {/* Y-axis labels */}
-                    <div className="flex flex-col justify-between flex-shrink-0 pr-2">
-                      {[...axisTicks].reverse().map((tick) => (
-                        <span
-                          key={tick}
-                          className="text-[11px] text-zinc-500 font-medium leading-none text-right"
-                          style={{ minWidth: 36 }}
-                        >
-                          {money.compact(tick)}
-                        </span>
-                      ))}
-                    </div>
-
-                    {/* Bars + grid */}
-                    <div className="flex-1 relative min-w-0">
-                      {/* Horizontal grid lines */}
-                      {axisTicks.map((tick) => {
-                        const pct = axisRange > 0 ? ((axisMax - tick) / axisRange) * 100 : 0;
-                        return (
-                          <div
-                            key={`grid-${tick}`}
-                            className={`absolute left-0 right-0 border-t ${tick === 0 && axisMin < 0 ? 'border-white/[0.12]' : 'border-white/[0.06]'}`}
-                            style={{ top: `${pct}%` }}
-                          />
-                        );
-                      })}
-
-                      {/* Bars — fixed ~30-bar window on mobile; longer ranges
-                          scroll horizontally and the labels mirror the scroll.
-                          The viewport is absolute inset-0 so its height is
-                          robustly the plot height (no % height chain). */}
-                      <div
-                        ref={chartBarsScrollRef}
-                        onScroll={(e) => {
-                          if (chartLabelsScrollRef.current) chartLabelsScrollRef.current.scrollLeft = e.currentTarget.scrollLeft;
-                        }}
-                        onClick={() => setSelectedBar(null)}
-                        className="absolute inset-0 overflow-x-auto sm:overflow-visible no-scrollbar"
-                      >
-                      <div
-                        className="chart-scroll-content flex items-end gap-[3px] relative z-[1] h-full"
-                        style={{ '--bar-count': chartBars.length } as React.CSSProperties}
-                      >
-                        {chartBars.map((day, barIdx) => {
-                          const visibleHourly = showHourly ? day.hourlyValue : 0;
-                          const visibleRecurring = showRecurring ? day.recurringRevenue : 0;
-                          const visibleFixed = showFixed ? day.fixedRevenue : 0;
-                          const visiblePayment = showPayments ? day.paymentReceived : 0;
-                          const visibleTeam = showTeam ? day.teamContribution : 0;
-                          const positiveTeam = Math.max(0, visibleTeam);
-                          const negativeTeam = Math.min(0, visibleTeam);
-                          const positiveTotal = visibleHourly + visibleRecurring + visibleFixed + visiblePayment + positiveTeam;
-                          const hasData = positiveTotal > 0 || negativeTeam < -0.005;
-
-                          const hourlyPct = axisMax > 0 ? (visibleHourly / axisMax) * 100 : 0;
-                          const recurringPct = axisMax > 0 ? (visibleRecurring / axisMax) * 100 : 0;
-                          const fixedPct = axisMax > 0 ? (visibleFixed / axisMax) * 100 : 0;
-                          const paymentPct = axisMax > 0 ? (visiblePayment / axisMax) * 100 : 0;
-                          const teamPositivePct = axisMax > 0 ? (positiveTeam / axisMax) * 100 : 0;
-                          const teamNegativePct = axisMin < 0 ? (Math.abs(negativeTeam) / Math.abs(axisMin)) * 100 : 0;
-
-                          const isSelected = selectedBar === day.dateKey;
-                          // Drilldown ladder: week/month bar → bucket of days,
-                          // day bar → 24 hours, hour bar → no further drill.
-                          // Hour view bars only toggle their sticky tooltip.
-                          const canDrillToBucket = !isDrilledDown && chartData.granularity !== 'day';
-                          const canDrillToHour = !isHourView && (isBucketView || chartData.granularity === 'day');
-
-                          // Figure out which segment is at the top so it gets rounded corners.
-                          // Order top→bottom: payment, hourly, fixed, recurring.
-                          const topIsPayment = visiblePayment > 0;
-                          const topIsTeam = !topIsPayment && positiveTeam > 0;
-                          const topIsHourly = !topIsPayment && !topIsTeam && visibleHourly > 0;
-                          const topIsFixed = !topIsPayment && !topIsTeam && !topIsHourly && visibleFixed > 0;
-
-                          // Height of the actual coloured bar (sum of visible segments), as a
-                          // % of the column — used to size the glass sheen overlay so it covers
-                          // only the bar, never the empty plotting area above it.
-                          const barHeightPct = ((visiblePayment > 0 ? Math.max(paymentPct, 1.5) : 0)
-                            + (positiveTeam > 0 ? Math.max(teamPositivePct, 1.5) : 0)
-                            + (visibleHourly > 0 ? Math.max(hourlyPct, 1.5) : 0)
-                            + (visibleFixed > 0 ? Math.max(fixedPct, 1.5) : 0)
-                            + (visibleRecurring > 0 ? Math.max(recurringPct, 1.5) : 0)) / 100 * positiveAreaPct;
-
-                          return (
-                            <div
-                              key={day.dateKey}
-                              className="flex-1 flex flex-col justify-end group relative h-full cursor-pointer"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!hasData) {
-                                  setSelectedBar(isSelected ? null : day.dateKey);
-                                  return;
-                                }
-                                if (canDrillToBucket) {
-                                  setDrilldownBucket({ startKey: day.dateKey, endKey: day.endKey });
-                                  setSelectedBar(null);
-                                  return;
-                                }
-                                if (canDrillToHour) {
-                                  setDrilldownDay(day.dateKey);
-                                  setSelectedBar(null);
-                                  return;
-                                }
-                                setSelectedBar(isSelected ? null : day.dateKey);
-                              }}
-                            >
-                              {hasData ? (
-                                <>
-                                  <div
-                                    className="absolute inset-x-0 flex flex-col justify-end"
-                                    style={{ bottom: `${zeroBottomPct}%`, height: `${positiveAreaPct}%` }}
-                                  >
-                                    {visiblePayment > 0 && <div className="w-full rounded-t bg-emerald-500 transition-colors duration-150 group-hover:bg-emerald-600" style={{ height: `${Math.max(paymentPct, 1.5)}%` }} />}
-                                    {positiveTeam > 0 && <div className={`w-full bg-teal-500 transition-colors duration-150 group-hover:bg-teal-600 ${topIsTeam ? 'rounded-t' : ''}`} style={{ height: `${Math.max(teamPositivePct, 1.5)}%` }} />}
-                                    {visibleHourly > 0 && <div className={`w-full bg-sky-400 transition-colors duration-150 group-hover:bg-sky-500 ${topIsHourly ? 'rounded-t' : ''}`} style={{ height: `${Math.max(hourlyPct, 1.5)}%` }} />}
-                                    {visibleFixed > 0 && <div className={`w-full bg-violet-500 transition-colors duration-150 group-hover:bg-violet-600 ${topIsFixed ? 'rounded-t' : ''}`} style={{ height: `${Math.max(fixedPct, 1.5)}%` }} />}
-                                    {visibleRecurring > 0 && <div className={`w-full bg-amber-400 transition-colors duration-150 group-hover:bg-amber-500 ${!topIsPayment && !topIsTeam && !topIsHourly && !topIsFixed ? 'rounded-t' : ''}`} style={{ height: `${Math.max(recurringPct, 1.5)}%` }} />}
-                                  </div>
-                                  {/* Glass sheen sized to the coloured bar only (never the empty area above). */}
-                                  <div
-                                    className="chart-bar pointer-events-none absolute inset-x-0 rounded-t overflow-hidden"
-                                    style={{ bottom: `${zeroBottomPct}%`, height: `${barHeightPct}%` }}
-                                    aria-hidden="true"
-                                  />
-                                  {negativeTeam < 0 && (
-                                    <div className="absolute inset-x-0" style={{ top: `${positiveAreaPct}%`, height: `${negativeAreaPct}%` }}>
-                                      <div className="w-full rounded-b bg-rose-400 transition-colors duration-150 group-hover:bg-rose-500" style={{ height: `${Math.max(teamNegativePct, 2)}%` }} />
-                                    </div>
-                                  )}
-                                </>
-                              ) : (
-                                <div className="absolute inset-x-0 bg-white/[0.06]" style={{ bottom: `${zeroBottomPct}%`, height: 2 }} />
-                              )}
-
-                              {/* Tooltip - anchored just above the bar, edge-aware */}
-                              {(visibleHourly > 0 || visibleFixed > 0 || visibleRecurring > 0 || visiblePayment > 0 || Math.abs(visibleTeam) > 0.005) && (() => {
-                                const barCount = chartBars.length;
-                                // Use proportional thresholds so the tooltip flips to edge-anchored
-                                // well before it would overflow the card. Tooltips can be wide
-                                // (300+px), so center-align only for bars in the middle third.
-                                const edgeZone = Math.max(4, Math.floor(barCount / 3));
-                                const nearLeft = barIdx < edgeZone;
-                                const nearRight = !nearLeft && barIdx >= barCount - edgeZone;
-                                const alignCls = nearRight
-                                  ? 'right-0'
-                                  : nearLeft
-                                    ? 'left-0'
-                                    : 'left-1/2 -translate-x-1/2';
-                                const visHourlyVal = showHourly ? day.hourlyValue : 0;
-                                const visFixedVal = showFixed ? day.fixedRevenue : 0;
-                                const visRecurringVal = showRecurring ? day.recurringRevenue : 0;
-                                const visPaymentVal = showPayments ? day.paymentReceived : 0;
-                                const visTeamVal = showTeam ? day.teamContribution : 0;
-                                const totalEarnedDay = visHourlyVal + visFixedVal + visRecurringVal + visTeamVal;
-                                const totalPct = axisRange > 0 ? (positiveTotal / axisRange) * 100 : 0;
-                                // If the bar is too tall for the tooltip to fit above it,
-                                // flip and anchor the tooltip to the top of the chart instead.
-                                const flipBelow = totalPct > 65;
-                                const posStyle: React.CSSProperties = flipBelow
-                                  ? { top: 0 }
-                                  : { bottom: `${Math.min(zeroBottomPct + totalPct, 95)}%` };
-                                const spacingCls = flipBelow ? 'mt-1' : 'mb-1';
-                                return (
-                                <div className={`absolute ${spacingCls} z-10 pointer-events-none ${isSelected ? 'block' : 'hidden group-hover:block'} ${alignCls}`} style={posStyle}>
-                                  {/* max-w caps width so long project names truncate inside the
-                                      row instead of widening the tooltip. The body uses a
-                                      flex-col layout with a flex-shrink-0 date header, a
-                                      scrollable middle (when row count overflows max-h), and
-                                      a flex-shrink-0 grand-total footer - so the user's
-                                      anchors (which day, what's the day's total) stay visible
-                                      no matter how many projects are on the bar. */}
-                                  <div
-                                    className="bg-surface-overlay border border-white/[0.08] text-white text-[11px] leading-relaxed px-2.5 py-1.5 rounded-md whitespace-nowrap shadow-lg max-w-[300px] max-h-[60vh] flex flex-col pointer-events-auto"
-                                    /* Stop clicks on the tooltip body from bubbling up to the
-                                       bar's onClick - otherwise tapping inside the tooltip
-                                       (e.g. trying to scroll on mobile) would drill the bar
-                                       or toggle its sticky state and hide the tooltip. */
-                                    onClick={(e) => e.stopPropagation()}
-                                  >
-                                    <p className="font-semibold text-zinc-200 mb-1 flex-shrink-0 truncate">{day.tooltipDate}</p>
-                                    {day.projectWork.length > 0 && (() => {
-                                      // Group by earning category (Hourly / Fixed / Recurring)
-                                      // so each $ amount on a row maps to exactly one category -
-                                      // no more "{hours}h $bundled-total" ambiguity. Single-
-                                      // category days skip the category header to keep things
-                                      // light; multi-category days surface the headers so the
-                                      // visual hierarchy matches the math.
-                                      type CategorySection = {
-                                        key: 'hourly' | 'fixed' | 'recurring' | 'team';
-                                        label: string;
-                                        totalAmount: number;
-                                        rows: { projectId: string; projectName: string; color?: string; hours?: number; amount: number }[];
-                                      };
-                                      const sections: CategorySection[] = [];
-
-                                      if (showHourly && visHourlyVal > 0) {
-                                        const rows = day.projectWork
-                                          .filter(pw => pw.value > 0)
-                                          .map(pw => ({
-                                            projectId: pw.projectId,
-                                            projectName: pw.projectName,
-                                            color: pw.color,
-                                            hours: pw.hours,
-                                            amount: pw.value,
-                                          }));
-                                        if (rows.length > 0) {
-                                          sections.push({ key: 'hourly', label: 'Hourly', totalAmount: visHourlyVal, rows });
-                                        }
-                                      }
-                                      if (showFixed && visFixedVal > 0) {
-                                        const rows = day.projectWork
-                                          .filter(pw => pw.fixed > 0)
-                                          .map(pw => ({ projectId: pw.projectId, projectName: pw.projectName, color: pw.color, amount: pw.fixed }));
-                                        if (rows.length > 0) {
-                                          sections.push({ key: 'fixed', label: 'Fixed', totalAmount: visFixedVal, rows });
-                                        }
-                                      }
-                                      if (showRecurring && visRecurringVal > 0) {
-                                        const rows = day.projectWork
-                                          .filter(pw => pw.recurring > 0)
-                                          .map(pw => ({ projectId: pw.projectId, projectName: pw.projectName, color: pw.color, amount: pw.recurring }));
-                                        if (rows.length > 0) {
-                                          sections.push({ key: 'recurring', label: 'Recurring', totalAmount: visRecurringVal, rows });
-                                        }
-                                      }
-                                      if (showTeam && Math.abs(visTeamVal) > 0.005) {
-                                        const rows = day.projectWork
-                                          .filter(pw => Math.abs(pw.teamContribution) > 0.005)
-                                          .map(pw => ({ projectId: pw.projectId, projectName: pw.projectName, color: pw.color, amount: pw.teamContribution }));
-                                        if (rows.length > 0) {
-                                          sections.push({ key: 'team', label: 'Team contribution', totalAmount: visTeamVal, rows });
-                                        }
-                                      }
-
-                                      const isMultiCategory = sections.length > 1;
-                                      const totalRows = sections.reduce((n, s) => n + s.rows.length, 0);
-                                      // Only show totals when they actually summarize multiple
-                                      // rows. A 1-row section's total just restates the row, and
-                                      // a 1-row tooltip needs no grand total.
-                                      const showGrandTotal = totalRows > 1;
-
-                                      const renderProjectRow = (
-                                        sectionKey: string,
-                                        row: CategorySection['rows'][number],
-                                        indent: boolean,
-                                      ) => (
-                                        <div key={`${sectionKey}-${row.projectId}`} className={`flex items-center gap-1.5 ${indent ? 'pl-2' : ''}`}>
-                                          {row.color && (
-                                            <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: row.color }} />
-                                          )}
-                                          {/* flex-1 + min-w-0 + truncate lets a long project name
-                                              ellipsize inside the tooltip's max-width. The hours
-                                              and amount stay flex-shrink-0 so they're never the
-                                              ones to lose width. */}
-                                          <span className="text-zinc-500 flex-1 min-w-0 truncate" title={row.projectName}>{row.projectName}</span>
-                                          {row.hours !== undefined && row.hours > 0 && (
-                                            <span className="text-zinc-300 flex-shrink-0">{formatHours(row.hours)}</span>
-                                          )}
-                                          <span className={`font-semibold flex-shrink-0 ${row.amount < 0 ? 'text-rose-300' : ''}`}>{money(row.amount)}</span>
-                                        </div>
-                                      );
-
-                                      return (
-                                        <div className="flex flex-col min-h-0 flex-1">
-                                          {/* Scrollable middle - only this region scrolls when
-                                              the project list overflows the tooltip's max-h. */}
-                                          <div className="overflow-y-auto flex-1 min-h-0">
-                                            {sections.map((section, idx) => (
-                                              <div key={section.key} className={idx > 0 ? 'mt-1.5' : ''}>
-                                                {isMultiCategory && (
-                                                  <div className="flex items-baseline gap-1">
-                                                    <span className="text-[11px] text-zinc-500 font-semibold">{section.label}</span>
-                                                    {section.rows.length > 1 && (
-                                                      <span className="text-[9px] text-zinc-600">({money(section.totalAmount)})</span>
-                                                    )}
-                                                  </div>
-                                                )}
-                                                <div className={`space-y-0.5 ${isMultiCategory ? 'mt-0.5' : ''}`}>
-                                                  {section.rows.map(row => renderProjectRow(section.key, row, isMultiCategory))}
-                                                </div>
-                                              </div>
-                                            ))}
-                                          </div>
-
-                                          {/* Pinned footer - flex-shrink-0 keeps it visible
-                                              even when the body above is scrolling. */}
-                                          {showGrandTotal && (
-                                            <div className="mt-1.5 pt-1.5 border-t border-white/10 flex items-center justify-between gap-3 text-zinc-100 flex-shrink-0">
-                                              <span className="text-[11px] text-zinc-500">Total earned</span>
-                                              <span className="font-semibold">{money(totalEarnedDay)}</span>
-                                            </div>
-                                          )}
-                                        </div>
-                                      );
-                                    })()}
-                                    {visPaymentVal > 0 && (
-                                      <p className="text-emerald-300 mt-0.5 flex-shrink-0">Payments: <span className="font-semibold">{money(visPaymentVal)}</span></p>
-                                    )}
-                                  </div>
-                                </div>
-                                );
-                              })()}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Day labels - aligned to bars; mirror the bars' horizontal scroll on mobile. */}
-                  <div className="mt-2" style={{ marginLeft: 44 }}>
-                    <div ref={chartLabelsScrollRef} className="overflow-x-hidden sm:overflow-visible no-scrollbar">
-                      <div
-                        className="chart-scroll-content flex gap-[3px]"
-                        style={{ '--bar-count': chartBars.length } as React.CSSProperties}
-                      >
-                    {chartBars.map((day, i) => {
-                      const total = chartBars.length;
-                      // Hourly view has a known cadence: every 6 hours (12 AM,
-                      // 6 AM, 12 PM, 6 PM). Bucket and range views aim for ~6
-                      // labels regardless of bar count.
-                      const labelStep = isHourView ? 6 : Math.max(1, Math.floor(total / 6));
-                      const showLabel = isHourView
-                        ? i % labelStep === 0
-                        : i === 0 || i === total - 1 || i % labelStep === 0;
-                      return (
-                        <div key={`lbl-${day.dateKey}`} className="flex-1 text-center">
-                          <span className="text-[11px] text-zinc-500 font-medium truncate block">
-                            {showLabel ? day.label : ''}
-                          </span>
-                        </div>
-                      );
-                    })}
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {/* Legend (toggleable) - only show categories that have data */}
-              {(categoryHasData.hourly || categoryHasData.recurring || categoryHasData.fixed || categoryHasData.team || categoryHasData.payments) && (
-                <div className="flex items-center gap-3 mt-3 pt-3 border-t border-white/[0.06] flex-wrap">
-                  {categoryHasData.hourly && (
-                    <button
-                      type="button"
-                      onClick={() => setShowHourly(prev => !prev)}
-                      className={`flex items-center gap-1.5 px-2 py-1 rounded-md transition-colors ${showHourly ? 'bg-sky-500/15' : 'opacity-40 hover:opacity-70'}`}
-                    >
-                      <div className={`w-2.5 h-2.5 rounded-sm ${showHourly ? 'bg-sky-400' : 'bg-zinc-300'}`} />
-                      <span className="text-[11px] text-zinc-300 font-medium">Hourly</span>
-                    </button>
-                  )}
-                  {categoryHasData.recurring && (
-                    <button
-                      type="button"
-                      onClick={() => setShowRecurring(prev => !prev)}
-                      className={`flex items-center gap-1.5 px-2 py-1 rounded-md transition-colors ${showRecurring ? 'bg-amber-500/15' : 'opacity-40 hover:opacity-70'}`}
-                    >
-                      <div className={`w-2.5 h-2.5 rounded-sm ${showRecurring ? 'bg-amber-400' : 'bg-zinc-300'}`} />
-                      <span className="text-[11px] text-zinc-300 font-medium">Recurring</span>
-                    </button>
-                  )}
-                  {categoryHasData.fixed && (
-                    <button
-                      type="button"
-                      onClick={() => setShowFixed(prev => !prev)}
-                      className={`flex items-center gap-1.5 px-2 py-1 rounded-md transition-colors ${showFixed ? 'bg-violet-500/15' : 'opacity-40 hover:opacity-70'}`}
-                    >
-                      <div className={`w-2.5 h-2.5 rounded-sm ${showFixed ? 'bg-violet-500' : 'bg-zinc-300'}`} />
-                      <span className="text-[11px] text-zinc-300 font-medium">Fixed</span>
-                    </button>
-                  )}
-                  {categoryHasData.team && (
-                    <button
-                      type="button"
-                      onClick={() => setShowTeam(prev => !prev)}
-                      className={`flex items-center gap-1.5 px-2 py-1 rounded-md transition-colors ${showTeam ? 'bg-teal-500/15' : 'opacity-40 hover:opacity-70'}`}
-                    >
-                      <div className={`flex w-2.5 h-2.5 overflow-hidden rounded-sm ${showTeam ? '' : 'bg-zinc-300'}`}>
-                        {showTeam && <><span className="w-1/2 bg-teal-500" /><span className="w-1/2 bg-rose-400" /></>}
-                      </div>
-                      <span className="text-[11px] text-zinc-300 font-medium">Team contribution</span>
-                    </button>
-                  )}
-                  {categoryHasData.payments && (
-                    <button
-                      type="button"
-                      onClick={() => setShowPayments(prev => !prev)}
-                      className={`flex items-center gap-1.5 px-2 py-1 rounded-md transition-colors ${showPayments ? 'bg-emerald-500/15' : 'opacity-40 hover:opacity-70'}`}
-                    >
-                      <div className={`w-2.5 h-2.5 rounded-sm ${showPayments ? 'bg-emerald-500' : 'bg-zinc-300'}`} />
-                      <span className="text-[11px] text-zinc-300 font-medium">Payments</span>
-                    </button>
-                  )}
-                </div>
-              )}
+            <div className="px-5 pt-5 pb-4 flex-1 flex flex-col">
+              <BarChart
+                className="flex-1"
+                plotClassName="flex-1 min-h-[160px]"
+                sheen
+                label="Earnings over time"
+                icon={<TrendingUp />}
+                empty={{ title: 'No earnings in this range', description: 'Try a different date range or log some billable time.' }}
+                noneSelected={{ title: 'No data series selected', description: 'Toggle a legend below to view earnings data.' }}
+                bars={chartBars}
+                barKey={(day) => day.dateKey}
+                barLabel={(day) => day.label}
+                series={EARNINGS_SERIES.filter((s) => categoryHasData[s.key])}
+                stackOrder={EARNINGS_STACK}
+                value={earningsValue}
+                visible={{ hourly: showHourly, recurring: showRecurring, fixed: showFixed, team: showTeam, payments: showPayments }}
+                onToggle={(key) => {
+                  if (key === 'hourly') setShowHourly((v) => !v);
+                  else if (key === 'recurring') setShowRecurring((v) => !v);
+                  else if (key === 'fixed') setShowFixed((v) => !v);
+                  else if (key === 'team') setShowTeam((v) => !v);
+                  else if (key === 'payments') setShowPayments((v) => !v);
+                }}
+                formatTick={(tick) => money.compact(tick)}
+                labelEvery={isHourView ? 6 : undefined}
+                // Drilldown ladder: week/month bar to its days, day bar to its
+                // 24 hours; an hour bar only pins its tooltip.
+                canDrill={() => (!isDrilledDown && chartData.granularity !== 'day') || (!isHourView && (isBucketView || chartData.granularity === 'day'))}
+                onDrill={(day) => {
+                  if (!isDrilledDown && chartData.granularity !== 'day') setDrilldownBucket({ startKey: day.dateKey, endKey: day.endKey });
+                  else setDrilldownDay(day.dateKey);
+                }}
+                renderTooltip={(day, visible) => <EarningsTooltip day={day} visible={visible} />}
+              />
             </div>
           </div>
 
@@ -2013,104 +1717,156 @@ function CompanyOverview() {
             </div>
 
             {data.projectBreakdown.length > 0 ? (
-              <>
-            {/* Desktop table */}
-            <div className="hidden md:block">
-              <div className="grid grid-cols-[1fr_auto_auto_auto_auto_auto] gap-x-6 px-5 py-2.5 text-[11px] font-medium text-zinc-500 border-b border-white/[0.06]">
-                <span>Project</span>
-                <span className="text-right w-24">Earned</span>
-                <span className="text-right w-24">Received</span>
-                <span className="text-right w-24">Invoiced</span>
-                <span className="text-right w-24">Outstanding</span>
-                <span className="text-right w-20">Hours</span>
-              </div>
-
-              <div className="divide-y divide-white/[0.06]">
-                {data.projectBreakdown.map((p) => {
-                  const receivedPct = p.earned > 0 ? (p.received / p.earned) * 100 : 0;
-                  return (
-                    <Link
-                      key={p.id}
-                      href={`/projects/${p.id}`}
-                      className="grid grid-cols-[1fr_auto_auto_auto_auto_auto] gap-x-6 px-5 py-3.5 items-center hover:bg-white/[0.03] transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {p.color && (
-                          <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />
-                        )}
-                        <div className="min-w-0">
-                          <span className="text-sm font-medium text-white truncate block">{p.name}</span>
-                          <div className="flex items-center gap-2 mt-0.5">
-                            <div className="w-16 h-1 bg-white/[0.06] rounded-full overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-emerald-400"
-                                style={{ width: `${Math.min(receivedPct, 100)}%` }}
-                              />
-                            </div>
-                            {p.isHourly && p.hourlyRate && (
-                              <span className="text-[11px] text-zinc-500">{money(p.hourlyRate)}/hr</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-sm font-semibold text-white text-right w-24 tabular-nums">{money(p.earned)}</span>
-                      <span className="text-sm text-zinc-300 font-medium text-right w-24 tabular-nums">{money(p.received)}</span>
-                      <span className="text-sm text-zinc-300 font-medium text-right w-24 tabular-nums">{money(p.invoiced)}</span>
-                      <span className={`text-sm font-medium text-right w-24 tabular-nums ${p.outstanding > 0 ? 'text-zinc-300' : 'text-zinc-600'}`}>
-                        {p.outstanding > 0 ? money(p.outstanding) : '-'}
-                      </span>
-                      <span className={`text-sm text-right w-20 tabular-nums ${p.hours > 0 ? 'text-zinc-300 font-medium' : 'text-zinc-600'}`}>
-                        {p.hours > 0 ? formatHours(p.hours) : '-'}
-                      </span>
-                    </Link>
-                  );
-                })}
-              </div>
-
-              {/* Totals */}
-              <div className="grid grid-cols-[1fr_auto_auto_auto_auto_auto] gap-x-6 px-5 py-3.5 border-t border-white/[0.08] bg-white/[0.03]">
-                <span className="text-sm font-semibold text-zinc-300">Total</span>
-                <span className="text-sm font-semibold text-white text-right w-24 tabular-nums">{money(data.totalEarned)}</span>
-                <span className="text-sm font-semibold text-white text-right w-24 tabular-nums">{money(data.totalPaymentsReceived)}</span>
-                <span className="text-sm font-semibold text-white text-right w-24 tabular-nums">{money(data.totalInvoiced)}</span>
-                <span className={`text-sm font-semibold text-right w-24 tabular-nums ${data.totalOutstanding > 0 ? 'text-white' : 'text-zinc-600'}`}>
-                  {data.totalOutstanding > 0 ? money(data.totalOutstanding) : '-'}
-                </span>
-                <span className="text-sm font-semibold text-white text-right w-20 tabular-nums">{formatHours(data.totalHours)}</span>
-              </div>
-            </div>
-
-            {/* Mobile cards */}
-            <div className="md:hidden divide-y divide-white/[0.06]">
-              {data.projectBreakdown.map((p) => (
-                <Link
-                  key={p.id}
-                  href={`/projects/${p.id}`}
-                  className="block p-4 hover:bg-white/[0.03] transition-colors"
-                >
-                  <div className="flex items-center gap-2 mb-2">
-                    {p.color && <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />}
-                    <span className="text-sm font-medium text-white truncate">{p.name}</span>
-                  </div>
-                  <StatStrip
-                    bare
-                    label={`${p.name} totals`}
-                    stats={[
-                      { label: 'Earned', value: money(p.earned) },
-                      { label: 'Received', value: money(p.received) },
-                      { label: 'Outstanding', value: p.outstanding > 0 ? money(p.outstanding) : null, empty: '-' },
-                      { label: 'Hours', value: p.hours > 0 ? formatHours(p.hours) : null, empty: '-' },
-                    ]}
-                  />
-                </Link>
-              ))}
-            </div>
-              </>
+              <ProjectBreakdownTable
+                rows={data.projectBreakdown}
+                totals={{
+                  earned: data.totalEarned,
+                  received: data.totalPaymentsReceived,
+                  invoiced: data.totalInvoiced,
+                  outstanding: data.totalOutstanding,
+                  hours: data.totalHours,
+                }}
+              />
             ) : (
               <EmptyState compact icon={<FolderKanban />} title="No project activity in this range" description="Projects with invoices or logged hours will appear here." className="flex-1" />
             )}
           </div>
     </div>
+  );
+}
+
+/**
+ * By project: earned, received, invoiced, outstanding and hours per project,
+ * with the range's totals pinned below. The shared DataTable, inside the
+ * card above it; a card per project on phones. A row opens its project.
+ */
+function ProjectBreakdownTable({ rows, totals }: {
+  rows: ProjectFinanceRow[];
+  totals: { earned: number; received: number; invoiced: number; outstanding: number; hours: number };
+}) {
+  const money = useMoney();
+  const router = useRouter();
+  const columns: Column<ProjectFinanceRow>[] = [
+    {
+      key: 'project',
+      header: 'Project',
+      className: 'lg:pl-5',
+      render: (p) => {
+        const receivedPct = p.earned > 0 ? (p.received / p.earned) * 100 : 0;
+        return (
+          <div className="flex items-center gap-2.5 min-w-0">
+            {p.color && (
+              <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />
+            )}
+            <div className="min-w-0">
+              <Link
+                href={`/projects/${p.id}`}
+                onClick={(e) => e.stopPropagation()}
+                className="text-sm font-medium text-white truncate block rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              >
+                {p.name}
+              </Link>
+              <div className="flex items-center gap-2 mt-0.5">
+                <div className="w-16 h-1 bg-white/[0.06] rounded-full overflow-hidden">
+                  <div className="h-full rounded-full bg-emerald-400" style={{ width: `${Math.min(receivedPct, 100)}%` }} />
+                </div>
+                {p.isHourly && p.hourlyRate && (
+                  <span className="text-[11px] text-zinc-500">{money(p.hourlyRate)}/hr</span>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      },
+      footer: <span className="text-zinc-300">Total</span>,
+    },
+    {
+      key: 'earned',
+      header: 'Earned',
+      align: 'right',
+      width: 'w-32',
+      render: (p) => <span className="font-semibold text-white tabular-nums">{money(p.earned)}</span>,
+      footer: <span className="tabular-nums">{money(totals.earned)}</span>,
+    },
+    {
+      key: 'received',
+      header: 'Received',
+      align: 'right',
+      width: 'w-32',
+      render: (p) => <span className="font-medium tabular-nums">{money(p.received)}</span>,
+      footer: <span className="tabular-nums">{money(totals.received)}</span>,
+    },
+    {
+      key: 'invoiced',
+      header: 'Invoiced',
+      align: 'right',
+      width: 'w-32',
+      render: (p) => <span className="font-medium tabular-nums">{money(p.invoiced)}</span>,
+      footer: <span className="tabular-nums">{money(totals.invoiced)}</span>,
+    },
+    {
+      key: 'outstanding',
+      header: 'Outstanding',
+      align: 'right',
+      width: 'w-32',
+      render: (p) => (
+        <span className={`font-medium tabular-nums ${p.outstanding > 0 ? '' : 'text-zinc-600'}`}>
+          {p.outstanding > 0 ? money(p.outstanding) : '-'}
+        </span>
+      ),
+      footer: (
+        <span className={`tabular-nums ${totals.outstanding > 0 ? '' : 'text-zinc-600'}`}>
+          {totals.outstanding > 0 ? money(totals.outstanding) : '-'}
+        </span>
+      ),
+    },
+    {
+      key: 'hours',
+      header: 'Hours',
+      align: 'right',
+      width: 'w-28',
+      className: 'lg:pr-5',
+      render: (p) => (
+        <span className={`tabular-nums ${p.hours > 0 ? 'font-medium' : 'text-zinc-600'}`}>
+          {p.hours > 0 ? formatHours(p.hours) : '-'}
+        </span>
+      ),
+      footer: <span className="tabular-nums">{formatHours(totals.hours)}</span>,
+    },
+  ];
+
+  return (
+    <DataTable
+      bare
+      columns={columns}
+      data={rows}
+      keyExtractor={(p) => p.id}
+      onRowClick={(p) => router.push(`/projects/${p.id}`)}
+      mobileCard={(p) => (
+        <div className="p-4 hover:bg-white/[0.03] transition-colors">
+          <div className="flex items-center gap-2 mb-2">
+            {p.color && <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />}
+            <Link
+              href={`/projects/${p.id}`}
+              onClick={(e) => e.stopPropagation()}
+              className="text-sm font-medium text-white truncate rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            >
+              {p.name}
+            </Link>
+          </div>
+          <StatStrip
+            bare
+            label={`${p.name} totals`}
+            stats={[
+              { label: 'Earned', value: money(p.earned) },
+              { label: 'Received', value: money(p.received) },
+              { label: 'Outstanding', value: p.outstanding > 0 ? money(p.outstanding) : null, empty: '-' },
+              { label: 'Hours', value: p.hours > 0 ? formatHours(p.hours) : null, empty: '-' },
+            ]}
+          />
+        </div>
+      )}
+    />
   );
 }
 

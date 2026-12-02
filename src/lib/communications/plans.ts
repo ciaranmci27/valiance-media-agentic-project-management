@@ -18,6 +18,8 @@
  * file_message_project), so scope, access and soft delete hold here too.
  */
 import { createHash } from 'node:crypto';
+import { RESTORABLE_TYPES } from './plan-item-kinds';
+import { PROPOSALS_WAITING } from './inbox-decisions';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { accessAllows, accessAllowsProject } from '@/lib/api/access';
@@ -684,8 +686,8 @@ export async function undoItem(actor: PlanActor, itemId: string): Promise<Row> {
   return { undone: true };
 }
 
-/** Item types an undo can put back as they were: what it moved to Trash comes back, a link is tied again. */
-export const RESTORABLE = new Set(['create_task', 'comment', 'attach_file', 'add_reminder', 'link_task', 'create_lead', 'log_interaction']);
+/** Item types an undo can put back as they were: what it moved to Trash comes back, a link is tied again (plan-item-kinds.ts). */
+export const RESTORABLE = RESTORABLE_TYPES;
 
 /**
  * Takes an undo or a skip back. An undone item's records come back from
@@ -770,8 +772,8 @@ function triageOf(body: PlanRequest, items: Row[]) {
   return {
     outcome,
     status: ask || proposals ? 'needs_human' : 'handled',
-    question: question ?? (proposals ? 'Some of this waits for you: see the proposals.' : null),
-    triage: { outcome, urgent: body.urgent, summary: body.summary, question_for_human: question ?? (proposals ? 'Some of this waits for you: see the proposals.' : null), suggested_reply: null, thread_summary: body.thread_summary ?? null },
+    question: question ?? (proposals ? PROPOSALS_WAITING : null),
+    triage: { outcome, urgent: body.urgent, summary: body.summary, question_for_human: question ?? (proposals ? PROPOSALS_WAITING : null), suggested_reply: null, thread_summary: body.thread_summary ?? null },
   };
 }
 

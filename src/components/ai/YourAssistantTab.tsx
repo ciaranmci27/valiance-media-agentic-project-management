@@ -35,7 +35,7 @@ export function YourAssistantTab({ hub, onOpenTask, onOpenSetup }: {
       <SectionsAsCards>
         {/* Your own AI tools: anyone who signs in; keys are not made in the demo or by guests. */}
         <ConnectAiSection canMakeKeys={canMakeKeys} />
-        {/* Your own API keys, for a tool that cannot sign in with Connect AI (everyone else's are in Settings > Developers). */}
+        {/* Your own API keys, for a tool that cannot sign in with Connect AI (also in Settings > Developers, with everyone else's for key managers). */}
         {canMakeKeys && <ApiKeysSection scope="mine" />}
         {showAssistant && <LinkedAccountsSection />}
       </SectionsAsCards>

@@ -15,7 +15,7 @@ import { AgentCardHeader, CARD_INSET, CardSummary, NoteCardHeader, NotePill, car
 export type DraftPurpose = 'reply' | 'follow_up';
 
 /** What the agent did, in its card's one line under its name. */
-const DRAFT_STATUS: Record<DraftPurpose, Record<InboxReplyDraft['status'], string>> = {
+export const DRAFT_STATUS: Record<DraftPurpose, Record<InboxReplyDraft['status'], string>> = {
   reply: { requested: 'Writing a reply', ready: 'Drafted a reply', failed: 'Could not write a reply' },
   follow_up: { requested: 'Writing a follow-up email', ready: 'Drafted a follow-up email', failed: 'Could not write a follow-up email' },
 };
@@ -69,7 +69,7 @@ export function DraftRequestDialog({ isOpen, onClose, onAsk, purpose = 'reply' }
  * action needed" line for that email (`triage`): that read's summary moves
  * into a Summary pill here, so the two never read as unrelated things.
  */
-export function ReplyDraftCard({ draft, agentName, viewerId = null, triage = null, standalone = false, folded = null, onAskAgain, onCopied, onMarkHandled, closesReminder = false, busy = false, purpose = 'reply' }: {
+export function ReplyDraftCard({ draft, agentName, viewerId = null, triage = null, standalone = false, embedded = false, folded = null, onAskAgain, onCopied, onMarkHandled, closesReminder = false, busy = false, purpose = 'reply' }: {
   draft: InboxReplyDraft;
   agentName: string;
   /** Who is looking: their own request reads "You asked". */
@@ -78,6 +78,8 @@ export function ReplyDraftCard({ draft, agentName, viewerId = null, triage = nul
   triage?: InboxTriage | null;
   /** A meeting's draft stands on its own after the meeting's card; an email's is a reply to the email above it. */
   standalone?: boolean;
+  /** A section of the agent's card for this email or meeting: no card of its own, the card's header says who and what. */
+  embedded?: boolean;
   purpose?: DraftPurpose;
   /** used: copied and then the thread handled. outdated: a newer email came in after it. */
   folded?: 'used' | 'outdated' | null;
@@ -130,7 +132,88 @@ export function ReplyDraftCard({ draft, agentName, viewerId = null, triage = nul
       <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">{triage.summary}</p>
     </NotePill>
   );
+  const usedLine = (justCopied || draft.copied_at) && onMarkHandled;
   const linkButton = 'inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
+
+  if (embedded) {
+    const heading = purpose === 'follow_up' ? 'Follow-up email' : 'Reply draft';
+    const writtenBy = who !== agentName ? ` by ${who}` : '';
+    if (folded && !open) {
+      const note = folded === 'used'
+        ? `Used${draft.copied_at ? `, copied ${formatFullTime(draft.copied_at)}` : ''}`
+        : purpose === 'follow_up' ? 'Written before the newest notes' : 'Written before the newest email';
+      return (
+        <section aria-label={heading} className="flex min-w-0 items-center gap-2">
+          <PenLine size={12} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate text-xs text-zinc-400">{heading}{writtenBy} · {note}</span>
+          <button ref={showRef} type="button" onClick={() => toggle(true)} aria-expanded={false} className={linkButton}>
+            <ChevronDown size={13} aria-hidden="true" />
+            Show
+          </button>
+        </section>
+      );
+    }
+    return (
+      <section aria-label={heading} className="min-w-0 space-y-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h4 className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+            <PenLine size={12} aria-hidden="true" />
+            {heading}{writtenBy}
+          </h4>
+          <span className="flex flex-wrap items-center gap-1.5">
+            {folded && (
+              <button ref={hideRef} type="button" onClick={() => toggle(false)} aria-expanded={true} className={linkButton}>
+                <ChevronUp size={13} aria-hidden="true" />
+                Hide
+              </button>
+            )}
+            {draft.status !== 'requested' && onAskAgain && (
+              <Button size="sm" variant="ghost" onClick={onAskAgain} icon={<RefreshCw size={13} aria-hidden="true" />}>Ask again</Button>
+            )}
+            {draft.status === 'ready' && (
+              <Button size="sm" onClick={() => void copy()} icon={copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}>
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+            )}
+          </span>
+        </div>
+        {draft.instructions && (
+          <figure className="rounded-lg bg-white/[0.04] px-3 py-2">
+            <figcaption className="mb-0.5 text-[11px] font-medium text-zinc-400">{asker}</figcaption>
+            <blockquote>
+              <CardSummary text={`“${draft.instructions}”`} className="text-xs leading-relaxed text-zinc-200" />
+            </blockquote>
+          </figure>
+        )}
+        {draft.status === 'requested' && (
+          <p className="text-xs text-zinc-400">It shows here in a minute or two.</p>
+        )}
+        {draft.status === 'ready' && draft.body && (
+          <div className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white/[0.03] px-3.5 py-3 text-sm leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">{draft.body}</div>
+        )}
+        {draft.status === 'failed' && (
+          <p className="text-sm text-zinc-300">{who} did not write one: {draft.failure ?? 'no reason given'}.</p>
+        )}
+        {usedLine ? (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-zinc-400" role="status">
+            Sent it?
+            <button
+              type="button"
+              onClick={onMarkHandled}
+              disabled={busy}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-brand-300 disabled:opacity-50 transition-colors hover:bg-white/[0.06] hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            >
+              <Check size={12} aria-hidden="true" />
+              Mark handled
+            </button>
+            {closesReminder && <span>It closes the reply reminder too.</span>}
+          </p>
+        ) : draft.status === 'ready' && (
+          <p className="text-[11px] text-zinc-400">Copy it into your own mail. Nothing is sent from here.</p>
+        )}
+      </section>
+    );
+  }
 
   if (folded && !open) {
     const note = folded === 'used'
@@ -155,7 +238,6 @@ export function ReplyDraftCard({ draft, agentName, viewerId = null, triage = nul
     );
   }
 
-  const usedLine = (justCopied || draft.copied_at) && onMarkHandled;
   const hasActions = draft.status === 'ready' || (draft.status !== 'requested' && !!onAskAgain) || !!folded;
   const hasFooter = hasActions || !!summaryPill;
 

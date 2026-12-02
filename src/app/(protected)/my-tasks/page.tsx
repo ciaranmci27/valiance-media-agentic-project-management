@@ -19,14 +19,14 @@ import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { QuestionCard } from '@/components/questions/QuestionCard';
 import Link from 'next/link';
 import {
-  ListTodo, Zap, Activity, Hourglass, GitMerge, Eye, CalendarClock,
-  Inbox, ChevronRight, Check, Hammer, MessageSquareWarning, ClipboardList, BellRing,
+  ListTodo, Zap, Activity, GitMerge, Eye, CalendarClock,
+  Inbox, ChevronRight, Check, MessageSquareWarning, ClipboardList, BellRing,
 } from 'lucide-react';
 import { Task } from '@/lib/types';
 import { parseDateOnly } from '@/lib/date-utils';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import {
-  getTaskLane, getReviewProfile, type NeedsYouItem,
+  getReviewProfile, type NeedsYouItem,
 } from '@/lib/autonomy';
 import { MergeReviewModal } from '@/components/tasks/MergeReviewModal';
 import { ReminderRow } from '@/components/reminders/ReminderRow';
@@ -38,23 +38,22 @@ import { formatCalendarDay } from '@/lib/time-format';
 import { pendingSuggestionsInReach } from '@/lib/suggestion-reach';
 
 /**
- * Radar: the owner's attention surface. Three bands, strictest first:
+ * My Tasks: one place for the person signed in, whatever their role, to see
+ * the work that is theirs to do now. Bands, strictest first:
  *
- *   1. Needs you now   — concrete actions, visually loudest, always present
+ *   1. Needs you       — concrete actions, visually loudest, always present
  *                        (its empty state IS the good news)
- *   2. In progress     — work YOU have started; moving a task to
- *                        in_progress is the owner's own "I'm on this"
- *   3. Coming your way — agent work in flight that will predictably ask
- *                        for one merge click later
+ *   2. In progress     — work you have started
+ *   3. Assigned to you — the rest of your queue, soonest due first
+ *   4. Suggestions     — agent suggestions waiting on your review, for
+ *                        those who manage agents
  *
  * Your reminders live here too: one due today or overdue is a row in
- * "Needs you now" (ticking it off is the one action), and the rest sit in
+ * "Needs you" (ticking it off is the one action), and the rest sit in
  * their own band with a quick add, so this page is the one place to check.
  *
- * That is the owner's view, and anyone else who oversees agent work. A team
- * member gets the same first two bands scoped to their own actions, and an
- * "Assigned to you" band in place of the agent pipeline: without it their
- * ordinary queued work appeared nowhere on a page called My Tasks.
+ * Agent work still being built is not yours to do yet: it lives on the AI
+ * Agents page, and lands in "Needs you" once it waits on you.
  *
  * Design rules learned the hard way elsewhere in this app: every band uses
  * ONE shared row anatomy (icon square, title + context line, right-aligned
@@ -91,7 +90,7 @@ export default function RadarPage() {
 }
 
 function RadarPageContent() {
-  const { tasks, projects, taskSuggestions, timeEntries, agentActivity, reminders, addReminder, team } = useApp();
+  const { tasks, projects, taskSuggestions, timeEntries, reminders, addReminder, team } = useApp();
   const { teamMemberId, access } = useAuth();
   const cardUnread = useCardUnread();
 
@@ -114,15 +113,6 @@ function RadarPageContent() {
   );
   const projectById = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects]);
   const taskById = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
-
-  const laneOf = useMemo(() => {
-    return (task: Task) =>
-      getTaskLane(
-        task,
-        task.source_task_suggestion_id ? suggestionById.get(task.source_task_suggestion_id) : undefined,
-        projectById.get(task.project_id),
-      );
-  }, [suggestionById, projectById]);
 
   // Needs you now: the one answer the sidebar badge counts (snoozed items left out).
   const needsState = useNeedsYou();
@@ -168,26 +158,11 @@ function RadarPageContent() {
     [tasks, teamMemberId],
   );
 
-  const comingYourWay = useMemo(
-    () => !(isAgentsEnabled && canManageAgents) ? [] : tasks
-      .filter(t => {
-        if (t.status !== 'todo' && t.status !== 'in_progress') return false;
-        const lane = laneOf(t);
-        return lane === 'needs_merge' || lane === 'merge_unknown';
-      })
-      .sort((a, b) => {
-        // Building first (closest to needing you), then queue order.
-        if (a.status !== b.status) return a.status === 'in_progress' ? -1 : 1;
-        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-      }),
-    [tasks, laneOf, isAgentsEnabled, canManageAgents],
-  );
-
-  // A member's full queue: everything assigned to them that is not done.
+  // Your full queue, whatever your role: everything assigned to you that is not done.
   // Grouping below drops what is already on the page above. Soonest due
   // first, undated last.
   const assignedToYou = useMemo(() => {
-    if (canManageAgents || !teamMemberId) return [];
+    if (!teamMemberId) return [];
     const PRIORITY_RANK: Record<Task['priority'], number> = { urgent: 0, high: 1, medium: 2, low: 3 };
     return tasks
       .filter(t =>
@@ -201,31 +176,7 @@ function RadarPageContent() {
         }
         return PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
       });
-  }, [tasks, teamMemberId, canManageAgents]);
-
-  // Your subtasks someone finished and put in review: the ones
-  // computeNeedsYou leaves out. A member's sit in "Assigned to you" instead.
-  const subtasksInReview = useMemo(
-    () => !canManageAgents || !teamMemberId ? [] : tasks.filter(t =>
-      !!t.parent_task_id
-      && t.status === 'in_review'
-      && t.assignee_ids.includes(teamMemberId)
-      && laneOf(t) === 'manual'),
-    [tasks, teamMemberId, canManageAgents, laneOf],
-  );
-
-  // The latest milestone the agent logged for a building task: shows
-  // "Verification started 14m ago" instead of a static "Building now".
-  const buildPhase = (task: Task) => {
-    const latest = agentActivity
-      .filter(a => a.reference_type === 'task' && a.reference_id === task.id)
-      .reduce<{ title: string; created_at: string } | null>(
-        (best, a) => (!best || a.created_at > best.created_at ? a : best), null);
-    if (!latest) return 'Building now';
-    const mins = Math.max(0, Math.floor((Date.now() - new Date(latest.created_at).getTime()) / 60000));
-    const ago = mins < 60 ? `${mins}m ago` : `${Math.floor(mins / 60)}h ago`;
-    return `${latest.title} · ${ago}`;
-  };
+  }, [tasks, teamMemberId]);
 
   const viewingTask = viewingTaskId ? tasks.find(t => t.id === viewingTaskId) ?? null : null;
   const reviewingTask = reviewingTaskId ? tasks.find(t => t.id === reviewingTaskId) ?? null : null;
@@ -401,19 +352,9 @@ function RadarPageContent() {
       ? { icon: iconSquare(Eye, 'bg-white/[0.06] text-zinc-400'), context: 'Waiting on review' }
       : { icon: iconSquare(ClipboardList, 'bg-white/[0.06] text-zinc-400'), context: 'To do' },
   })));
-  const inReviewGroups = groupByParent(subtasksInReview.map(task => ({
-    task,
-    flag: { icon: iconSquare(Eye, 'bg-white/[0.06] text-zinc-400'), context: 'In review' },
-  })));
-  const comingGroups = groupByParent(comingYourWay.map(task => ({
-    task,
-    flag: task.status === 'in_progress'
-      ? { icon: iconSquare(Hammer, 'bg-brand-500/15 text-brand-300'), context: buildPhase(task) }
-      : { icon: iconSquare(Hourglass, 'bg-white/[0.06] text-zinc-400'), context: 'Queued for the agent' },
-  })));
 
-  const allClear = needsYouCount === 0 && inProgressGroups.length === 0 && comingGroups.length === 0
-    && assignedGroups.length === 0 && inReviewGroups.length === 0 && pendingSuggestions === 0
+  const allClear = needsYouCount === 0 && inProgressGroups.length === 0
+    && assignedGroups.length === 0 && pendingSuggestions === 0
     && laterReminders.length === 0;
 
   /**
@@ -600,19 +541,6 @@ function RadarPageContent() {
                     })),
                   })}
 
-                {inReviewGroups.length > 0 &&
-                  band({
-                    icon: Eye,
-                    title: 'In review',
-                    hint: 'Subtasks you are waiting on.',
-                    count: inReviewGroups.length,
-                    countLabel: `${plural(inReviewGroups.length, 'task')} in review`,
-                    children: inReviewGroups.map(group => groupRow(group, {
-                      summarize: n => `${plural(n, 'subtask')} in review`,
-                      showPriority: true,
-                    })),
-                  })}
-
                 {pendingSuggestions > 0 &&
                   band({
                     icon: Inbox,
@@ -627,19 +555,6 @@ function RadarPageContent() {
                       href: '/ai?tab=company',
                       showChevron: true,
                     }),
-                  })}
-
-                {comingGroups.length > 0 &&
-                  band({
-                    icon: Hourglass,
-                    title: 'Coming your way',
-                    hint: 'Agent work that will ask for your merge once it is built.',
-                    count: comingGroups.length,
-                    countLabel: `${plural(comingGroups.length, 'task')} with agents`,
-                    children: comingGroups.map(group => groupRow(group, {
-                      summarize: n => `${plural(n, 'subtask')} with the agent`,
-                      showPriority: true,
-                    })),
                   })}
               </>
             )}

@@ -96,24 +96,98 @@ export function groupApiKeys(keys: readonly ApiKey[], me: string | null, agentId
 }
 
 /**
- * Where a key is listed (P1): your own keys live in your own area (AI > Your
- * assistant, beside Connect AI), everyone else's (other people's and agents')
- * in Settings > Developers, for Owners and whoever manages every key.
+ * Where a key is listed: `mine` is your own keys only (AI > Your assistant,
+ * beside Connect AI); `workspace` is every key you may see (Settings >
+ * Developers, where browseKeys sorts them into Mine, People and Agents).
  */
 export type KeyListScope = 'mine' | 'workspace';
 
 export function keysInScope<K extends Pick<ApiKey, 'team_member_id'>>(keys: readonly K[], scope: KeyListScope, me: string | null): K[] {
-  return keys.filter((key) => (scope === 'mine' ? !!me && key.team_member_id === me : key.team_member_id !== me));
+  return scope === 'mine' ? keys.filter((key) => !!me && key.team_member_id === me) : [...keys];
+}
+
+/** The groups of Settings > Developers' API keys: yours, other people's, agents'. */
+export type KeyGroup = 'mine' | 'people' | 'agents';
+
+/** One person or agent with keys, as a row to drill into. */
+export interface KeyHolder<K> {
+  /** Their member id; null for keys of a member no longer listed. */
+  memberId: string | null;
+  name: string;
+  /** Every key of theirs the viewer may see, ended ones too. */
+  keys: K[];
+  /** How many of them still work (active or paused). */
+  working: number;
+  /** Their most recent use of any key, or null when never used. */
+  lastUsedAt: string | null;
+}
+
+export interface KeyBrowse<K> {
+  /** The groups to offer: just Mine for anyone who sees only their own keys. */
+  groups: KeyGroup[];
+  mine: K[];
+  /** Only people who have keys, never everyone on the team. */
+  people: KeyHolder<K>[];
+  agents: KeyHolder<K>[];
+  /** Working keys (active or paused) in each group. */
+  counts: Record<KeyGroup, number>;
+}
+
+type BrowsableKey = Pick<ApiKey, 'team_member_id' | 'permissions' | 'revoked_at' | 'expires_at' | 'last_used_at'> & { disabled_at?: string | null };
+
+/**
+ * Sorts the keys someone may see for Settings > Developers: their own under
+ * Mine, and, for an Owner or whoever manages every key (`seesEveryone`), the
+ * rest by holder: people under People, agents under Agents. A holder appears
+ * only with at least one key, those with working keys first, then by name.
+ * A connected AI tool's key is never listed. Agents is offered while AI agents
+ * is on, or while any agent still has a key (so one can be revoked).
+ */
+export function browseKeys<K extends BrowsableKey>(
+  keys: readonly K[],
+  input: { me: string | null; agentIds: ReadonlySet<string>; seesEveryone: boolean; agentsOn: boolean; nameOf: (memberId: string | null) => string; now?: Date },
+): KeyBrowse<K> {
+  const now = input.now ?? new Date();
+  const mine: K[] = [];
+  const holders = new Map<string, KeyHolder<K> & { agent: boolean }>();
+  for (const key of keys) {
+    if (key.permissions === 'connection') continue;
+    if (input.me && key.team_member_id === input.me) { mine.push(key); continue; }
+    if (!input.seesEveryone) continue;
+    const id = key.team_member_id;
+    const slot = id ?? '';
+    let holder = holders.get(slot);
+    if (!holder) {
+      holder = { memberId: id, name: input.nameOf(id), keys: [], working: 0, lastUsedAt: null, agent: !!id && input.agentIds.has(id) };
+      holders.set(slot, holder);
+    }
+    holder.keys.push(key);
+    if (!keyEnded(key, now)) holder.working++;
+    if (key.last_used_at && (!holder.lastUsedAt || key.last_used_at > holder.lastUsedAt)) holder.lastUsedAt = key.last_used_at;
+  }
+  const byWorkingThenName = (a: KeyHolder<K>, b: KeyHolder<K>) => (Number(b.working > 0) - Number(a.working > 0)) || a.name.localeCompare(b.name);
+  const all = [...holders.values()].sort(byWorkingThenName).map(({ agent, ...holder }) => ({ holder, agent }));
+  const people = all.filter((h) => !h.agent).map((h) => h.holder);
+  const agents = all.filter((h) => h.agent).map((h) => h.holder);
+  const sum = (list: KeyHolder<K>[]) => list.reduce((total, holder) => total + holder.working, 0);
+  const groups: KeyGroup[] = !input.seesEveryone ? ['mine'] : input.agentsOn || agents.length > 0 ? ['mine', 'people', 'agents'] : ['mine', 'people'];
+  return {
+    groups,
+    mine,
+    people,
+    agents,
+    counts: { mine: mine.filter((key) => !keyEnded(key, now)).length, people: sum(people), agents: sum(agents) },
+  };
 }
 
 /**
- * Where a person's own API keys live: AI > Your assistant, beside Connect AI.
- * The AI area is closed while the AI agents module is off, so then they show
- * in Settings > Developers instead, for every member but a guest: nobody,
- * the Owner included, ever loses their own keys. Never in the demo.
+ * Where a person's own API keys live: Settings > Developers, for every member
+ * but a guest, whether AI agents is on or off. Developer access (keys, webhooks,
+ * the API) is one place; agent keys stay with their agent in AI Agents. Never
+ * in the demo.
  */
-export function ownKeysInSettings(input: { agentsOn: boolean; isGuest: boolean; isDemoMode: boolean }): boolean {
-  return !input.agentsOn && !input.isGuest && !input.isDemoMode;
+export function ownKeysInSettings(input: { isGuest: boolean; isDemoMode: boolean }): boolean {
+  return !input.isGuest && !input.isDemoMode;
 }
 
 /**

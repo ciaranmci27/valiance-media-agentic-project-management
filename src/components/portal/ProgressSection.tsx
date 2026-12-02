@@ -43,7 +43,7 @@ function ProgressRing({ percent }: { percent: number }) {
       <span
         role="img"
         aria-label={`${clamped} percent complete`}
-        className="vm-stat absolute inset-0 flex items-center justify-center text-[1.7rem]"
+        className="vm-stat absolute inset-0 flex items-center justify-center text-2xl"
       >
         {clamped}%
       </span>
@@ -67,11 +67,11 @@ function MilestoneRow({ label, date, done }: { label: string; date: string | nul
           aria-hidden="true"
         />
       )}
-      <span className="min-w-0 flex-1 text-[15px]">
+      <span className="min-w-0 flex-1 text-sm">
         {label}
         <span className="sr-only">{done ? ', done' : ', upcoming'}</span>
       </span>
-      {date && <span className="vm-mono vm-soft shrink-0 text-[15px]">{formatDay(date)}</span>}
+      {date && <span className="vm-mono vm-soft shrink-0 text-sm">{formatDay(date)}</span>}
     </li>
   );
 }
@@ -107,18 +107,18 @@ export function ProgressSection({
           <div className="min-w-0 flex-1">
             {completed ? (
               <>
-                <p className="text-[15px] font-medium">Complete</p>
-                <p className="vm-faint mt-1 text-[13px]">Project delivered</p>
+                <p className="text-sm font-medium">Complete</p>
+                <p className="vm-faint mt-1 text-xs">Project delivered</p>
               </>
             ) : progress.is_overdue ? (
               <>
                 <span className="vm-chip vm-chip-error">Overdue</span>
-                <p className="vm-faint mt-2 text-[13px]">{absDays} {dayWord} past delivery</p>
+                <p className="vm-faint mt-2 text-xs">{absDays} {dayWord} past delivery</p>
               </>
             ) : remaining != null ? (
               <>
-                <p className="vm-mono text-[17px] text-(--vm-copper-300)">{remaining} {dayWord} left</p>
-                <p className="vm-faint mt-1 text-[13px]">until delivery</p>
+                <p className="vm-mono text-base text-(--vm-copper-300)">{remaining} {dayWord} left</p>
+                <p className="vm-faint mt-1 text-xs">until delivery</p>
               </>
             ) : null}
           </div>

@@ -96,7 +96,7 @@ function WeeklyChart({ entries }: { entries: Entry[] }) {
     <div>
       <div className="flex items-baseline justify-between gap-4">
         <span className="vm-label">Hours per week</span>
-        <span className="vm-faint text-[13px]">{range}</span>
+        <span className="vm-faint text-xs">{range}</span>
       </div>
 
       <div role="img" aria-label={summary} className="mt-4">
@@ -169,8 +169,8 @@ function EntryRow({ entry, showMember }: { entry: Entry; showMember: boolean }) 
     <li className="vm-row py-4 first:pt-0 last:pb-0">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-medium">{entry.description || 'Work logged'}</p>
-          <div className="vm-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
+          <p className="truncate text-sm font-medium">{entry.description || 'Work logged'}</p>
+          <div className="vm-faint mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
             {showMember && (
               <>
                 <span>{entry.member_name}</span>
@@ -195,7 +195,7 @@ function EntryRow({ entry, showMember }: { entry: Entry; showMember: boolean }) 
             )}
           </div>
         </div>
-        <span className="vm-mono shrink-0 text-[15px]">{formatHoursMinutes(entry.hours)}</span>
+        <span className="vm-mono shrink-0 text-sm">{formatHoursMinutes(entry.hours)}</span>
       </div>
 
       {multiSegment && (
@@ -210,13 +210,13 @@ function EntryRow({ entry, showMember }: { entry: Entry; showMember: boolean }) 
               : 0;
             return (
               <Fragment key={i}>
-                <li className="vm-mono flex items-center gap-2.5 text-[13px]">
+                <li className="vm-mono flex items-center gap-2.5 text-xs">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-(--vm-teal-200)" aria-hidden="true" />
                   <span>{formatTime(seg.start)} – {formatTime(seg.end)}</span>
                   <span className="vm-faint">{formatBreakDuration(segDurationSec)}</span>
                 </li>
                 {gapSec > 0 && (
-                  <li className="vm-faint flex items-center gap-2.5 text-[13px]">
+                  <li className="vm-faint flex items-center gap-2.5 text-xs">
                     <span className="ml-[2.5px] h-2.5 w-px bg-(--vm-line-strong)" aria-hidden="true" />
                     <span>paused for {formatBreakDuration(gapSec)}</span>
                   </li>
@@ -279,7 +279,7 @@ export function HoursSection({
           </div>
           <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5">
             {memberHours.map((m) => (
-              <li key={m.name} className="flex items-center gap-2 text-[13px]">
+              <li key={m.name} className="flex items-center gap-2 text-xs">
                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: m.tint }} aria-hidden="true" />
                 <span>{m.name}</span>
                 <span className="vm-mono vm-faint">{formatHoursMinutes(m.hours)}</span>

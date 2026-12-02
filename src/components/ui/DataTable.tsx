@@ -17,6 +17,8 @@ export interface Column<T> {
   sortValue?: (row: T) => string | number;
   /** Fixed width, e.g. "w-12". */
   width?: string;
+  /** This column's cell in a totals row pinned below the rows. Any column with a footer adds the row. */
+  footer?: ReactNode;
 }
 
 interface DataTableProps<T> {
@@ -51,6 +53,11 @@ interface DataTableProps<T> {
   pageSize?: number;
   /** Noun for ShowMore's screen-reader label ("people"). */
   noun?: string;
+  /**
+   * Leaves out the table's own card, for a table that sits inside a card with
+   * its own header. Phone cards then stack as divided rows in that card.
+   */
+  bare?: boolean;
 }
 
 const alignClass = (align?: Column<unknown>['align']) =>
@@ -69,6 +76,7 @@ export function DataTable<T>({
   fixedLayout = false,
   pageSize,
   noun,
+  bare = false,
 }: DataTableProps<T>) {
   const [limit, setLimit] = useState(pageSize ?? Infinity);
   const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(initialSort ?? null);
@@ -102,14 +110,15 @@ export function DataTable<T>({
   };
 
   const emptyContent = emptyState ?? 'No results';
+  const hasFooter = sorted.length > 0 && columns.some((col) => col.footer !== undefined);
 
   return (
     <>
       {/* Mobile: stacked cards */}
       {mobileCard && (
-        <div className="md:hidden space-y-3">
+        <div className={bare ? 'md:hidden divide-y divide-white/[0.06]' : 'md:hidden space-y-3'}>
           {sorted.length === 0 ? (
-            <div className="glass-card rounded-xl px-4 py-10 text-center text-sm text-zinc-400">
+            <div className={`${bare ? '' : 'glass-card rounded-xl '}px-4 py-10 text-center text-sm text-zinc-400`}>
               {emptyContent}
             </div>
           ) : (
@@ -128,7 +137,7 @@ export function DataTable<T>({
       )}
 
       {/* Desktop (md+): table. If no mobileCard is supplied, the table shows on all sizes. */}
-      <div className={`${mobileCard ? 'hidden md:block' : ''} glass-card rounded-xl overflow-hidden ${className}`}>
+      <div className={`${mobileCard ? 'hidden md:block' : ''} ${bare ? '' : 'glass-card rounded-xl'} overflow-hidden ${className}`}>
         <div className="overflow-x-auto">
           <table className={`w-full border-collapse text-left ${fixedLayout ? 'table-fixed' : ''}`}>
             <thead>
@@ -188,6 +197,20 @@ export function DataTable<T>({
                 ))
               )}
             </tbody>
+            {hasFooter && (
+              <tfoot>
+                <tr className="border-t border-white/[0.08] bg-white/[0.03]">
+                  {columns.map((col) => (
+                    <td
+                      key={col.key}
+                      className={`px-4 py-3.5 text-sm font-semibold text-white align-middle ${alignClass(col.align)} ${col.className ?? ''}`}
+                    >
+                      {col.footer}
+                    </td>
+                  ))}
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </div>

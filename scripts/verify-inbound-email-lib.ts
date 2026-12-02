@@ -24,7 +24,7 @@ import { signSvix, verifySvixSignature } from '../src/lib/communications/email/s
 import { parseMessageIdList } from '../src/lib/communications/email/message-ids';
 import { createResendReceiving, inboundFromResend } from '../src/lib/communications/email/resend';
 import { headerLinesFromMap, headerValues } from '../src/lib/communications/email/headers';
-import { composeAnswer, decisionsOf } from '../src/lib/communications/inbox-decisions';
+import { asksDecision, composeAnswer, decisionsOf, PROPOSALS_WAITING } from '../src/lib/communications/inbox-decisions';
 import { prepareEmail, readableBody } from '../src/lib/communications/email/prepare';
 import { fromRfc822Head, inlineForwardedSender, isAttachedMessage, parseForwardedFrom } from '../src/lib/communications/email/forwarded';
 import { readCapped } from '../src/lib/communications/email/ingest';
@@ -320,6 +320,9 @@ async function main() {
   check([legacy.legacy, legacy.questions[0].question, legacy.questions[0].options.map((o) => o.label)],
     [true, 'The idea task could not be read.', ['Keep this as discussion on the existing idea']], 'decisions: an older question offers its proposed default as the choice');
   check(decisionsOf({ question_for_human: 'Which project is this for?', questions: null }).questions[0].options, [], 'decisions: no default, no choice but an answer');
+  // A plan with only proposals stores a placeholder so waiting counts see it; it is not a decision to answer.
+  check(asksDecision({ question_for_human: PROPOSALS_WAITING, questions: null }), false, 'decisions: proposals waiting is not a question');
+  check(asksDecision({ question_for_human: 'Which project is this for?', questions: null }), true, 'decisions: a real question is one');
   check(decisionsOf({ question_for_human: 'Should I set the default-branch? Proposed default: main', questions: null }).questions[0],
     { question: 'Should I set the default-branch?', options: [{ label: 'Main' }], recommended: 0 }, 'decisions: only "Proposed default:" splits, not a word like default-branch');
   check(decisionsOf({ question_for_human: 'Which project is this for? (Proposed default: Acme Roofing.)', questions: null }).questions[0],

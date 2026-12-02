@@ -13,7 +13,7 @@ import { avatarFace, avatarPicture } from '@/components/ui/Avatar';
  */
 
 const SIZES = {
-  xs: { box: 'h-5 w-5 text-[9px]', dot: 'h-1.5 w-1.5 ring-1' },
+  xs: { box: 'h-5 w-5 text-[11px]', dot: 'h-1.5 w-1.5 ring-1' },
   sm: { box: 'h-7 w-7 text-[11px]', dot: 'h-2 w-2 ring-[1.5px]' },
   md: { box: 'h-10 w-10 text-sm', dot: 'h-2.5 w-2.5 ring-2' },
   lg: { box: 'h-14 w-14 text-lg', dot: 'h-3 w-3 ring-2' },

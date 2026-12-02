@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react';
 import { CalendarRange, FolderKanban, TrendingUp } from 'lucide-react';
 import { Select } from '@/components/ui/inputs/Select';
 import { StatStrip } from '@/components/ui/StatStrip';
+import { DataTable, type Column } from '@/components/ui/DataTable';
+import { BarChart, type BarSeries } from '@/components/ui/BarChart';
 import { getWorkedHoursByDay } from '@/lib/time-entry-utils';
 import { computeMemberEarningsSummary } from '@/lib/finance/summary';
 import { formatHours } from '@/lib/format';
@@ -32,6 +34,28 @@ function niceStep(span: number): number {
   if (residual <= 5) return 5 * magnitude;
   return 10 * magnitude;
 }
+
+/** About four even steps across the whole span, below zero included. */
+function earningsTicks(max: number, min: number): number[] {
+  const step = niceStep(max - min);
+  const axisMax = Math.max(step, Math.ceil(max / step) * step);
+  const axisMin = Math.min(0, Math.floor(min / step) * step);
+  const ticks: number[] = [];
+  for (let value = axisMin; value <= axisMax + step / 2; value += step) ticks.push(value);
+  return ticks;
+}
+
+const EARNINGS_SERIES: BarSeries[] = [
+  {
+    key: 'approved',
+    label: 'Approved',
+    fill: 'bg-emerald-500',
+    hoverFill: 'group-hover:bg-emerald-600',
+    negativeFill: 'bg-rose-400',
+    chip: 'bg-emerald-500/15',
+  },
+  { key: 'pending', label: 'Pending', fill: 'bg-amber-300', hoverFill: 'group-hover:bg-amber-400', chip: 'bg-amber-500/15' },
+];
 
 export function EmployeeEarningsDashboard({
   projects,
@@ -167,28 +191,38 @@ export function EmployeeEarningsDashboard({
     return { startKey, todayKey, bars, approved, pending, paid, owed, hours, byProject };
   }, [data, preset, projects, locale]);
 
-  const visibleValues = dashboard.bars.map((bar) => {
-    const approved = showApproved ? bar.approved : 0;
-    const pending = showPending ? bar.pending : 0;
-    return {
-      positive: Math.max(0, approved) + Math.max(0, pending),
-      negative: Math.min(0, approved),
-    };
-  });
-  const rawMax = Math.max(1, ...visibleValues.map((value) => value.positive));
-  const rawMin = Math.min(0, ...visibleValues.map((value) => value.negative));
-  const step = niceStep(rawMax - rawMin);
-  const axisMax = Math.max(step, Math.ceil(rawMax / step) * step);
-  const axisMin = Math.min(0, Math.floor(rawMin / step) * step);
-  const axisRange = axisMax - axisMin;
-  const zeroBottom = (Math.abs(axisMin) / axisRange) * 100;
-  const positiveArea = (axisMax / axisRange) * 100;
-  const negativeArea = (Math.abs(axisMin) / axisRange) * 100;
-  const axisTicks: number[] = [];
-  for (let value = axisMin; value <= axisMax + step / 2; value += step) axisTicks.push(value);
-  const hasChartData = dashboard.bars.some(
-    (bar) => Math.abs(bar.approved) > 0.005 || bar.pending > 0.005,
-  );
+  type ProjectEarningsRow = (typeof dashboard.byProject)[number];
+  const projectColumns: Column<ProjectEarningsRow>[] = [
+    {
+      key: 'project',
+      header: 'Project',
+      className: 'pl-5',
+      render: (project) => <ProjectName name={project.name} color={project.color} />,
+    },
+    {
+      key: 'approved',
+      header: 'Approved',
+      align: 'right',
+      width: 'w-32',
+      render: (project) => <span className="font-semibold text-emerald-400">{formatMoney(project.approved)}</span>,
+    },
+    {
+      key: 'pending',
+      header: 'Pending',
+      align: 'right',
+      width: 'w-32',
+      render: (project) => <span className="font-semibold text-amber-400">{formatMoney(project.pending)}</span>,
+    },
+    {
+      key: 'hours',
+      header: 'Hours',
+      align: 'right',
+      width: 'w-28',
+      className: 'pr-5',
+      render: (project) => <span className="font-medium text-violet-400">{formatHours(project.hours)}</span>,
+    },
+  ];
+
   // Approved hours with no pay rate in force earn $0, so say why.
   const approvedWithoutRate = data.entries.some(
     (entry) =>
@@ -246,121 +280,38 @@ export function EmployeeEarningsDashboard({
           </span>
         </div>
         <div className="px-5 pb-4 pt-5">
-          {!showApproved && !showPending ? (
-            <ChartEmpty
-              title="No data series selected"
-              detail="Turn on Approved or Pending below"
-            />
-          ) : !hasChartData ? (
-            <ChartEmpty
-              title="No earnings in this range"
-              detail="Submitted and approved time will appear here"
-            />
-          ) : (
-            <div className="flex h-72 gap-2">
-              <div className="flex w-12 flex-col justify-between py-0.5 text-right">
-                {[...axisTicks].reverse().map((tick) => (
-                  <span key={tick} className="text-[11px] font-medium text-zinc-500">
-                    {money.compact(tick)}
-                  </span>
-                ))}
-              </div>
-              <div className="relative flex-1">
-                {axisTicks.map((tick) => (
-                  <div
-                    key={tick}
-                    className={`absolute inset-x-0 border-t ${tick === 0 && axisMin < 0 ? 'border-white/[0.12]' : 'border-white/[0.06]'}`}
-                    style={{ top: `${((axisMax - tick) / axisRange) * 100}%` }}
-                  />
-                ))}
-                <div className="relative z-[1] flex h-full items-stretch gap-[3px]">
-                  {dashboard.bars.map((bar, index) => {
-                    const approved = showApproved ? bar.approved : 0;
-                    const pending = showPending ? bar.pending : 0;
-                    const approvedPositive = Math.max(0, approved);
-                    const approvedNegative = Math.min(0, approved);
-                    const approvedPositiveHeight = (approvedPositive / axisMax) * 100;
-                    const pendingHeight = (pending / axisMax) * 100;
-                    const negativeHeight =
-                      axisMin < 0 ? (Math.abs(approvedNegative) / Math.abs(axisMin)) * 100 : 0;
-                    const labelStep = Math.max(1, Math.floor(dashboard.bars.length / 6));
-                    const showLabel =
-                      index === 0 || index === dashboard.bars.length - 1 || index % labelStep === 0;
-                    return (
-                      <div key={bar.dateKey} className="group relative min-w-0 flex-1">
-                        <div
-                          className="absolute inset-x-0 flex flex-col justify-end"
-                          style={{ bottom: `${zeroBottom}%`, height: `${positiveArea}%` }}
-                        >
-                          {pending > 0 && (
-                            <div
-                              className="w-full rounded-t bg-amber-300 transition-colors group-hover:bg-amber-400"
-                              style={{ height: `${Math.max(pendingHeight, 1.5)}%` }}
-                            />
-                          )}
-                          {approvedPositive > 0 && (
-                            <div
-                              className={`w-full bg-emerald-500 transition-colors group-hover:bg-emerald-600 ${pending <= 0 ? 'rounded-t' : ''}`}
-                              style={{ height: `${Math.max(approvedPositiveHeight, 1.5)}%` }}
-                            />
-                          )}
-                        </div>
-                        {approvedNegative < 0 && (
-                          <div
-                            className="absolute inset-x-0"
-                            style={{ top: `${positiveArea}%`, height: `${negativeArea}%` }}
-                          >
-                            <div
-                              className="w-full rounded-b bg-rose-400"
-                              style={{ height: `${Math.max(negativeHeight, 2)}%` }}
-                            />
-                          </div>
-                        )}
-                        {(Math.abs(approved) > 0.005 || pending > 0.005) && (
-                          <div className="pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 z-20 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-surface-overlay border border-white/[0.08] px-2.5 py-2 text-[11px] text-white shadow-lg group-hover:block">
-                            <p className="mb-1 font-semibold text-zinc-200">{bar.label}</p>
-                            {Math.abs(approved) > 0.005 && (
-                              <p>
-                                Approved{' '}
-                                <span className="ml-2 font-semibold">{formatMoney(approved)}</span>
-                              </p>
-                            )}
-                            {pending > 0.005 && (
-                              <p>
-                                Pending{' '}
-                                <span className="ml-2 font-semibold">{formatMoney(pending)}</span>
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {showLabel && (
-                          <span className="absolute top-[calc(100%+8px)] left-1/2 w-16 -translate-x-1/2 truncate text-center text-[11px] font-medium text-zinc-500">
-                            {bar.label}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-          <div className="mt-8 flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-3">
-            <LegendButton
-              label="Approved"
-              active={showApproved}
-              color="bg-emerald-500"
-              activeClass="bg-emerald-500/15"
-              onClick={() => setShowApproved((value) => !value)}
-            />
-            <LegendButton
-              label="Pending"
-              active={showPending}
-              color="bg-amber-300"
-              activeClass="bg-amber-500/15"
-              onClick={() => setShowPending((value) => !value)}
-            />
-          </div>
+          <BarChart
+            label="Daily earnings"
+            icon={<TrendingUp />}
+            empty={{ title: 'No earnings in this range', description: 'Submitted and approved time will appear here' }}
+            noneSelected={{ title: 'No data series selected', description: 'Turn on Approved or Pending below' }}
+            bars={dashboard.bars}
+            barKey={(bar) => bar.dateKey}
+            barLabel={(bar) => bar.label}
+            series={EARNINGS_SERIES}
+            value={(bar, key) => (key === 'approved' ? bar.approved : bar.pending)}
+            visible={{ approved: showApproved, pending: showPending }}
+            onToggle={(key) => (key === 'approved' ? setShowApproved((v) => !v) : setShowPending((v) => !v))}
+            formatTick={(tick) => money.compact(tick)}
+            ticks={earningsTicks}
+            renderTooltip={(bar, visible) => (
+              <>
+                <p className="mb-1 font-semibold text-zinc-200">{bar.label}</p>
+                {Math.abs(visible.approved) > 0.005 && (
+                  <p>
+                    Approved{' '}
+                    <span className="ml-2 font-semibold">{formatMoney(visible.approved)}</span>
+                  </p>
+                )}
+                {visible.pending > 0.005 && (
+                  <p>
+                    Pending{' '}
+                    <span className="ml-2 font-semibold">{formatMoney(visible.pending)}</span>
+                  </p>
+                )}
+              </>
+            )}
+          />
         </div>
       </section>
 
@@ -370,77 +321,42 @@ export function EmployeeEarningsDashboard({
             <FolderKanban size={18} className="text-zinc-400" />
             <h2 className="font-semibold text-white">By project</h2>
           </div>
-          <div className="grid grid-cols-[1fr_auto_auto_auto] gap-5 border-b border-white/[0.06] px-5 py-2 text-[11px] font-medium text-zinc-500">
-            <span>Project</span>
-            <span className="w-24 text-right">Approved</span>
-            <span className="w-24 text-right">Pending</span>
-            <span className="w-20 text-right">Hours</span>
-          </div>
-          <div className="divide-y divide-white/[0.06]">
-            {dashboard.byProject.map((project) => (
-              <div
-                key={project.projectId}
-                className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-5 px-5 py-3.5"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
-                    style={{ backgroundColor: project.color }}
-                  />
-                  <span className="truncate text-sm font-medium text-white">{project.name}</span>
-                </div>
-                <span className="w-24 text-right text-sm font-semibold text-emerald-400">
-                  {formatMoney(project.approved)}
-                </span>
-                <span className="w-24 text-right text-sm font-semibold text-amber-400">
-                  {formatMoney(project.pending)}
-                </span>
-                <span className="w-20 text-right text-sm font-medium text-violet-400">
-                  {formatHours(project.hours)}
-                </span>
+          <DataTable
+            bare
+            columns={projectColumns}
+            data={dashboard.byProject}
+            keyExtractor={(project) => project.projectId}
+            mobileCard={(project) => (
+              <div className="px-4 py-3.5">
+                <ProjectName name={project.name} color={project.color} />
+                <dl className="mt-2.5 grid grid-cols-3 gap-3 text-sm">
+                  <div>
+                    <dt className="text-xs text-zinc-500">Approved</dt>
+                    <dd className="mt-0.5 font-semibold text-emerald-400">{formatMoney(project.approved)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-zinc-500">Pending</dt>
+                    <dd className="mt-0.5 font-semibold text-amber-400">{formatMoney(project.pending)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-zinc-500">Hours</dt>
+                    <dd className="mt-0.5 font-medium text-violet-400">{formatHours(project.hours)}</dd>
+                  </div>
+                </dl>
               </div>
-            ))}
-          </div>
+            )}
+          />
         </section>
       )}
     </div>
   );
 }
 
-function ChartEmpty({ title, detail }: { title: string; detail: string }) {
+function ProjectName({ name, color }: { name: string; color: string }) {
   return (
-    <div className="flex h-72 flex-col items-center justify-center text-center">
-      <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06]">
-        <TrendingUp size={18} className="text-zinc-500" />
-      </span>
-      <p className="text-sm font-medium text-zinc-400">{title}</p>
-      <p className="mt-1 text-xs text-zinc-500">{detail}</p>
+    <div className="flex min-w-0 items-center gap-2.5">
+      <span className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ backgroundColor: color }} />
+      <span className="truncate text-sm font-medium text-white">{name}</span>
     </div>
-  );
-}
-
-function LegendButton({
-  label,
-  active,
-  color,
-  activeClass,
-  onClick,
-}: {
-  label: string;
-  active: boolean;
-  color: string;
-  activeClass: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors ${active ? activeClass : 'opacity-40 hover:opacity-70'}`}
-    >
-      <span className={`h-2.5 w-2.5 rounded-sm ${active ? color : 'bg-zinc-300'}`} />
-      <span className="text-[11px] font-medium text-zinc-300">{label}</span>
-    </button>
   );
 }
