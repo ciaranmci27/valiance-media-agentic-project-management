@@ -15,7 +15,7 @@ import { detectAutoMail } from '../src/lib/communications/email/auto-mail';
 import { extractNewText, isForwardedMessage } from '../src/lib/communications/email/quoted';
 import { htmlToText } from '../src/lib/communications/email/html-text';
 import { compactLinks, hasQuotedHtml, inlineImageIds, isTrackingLink, linkParts, normalizeContentId, opensAsHtml, realLink, shortUrl } from '../src/lib/communications/email/display';
-import { alertSeriesKey, sortEmail } from '../src/lib/communications/sorting';
+import { alertSeriesKey, canRepeatAlert, filterRepeatAlert, repeatAlertKey, sortEmail } from '../src/lib/communications/sorting';
 import { evaluateAuth, parseAuthenticationResults } from '../src/lib/communications/email/auth-results';
 import { organizationalDomain, parseAddressList, normalizeAddress, validateClientSenderAddress } from '../src/lib/communications/email/addresses';
 import { isPublicEmailDomain, validateClientDomain } from '../src/lib/communications/email/public-domains';
@@ -140,6 +140,42 @@ async function main() {
   check(detectAutoMail({ headers: [{ name: 'x-autorespond', value: 'yes' }], fromAddress: 'x@y.example' }), 'autoreply: x-autorespond', 'X-Autorespond');
   check(detectAutoMail({ headers: [{ name: 'list-id', value: '<l.example>' }], fromAddress: 'x@y.example' }), 'list: list-id', 'List-Id');
 
+  // No list headers: an unsubscribe footer in the message's own text marks a newsletter; a person never.
+  const mail = (fields: { subject?: string; text?: string | null; html?: string | null; from?: string; inReplyTo?: string }) => prepareEmail({
+    provider: 'resend', provider_email_id: 'e-body', received_at: null, delivered_to: ['planner@agency.example'], message_id: '<body-1@x.example>',
+    in_reply_to: fields.inReplyTo ? [fields.inReplyTo] : [], references: [], subject: fields.subject ?? 'Spring collection is here', date: null,
+    from: { address: fields.from ?? 'hello@brightbrand.example', name: 'Bright' }, to: [{ address: 'planner@agency.example', name: '' }], cc: [], reply_to: [],
+    headers: [{ name: 'from', value: 'hello@brightbrand.example' }], text: fields.text ?? null, html: fields.html ?? null, provider_auth: null, raw: null, attachments: [],
+  }, { trustedAuthservIds: [] }).message.auto_mail_reason;
+  const footerText = 'New styles just landed. Shop the spring edit today.\n\nBright Brand, 12 Market St, Portland OR\nYou are receiving this email because you signed up at brightbrand.example.\nUnsubscribe: https://brightbrand.example/u/8f2a';
+  check(mail({ text: footerText }), 'Unsubscribe link (newsletter)', 'body: a text footer with an unsubscribe link is a newsletter');
+  check(mail({ html: '<p>New styles just landed.</p><p style="font-size:11px"><a href="https://links.brightbrand.example/manage?u=8f2a">Manage preferences</a> | <a href="https://links.brightbrand.example/unsubscribe?u=8f2a">Unsubscribe</a></p>' }),
+    'Unsubscribe link (newsletter)', 'body: an HTML-only footer with unsubscribe links is a newsletter');
+  check(mail({ text: 'Hi team, the March numbers are in.\n\nThanks', html: '<p>Hi team, the March numbers are in.</p><p><a href="https://news.example/unsubscribe?u=1">Unsubscribe</a></p>' }),
+    'Unsubscribe link (newsletter)', 'body: an unsubscribe footer only in the HTML part still counts');
+  check(mail({ from: 'dana@acme-roofing.example', subject: 'Re: your newsletter', text: 'Hi, please unsubscribe me from your newsletter, I get too many emails.\n\nThanks,\nDana' }),
+    null, 'body: a person asking to be unsubscribed is not a newsletter');
+  check(mail({ from: 'dana@acme-roofing.example', subject: 'Re: Spring collection is here', text: `Did you see this? Worth copying for our launch.\n\nDana\n\nOn Mon, Mar 3, 2026 at 9:00 AM Bright <hello@brightbrand.example> wrote:\n> ${footerText.split('\n').join('\n> ')}`,
+    html: '<div>Did you see this? Worth copying for our launch.<br>Dana</div><div class="gmail_quote"><div>On Mon, Mar 3, 2026 at 9:00 AM Bright wrote:</div><blockquote>New styles just landed. <a href="https://brightbrand.example/unsubscribe">Unsubscribe</a></blockquote></div>' }),
+    null, 'body: a person replying to a newsletter (quoted below) is not one');
+  check(mail({ from: 'dana@acme-roofing.example', subject: 'Fwd: Spring collection is here', text: `Ideas for our launch.\n\n---------- Forwarded message ---------\nFrom: Bright <hello@brightbrand.example>\n\n${footerText}` }),
+    null, 'body: a person forwarding a newsletter is not one');
+  // A person writing about unsubscribe pages, links or footer copy is not a newsletter.
+  for (const text of [
+    'Hi, the page at https://acme.com/unsubscribe returns a 404, can you fix it',
+    'Hi Sam,\n\nThe unsubscribe link in the footer goes nowhere, see here',
+    'Please change the footer copy to: If you no longer wish to receive these emails, unsubscribe here.',
+    'Can you add an opt out page at https://acme.com/opt-out\n\nThanks,\nDana',
+  ]) check(mail({ from: 'dana@acme-roofing.example', subject: 'Website footer', text }), null, `body: a person writing "${text.slice(0, 40)}" is not a newsletter`);
+  check(mail({ subject: 'Spring collection is here', inReplyTo: '<thread-1@agency.example>', text: footerText }), null, 'body: a reply is never a newsletter by its footer');
+  check(mail({ from: 'hello@vercel.example', subject: 'Vercel Ship recap', text: 'Here is everything we launched at Ship.\n\nRead the recap: https://vercel.example/blog/ship\n\nVercel Inc., 440 N Barranca Ave #4133, Covina, CA 91723\n\nUnsubscribe from Vercel marketing emails: https://vercel.example/email-preferences?token=abc' }),
+    'Unsubscribe link (newsletter)', 'body: a product newsletter with an unsubscribe line is a newsletter');
+  check(mail({ from: 'team@hectorai.example', subject: 'This week in Amazon ads', html: '<h1>This week in Amazon ads</h1><p>Three changes to Sponsored Products bidding.</p><p><a href="https://hectorai.example/read">Read more</a></p><table><tr><td>Hector AI, 2 Main St</td></tr><tr><td><a href="https://hectorai.example/prefs?u=1">Update your preferences</a> · <a href="https://hectorai.example/unsub?u=1">Unsubscribe</a></td></tr></table>' }),
+    'Unsubscribe link (newsletter)', 'body: an HTML newsletter with a preferences and unsubscribe footer is a newsletter');
+  const footerReason = 'Unsubscribe link (newsletter)';
+  const contactSort = sortEmail({ fromAddress: 'dana@acme-roofing.example', subject: 'Quarterly update', text: footerText, autoMailReason: footerReason, fromTeam: false, knownPerson: true, filterAutoMail: true, rules: [] });
+  check([contactSort.kind, contactSort.action], ['person', 'triage'], 'body: a footer never makes a known contact\'s mail bulk');
+
   // Replies, forwards, HTML.
   const gmail = await prepared('gmail-reply.eml');
   check(gmail.result.message.new_text, 'Looks great! Two changes please:\n1. Make the phone number bigger.\n2. Swap the photo for the one with the red truck.\n\nThanks,\nDana', 'Gmail reply: wrapped attribution and quotes stripped');
@@ -216,6 +252,27 @@ async function main() {
   check(sort('billing@tool.example', 'Your payment failed', '', { autoMailReason: 'list: list-unsubscribe' }), ['triage', 'notification', 'account_risk'], 'sort: bulk mail about an account problem gets through');
   check(sort('no-reply@okendo.io', 'Plan Limit is at 90%', '', { filterAutoMail: false }), ['fyi', 'notification', 'usage'], 'sort: an inbox that keeps bulk mail only filters by rule');
   check(alertSeriesKey('❗ Your Okendo Plan Limit is at 75%') === alertSeriesKey('❗ Your Okendo Plan Limit is at 90%'), true, 'sort: alerts that differ by a number are one series');
+
+  // Repeat alerts: an hourly "run failed" is one series with itself; invoices with other numbers are not.
+  const runFailed = sortEmail({ fromAddress: 'alerts@datahealth.example', subject: 'Data health: run failed', text: 'The 14:00 UTC run failed: Shopify sync timed out.',
+    autoMailReason: null, fromTeam: false, knownPerson: false, filterAutoMail: true, rules: [] });
+  check([runFailed.kind, runFailed.topic, runFailed.action, canRepeatAlert(runFailed)], ['notification', 'update', 'fyi', true], 'repeat: a failed-run alert is a notification that can repeat');
+  check(repeatAlertKey('update', 'Data health:  run failed') === repeatAlertKey('update', 'data health: run failed'), true, 'repeat: the same subject is one series');
+  check(repeatAlertKey('money', 'Invoice 1042 is due') === repeatAlertKey('money', 'Invoice 1043 is due'), false, 'repeat: an invoice with another number is a new one');
+  check(repeatAlertKey('usage', 'Plan limit at 75%') === repeatAlertKey('usage', 'Plan limit at 90%'), true, 'repeat: usage alerts keep their climbing series');
+  const repeated = filterRepeatAlert(runFailed, true);
+  check([repeated.action, repeated.reason], ['ignore', 'Filtered: the same alert from this sender was already triaged in the last day.'], 'repeat: an alert already triaged today is filtered with a reason');
+  check(filterRepeatAlert(runFailed, false).action, 'fyi', 'repeat: the first one is still triaged');
+  const signIn = sortEmail({ fromAddress: 'no-reply@accounts.example', subject: 'New sign-in to your account', text: '', autoMailReason: null, fromTeam: false, knownPerson: false, filterAutoMail: true, rules: [] });
+  check([canRepeatAlert(signIn), filterRepeatAlert(signIn, true).action], [false, 'triage'], 'repeat: a security notice is never a repeat');
+  const receipt = sortEmail({ fromAddress: 'receipts@stripe.example', subject: 'Your receipt from Acme Hosting', text: 'This is your receipt for $49.00.', autoMailReason: null, fromTeam: false, knownPerson: false, filterAutoMail: true, rules: [] });
+  check([receipt.topic, canRepeatAlert(receipt)], ['receipt', false], 'repeat: a receipt is never a repeat (each is a payment)');
+  // Two failed payments with the same words are two events: each reaches a person.
+  const paymentFailed = sortEmail({ fromAddress: 'billing@stripe.example', subject: 'Your payment failed', text: 'We could not charge your card for invoice 1042.', autoMailReason: null, fromTeam: false, knownPerson: false, filterAutoMail: true, rules: [] });
+  check([['money', 'account_risk'].includes(paymentFailed.topic ?? ''), canRepeatAlert(paymentFailed), filterRepeatAlert(paymentFailed, true).action === 'ignore'], [true, false, false], 'repeat: a failed payment is never filtered as a repeat');
+  const ruled = sortEmail({ fromAddress: 'alerts@datahealth.example', subject: 'Data health: run failed', text: '', autoMailReason: null, fromTeam: false, knownPerson: false, filterAutoMail: true,
+    rules: [{ id: 'r-dh', match_kind: 'domain', match_value: 'datahealth.example', topic: null, action: 'always' }] });
+  check(filterRepeatAlert(ruled, true).action, 'always', 'repeat: a sender rule decides first');
 
   // Display: links cut to their site, which body opens first, inline image ids.
   const tracking = 'https://www.upwork.com/ab/notifications/track?id=9f8e7d6c5b4a39281706f5e4d3c2b1a0&u=1';

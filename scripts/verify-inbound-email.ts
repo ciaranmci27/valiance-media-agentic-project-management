@@ -265,6 +265,45 @@ async function main() {
     check('rules: each email a rule sorts counts as a hit', ruleAfter.hit_count === 2 && !!ruleAfter.last_hit_at, ruleAfter);
     await db.query('UPDATE pm.sender_rules SET disabled_at = now() WHERE id=$1', [rule.id]);
 
+    // A known client's mail through a tool that adds an unsubscribe footer is still their mail: direct, not bulk.
+    await add('client-footer.eml', 're_client_footer');
+    await deliver('re_client_footer');
+    const [clientFooter] = await messageBy('client-footer-1@birchpartners.example');
+    check('auto-mail: a known client\'s mail with an unsubscribe footer is a person\'s, delivered direct, with no bulk reason',
+      clientFooter.kind === 'person' && clientFooter.status === 'new' && clientFooter.delivery === 'direct' && clientFooter.auto_mail_reason === null,
+      { kind: clientFooter.kind, status: clientFooter.status, delivery: clientFooter.delivery, reason: clientFooter.auto_mail_reason });
+
+    // An hourly alert: open, the next one replaces it; already triaged, the next one is filtered.
+    const runAlert = (n: string, hour: string) => ({ N: n, HOUR: hour });
+    await add('run-failed.eml', 're_run_1', {}, runAlert('1', '14'));
+    await deliver('re_run_1');
+    await add('run-failed.eml', 're_run_2', {}, runAlert('2', '15'));
+    await deliver('re_run_2');
+    const [run1] = await messageBy('run-failed-1@datahealth.example');
+    const [run2] = await messageBy('run-failed-2@datahealth.example');
+    check('alerts: the same alert again replaces the open one', run2.status === 'new' && run1.status === 'handled' && run1.superseded_by === run2.id, { run1, run2 });
+    await db.query("UPDATE pm.messages SET status = 'handled' WHERE id = $1", [run2.id]);
+    await add('run-failed.eml', 're_run_3', {}, runAlert('3', '16'));
+    await deliver('re_run_3');
+    const [run3] = await messageBy('run-failed-3@datahealth.example');
+    check('alerts: the same alert after one was triaged today is filtered, with a reason',
+      run3.status === 'ignored' && /already triaged in the last day/.test(run3.sort_reason ?? ''), run3);
+
+    // A form sends every submission with the same subject: each person's message is its own, never a repeat.
+    const form = (n: string, name: string, email: string, text: string) => ({ HOUR: n, ID: n, BODY_HOUR: n, NAME: name, EMAIL: email, MESSAGE: text });
+    await add('form-submission.eml', 're_form_1', {}, form('1', 'Priya Shah', 'priya@shahbakery.example', 'Do you build Shopify stores for bakeries? We need online ordering by March.'));
+    await deliver('re_form_1');
+    await add('form-submission.eml', 're_form_2', {}, form('2', 'Tom Reed', 'tom@reedplumbing.example', 'Our site is down since this morning, can someone call me back?'));
+    await deliver('re_form_2');
+    const [form1] = await messageBy('form-submission-1@forms.example');
+    const [form2] = await messageBy('form-submission-2@forms.example');
+    check('alerts: a second form submission from someone else does not replace the first', form1.status === 'new' && form1.superseded_by === null && form2.status === 'new', { form1, form2 });
+    await db.query("UPDATE pm.messages SET status = 'handled' WHERE id IN ($1, $2)", [form1.id, form2.id]);
+    await add('form-submission.eml', 're_form_3', {}, form('3', 'Ana Ortiz', 'ana@ortizlaw.example', 'Please send a quote for a new law firm website.'));
+    await deliver('re_form_3');
+    const [form3] = await messageBy('form-submission-3@forms.example');
+    check('alerts: a form submission after others were triaged today is still triaged', form3.status === 'new' && form3.sort_action !== 'ignore', form3);
+
     await add('many-attachments.eml', 're_many');
     await deliver('re_many');
     const [many] = await messageBy('attach-8@acme-roofing.example');
@@ -442,7 +481,10 @@ async function main() {
     check('detail: the whole thread oldest first, with candidates and no project yet', shown.status === 200 && d.thread.messages.length >= 3 && d.thread.messages[0].id === orig.id
       && [reply.id, followup.id].every((id) => d.thread.messages.some((m: Payload) => m.id === id))
       && d.candidates.length === 2 && d.project === null && d.auth.trust === 'trusted' && d.from.name === 'Dana Wu', { status: shown.status, n: d?.thread?.messages?.map((m: Payload) => m.subject), c: d.candidates, p: d.project, a: d.auth, f: d.from });
-    check('detail: text, HTML as text and new_text', d.text.includes('Looks great!') && d.html_text.includes('Make the phone number bigger.') && !/<(div|br|li|ol)\b/.test(d.html_text), d.html_text);
+    check('detail: text and new_text; HTML as text only when text has no words', d.text.includes('Looks great!') && d.new_text.startsWith('Looks great!')
+      && d.html_text === null && d.html_text_omitted === true, d.html_text);
+    const htmlOnlyRead = (await api(detail.GET, 'GET', `/api/v1/inbound-emails/${htmlOnly.id}`, keys.planner, { id: htmlOnly.id })).body.data;
+    check('detail: HTML-only mail reads its HTML as text', htmlOnlyRead.text === null && htmlOnlyRead.html_text.includes('logo folder') && !/<(div|br|li|ol|p)\b/.test(htmlOnlyRead.html_text) && htmlOnlyRead.html_text_omitted === false, htmlOnlyRead.html_text);
     const manyDetail = (await api(detail.GET, 'GET', `/api/v1/inbound-emails/${many.id}`, keys.planner, { id: many.id })).body.data;
     const readable = Object.fromEntries(manyDetail.attachments.map((a: Payload) => [a.filename, [a.kind, a.agent_readable]]));
     check('detail: attachment kinds and readability', JSON.stringify(readable) === JSON.stringify({ 'truck.png': ['image', true], 'signed-quote.pdf': ['pdf', true], 'notes.txt': ['text', true], 'prices.csv': ['text', true], 'old-brief.docx': ['other', false] }), readable);
@@ -995,8 +1037,8 @@ async function main() {
     const refusedBy = async (sql: string, params: unknown[] = []) => {
       try { await db.query(sql, params); return ''; } catch (error) { return (error as Error).message; }
     };
-    const rawMail = (mail: { from: string; to: string; subject: string; id: string; inReplyTo?: string }) => Buffer.from([
-      `From: ${mail.from}`, `To: ${mail.to}`, `Subject: ${mail.subject}`, 'Date: Mon, 05 Oct 2026 12:00:00 -0400', `Message-ID: <${mail.id}>`,
+    const rawMail = (mail: { from: string; to: string; cc?: string; subject: string; id: string; inReplyTo?: string }) => Buffer.from([
+      `From: ${mail.from}`, `To: ${mail.to}`, ...(mail.cc ? [`Cc: ${mail.cc}`] : []), `Subject: ${mail.subject}`, 'Date: Mon, 05 Oct 2026 12:00:00 -0400', `Message-ID: <${mail.id}>`,
       ...(mail.inReplyTo ? [`In-Reply-To: <${mail.inReplyTo}>`, `References: <${mail.inReplyTo}>`] : []),
       'MIME-Version: 1.0', 'Content-Type: text/plain; charset="UTF-8"', '', 'Hello, a quick note about the project.', '',
     ].join('\r\n'));
@@ -1091,6 +1133,20 @@ async function main() {
       ['morgan@agency.example'], [`planner@${RELAY}`]);
     const [toYou] = await messageBy('your-address@acme-roofing.example');
     check('your addresses: mail to one of them is direct, not blind-copied', toYou?.delivery === 'direct', toYou?.delivery);
+    // A plus tag is the same address: To or Cc morgan+demo@ is mail written to morgan@.
+    await sendRaw('re_your_address_tag', { from: 'Dana Wu <dana@acme-roofing.example>', to: 'Morgan <Morgan+Demo@agency.example>', subject: 'Signature request', id: 'your-address-tag@acme-roofing.example' },
+      ['morgan+demo@agency.example'], [`planner@${RELAY}`]);
+    await sendRaw('re_your_address_tag_cc', { from: 'Dana Wu <dana@acme-roofing.example>', to: 'Lee <lee@acme-roofing.example>', cc: 'morgan+demo@agency.example', subject: 'Signature request copy', id: 'your-address-tag-cc@acme-roofing.example' },
+      ['morgan+demo@agency.example'], [`planner@${RELAY}`]);
+    await sendRaw('re_your_address_tag_bcc', { from: 'Dana Wu <dana@acme-roofing.example>', to: 'Lee <lee@acme-roofing.example>', subject: 'Signature request blind', id: 'your-address-tag-bcc@acme-roofing.example' },
+      ['morgan+demo@agency.example'], [`planner@${RELAY}`]);
+    const tagDelivery = await Promise.all(['your-address-tag', 'your-address-tag-cc', 'your-address-tag-bcc']
+      .map(async (key) => (await messageBy(`${key}@acme-roofing.example`))[0]?.delivery));
+    check('your addresses: a plus tag in To is direct, in Cc is cc, in neither is bcc', JSON.stringify(tagDelivery) === '["direct","cc","bcc"]', tagDelivery);
+    // Gone again, so the rest of the run (and the API snapshot) never sees them.
+    const tagThreads = (await rows(db, "SELECT thread_id FROM pm.messages WHERE internet_message_id LIKE 'your-address-tag%'")).map((row) => row.thread_id);
+    await db.query("DELETE FROM pm.messages WHERE internet_message_id LIKE 'your-address-tag%'");
+    await db.query('DELETE FROM pm.conversations WHERE id = ANY($1)', [tagThreads]);
     const [stamped] = await rows(db, 'SELECT last_received_at FROM pm.endpoints WHERE id = $1', [ownerAddress.id]);
     check('your addresses: one with no relay of its own knows its last email', !!stamped?.last_received_at, stamped);
     // Unlisted: an address on your own domain is suggested; a client's staff never are, even
@@ -1907,6 +1963,24 @@ async function main() {
       const sources = await inbox.taskSourceEmails(owner, otherTask.id);
       check("tasks: a task's communication lists the email, its relation and who linked it",
         sources.emails.length === 1 && sources.emails[0].relation === 'related' && sources.emails[0].by === 'person', sources);
+
+      // An agent that creates a task through the API with the email as its
+      // source, then links it, made the link: no triage, but linked_by is the agent.
+      const [apiTask] = await rows(db, "INSERT INTO tasks (title, project_id, status, created_by) VALUES ('Send the signed quote back', $1, 'todo', $2) RETURNING id", [ids.acme, ids.planner]);
+      await asService(db, () => db.query("INSERT INTO pm.task_links(message_id, task_id, relation, linked_by) VALUES ($1,$2,'created',$3)", [reply.id, apiTask.id, ids.planner]));
+      // An older link with no one recorded, to a task the agent created.
+      const [olderTask] = await rows(db, "INSERT INTO tasks (title, project_id, status, created_by) VALUES ('Book the photo shoot', $1, 'todo', $2) RETURNING id", [ids.acme, ids.planner]);
+      await asService(db, () => db.query("INSERT INTO pm.task_links(message_id, task_id, relation) VALUES ($1,$2,'created')", [reply.id, olderTask.id]));
+      // A person linking the agent's task: still the person's link.
+      await asService(db, () => db.query("INSERT INTO pm.task_links(message_id, task_id, relation, linked_by) VALUES ($1,$2,'related',$3)", [reply.id, apiTask.id, ids.owner]));
+      const madeBy = (await inbox.threadDetail(owner, reply.thread_id)).messages.find((m) => m.id === reply.id)?.linked_tasks
+        .filter((l) => l.task_id === apiTask.id || l.task_id === olderTask.id).map((l) => `${l.task_id === apiTask.id ? 'api' : 'older'}:${l.relation}:${l.by}`).sort();
+      check("links: an agent's API link and an older link to an agent's task read as the agent's; a person's link to it stays theirs",
+        JSON.stringify(madeBy) === JSON.stringify(['api:created:agent', 'api:related:person', 'older:created:agent']), madeBy);
+      const apiSources = await inbox.taskSourceEmails(owner, apiTask.id);
+      check("tasks: the task's communication says the agent linked it, and the person their own link",
+        JSON.stringify(apiSources.emails.map((e) => `${e.relation}:${e.by}`).sort()) === JSON.stringify(['created:agent', 'related:person']), apiSources.emails);
+      await asService(db, () => db.query('DELETE FROM pm.task_links WHERE task_id = ANY($1)', [[apiTask.id, olderTask.id]]));
       const removed = await links.unlinkThreadTask(owner, reply.thread_id, otherTask.id);
       check('links: unlinking removes the link and leaves the task', removed.removed === 1
         && (await inbox.listThreads(owner, { ...allThreads, taskId: otherTask.id })).total === 0
@@ -2157,6 +2231,79 @@ async function main() {
       if (storedLines === null || process.env.INBOX_SNAPSHOT === 'update') await writeFile(snapshotPath, `${normalized}\n`);
       else check('snapshot: agent API and Inbox responses match the stored snapshot', storedLines.join('\n') === lines.join('\n'),
         lines.map((line, i) => [i + 1, line, storedLines[i]]).find(([, line, was]) => line !== was));
+    }
+
+    // ---- A read stays under its budget, with addressing facts -------------
+    {
+      // Sam's personal inbox, with an alias that forwards to it.
+      const personal = randomUUID();
+      await db.query(`INSERT INTO pm.inboxes(id, name, address, owner_member_id, aliases) VALUES ($1,'Sam personal','sam.inbox@agency.example',$2,ARRAY['sam.alias@agency.example'])`, [personal, ids.owner]);
+      const conversationIn = async (inbox: string, subject: string) =>
+        (await rows(db, `INSERT INTO pm.conversations (inbox_id, subject_normalized, channel, last_message_at) VALUES ($1,$2,'email',now()) RETURNING id`, [inbox, subject.toLowerCase()]))[0].id as string;
+      const mail = async (inbox: string, conversation: string, n: number, own: string, history: string, recipients: [string, string, string][]) => {
+        const text = history ? `${own}\n\nOn an earlier day, someone wrote:\n${history.split('\n').map((line) => `> ${line}`).join('\n')}` : own;
+        const [row] = await rows(db, `INSERT INTO pm.messages (inbox_id, thread_id, channel, status, provider, provider_email_id, internet_message_id, received_at, subject, kind, auth, text_body, html_body, new_text)
+          VALUES ($1,$2,'email','new','test',$3,$3,$4,'Re: Spring launch','person','{"trust":"trusted"}',$5,$6,$7) RETURNING id`,
+        [inbox, conversation, `budget-${conversation}-${n}@acme-roofing.example`, new Date(Date.UTC(2026, 10, 1, 9, n)).toISOString(), text, `<div>${text.replace(/\n/g, '<br>')}</div>`, own]);
+        for (const [position, [kind, address, name]] of recipients.entries())
+          await db.query('INSERT INTO pm.participants (message_id, kind, address, name, position) VALUES ($1,$2,$3,$4,$5)', [row.id, kind, address, name, position]);
+        return row.id as string;
+      };
+      const read = (id: string, query = '') => api(detail.GET, 'GET', `/api/v1/inbox/messages/${id}${query}`, keys.owner, { id });
+
+      // A 30-message thread, each quoting all before it; the newest is a 154-character reply.
+      const longThread = await conversationIn(personal, 'Spring launch');
+      const paragraph = (n: number) => `Update ${n}: ${'the banner copy, the red truck photo and the phone number all need another pass before launch. '.repeat(25)}`;
+      let history = '';
+      const threadIds: string[] = [];
+      for (let n = 1; n <= 29; n += 1) {
+        threadIds.push(await mail(personal, longThread, n, paragraph(n), history, [['from', 'dana@acme-roofing.example', 'Dana Wu'], ['to', 'sam.inbox@agency.example', 'Sam']]));
+        history = `${paragraph(n)}\n${history}`;
+      }
+      const lastReply = 'Thanks Sam. One last thing before Friday: can the phone number in the header be bold and a little larger? Everything else looks ready to go live now. Dana';
+      check('budget: the realistic reply is 154 characters', lastReply.length === 154, lastReply.length);
+      const newest = await mail(personal, longThread, 30, lastReply, history, [['from', 'dana@acme-roofing.example', 'Dana Wu'], ['to', 'sam.inbox@agency.example', 'Sam']]);
+      threadIds.push(newest);
+      const fullSize = (await rows(db, 'SELECT sum(length(text_body) + length(html_body))::int AS n FROM pm.messages WHERE thread_id=$1', [longThread]))[0].n as number;
+      const long = await read(newest);
+      const ld = long.body.data;
+      const size = JSON.stringify(long.body.data).length;
+      const others = (ld?.thread?.messages ?? []).filter((m: Payload) => !m.is_current);
+      const shownIds = others.map((m: Payload) => m.id);
+      check('budget: a 30-message thread with quoted history fits the default 60000 characters', long.status === 200 && fullSize > 300_000 && size <= 60_000, { status: long.status, fullSize, size });
+      check('budget: the newest email\'s new_text is intact and comes before the thread and the whole text', ld.new_text === lastReply && ld.new_text_truncated === false
+        && Object.keys(ld).indexOf('new_text') < Object.keys(ld).indexOf('thread') && Object.keys(ld).indexOf('thread') < Object.keys(ld).indexOf('text'), Object.keys(ld));
+      check('budget: payload_truncated, with the oldest messages left out first and counted', ld.payload_truncated === true && typeof ld.truncation_note === 'string'
+        && ld.thread.message_count === 30 && ld.thread.trimmed_messages > 0 && ld.thread.trimmed_messages + others.length === 29
+        && isDeepStrictEqual(shownIds, threadIds.slice(29 - others.length, 29))
+        && isDeepStrictEqual(ld.thread.trimmed_message_ids, threadIds.slice(0, ld.thread.trimmed_messages)), { trimmed: ld.thread.trimmed_messages, shown: others.length });
+      check('budget: earlier messages carry their own words only, never text or HTML', others.length > 0
+        && others.every((m: Payload) => m.text === null && m.html_text === null && m.text_omitted === true && typeof m.new_text === 'string' && m.new_text.startsWith('Update ') && Array.isArray(m.to) && 'sent_at' in m), others[0]);
+      check('budget: html_text is left out when text has the words', ld.html_text === null && ld.html_text_omitted === true && typeof ld.text === 'string' && ld.text.startsWith(lastReply), ld.html_text_omitted);
+      const oldest = await read(ld.thread.trimmed_message_ids[0]);
+      check('budget: a trimmed message reads in full by its own id', oldest.status === 200 && oldest.body.data.new_text === paragraph(1) && oldest.body.data.text === paragraph(1), oldest.body.data?.new_text?.length);
+      const wider = await read(newest, '?max_chars=200000');
+      check('budget: a larger max_chars shows more of the thread', wider.status === 200 && wider.body.data.thread.trimmed_messages < ld.thread.trimmed_messages && JSON.stringify(wider.body.data).length <= 200_000, wider.body.data?.thread?.trimmed_messages);
+      check('budget: max_chars must be a whole number', (await read(newest, '?max_chars=lots')).status === 400);
+      // A reminder from a message the bounded read trimmed still reaches the triage context.
+      const contextRoute = await import('../src/app/api/v1/inbox/messages/[id]/context/route');
+      const oldestId = ld.thread.trimmed_message_ids[0];
+      const [oldReminder] = await rows(db, `INSERT INTO pm.reminders (title, source_message_id, owner_id, created_by, status) VALUES ('Send Dana the launch checklist', $1, $2, $2, 'open') RETURNING id`, [oldestId, ids.owner]);
+      const context = await api(contextRoute.GET, 'GET', `/api/v1/inbox/messages/${newest}/context`, keys.owner, { id: newest });
+      const contextTrimmed = context.body.data?.message?.thread?.trimmed_message_ids ?? [];
+      check('budget: the triage context keeps an open reminder from a trimmed old message', context.status === 200 && contextTrimmed.includes(oldestId)
+        && (context.body.data.conversation.reminders as Payload[]).some((r) => r.id === oldReminder.id), context.body.data?.conversation?.reminders ?? context.body);
+
+      // Addressing: Sam in To by a plus-tag, then only in Cc by the inbox's alias.
+      const shortThread = await conversationIn(personal, 'Invoice');
+      const first = await mail(personal, shortThread, 1, 'Can you send the invoice?', '', [['from', 'dana@acme-roofing.example', 'Dana Wu'], ['to', 'sam.inbox+clients@agency.example', 'Sam']]);
+      const second = await mail(personal, shortThread, 2, 'Ben, can you pay the invoice Sam sent?', '', [['from', 'dana@acme-roofing.example', 'Dana Wu'], ['to', 'ben@birchpartners.example', 'Ben Ortiz'], ['to', 'accounts@birchpartners.example', ''], ['cc', 'sam.alias@agency.example', 'Sam']]);
+      const firstRead = (await read(first)).body.data;
+      check('addressing: a plus-tag variant of the inbox address is the owner in To', isDeepStrictEqual(firstRead.addressing, { owner_position: 'to', was_in_to_earlier: false, to_names: ['Sam'] }), firstRead.addressing);
+      const secondRead = (await read(second)).body.data;
+      check('addressing: an alias in Cc after being in To reads cc, was_in_to_earlier', isDeepStrictEqual(secondRead.addressing, { owner_position: 'cc', was_in_to_earlier: true, to_names: ['Ben Ortiz', 'accounts@birchpartners.example'] }), secondRead.addressing);
+      const shared = (await api(detail.GET, 'GET', `/api/v1/inbound-emails/${orig.id}`, keys.planner, { id: orig.id })).body.data;
+      check('addressing: a shared inbox with no decision recipient has no person (null)', shared.addressing === null, shared.addressing);
     }
 
     check('no deletes: no inbound email route exports DELETE', [list, detail, attachmentUrl, attachmentLabel, triage, unsummarized, markSummarized, signal, webhook].every((m) => !('DELETE' in m)));

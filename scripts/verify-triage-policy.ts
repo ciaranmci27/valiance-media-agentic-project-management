@@ -7,11 +7,13 @@
  */
 import { decideItem, type Decision, type PolicyItem, type PolicyMessage } from '../src/lib/communications/triage-policy';
 import { outreachPlacement, type OutreachFacts } from '../src/lib/communications/outreach';
+import { meetingFacts } from '../src/lib/communications/speaker';
 
 let passed = 0;
 const failures: string[] = [];
 
 const client: PolicyMessage = { speaker: 'client', trust: 'trusted', delivery: 'direct', addressedToAgent: true, suspicious: false };
+const gemini: PolicyMessage = { speaker: 'machine', trust: 'trusted', delivery: 'direct', addressedToAgent: false, suspicious: false, mailedMeetingNotes: true };
 const item = (fields: Partial<PolicyItem> = {}): PolicyItem => ({
   type: 'create_task', intent: 'new_work', addressee: 'owner', confidence: 'sure',
   hasProject: true, projectSource: 'mapped', projectStatus: 'active', ...fields,
@@ -77,6 +79,38 @@ const cases: [string, PolicyMessage, PolicyItem, Decision][] = [
   ['Morgan\'s forward with no note may add context', { ...client, speaker: 'owner', ownerForwardWithoutNote: true }, item({ type: 'add_context', intent: 'context' }), 'apply'],
   ['Morgan asks for a task on a finished project: proposed', { ...client, speaker: 'owner' }, item({ intent: 'owner_instruction', projectStatus: 'completed' }), 'propose'],
 
+  // Meeting notes mailed in (Gemini notes sorted meeting_notes by their From address) only suggest,
+  // after the trust checks, since anyone can fake that address.
+  ['meeting notes by email suggest new work', { ...gemini }, item({ type: 'create_task', intent: 'commitment' }), 'propose'],
+  ['meeting notes by email suggest reminders', { ...gemini, trust: 'unknown' }, item({ type: 'add_reminder', intent: 'waiting_on', undated: true }), 'propose'],
+  ['meeting notes by email are filed at once', gemini, item({ type: 'file_project', intent: 'context' }), 'apply'],
+  ['meeting notes by email link the tasks they discussed', gemini, item({ type: 'link_task', intent: 'context' }), 'apply'],
+  ['meeting notes by email propose context', gemini, item({ type: 'add_context', intent: 'context' }), 'propose'],
+  ['faked meeting notes (untrusted) file nothing', { ...gemini, trust: 'untrusted' }, item({ type: 'file_project', intent: 'context' }), 'propose'],
+  ['faked meeting notes (untrusted) link nothing', { ...gemini, trust: 'untrusted' }, item({ type: 'link_task', intent: 'context' }), 'propose'],
+  ['faked meeting notes (untrusted) add no context', { ...gemini, trust: 'untrusted' }, item({ type: 'add_context', intent: 'context' }), 'propose'],
+  ['suspicious meeting notes file nothing', { ...gemini, suspicious: true }, item({ type: 'file_project', intent: 'context' }), 'propose'],
+  ['suspicious meeting notes add no context', { ...gemini, suspicious: true }, item({ type: 'add_context', intent: 'context' }), 'propose'],
+  ['Morgan sends the agent notes and asks for tasks: applied', { ...client, speaker: 'owner', mailedMeetingNotes: true },
+    item({ type: 'create_task', intent: 'owner_instruction' }), 'apply'],
+  ['a meeting package still adds context at once', { ...client, speaker: 'owner', addressedToAgent: false, delivery: null, meeting: true },
+    item({ type: 'add_context', intent: 'context' }), 'apply'],
+
+  // A blind copy still shows a reply owed or a question.
+  ['a blind copy proposes the reply owed', { ...client, delivery: 'bcc' }, item({ type: 'reply_owed', intent: 'reply_owed' }), 'propose'],
+  ['a blind copy proposes a filing question', { ...client, delivery: 'bcc' }, item({ type: 'ask', intent: 'new_work', projectSource: null }), 'propose'],
+  ['a blind copy still sets no reminder', { ...client, delivery: 'bcc' }, item({ type: 'add_reminder', intent: 'commitment' }), 'reject'],
+
+  // A reminder with no date is unsure at most.
+  ['a dated reminder from a client applies', client, item({ type: 'add_reminder', intent: 'waiting_on', undated: false }), 'apply'],
+  ['a dateless reminder from a client is unsure', client, item({ type: 'add_reminder', intent: 'waiting_on', undated: true }), 'apply_unsure'],
+  ['Morgan asks for a dateless reminder: unsure', { ...client, speaker: 'owner' }, item({ type: 'add_reminder', intent: 'owner_instruction', undated: true }), 'apply_unsure'],
+  ['a dateless reminder in a meeting is still proposed', { ...client, speaker: 'owner', addressedToAgent: false, delivery: null, meeting: true },
+    item({ type: 'add_reminder', intent: 'waiting_on', undated: true }), 'propose'],
+  ['a dateless reminder from an untrusted sender is still proposed', { ...client, trust: 'untrusted' }, item({ type: 'add_reminder', intent: 'waiting_on', undated: true }), 'propose'],
+  ['Morgan\'s forward with no note still sets no dateless reminder', { ...client, speaker: 'owner', ownerForwardWithoutNote: true },
+    item({ type: 'add_reminder', intent: 'commitment', undated: true }), 'reject'],
+
   // Undo and mute need the right speaker.
   ['a client cannot undo anything', client, item({ type: 'revert_item', intent: 'change', hasProject: false }), 'reject'],
   ['a client cannot mute', client, item({ type: 'mute_conversation', intent: 'context', hasProject: false }), 'reject'],
@@ -97,6 +131,19 @@ for (const [label, message, planned, expected] of cases) {
   const got = decideItem(message, planned);
   if (got.decision === expected && got.reason.length > 0) passed++;
   else failures.push(`${label}: expected ${expected}, got ${got.decision} (${got.reason})`);
+}
+
+// Which messages are a meeting, and which are meeting notes mailed in.
+const meetingCases: [string, { channel: string; kind: string | null }, { meeting: boolean; mailedMeetingNotes: boolean }][] = [
+  ['a meeting package is a meeting', { channel: 'meeting', kind: null }, { meeting: true, mailedMeetingNotes: false }],
+  ['Gemini notes mailed in are mailed meeting notes, not a meeting', { channel: 'email', kind: 'meeting_notes' }, { meeting: false, mailedMeetingNotes: true }],
+  ['a client email is neither', { channel: 'email', kind: 'person' }, { meeting: false, mailedMeetingNotes: false }],
+  ['a notification is neither', { channel: 'email', kind: 'notification' }, { meeting: false, mailedMeetingNotes: false }],
+];
+for (const [label, row, expected] of meetingCases) {
+  const got = meetingFacts(row);
+  if (got.meeting === expected.meeting && got.mailedMeetingNotes === expected.mailedMeetingNotes) passed++;
+  else failures.push(`meeting facts, ${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(got)}`);
 }
 
 // Outreach: a pitch from a stranger is filtered; anything guarded stays.

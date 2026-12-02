@@ -1,5 +1,6 @@
 import { inboxAgentName, syncWaitingNotification, type PlanMessage } from './plans';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { linkMaker } from './link-maker';
 import { API_ENDPOINT_PERMISSION_SET, type AccessChannel, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { accessAllows, accessAllowsProject, apiKeyAllows } from '@/lib/api/access';
 import { fetchAllRows } from '@/lib/supabase/fetch-all';
@@ -769,7 +770,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
       ctxSelect(comms(service), 'triage', 'id, message_id, member_id, outcome, urgent, summary, question_for_human, questions, suggested_reply, category, created_at', count)
         .in('message_id', chunk).order('id').range(from, to)),
     readIn<Row & { message_id: string; task_id: string }>(ids, (chunk, from, to, count) =>
-      ctxSelect(comms(service), 'task_links', 'id, message_id, task_id, relation, triage_id, created_at', count).in('message_id', chunk).order('id').range(from, to)),
+      ctxSelect(comms(service), 'task_links', 'id, message_id, task_id, relation, triage_id, linked_by, created_at', count).in('message_id', chunk).order('id').range(from, to)),
     readIn<Row & { message_id: string; project_id: string; reason: CandidateReason }>(ids, (chunk, from, to, count) =>
       ctxSelect(comms(service), 'message_candidates', 'message_id, project_id, reason', count).in('message_id', chunk).order('message_id').order('project_id').order('reason').range(from, to)),
     emailReminders(ctx, ids, false),
@@ -790,9 +791,10 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
   const plans = await threadPlans(ctx, thread.id, ids);
   const taskIds = [...new Set([...links.map((link) => link.task_id), ...plans.taskIds])];
   const tasks = taskIds.length
-    ? await readIn<{ id: string; title: string; status: string; project_id: string }>(taskIds, (chunk, from, to, count) =>
-        ctxSelect(service, 'tasks', 'id, title, status, project_id', count).in('id', chunk).is('deleted_at', null).order('id').range(from, to))
+    ? await readIn<{ id: string; title: string; status: string; project_id: string; created_by: string | null }>(taskIds, (chunk, from, to, count) =>
+        ctxSelect(service, 'tasks', 'id, title, status, project_id, created_by', count).in('id', chunk).is('deleted_at', null).order('id').range(from, to))
     : [];
+  const linkedBy = await linkMaker(service, links, new Map(tasks.map((task) => [task.id, task.created_by])));
   const [names, people, viaAddress, filed] = await Promise.all([
     projectNames(ctx, [thread.project_id, ...candidates.map((row) => row.project_id), ...tasks.map((task) => task.project_id), ...plans.projectIds]),
     memberNames(service, [
@@ -918,7 +920,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
           return {
             task_id: link.task_id,
             relation: link.relation as TaskLinkRelation,
-            by: link.triage_id ? 'agent' as const : 'person' as const,
+            by: linkedBy(link),
             title: visible ? task.title : null,
             status: visible ? task.status : null,
             project_id: task?.project_id ?? null,
@@ -1398,7 +1400,7 @@ async function threadPlans(ctx: InboxContext, threadId: string, messageIds: stri
 /** The emails a task came from. link_count covers every link, readable or not. */
 export async function taskSourceEmails(ctx: InboxContext, taskId: string): Promise<TaskSourceEmails> {
   const id = assertId(taskId, 'task id');
-  const task = await one<{ id: string; project_id: string }>(ctx.service.from('tasks').select('id, project_id').eq('id', id).is('deleted_at', null).maybeSingle());
+  const task = await one<{ id: string; project_id: string; created_by: string | null }>(ctx.service.from('tasks').select('id, project_id, created_by').eq('id', id).is('deleted_at', null).maybeSingle());
   if (!task || !inboxReaches(ctx, task.project_id)) throw new InboxError(404, 'Task not found');
   const links = await many<{ message_id: string; relation: TaskLinkRelation; triage_id: string | null; linked_by: string | null; created_at: string }>(comms(ctx.service).from('task_links')
     .select('message_id, relation, triage_id, linked_by, created_at').eq('task_id', id).order('created_at'));
@@ -1419,6 +1421,7 @@ export async function taskSourceEmails(ctx: InboxContext, taskId: string): Promi
           .select('conversation_id, title, starts_at').in('conversation_id', meetingThreads))
       : Promise.resolve([]),
   ]);
+  const linkedBy = await linkMaker(ctx.service, links.map((link) => ({ ...link, task_id: id })), new Map([[id, task.created_by]]));
   const emails = links
     .map((link) => {
       const message = messages.find((m) => m.id === link.message_id);
@@ -1435,7 +1438,7 @@ export async function taskSourceEmails(ctx: InboxContext, taskId: string): Promi
         from: sender ? { name: sender.name, address: sender.address } : null,
         received_at: message.received_at,
         relation: link.relation,
-        by: link.triage_id ? 'agent' as const : 'person' as const,
+        by: linkedBy({ ...link, task_id: id }),
         linked_at: link.created_at,
         linked_by: link.linked_by,
       };

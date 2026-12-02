@@ -204,11 +204,13 @@ stranger. The app also records whether the agent was addressed.
 1. Only the Owner mutes. Only the Owner or a teammate undoes earlier work. A client's cancel becomes a comment and a reply owed.
 2. The Owner writing to the agent is an instruction. Mail the Owner is copied on yields only the Owner's promises, what the Owner waits on, and context. A forward from the Owner with no note is context only.
 3. A suspicious plan or an untrusted sender only proposes. An unknown sender proposes money and account matters.
-4. A blind copy only files. Bulk mail only feeds money, account risk and context.
+4. A blind copy only files, except that a reply owed and a question still reach a person as suggestions. Bulk mail only feeds money, account risk and context.
 5. Strangers and prospects reach no client work.
 6. A completed or archived project takes no new task. A project outside the message's scope is proposed, never refused.
 7. Facts, mappings and leads propose. A field a person set is proposed; one the agent set changes as unsure. Assignment, readiness and status wait for a person, except a teammate putting their own task in review.
-8. Low confidence, or work aimed at someone other than the Owner or the company, applies as unsure.
+8. Low confidence, or work aimed at someone other than the Owner or the company, applies as unsure. A reminder with no date applies as unsure at most.
+
+Meeting notes suggest, however they arrive. A meeting is checked right after rule 1: links, filing and context apply, the rest proposes. An email sorted `meeting_notes` is sorted by its From address alone, which anyone can fake, so it comes after the Owner's instruction and the trust checks of rule 3: links and filing apply, the rest proposes.
 
 **Live and shadow.** `inboxes.triage_mode` picks the triage an inbox runs:
 

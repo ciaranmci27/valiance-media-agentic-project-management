@@ -462,12 +462,17 @@ async function main() {
     const longId = id(100 + LONG_MESSAGES - 1);
     const restLong = await restCall(rest.detail.GET, 'GET', `/api/v1/inbox/messages/${longId}`, keys.scout, { id: longId });
     const long = await tool(keys.scout, 'get_email', { message_id: longId });
-    check('bounding: REST keeps the whole thread (over the MCP cap)', restLong.status === 200 && JSON.stringify(restLong.body).length > 40_000
-      && restLong.body.data.thread.messages.length === LONG_MESSAGES, JSON.stringify(restLong.body).length);
+    check('bounding: REST stays under its own default budget, the oldest messages left out and flagged', restLong.status === 200 && JSON.stringify(restLong.body.data).length <= 60_000
+      && restLong.body.data.payload_truncated === true && restLong.body.data.thread.message_count === LONG_MESSAGES
+      && restLong.body.data.thread.trimmed_messages + restLong.body.data.thread.messages.length === LONG_MESSAGES
+      && restLong.body.data.new_text.length > 20_000, JSON.stringify(restLong.body).length);
+    const restWide = await restCall(rest.detail.GET, 'GET', `/api/v1/inbox/messages/${longId}?max_chars=200000`, keys.scout, { id: longId });
+    check('bounding: max_chars widens the REST read', restWide.status === 200 && JSON.stringify(restWide.body.data).length > 60_000 && JSON.stringify(restWide.body.data).length <= 200_000
+      && restWide.body.data.thread.trimmed_messages < restLong.body.data.thread.trimmed_messages, restWide.body.data?.thread?.trimmed_messages);
     check('bounding: over MCP it reads, under the cap, cut and flagged', long.ok === true && JSON.stringify(long).length < 40_000
       && long.data.text.length <= 8001 && long.data.text_truncated === true && long.data.new_text_truncated === true && long.data.html_text_omitted === true
-      && long.data.thread.messages.length === 8 && /Newest 8 of 12/.test(long.data.thread.messages_note)
-      && long.data.thread.messages.every((m: Loose) => m.text === null && m.new_text.length <= 801), long.error ?? JSON.stringify(long).length);
+      && long.data.payload_truncated === true && long.data.thread.messages.length >= 2 && long.data.thread.messages.length <= 8
+      && long.data.thread.messages.every((m: Loose) => m.text === null && (m.new_text === null ? m.is_current === true : m.new_text.length <= 801)), long.error ?? JSON.stringify(long).length);
     const longContext = await tool(keys.scout, 'get_email_triage_context', { message_id: longId });
     check('bounding: the triage context of a long thread reads too', longContext.ok === true && JSON.stringify(longContext).length < 40_000, longContext.error);
 
@@ -500,8 +505,8 @@ async function main() {
     const entries: Loose[] = blankReply.data?.thread?.messages ?? [];
     const replyEntry = entries.find((m) => m.id === ids.mHtmlReply);
     const htmlEntry = entries.find((m) => m.id === ids.mHtml);
-    check('whitespace: in the thread, blank new_text keeps the text, and the HTML-only email keeps its html_text', !!replyEntry && /The reply text/.test(replyEntry.text ?? '')
-      && !replyEntry.text_omitted && !!htmlEntry && /Only the HTML part/.test(htmlEntry.html_text ?? '') && !htmlEntry.html_text_omitted, entries);
+    check('whitespace: blank new_text keeps the text, and in the thread the HTML-only email shows its HTML as text', !!replyEntry && replyEntry.is_current === true && /The reply text/.test(blankReply.data?.text ?? '')
+      && !!htmlEntry && /Only the HTML part/.test(htmlEntry.text ?? '') && !htmlEntry.text_omitted, entries);
 
     // ---- pm_guide, the context pack and the template -----------------------------------------------
     const guide = await tool(keys.scout, 'pm_guide');

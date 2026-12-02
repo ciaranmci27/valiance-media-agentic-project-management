@@ -6,7 +6,8 @@ import { threadProjectDecision } from '../mapping';
 import { mapAddresses } from '../map-addresses';
 import type { InboundEmail, InboundFile } from './normalized';
 import { prepareEmail, readableBody, type PreparedEmail } from './prepare';
-import { alertSeriesKey, sortEmail, type SenderRule } from '../sorting';
+import { canRepeatAlert, filterRepeatAlert, REPEAT_ALERT_HOURS, repeatAlertKey, sameAlertText, sortEmail, type MailTopic, type SenderRule } from '../sorting';
+import { UNSUBSCRIBE_FOOTER_REASON } from './auto-mail';
 import { readRules, ruleAppliesTo } from '../sender-rules';
 import { chooseThread, referencedIds, THREAD_SUBJECT_WINDOW_DAYS, type SubjectThread } from './threading';
 import { trashedProjectIds } from '@/lib/supabase/trash';
@@ -548,7 +549,10 @@ async function finalize(
   const fromAddress = prepared.fromAddress;
   // An address on one of your domains is yours too, listed or not.
   const ownDomains = new Set(((domainRows.data ?? []) as { domain: string }[]).map((row) => row.domain));
-  const isOurs = (address: string) => inboxAddresses.has(address) || ownDomains.has(address.slice(address.lastIndexOf('@') + 1));
+  // A +tag of one of ours is still ours (name+demo@ is name@), as delivery_of reads it.
+  const untagged = (address: string) => address.toLowerCase().replace(/\+[^@]*@/, '@');
+  const isOurs = (address: string) => inboxAddresses.has(address) || inboxAddresses.has(untagged(address))
+    || ownDomains.has(address.slice(address.lastIndexOf('@') + 1));
   const isClient = (address: string) => !isOurs(address) && !teamAddresses.has(address);
   // A person's own addresses are theirs as a sender, like their team email.
   const ownerOf = (address: string) => yourAddresses.find((row) => row.public_address === address)?.owner_member_id ?? null;
@@ -651,7 +655,7 @@ async function finalize(
   // Sorting: what this is and whether anyone needs to read it. A teammate's
   // forward is sorted by the person it came from.
   const sortedAddress = shownFrom;
-  const sorted = sortEmail({
+  const firstSort = sortEmail({
     fromAddress: sortedAddress,
     subject: prepared.message.subject,
     text: readableBody(prepared.message.text_body, prepared.message.html_body),
@@ -663,7 +667,20 @@ async function finalize(
     rules: (ruleRows.data ?? []).filter((rule) => ruleAppliesTo(rule, inbox.id)),
     recipients: [...writtenTo],
   });
+  // The same alert again (an hourly "run failed"), already triaged today: filtered, not triaged again.
+  const triagedRepeat = canRepeatAlert(firstSort) && firstSort.action !== 'ignore' && sortedAddress
+    ? (await sameAlerts(supabase, inbox.id, messageId, sortedAddress, firstSort.topic!, prepared.message.subject, prepared.message.new_text, message.received_at as string, {
+      statuses: ['handled', 'needs_human'], hours: REPEAT_ALERT_HOURS, triaged: true,
+    })).length > 0
+    : false;
+  const sorted = filterRepeatAlert(firstSort, triagedRepeat);
   const status = sorted.action === 'ignore' ? 'ignored' : 'new';
+  // A footer-only bulk guess on a known person's or a teammate's mail was wrong:
+  // drop it, so delivery is not recorded as broadcast (bulk) for their work.
+  if (message.auto_mail_reason === UNSUBSCRIBE_FOOTER_REASON && (sorted.kind === 'person' || sorted.kind === 'team')) {
+    const { error: reasonError } = await comms(supabase).from('messages').update({ auto_mail_reason: null }).eq('id', messageId);
+    if (reasonError) throw reasonError;
+  }
   // How it reached us, recorded before the message is filed so its first
   // reader already sees it.
   const { error: deliveryError } = await comms(supabase).rpc('set_message_delivery', {
@@ -694,11 +711,10 @@ async function finalize(
   if (completeError) throw completeError;
   const result = completed as { already_complete: boolean; status: string; thread_id: string };
   if (result.already_complete) return { inbox_id: inbox.id, email_id: messageId, outcome: 'already_complete', status: result.status };
-  // Only usage alerts climb in a series ("at 75%", "at 90%"). In an invoice,
-  // a past-due notice or a security alert the number names a different one.
-  if (sorted.kind === 'notification' && sorted.topic === 'usage' && sortedAddress) {
+  // A newer alert replaces the open ones of its series (repeatAlertKey).
+  if (status === 'new' && canRepeatAlert(sorted) && sortedAddress) {
     try {
-      await supersedeAlerts(supabase, inbox.id, messageId, sortedAddress, sorted.topic, prepared.message.subject, message.received_at as string);
+      await supersedeAlerts(supabase, inbox.id, messageId, sortedAddress, sorted.topic!, prepared.message.subject, prepared.message.new_text, message.received_at as string);
     } catch (supersedeError) {
       // The new alert is in; an older one left open is only noise.
       console.warn(`[inbound-email] could not supersede older alerts for ${messageId}`, supersedeError);
@@ -710,33 +726,48 @@ async function finalize(
 const ALERT_SERIES_DAYS = 60;
 
 /**
- * A newer usage alert closes the open ones it replaces: same sender (the
- * original sender of a teammate's forward), same topic, a subject that
- * differs only in its numbers ("at 75%", then "at 90%"), within
- * ALERT_SERIES_DAYS. They become handled and point at the new one. It reads
- * the open alerts first (few), then their senders.
+ * Earlier alerts in this alert's series: same sender (the original sender of
+ * a teammate's forward), same topic, the same repeatAlertKey and the same
+ * own text (sameAlertText), in the given
+ * statuses, received within the window before it. `triaged` leaves out what
+ * a newer alert replaced (never triaged). It reads the candidates first
+ * (few), then their senders.
  */
-async function supersedeAlerts(
-  supabase: SupabaseClient, inboxId: string, messageId: string, fromAddress: string, topic: string, subject: string, receivedAt: string,
-): Promise<void> {
-  const since = new Date(Date.parse(receivedAt) - ALERT_SERIES_DAYS * 86_400_000).toISOString();
-  const key = alertSeriesKey(subject);
-  const { data: open, error: openError } = await comms(supabase).from('messages')
-    .select('id, subject, routing_basis, original_from_address')
+async function sameAlerts(
+  supabase: SupabaseClient, inboxId: string, messageId: string, fromAddress: string, topic: MailTopic, subject: string, text: string, receivedAt: string,
+  options: { statuses: string[]; hours: number; triaged?: boolean },
+): Promise<string[]> {
+  const since = new Date(Date.parse(receivedAt) - options.hours * 3_600_000).toISOString();
+  const key = repeatAlertKey(topic, subject);
+  let query = comms(supabase).from('messages')
+    .select('id, subject, new_text, routing_basis, original_from_address')
     .eq('inbox_id', inboxId).eq('kind', 'notification').eq('topic', topic)
-    .in('status', ['new', 'needs_human']).neq('id', messageId)
-    .gte('received_at', since).lt('received_at', receivedAt).limit(200);
-  if (openError) throw openError;
-  const series = ((open ?? []) as { id: string; subject: string; routing_basis: string; original_from_address: string | null }[])
-    .filter((row) => alertSeriesKey(row.subject) === key);
-  if (series.length === 0) return;
+    .in('status', options.statuses).neq('id', messageId)
+    .gte('received_at', since).lt('received_at', receivedAt);
+  if (options.triaged) query = query.is('superseded_by', null);
+  const { data: rows, error: rowsError } = await query.limit(200);
+  if (rowsError) throw rowsError;
+  const series = ((rows ?? []) as { id: string; subject: string; new_text: string | null; routing_basis: string; original_from_address: string | null }[])
+    .filter((row) => repeatAlertKey(topic, row.subject) === key && sameAlertText(topic, row.new_text, text));
+  if (series.length === 0) return [];
   const { data: senderRows, error: senderError } = await comms(supabase).from('participants')
     .select('message_id, address').eq('kind', 'from').in('message_id', series.map((row) => row.id));
   if (senderError) throw senderError;
   const senderOf = new Map(((senderRows ?? []) as { message_id: string; address: string }[]).map((row) => [row.message_id, row.address]));
-  const replaced = series
+  return series
     .filter((row) => (row.routing_basis === 'forwarded_original' ? row.original_from_address : senderOf.get(row.id)) === fromAddress)
     .map((row) => row.id);
+}
+
+/**
+ * A newer alert closes the open ones it replaces (sameAlerts within
+ * ALERT_SERIES_DAYS): a usage alert "at 75%" by one "at 90%", any other alert
+ * by the same one again. They become handled and point at the new one.
+ */
+async function supersedeAlerts(
+  supabase: SupabaseClient, inboxId: string, messageId: string, fromAddress: string, topic: MailTopic, subject: string, text: string, receivedAt: string,
+): Promise<void> {
+  const replaced = await sameAlerts(supabase, inboxId, messageId, fromAddress, topic, subject, text, receivedAt, { statuses: ['new', 'needs_human'], hours: ALERT_SERIES_DAYS * 24 });
   if (replaced.length === 0) return;
   const { error } = await comms(supabase).from('messages')
     .update({ status: 'handled', superseded_by: messageId }).in('id', replaced).in('status', ['new', 'needs_human']);

@@ -15,6 +15,7 @@
  *   other than by a guess;
  * - stranger: everyone else.
  */
+import { UNSUBSCRIBE_FOOTER_REASON } from './email/auto-mail';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { comms } from './db';
 import { forwardNote } from './email/forwarded';
@@ -27,6 +28,11 @@ export interface MessageFacts extends PolicyMessage {
 }
 
 type Row = Record<string, unknown>;
+
+/** A meeting package (channel meeting), or meeting notes mailed in (an email sorted meeting_notes). */
+export function meetingFacts(row: { channel?: unknown; kind?: unknown }): { meeting: boolean; mailedMeetingNotes: boolean } {
+  return { meeting: row.channel === 'meeting', mailedMeetingNotes: row.channel !== 'meeting' && row.kind === 'meeting_notes' };
+}
 
 export async function messageFacts(supabase: SupabaseClient, messageId: string): Promise<MessageFacts> {
   const { data: message, error } = await comms(supabase).from('messages')
@@ -75,7 +81,9 @@ export async function messageFacts(supabase: SupabaseClient, messageId: string):
     ...otherHandlers.filter((id) => memberById.get(id)?.role === 'agent').map(firstName),
   ].filter((name, index, all) => name.length > 1 && all.indexOf(name) === index);
 
-  const machine = !!row.auto_mail_reason || row.kind === 'notification' || row.kind === 'marketing';
+  // A footer-only guess never makes a known person's mail machine mail (sorting kept it a person).
+  const footerOnly = row.auto_mail_reason === UNSUBSCRIBE_FOOTER_REASON && row.kind === 'person';
+  const machine = (!!row.auto_mail_reason && !footerOnly) || row.kind === 'notification' || row.kind === 'marketing';
   let speaker: Speaker;
   if (sender) speaker = sender.role === 'owner' ? 'owner' : 'teammate';
   else if (machine) speaker = 'machine';
@@ -99,7 +107,7 @@ export async function messageFacts(supabase: SupabaseClient, messageId: string):
     addressedToAgent,
     suspicious: false,
     ownerForwardWithoutNote: speaker === 'owner' && forwarded && (note ?? '').length < 3,
-    meeting: row.channel === 'meeting',
+    ...meetingFacts(row),
     fromAddress,
     senderMemberId,
   };

@@ -3070,12 +3070,15 @@ export const PM_TOOLS: PmTool[] = [
     name: 'get_email',
     lead: 'Read one email with its whole conversation.',
     detail:
-      "The email (text; new_text, its own words without quotes; sender trust; forward and routing facts; latest triage; linked tasks; attachments, agent_readable for the ones you may open; a person's answers), its inbox, the conversation's projects, project_scope (the projects it may touch) and candidates, and the thread. Bounded: html_text is left out wherever text has the words, long text is cut and flagged (*_truncated), and the thread shows its newest 8 messages by their own words. An email in an inbox you cannot read answers 404.",
-    input: z.object({ message_id: id('message_id') }).strict(),
+      "The email (text; new_text, its own words without quotes; sender trust; forward and routing facts; latest triage; linked tasks; attachments, agent_readable for the ones you may open; a person's answers), its inbox, the conversation's projects, project_scope (the projects it may touch) and candidates, and the thread. Bounded: html_text is left out wherever text has the words, long text is cut and flagged (*_truncated), and the thread shows its newest 8 messages by their own words. The server bounds the read too (max_chars, default 60000): the oldest messages are left out first, and payload_truncated, truncation_note and thread.trimmed_messages say what was cut; read one earlier message in full by calling get_email with its id. A trimmed read is not a question for a person: never ask anyone about it. addressing: where the inbox's own person stands on this email (owner_position to, cc or absent; was_in_to_earlier; to_names), null when the inbox has no person. An email in an inbox you cannot read answers 404.",
+    input: z.object({
+      message_id: id('message_id'),
+      max_chars: z.number().int().min(8000).max(200000).optional().describe('Bound on the server\'s answer, in characters (8000-200000, default 60000)'),
+    }).strict(),
     permission: 'inbound_email.read',
     method: 'GET',
     path: '/api/v1/inbox/messages/{id}',
-    request: ({ message_id }) => ({ params: { id: message_id } }),
+    request: ({ message_id, max_chars }) => ({ params: { id: message_id }, query: { max_chars } }),
     present: emailInFull(EMAIL_LIMITS),
   }),
   routeTool({

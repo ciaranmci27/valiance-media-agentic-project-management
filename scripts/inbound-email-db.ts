@@ -42,6 +42,8 @@ export const PERSONAL_INBOXES_MIGRATION = '../supabase/migrations/20261121060000
 const TASK_SAVE_MIGRATION = '../supabase/migrations/20260923235152_atomic_task_save.sql';
 /** 2.0: every app object moves from public and communications into pm. */
 export const MOVE_TO_PM_MIGRATION = '../supabase/migrations/20261123000000_move_to_pm.sql';
+/** 2.0 email migrations, applied after the move. */
+export const INBOX_TRIAGE_FIXES_MIGRATION = '../supabase/migrations/20261202000000_inbox_triage_fixes.sql';
 
 async function read(path: string) {
   return (await readFile(new URL(path, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
@@ -231,6 +233,11 @@ export async function createEmailDatabase(
     const move = await read(MOVE_TO_PM_MIGRATION);
     await db.exec(move);
     await db.exec(move); // safe to re-run
+    for (const path of [INBOX_TRIAGE_FIXES_MIGRATION]) {
+      const sql = await read(path);
+      await db.exec(sql);
+      await db.exec(sql); // safe to re-run
+    }
   }
   await db.exec(`
     GRANT USAGE ON SCHEMA ${target}, auth, storage TO service_role, authenticated;

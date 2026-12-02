@@ -9,12 +9,17 @@
  * 1. Some items need a particular speaker: only the Owner mutes a conversation;
  *    only the Owner or a teammate undoes an earlier item. Nothing a client says
  *    deletes or reverts anything.
- * 2. The Owner writing to the agent is an instruction: applied. Their own mail copied
+ * 2. A meeting (channel meeting) only suggests: it links, files and adds
+ *    context; everything else proposes.
+ *    The Owner writing to the agent is an instruction: applied. Their own mail copied
  *    to the inbox yields only his promises, what he waits on and context; his
  *    forward with no note only links and context.
- * 3. A suspicious message, or an untrusted sender, only proposes. An unknown
+ * 3. A suspicious message, or an untrusted sender, only proposes. Meeting
+ *    notes mailed in only suggest too, checked after the Owner's instruction
+ *    and these trust checks: they link and file; everything else proposes. An unknown
  *    sender proposes anything about money, access or the account.
- * 4. A blind copy applies nothing but filing; broadcast mail only feeds
+ * 4. A blind copy applies nothing but filing (a reply owed or a question is
+ *    proposed, so the person still sees it); broadcast mail only feeds
  *    account risk, money and context.
  * 5. Strangers and prospects reach no client work: their items propose.
  * 6. A finished project takes no new tasks; a project outside the message's
@@ -24,6 +29,7 @@
  *    person did.
  * 8. Low confidence, or work aimed at someone other than the Owner or the
  *    company, applies as unsure.
+ * A reminder with no date applies as unsure at most, whoever asked for it.
  */
 
 export const PLAN_ITEM_TYPES = [
@@ -60,6 +66,8 @@ export interface PolicyMessage {
   ownerForwardWithoutNote?: boolean;
   /** A meeting package (channel meeting): what was said in a meeting the sender ran or attended. */
   meeting?: boolean;
+  /** Meeting notes that arrived by email (sorted meeting_notes by the From address alone, so not proof of who sent them). */
+  mailedMeetingNotes?: boolean;
 }
 
 export interface PolicyItem {
@@ -80,6 +88,8 @@ export interface PolicyItem {
   targetUntouched?: boolean;
   /** update_task: a teammate moving their own task to in_review. */
   teammateOwnReview?: boolean;
+  /** add_reminder: it has no remind_on, so nothing says when it should remind. */
+  undated?: boolean;
 }
 
 export interface PolicyDecision {
@@ -92,10 +102,21 @@ const FILING_TYPES: PlanItemType[] = ['link_task', 'file_project'];
 const SENSITIVE_INTENTS: PlanIntent[] = ['money', 'account_risk'];
 /** Fields an email never changes on its own: they wait for a person. */
 const PERSON_FIELDS = ['assignee_ids', 'status', 'ai_readiness', 'acceptance_criteria', 'readiness'];
+/** Items that create nothing outward: a blind copy still shows them to a person. */
+const BCC_PROPOSED_TYPES: PlanItemType[] = ['reply_owed', 'ask'];
 
 const decided = (decision: Decision, reason: string): PolicyDecision => ({ decision, reason });
 
 export function decideItem(message: PolicyMessage, item: PolicyItem): PolicyDecision {
+  const decision = decideByRules(message, item);
+  // A reminder with no date cannot remind on its own: a person checks when it should.
+  if (decision.decision === 'apply' && item.type === 'add_reminder' && item.undated) {
+    return decided('apply_unsure', 'No date, so check when it should remind you.');
+  }
+  return decision;
+}
+
+function decideByRules(message: PolicyMessage, item: PolicyItem): PolicyDecision {
   // An item that is noise has nothing to do.
   if (item.intent === 'noise') return decided('reject', 'Noise produces nothing.');
 
@@ -116,13 +137,24 @@ export function decideItem(message: PolicyMessage, item: PolicyItem): PolicyDeci
   }
 
   // 3. The Owner.
-  if (message.speaker === 'owner') {
-    if (instruction) {
-      if (item.projectStatus && item.projectStatus !== 'active' && item.type === 'create_task') {
-        return decided('propose', 'That project is finished, so a new task on it waits for your OK.');
-      }
-      return decided('apply', 'The Owner asked for it.');
+  if (instruction) {
+    if (item.projectStatus && item.projectStatus !== 'active' && item.type === 'create_task') {
+      return decided('propose', 'That project is finished, so a new task on it waits for your OK.');
     }
+    return decided('apply', 'The Owner asked for it.');
+  }
+
+  // Meeting notes mailed in: the From address sorted them, which anyone can
+  // fake, so the trust checks come first; then they only suggest, like a meeting.
+  if (message.mailedMeetingNotes) {
+    if (message.suspicious) return decided('propose', 'This message looks suspicious, so nothing happens without your OK.');
+    if (message.trust === 'untrusted') return decided('propose', 'The sender could not be verified, so nothing happens without your OK.');
+    return FILING_TYPES.includes(item.type)
+      ? decided('apply', 'The meeting notes are linked and filed.')
+      : decided('propose', 'Meeting notes suggest; you add what you want.');
+  }
+
+  if (message.speaker === 'owner') {
     if (message.ownerForwardWithoutNote) {
       return [...FILING_TYPES, 'add_context'].includes(item.type)
         ? decided('apply', 'Context from the Owner\'s forward.')
@@ -141,6 +173,9 @@ export function decideItem(message: PolicyMessage, item: PolicyItem): PolicyDeci
   }
 
   // 4. Delivery.
+  if (message.delivery === 'bcc' && BCC_PROPOSED_TYPES.includes(item.type)) {
+    return decided('propose', 'A blind copy only files, so this waits for you to see it.');
+  }
   if (message.delivery === 'bcc' && !FILING_TYPES.includes(item.type)) {
     return decided('reject', 'A blind copy is filed and summarised, nothing more.');
   }

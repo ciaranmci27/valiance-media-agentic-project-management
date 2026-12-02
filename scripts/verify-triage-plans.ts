@@ -139,6 +139,31 @@ async function main() {
     check('addressee: a teammate is accepted', read('teammate') === 'teammate', read('teammate'));
     check('addressee: an unknown value is refused', read('boss').startsWith('invalid'), read('boss'));
   }
+  // Near-duplicate titles and comments: the same work in other words matches, related work does not.
+  {
+    const { sameWork, commentKey } = await import('../src/lib/communications/duplicates');
+    const pairs: [string, string, boolean][] = [
+      ['Investigate Amazon margin differences', 'Investigate Amazon and Walmart.com margin differences', true],
+      ['Investigate Walmart.com margin differences', 'Investigate Amazon and Walmart.com margin differences', true],
+      ['Review Amazon margin drop', 'Review the Amazon margins drop', true],
+      ['Amazon margin down 12% vs last week', 'Amazon margin down 9% vs last week', true],
+      ['Investigate Amazon margin differences', 'Investigate Walmart.com margin differences', false],
+      ['Update homepage hero copy', 'Update homepage footer links', false],
+      ['Fix Amazon listing images', 'Investigate Amazon margin differences', false],
+      ['Fix login', 'Fix login page on mobile Safari', false],
+    ];
+    for (const [a, b, same] of pairs) check(`duplicates: "${a}" and "${b}" ${same ? 'match' : 'differ'}`, sameWork(a, b) === same);
+    check('duplicates: an alert comment that differs only in its time is the same',
+      commentKey('Data health: run failed at 14:00 UTC. Shopify sync timed out.') === commentKey('Data health: run failed at 15:00 UTC. Shopify sync timed out.'));
+    check('duplicates: a comment with another amount is not the same',
+      commentKey('Client approved a budget of $5,000.') !== commentKey('Client approved a budget of $8,000.'));
+    check('duplicates: a comment naming another invoice is not the same', commentKey('Invoice 1042 paid.') !== commentKey('Invoice 1043 paid.'));
+    check('duplicates: a comment that differs only in its date is the same',
+      commentKey('Sync failed on 2026-10-06, retrying.') === commentKey('Sync failed on 2026-10-07, retrying.') && commentKey('Run failed Oct 6, 2026 at 2:00 PM') === commentKey('Run failed Oct 7, 2026 at 3:15 pm'));
+    check('duplicates: a comment that says something else is not',
+      commentKey('Data health: run failed at 14:00 UTC.') !== commentKey('Data health: run recovered at 15:00 UTC.'));
+  }
+
   const db = await createFullSchemaDatabase();
   await db.exec('RESET ROLE');
   const key = await seed(db);
@@ -213,6 +238,16 @@ async function main() {
     check('replay: the same key and body replays, no second task', again.status === 200 && again.body.data?.replayed === true && taskCount.n === 1, [again.status, taskCount]);
     const conflict = await plan(first.message, { summary: 'Something else', idempotency_key: 'k1', items: [] });
     check('replay: the same key with another body is 409', conflict.status === 409, conflict.body);
+
+    // ---- A reminder with no date applies as unsure ------------------------------------
+    const dateless = await message(db);
+    const undated = await plan(dateless.message, {
+      summary: 'Dana will send the logo files.',
+      items: [{ type: 'add_reminder', intent: 'waiting_on', title: 'Check Dana sent the logo files', task_id: ids.agentTask }],
+    });
+    const [undatedItem] = (undated.body.data?.items ?? []) as Row[];
+    check('dateless reminder: applies, but as unsure', undated.status === 201 && undatedItem?.decision === 'apply_unsure' && undatedItem.state === 'done',
+      [undated.status, undatedItem?.decision, undatedItem?.state]);
 
     // ---- Invalid items reject the plan ----------------------------------------------
     const bad = await message(db);
@@ -306,6 +341,11 @@ async function main() {
     check('context: speaker, delivery and the projects in scope with their open tasks', liveContext.body.data?.speaker === 'client'
       && liveContext.body.data?.delivery === 'direct' && liveContext.body.data?.addressed_to_agent === true
       && (liveContext.body.data?.projects ?? []).some((p: Row) => p.id === ids.acme && (p.open_tasks as Row[]).length >= 2), liveContext.body.data);
+    // A client whose mail tool adds an unsubscribe footer is still the client, not machine mail.
+    const footered = await message(db);
+    await db.query("UPDATE pm.messages SET auto_mail_reason = 'Unsubscribe link (newsletter)' WHERE id = $1", [footered.message]);
+    const footeredContext = await call(contextRoute.GET, 'GET', `/api/v1/inbox/messages/${footered.message}/context`, { id: footered.message });
+    check('context: a known person with a footer-only bulk guess is still the client', footeredContext.body.data?.speaker === 'client', footeredContext.body.data?.speaker);
     const shadow = await plan(legacy.message, {
       mode: 'shadow', summary: 'Shadow read', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Shadow only task' }],
     });
@@ -508,6 +548,63 @@ async function main() {
     const reasons = ((refusedParents.body.error?.details?.items ?? []) as Row[]).map((i) => i.reason);
     check('subtasks: a parent in another project, or a subtask as parent, is refused by name',
       refusedParents.status === 422 && reasons.includes('project_does_not_match_parent_task') && reasons.includes('parent_task_is_a_subtask'), refusedParents.body);
+
+    // ---- Duplicate work and repeated comments --------------------------------------------
+    // One email opens a combined margin task; the next plan splits it, and a later digest repeats it.
+    const margins = await message(db, { subject: 'Margin report' });
+    const combined = await plan(margins.message, {
+      summary: 'Margins differ by channel',
+      items: [
+        { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Investigate Amazon and Walmart.com margin differences' },
+        { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Investigate Amazon and Walmart margin differences' },
+        { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Refresh the logo files' },
+      ],
+    });
+    const combinedItems = (combined.body.data?.items ?? []) as Row[];
+    check('duplicates: a task repeated in the same plan waits, naming the first; the rest apply',
+      combinedItems[0]?.state === 'done' && combinedItems[1]?.decision === 'propose' && combinedItems[1]?.decision_reason === "Looks like 'Investigate Amazon and Walmart.com margin differences', also in this plan."
+        && combinedItems[2]?.state === 'done', combinedItems.map((i) => [i.decision, i.state, i.decision_reason]));
+    const split = await message(db, { conversation: margins.conversation });
+    const splitPlan = await plan(split.message, {
+      summary: 'One task per channel',
+      items: [
+        { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Investigate Amazon margin differences' },
+        { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Investigate Walmart.com margin differences' },
+        { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Update the shipping policy page' },
+      ],
+    });
+    const splitItems = (splitPlan.body.data?.items ?? []) as Row[];
+    check('duplicates: tasks that repeat an open one wait for a person, naming it',
+      splitItems[0]?.decision === 'propose' && splitItems[0]?.state === 'pending' && splitItems[0]?.decision_reason === "Looks like 'Investigate Amazon and Walmart.com margin differences', already open."
+        && splitItems[1]?.decision === 'propose', splitItems.map((i) => [i.decision, i.state, i.decision_reason]));
+    check('duplicates: related but different work still applies', splitItems[2]?.decision === 'apply' && splitItems[2]?.state === 'done', splitItems[2]);
+    const digest = await message(db, { conversation: margins.conversation });
+    const digestPlan = await plan(digest.message, { summary: 'Daily digest', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Investigate Amazon margins differences again' }] });
+    // Every word of the split's waiting proposal is in it; too few are shared with the open combined task.
+    check('duplicates: a task this conversation already proposes waits too',
+      ((digestPlan.body.data?.items ?? []) as Row[])[0]?.decision_reason === "Looks like 'Investigate Amazon margin differences', already proposed.", digestPlan.body.data?.items);
+
+    // Hourly alerts: the same comment from the same agent on the same task within a day is skipped.
+    const alertTask = id(50);
+    await q(`INSERT INTO pm.tasks (id, project_id, title, created_by) VALUES ($1, $2, 'Data health checks', $3)`, [alertTask, ids.acme, ids.owner]);
+    const alertOne = await message(db, { subject: 'Data health: run failed' });
+    const firstAlert = await plan(alertOne.message, { summary: 'Run failed', items: [{ type: 'comment', intent: 'context', task_id: alertTask, text: 'Data health: run failed at 14:00 UTC. Shopify sync timed out.' }] });
+    const alertTwo = await message(db, { subject: 'Data health: run failed' });
+    const secondAlert = await plan(alertTwo.message, { summary: 'Run failed again', items: [
+      { type: 'comment', intent: 'context', task_id: alertTask, text: 'Data health: run failed at 15:00 UTC. Shopify sync timed out.' },
+      { type: 'comment', intent: 'context', task_id: ids.personTask, text: 'Data health: run failed at 15:00 UTC. Shopify sync timed out.' },
+    ] });
+    const secondItems = (secondAlert.body.data?.items ?? []) as Row[];
+    const alertComments = await q('SELECT text FROM pm.task_comments WHERE task_id = $1 AND deleted_at IS NULL', [alertTask]);
+    check('comments: a repeat of the agent\'s comment on the task in the last day is skipped with a reason',
+      ((firstAlert.body.data?.items ?? []) as Row[])[0]?.state === 'done' && secondItems[0]?.decision === 'reject' && secondItems[0]?.state === 'skipped'
+        && secondItems[0]?.decision_reason === 'Same as the comment already left on this task in the last day.' && alertComments.length === 1,
+      [secondItems.map((i) => [i.decision, i.state, i.decision_reason]), alertComments]);
+    check('comments: the same text on another task still applies', secondItems[1]?.state === 'done', secondItems[1]);
+    await q("UPDATE pm.task_comments SET created_at = now() - interval '25 hours' WHERE task_id = $1", [alertTask]);
+    const alertThree = await message(db, { subject: 'Data health: run failed' });
+    const thirdAlert = await plan(alertThree.message, { summary: 'Run failed a day later', items: [{ type: 'comment', intent: 'context', task_id: alertTask, text: 'Data health: run failed at 15:00 UTC. Shopify sync timed out.' }] });
+    check('comments: the same comment after a day applies again', ((thirdAlert.body.data?.items ?? []) as Row[])[0]?.state === 'done', thirdAlert.body.data?.items);
 
     // ---- Nobody signed in writes plans ------------------------------------------------------
     await db.exec(`RESET ROLE; INSERT INTO auth.users (id, email) VALUES ('${id(90)}', 'rae@agency.example')`);

@@ -349,7 +349,7 @@ async function main() {
 
     // ── Defaults set on Scout's inbox ──────────────────────────────────────
     await q('UPDATE pm.inboxes SET default_assignee_member_id = $1, default_project_id = $2 WHERE id = $3', [ids.mia, ids.acme, ids.inboxA]);
-    const withDefault = await runPlan(keys.scout, ids.inboxA, 'Size chart A');
+    const withDefault = await runPlan(keys.scout, ids.inboxA, 'Return policy page');
     check('defaults: a new task goes to the inbox\'s default assignee', withDefault.answer.status === 201 && JSON.stringify(withDefault.assignees) === JSON.stringify([ids.mia]), [withDefault.assignees, withDefault.answer.body]);
     check('defaults: a reminder that names no one is the default\'s, on the default project', withDefault.reminder?.owner_id === ids.mia && withDefault.reminder.project_id === ids.acme, [withDefault.reminder, withDefault.items.map((i) => [i.type, i.state, i.error, i.decision, i.reason])]);
     const sameShape = normalized(withDefault.answer.body.data.items.map((i: Row) => [i.type, i.decision, i.reason, i.state]))
@@ -367,13 +367,13 @@ async function main() {
 
     // A default project the email may not touch is left out: the reminder has no project, as before.
     await q('UPDATE pm.inboxes SET default_project_id = $1 WHERE id = $2', [ids.birch, ids.inboxA]);
-    const outOfScope = await runPlan(keys.scout, ids.inboxA, 'Size chart S');
+    const outOfScope = await runPlan(keys.scout, ids.inboxA, 'Shipping banner');
     check('defaults: a default project outside the scope of the email is left out, never failing the item', outOfScope.items.every((i) => i.state === 'done')
       && outOfScope.reminder?.project_id === null && outOfScope.reminder.owner_id === ids.mia, [outOfScope.reminder, outOfScope.items.map((i) => [i.type, i.state, i.error])]);
 
     // A group default: its leads (Nina), when they can open the project.
     await q('UPDATE pm.inboxes SET default_assignee_member_id = NULL, default_assignee_group_id = $1 WHERE id = $2', [ids.support, ids.inboxA]);
-    const toGroup = await runPlan(keys.scout, ids.inboxA, 'Size chart G');
+    const toGroup = await runPlan(keys.scout, ids.inboxA, 'Gift card FAQ');
     check('defaults: a group default goes to its leads', JSON.stringify(toGroup.assignees) === JSON.stringify([ids.nina]) && toGroup.reminder?.owner_id === ids.nina, [toGroup.assignees, toGroup.reminder]);
     // A default who cannot open the project falls back to the Owner, never failing the item.
     await q('UPDATE pm.inboxes SET default_assignee_group_id = NULL, default_assignee_member_id = $1 WHERE id = $2', [ids.nina, ids.inboxA]);
@@ -470,7 +470,7 @@ async function main() {
     check('email task: approval policy answers 202 with a suggestion for the group lead', suggested.answer.status === 202 && suggested.answer.body?.data?.needs_approval === true
       && suggested.answer.body?.data?.assigned_to === ids.nina && suggested.answer.body?.data?.project_id === ids.acme, suggested.answer.body);
     const tasksBefore = (await q<{ n: number }>('SELECT count(*)::int AS n FROM pm.tasks'))[0].n;
-    const approvalPlan = await runPlan(keys.scout, ids.inboxA, 'Size chart approval');
+    const approvalPlan = await runPlan(keys.scout, ids.inboxA, 'Holiday hours notice');
     const planTask = approvalPlan.items.find((i) => i.type === 'create_task') as Loose;
     const suggestion = planTask?.result?.suggestion_id
       ? (await q('SELECT status, assigned_to, project_id, metadata FROM pm.task_suggestions WHERE id = $1', [planTask.result.suggestion_id]))[0] : null;
@@ -813,6 +813,8 @@ async function main() {
       DROP INDEX IF EXISTS pm.sender_rules_live_key;
       ALTER TABLE pm.sender_rules DROP COLUMN scope, DROP COLUMN inbox_id;
     `);
+    // The same plan again: the first one's task is finished, so it is not a duplicate of open work.
+    await db.exec("UPDATE pm.tasks SET status = 'done' WHERE title = 'Size chart'");
     const unmigrated = await runPlan(keys.atlas, ids.inboxB, 'Size chart');
     check('baseline: without the migration the plan applies', unmigrated.answer.status === 201, unmigrated.answer.body);
     check('baseline: with no defaults set, the plan answers byte for byte as without the migration', normalized(plain.answer.body) === normalized(unmigrated.answer.body),

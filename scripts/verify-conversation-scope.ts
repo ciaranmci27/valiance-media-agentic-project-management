@@ -216,6 +216,17 @@ async function main() {
     check('delivery: to us among three others is a group', (await delivered(['planner@agency.example', client(1), client(2)], [client(3)])).delivery === 'group');
     check('delivery: only in copy is cc', (await delivered([client(1)], ['planner@agency.example'])).delivery === 'cc');
     check('delivery: none of ours among the recipients is bcc', (await delivered([client(1)])).delivery === 'bcc');
+    // A plus tag is the same address: name+tag@domain is name@domain, in any case.
+    check('delivery: a plus-tag address of ours in To is direct',
+      (await delivered(['planner+demo@agency.example', client(1)])).delivery === 'direct'
+      && (await delivered(['tom+signatures@agency.example'])).delivery === 'direct');
+    check('delivery: a plus-tag address of ours only in Cc is cc', (await delivered([client(1)], ['planner+demo@agency.example'])).delivery === 'cc');
+    check('delivery: a plus tag on a client address does not make it ours', (await delivered(['client1+demo@acme.example'])).delivery === 'bcc');
+    // An inbox's alias (a personal address forwarding to it) is ours too, plus tag or not.
+    await db.exec("RESET ROLE; UPDATE pm.inboxes SET aliases = ARRAY['Ciaran@Personal-Mail.example'] WHERE id = (SELECT id FROM pm.inboxes ORDER BY created_at LIMIT 1)");
+    await actAs(db, null);
+    check('delivery: an inbox alias in To is direct, with or without a plus tag',
+      (await delivered(['ciaran@personal-mail.example'])).delivery === 'direct' && (await delivered(['ciaran+demo@personal-mail.example', client(1)])).delivery === 'direct');
     check('delivery: a teammate\'s forward is forwarded', (await delivered(['planner@agency.example'], [], { forwarded: true })).delivery === 'forwarded');
     check('delivery: automated mail is broadcast', (await delivered(['planner@agency.example'], [], { autoMail: true })).delivery === 'broadcast');
     const recorded = await message(db);

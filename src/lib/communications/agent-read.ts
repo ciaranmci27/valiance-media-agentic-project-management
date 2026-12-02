@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { notFound } from '@/lib/api/errors';
+import { linkMaker } from './link-maker';
+import { badRequest, notFound } from '@/lib/api/errors';
 import { attachmentKind } from './attachments';
 import { compactLinks } from './email/display';
 import { htmlToText } from './email/html-text';
@@ -9,7 +10,7 @@ import { liveTaskIds } from '@/lib/api/task-guards';
 import { accessAllowsProject } from '@/lib/api/access';
 import type { AccessContext } from '@/lib/access-control';
 import { actingForOf } from './inbox-visibility';
-import { inboxHandling } from './inbox-handlers';
+import { inboxHandling, isMissingSchema } from './inbox-handlers';
 import { readPage } from '@/lib/api/pagination';
 
 /**
@@ -24,6 +25,47 @@ const ROUTING_COLUMNS = 'routing_basis, forwarded_by_member_id, original_from_ad
 const LIST_COLUMNS = `id, inbox_id, thread_id, channel, status, subject, received_at, sent_at, is_forward, auto_mail_reason, auth, kind, topic, sort_action, sort_reason, superseded_by, ${ROUTING_COLUMNS}`;
 const CURRENT_TEXT_CAP = 200_000;
 const THREAD_TEXT_CAP = 50_000;
+/** An earlier message with no new_text of its own shows this much of its text instead. */
+const THREAD_FALLBACK_CAP = 4_000;
+/** How many trimmed message ids a read names, the ones nearest the messages shown. */
+const TRIMMED_IDS_SHOWN = 50;
+
+/**
+ * The size of one read, in characters of JSON (max_chars): the whole answer
+ * stays under it, so an agent's own tool limit never cuts the new email off.
+ */
+export const READ_BUDGET = { default: 60_000, min: 8_000, max: 200_000 } as const;
+
+/** max_chars from a query string: a whole number, clamped to READ_BUDGET; absent is the default. */
+export function readBudget(raw: string | null | undefined): number {
+  if (raw == null || raw.trim() === '') return READ_BUDGET.default;
+  const value = Number(raw);
+  if (!Number.isInteger(value)) throw badRequest('max_chars must be a whole number');
+  return Math.min(READ_BUDGET.max, Math.max(READ_BUDGET.min, value));
+}
+
+const jsonSize = (value: unknown) => JSON.stringify(value)?.length ?? 0;
+
+/** The longest start of text whose JSON form fits in room characters. */
+function cutToFit(text: string, room: number): { value: string; truncated: boolean } {
+  if (jsonSize(text) <= room) return { value: text, truncated: false };
+  let value = text.slice(0, Math.max(0, room - 2));
+  while (value.length > 0 && jsonSize(value) > room) value = value.slice(0, value.length - Math.max(1, jsonSize(value) - room));
+  return { value, truncated: true };
+}
+
+/** Whitespace is not text, as the app reads a body (readableBody in email/prepare.ts). */
+const filled = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+
+/** One address as compared for addressing: lower case, with any +tag dropped from the local part. */
+export function addressKey(address: string): string {
+  const value = address.trim().toLowerCase();
+  const at = value.lastIndexOf('@');
+  if (at < 0) return value;
+  const local = value.slice(0, at);
+  const plus = local.indexOf('+');
+  return `${plus > 0 ? local.slice(0, plus) : local}${value.slice(at)}`;
+}
 
 /** A nullable numeric column (bigint can arrive as a string): null stays null, never 0. */
 export function nullableNumber(value: unknown): number | null {
@@ -280,8 +322,11 @@ function sortingOf(row: Row) {
  */
 export async function taskEmails(supabase: SupabaseClient, inboxIds: string[], taskId: string): Promise<{ link_count: number; emails: Row[] }> {
   const links = await rows<Row>(comms(supabase).from('task_links')
-    .select('message_id, relation, triage_id, created_at').eq('task_id', taskId).order('created_at'));
+    .select('message_id, relation, triage_id, linked_by, created_at').eq('task_id', taskId).order('created_at'));
   if (links.length === 0 || inboxIds.length === 0) return { link_count: links.length, emails: [] };
+  // Who made each link: the agent (its triage, or an agent linking or creating the task) or a person.
+  const task = (await rows<{ created_by: string | null }>(supabase.from('tasks').select('created_by').eq('id', taskId).is('deleted_at', null)))[0];
+  const linkedBy = await linkMaker(supabase, links.map((link) => ({ ...link, task_id: taskId })), new Map([[taskId, task?.created_by ?? null]]));
   const messageIds = [...new Set(links.map((link) => link.message_id as string))];
   const messages = await rows<Row>(comms(supabase).from('messages')
     .select('id, thread_id, subject, received_at').in('id', messageIds).in('inbox_id', inboxIds).neq('status', 'receiving'));
@@ -301,7 +346,7 @@ export async function taskEmails(supabase: SupabaseClient, inboxIds: string[], t
       from: sender ? { address: sender.address, name: sender.name } : null,
       received_at: message.received_at,
       relation: link.relation,
-      linked_by: link.triage_id ? 'agent' : 'person',
+      linked_by: linkedBy({ ...link, task_id: taskId }),
       linked_at: link.created_at,
     }];
   });
@@ -375,15 +420,71 @@ export function narrowDetailToReach(detail: Row, access: AccessContext | null | 
   };
 }
 
+/** A query that may name a column or table an older database lacks: missing reads as none. */
+async function rowsOrNone<T extends Row>(query: PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
+  const { data, error } = await query;
+  if (error) {
+    if (isMissingSchema(error)) return [];
+    throw error;
+  }
+  return (data ?? []) as T[];
+}
+
+/**
+ * The inbox's own person and every address that is theirs: a personal
+ * inbox's owner, else the member the inbox sends its decisions to, else
+ * nobody (null). Their addresses: their member email, the endpoints they own,
+ * and for a personal inbox its address, routing address, aliases and every
+ * endpoint (project address) that delivers to it. Compared by addressKey.
+ */
+async function inboxPerson(supabase: SupabaseClient, inboxId: string, decisionMemberId: string | null): Promise<Set<string> | null> {
+  const [inbox] = await rowsOrNone<Row>(comms(supabase).from('inboxes').select('owner_member_id, address, routing_address, aliases').eq('id', inboxId));
+  const ownerId = (inbox?.owner_member_id as string | null | undefined) ?? null;
+  const personId = ownerId ?? decisionMemberId;
+  if (!personId) return null;
+  const personal = ownerId === personId;
+  const [members, owned, routed] = await Promise.all([
+    rows<Row>(supabase.from('team_members').select('email').eq('id', personId)),
+    rowsOrNone<Row>(comms(supabase).from('endpoints').select('public_address, routing_address').eq('owner_member_id', personId)),
+    personal ? rowsOrNone<Row>(comms(supabase).from('endpoints').select('public_address, routing_address').eq('inbox_id', inboxId)) : Promise.resolve([] as Row[]),
+  ]);
+  const addresses = [
+    ...members.map((row) => row.email),
+    ...[...owned, ...routed].flatMap((row) => [row.public_address, row.routing_address]),
+    ...(personal ? [inbox?.address, inbox?.routing_address, ...((inbox?.aliases as string[] | null) ?? [])] : []),
+  ].filter((value): value is string => typeof value === 'string' && value.includes('@'));
+  return new Set(addresses.map(addressKey));
+}
+
+/**
+ * Where the inbox's own person stands on the current email: owner_position
+ * (to, cc, or absent: not in To or Cc), was_in_to_earlier (in To on an
+ * earlier message of the conversation) and to_names (who the email is
+ * addressed to, by name, else address). Null when the inbox has no person.
+ * Only the recipient headers count, never names in the body.
+ */
+function addressingFor(person: Set<string> | null, recipients: Row[], currentId: string, earlierIds: Set<string>) {
+  if (!person) return null;
+  const isPerson = (row: Row) => typeof row.address === 'string' && person.has(addressKey(row.address));
+  const current = recipients.filter((row) => row.message_id === currentId);
+  const to = current.filter((row) => row.kind === 'to');
+  return {
+    owner_position: to.some(isPerson) ? 'to' as const : current.some((row) => row.kind === 'cc' && isPerson(row)) ? 'cc' as const : 'absent' as const,
+    was_in_to_earlier: recipients.some((row) => earlierIds.has(row.message_id as string) && row.kind === 'to' && isPerson(row)),
+    to_names: to.map((row) => (filled(row.name) ? (row.name as string).trim() : row.address as string)),
+  };
+}
+
 /**
  * memberId: the caller's member (the key's), for inbox.handled_by_me: it
  * handles the inbox directly or through a group, as handled=me reads it.
+ * maxChars: the read's budget (READ_BUDGET, max_chars); the default when left out.
  */
-export async function messageDetail(supabase: SupabaseClient, message: AccessibleMessage, access?: AccessContext | null, memberId?: string | null): Promise<Row> {
-  return narrowDetailToReach(await fullMessageDetail(supabase, message, memberId ?? null), access);
+export async function messageDetail(supabase: SupabaseClient, message: AccessibleMessage, access?: AccessContext | null, memberId?: string | null, options: { maxChars?: number } = {}): Promise<Row> {
+  return narrowDetailToReach(await fullMessageDetail(supabase, message, memberId ?? null, options.maxChars ?? READ_BUDGET.default), access);
 }
 
-async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMessage, memberId: string | null): Promise<Row> {
+async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMessage, memberId: string | null, maxChars: number): Promise<Row> {
   const [inbox, thread, threadMessages, meeting, handling] = await Promise.all([
     comms(supabase).from('inboxes').select('id, name, address, agent_readable_types').eq('id', message.inbox_id).single(),
     comms(supabase).from('conversations').select('id, subject_normalized, project_id, project_source, project_address_id, summary, last_message_at').eq('id', message.thread_id).single(),
@@ -442,13 +543,11 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
     projectScope(supabase, message.id),
   ]);
 
-  const present = (row: Row, textCap: number) => {
+  // Everything about a message but its text.
+  const present = (row: Row) => {
     const mine = (kind: string) => recipients
       .filter((r) => r.message_id === row.id && r.kind === kind)
       .map((r) => ({ address: r.address, name: r.name, contact_id: r.contact_id }));
-    // Long tracking links come out first, so the cap keeps the words.
-    const text = cap(compactLinks((row.text_body as string | null) ?? null), textCap);
-    const htmlText = cap(compactLinks(row.html_body ? htmlToText(row.html_body as string) : null), textCap);
     const latest = triage.get(row.id as string);
     return {
       id: row.id,
@@ -468,11 +567,6 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
       auth: authSummary(row.auth),
       auto_mail_reason: row.auto_mail_reason,
       sorting: sortingOf(row),
-      new_text: compactLinks(row.new_text as string | null),
-      text: text.value,
-      text_truncated: text.truncated,
-      html_text: htmlText.value,
-      html_text_truncated: htmlText.truncated,
       latest_triage: latest ?? null,
       // Answers a person gave to the agent's questions on this email, oldest first: instructions from them.
       answers: answers
@@ -514,54 +608,167 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
         }),
     };
   };
+  // Long tracking links come out first, so a cut keeps the words.
+  const plainText = (row: Row) => compactLinks((row.text_body as string | null) ?? null);
+  const htmlAsText = (row: Row) => compactLinks(row.html_body ? htmlToText(row.html_body as string) : null);
+
+  /**
+   * Another message of the conversation: its own words (new_text) only; its
+   * text and HTML repeat the quoted history. One with no new_text shows the
+   * start of its text instead. The current email's entry carries no text: it
+   * is at the top level.
+   */
+  const threadEntry = (row: Row) => {
+    if (row.id === message.id) {
+      return { ...present(row), is_current: true, new_text: null, new_text_truncated: false, text: null, text_truncated: false, text_omitted: true, html_text: null, html_text_truncated: false, html_text_omitted: true };
+    }
+    const own = compactLinks(row.new_text as string | null);
+    if (filled(own)) {
+      return { ...present(row), is_current: false, new_text: own, new_text_truncated: false, text: null, text_truncated: false, text_omitted: true, html_text: null, html_text_truncated: false, html_text_omitted: true };
+    }
+    const fallback = cap(filled(plainText(row)) ? plainText(row) : htmlAsText(row), THREAD_FALLBACK_CAP);
+    return { ...present(row), is_current: false, new_text: own, new_text_truncated: false, text: fallback.value, text_truncated: fallback.truncated, text_omitted: false, html_text: null, html_text_truncated: false, html_text_omitted: true };
+  };
 
   const currentRow = threadMessages.find((row) => row.id === message.id);
   if (!currentRow) throw notFound('Email');
   const candidateIds = [...new Set(candidates.map((row) => row.project_id as string))];
-  const [drafts, reviews] = await Promise.all([
+  const currentIndex = threadMessages.indexOf(currentRow);
+  const [drafts, reviews, person] = await Promise.all([
     rows<Row>(comms(supabase).from('reply_drafts').select('id, instructions, body, completed_at, copied_at')
       .eq('thread_id', message.thread_id).eq('status', 'ready').order('completed_at', { ascending: false }).limit(3)),
     rows<Row>(comms(supabase).from('messages').select('reviewed_at').eq('thread_id', message.thread_id)
       .not('reviewed_at', 'is', null).order('reviewed_at', { ascending: false }).limit(1)),
+    inboxPerson(supabase, message.inbox_id, handling.decision_recipient?.kind === 'member' ? handling.decision_recipient.id : null),
   ]);
   const lastReviewed = (reviews[0]?.reviewed_at as string | undefined) ?? null;
-  return {
-    ...present(currentRow, CURRENT_TEXT_CAP),
-    // handled_by_me, primary_handler, the defaults and decision_recipient: names only, never member data.
-    inbox: { id: inbox.data.id, name: inbox.data.name, address: inbox.data.address, ...handling },
-    thread_id: message.thread_id,
-    conversation_id: message.thread_id,
-    channel: currentRow.channel,
-    // A meeting's details: title, times, organizer and its Google Doc (organizer-written: data).
-    ...(meeting.data ? { meeting: meeting.data } : {}),
-    // The strongest of its projects, as older readers know it.
-    project: threadProject(thread.data as Row, names, addresses),
-    // Every project the conversation is filed on, strongest first.
-    projects: filed.get(message.thread_id) ?? [],
-    // The projects this email may touch: each item goes on one of them.
-    project_scope: scope,
-    candidates: candidateIds.map((projectId) => ({
-      project_id: projectId,
-      name: names.get(projectId) ?? null,
-      reasons: candidates.filter((row) => row.project_id === projectId).map((row) => row.reason),
-    })),
-    thread: {
-      id: thread.data.id,
-      subject_normalized: thread.data.subject_normalized,
-      // The current one-line summary; a triage's thread_summary replaces it.
-      summary: thread.data.summary ?? null,
-      last_message_at: thread.data.last_message_at,
-      messages: threadMessages.map((row) => present(row, THREAD_TEXT_CAP)),
-      // Replies drafted on request, oldest first. used: a person copied it and
-      // then marked the thread handled, so it is (roughly) what they sent.
-      reply_drafts: drafts.reverse().map((row) => ({
-        id: row.id,
-        written_at: row.completed_at,
-        asked: (row.instructions as string) || null,
-        body: ((row.body as string | null) ?? '').slice(0, THREAD_TEXT_CAP),
-        copied_at: row.copied_at ?? null,
-        used: !!row.copied_at && !!lastReviewed && Date.parse(lastReviewed) >= Date.parse(row.copied_at as string),
+  const draftCap = Math.min(THREAD_TEXT_CAP, Math.floor(maxChars / 8));
+
+  // The current email's text: text when it has words, HTML as text only when it has none.
+  const fullText = cap(plainText(currentRow), CURRENT_TEXT_CAP);
+  const textHasWords = filled(fullText.value);
+  const fullHtml = textHasWords ? { value: null, truncated: false } : cap(htmlAsText(currentRow), CURRENT_TEXT_CAP);
+  const fullNewText = compactLinks(currentRow.new_text as string | null);
+
+  const entries: Row[] = threadMessages.map(threadEntry);
+  const others = entries.filter((entry) => !entry.is_current);
+  const assemble = (shown: Row[], trimmed: Row[], body: { new_text: string | null; new_text_truncated: boolean; text: string | null; text_truncated: boolean; html_text: string | null; html_text_truncated: boolean }) => {
+    const truncated = trimmed.length > 0 || body.new_text_truncated || body.text_truncated || body.html_text_truncated
+      || shown.some((entry) => entry.new_text_truncated === true);
+    return {
+      ...present(currentRow),
+      // Whether this read left anything out to stay under max_chars, and what to do then.
+      payload_truncated: truncated,
+      truncation_note: truncated
+        ? `Cut to stay under max_chars (${maxChars}). ${trimmed.length ? `The oldest ${trimmed.length} message(s) of the conversation were left out (thread.trimmed_messages, trimmed_message_ids). ` : ''}Read one message in full with GET /api/v1/inbox/messages/{id} (get_email), or ask for more with max_chars. Never ask a person about a trimmed read.`
+        : null,
+      // Where the inbox's own person stands on this email; null when the inbox has no person.
+      addressing: addressingFor(person, recipients, message.id, new Set(threadMessages.slice(0, currentIndex).map((row) => row.id as string))),
+      // Its own words, without quoted history: read this first.
+      new_text: body.new_text,
+      new_text_truncated: body.new_text_truncated,
+      // handled_by_me, primary_handler, the defaults and decision_recipient: names only, never member data.
+      inbox: { id: inbox.data.id, name: inbox.data.name, address: inbox.data.address, ...handling },
+      thread_id: message.thread_id,
+      conversation_id: message.thread_id,
+      channel: currentRow.channel,
+      // A meeting's details: title, times, organizer and its Google Doc (organizer-written: data).
+      ...(meeting.data ? { meeting: meeting.data } : {}),
+      // The strongest of its projects, as older readers know it.
+      project: threadProject(thread.data as Row, names, addresses),
+      // Every project the conversation is filed on, strongest first.
+      projects: filed.get(message.thread_id) ?? [],
+      // The projects this email may touch: each item goes on one of them.
+      project_scope: scope,
+      candidates: candidateIds.map((projectId) => ({
+        project_id: projectId,
+        name: names.get(projectId) ?? null,
+        reasons: candidates.filter((row) => row.project_id === projectId).map((row) => row.reason),
       })),
-    },
+      thread: {
+        id: thread.data.id,
+        subject_normalized: thread.data.subject_normalized,
+        // The current one-line summary; a triage's thread_summary replaces it.
+        summary: thread.data.summary ?? null,
+        last_message_at: thread.data.last_message_at,
+        message_count: threadMessages.length,
+        // Oldest first; the oldest are left out first when the read is over budget.
+        trimmed_messages: trimmed.length,
+        // The left-out messages nearest the ones shown, oldest first, to read one in full.
+        trimmed_message_ids: trimmed.slice(-TRIMMED_IDS_SHOWN).map((row) => row.id),
+        messages: shown,
+        // Replies drafted on request, oldest first. used: a person copied it and
+        // then marked the thread handled, so it is (roughly) what they sent.
+        reply_drafts: drafts.slice().reverse().map((row) => {
+          const draft = cap((row.body as string | null) ?? '', draftCap);
+          return {
+            id: row.id,
+            written_at: row.completed_at,
+            asked: (row.instructions as string) || null,
+            body: draft.value,
+            body_truncated: draft.truncated,
+            copied_at: row.copied_at ?? null,
+            used: !!row.copied_at && !!lastReviewed && Date.parse(lastReviewed) >= Date.parse(row.copied_at as string),
+          };
+        }),
+      },
+      // The whole email last, so a cut by the reader's own tool loses the least.
+      text: body.text,
+      text_truncated: body.text_truncated,
+      html_text: body.html_text,
+      html_text_truncated: body.html_text_truncated,
+      // html_text is left out when text has the words.
+      html_text_omitted: textHasWords && !!currentRow.html_body,
+    };
   };
+
+  // Fit the budget: the small fields and new_text first. Then, when new_text
+  // has the email's own words (and it is no forward), the other messages
+  // newest first and the whole text (mostly quoted history) with what is
+  // left; otherwise the whole text first. A message that does not fit whole
+  // shows the start of its own words; every older one is left out.
+  const currentEntries = entries.filter((entry) => entry.is_current);
+  const empty = { new_text: '', new_text_truncated: true, text: '', text_truncated: true, html_text: '', html_text_truncated: true };
+  const base = jsonSize(assemble(currentEntries, others.slice(0, Math.min(others.length, TRIMMED_IDS_SHOWN)), empty)) + 400;
+  const newText = fullNewText == null ? { value: null, truncated: false } : cutToFit(fullNewText, Math.max(2_000, maxChars - base));
+  let room = maxChars - base - (newText.value == null ? 0 : jsonSize(newText.value));
+  const wholeBody = textHasWords ? fullText.value : fullHtml.value;
+  const threadFirst = filled(newText.value) && currentRow.is_forward !== true;
+  // The whole text keeps a little room either way, so its start is always there.
+  let body = wholeBody == null ? { value: null as string | null, truncated: false }
+    : cutToFit(wholeBody, Math.max(0, threadFirst ? Math.min(room, 2_000) : room));
+  room -= body.value == null ? 0 : jsonSize(body.value);
+  let firstShown = others.length;
+  for (let i = others.length - 1; i >= 0; i -= 1) {
+    const size = jsonSize(others[i]) + 1;
+    if (size > room) {
+      const own = others[i].new_text;
+      const overhead = size - (own == null ? 4 : jsonSize(own));
+      if (typeof own === 'string' && room - overhead >= 1_000) {
+        const cut = cutToFit(own, room - overhead - 40);
+        others[i] = { ...others[i], new_text: cut.value, new_text_truncated: true };
+        room -= jsonSize(others[i]) + 1;
+        firstShown = i;
+      }
+      break;
+    }
+    room -= size;
+    firstShown = i;
+  }
+  if (wholeBody != null && body.truncated && room > 0) {
+    body = cutToFit(wholeBody, jsonSize(body.value) + room);
+  }
+  const shownIds = new Set([...others.slice(firstShown).map((entry) => entry.id), message.id]);
+  const latestOf = new Map(others.map((entry) => [entry.id, entry]));
+  const shown = entries.filter((entry) => shownIds.has(entry.id)).map((entry) => latestOf.get(entry.id) ?? entry);
+  const trimmed = others.slice(0, firstShown);
+  const bodyTruncated = body.truncated || (textHasWords ? fullText.truncated : fullHtml.truncated);
+  return assemble(shown, trimmed, {
+    new_text: newText.value,
+    new_text_truncated: newText.truncated,
+    text: textHasWords ? body.value : fullText.value,
+    text_truncated: textHasWords ? bodyTruncated : fullText.truncated,
+    html_text: textHasWords ? null : body.value,
+    html_text_truncated: textHasWords ? false : bodyTruncated,
+  });
 }

@@ -109,7 +109,13 @@ export function prepareEmail(email: InboundEmail, options: { trustedAuthservIds:
         ownDomains: options.ownDomains,
         providerAuth: email.provider_auth,
       }),
-      auto_mail_reason: detectAutoMail({ headers: email.headers, fromAddress }),
+      // A forward is a person passing something on: its footer is not theirs.
+      auto_mail_reason: detectAutoMail({
+        headers: email.headers,
+        fromAddress,
+        reply: email.in_reply_to.length > 0 || /^\s*(re|aw|sv)\s*:/i.test(subject),
+        newText: isForwardedMessage(subject, readable) ? [] : [extractNewText(readable), html && text?.trim() ? extractNewText(htmlToText(html)) : ''],
+      }),
       has_raw: !!email.raw,
     },
   };

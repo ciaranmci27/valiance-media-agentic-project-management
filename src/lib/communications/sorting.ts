@@ -1,4 +1,6 @@
 import { domainOf, organizationalDomain } from './email/addresses';
+import { UNSUBSCRIBE_FOOTER_REASON } from './email/auto-mail';
+import { withoutTimesAndDates } from './duplicates';
 
 /**
  * Sorting, as an email arrives and before any agent sees it. Pure, so the
@@ -202,7 +204,8 @@ function kindOf(input: SortInput, topic: MailTopic): MailKind {
   if (MEETING_NOTE_SENDERS.test(address) || (MEETING_NOTE_SUBJECT.test(input.subject) && /@(google\.com|zoom\.us)$/i.test(address))) return 'meeting_notes';
   if (input.fromTeam) return 'team';
   // Headers that mark machine mail win even for a contact: their out-of-office is not them writing.
-  if (!input.autoMailReason && input.knownPerson) return 'person';
+  // An unsubscribe footer alone does not: a contact's own mail tool may add one.
+  if ((!input.autoMailReason || input.autoMailReason === UNSUBSCRIBE_FOOTER_REASON) && input.knownPerson) return 'person';
   const domain = domainOf(address);
   const automated = !!input.autoMailReason
     || AUTOMATED_LOCAL.test(address.split('@')[0] ?? '')
@@ -280,4 +283,52 @@ export function sortEmail(input: SortInput): SortResult {
 /** Alerts in one series differ only in their numbers ("at 75%", "at 90%"). */
 export function alertSeriesKey(subject: string): string {
   return subject.toLowerCase().replace(/\d+([.,]\d+)?/g, '#').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Repeat alerts. Usage alerts climb in a series (alertSeriesKey); any other
+ * alert repeats only with the very same subject ("Data health: run failed"
+ * every hour), since in an invoice, a past-due notice or a security alert a
+ * number names a different one. A security notice never counts as a repeat:
+ * each new sign-in matters on its own.
+ */
+export function repeatAlertKey(topic: MailTopic | null, subject: string): string {
+  return topic === 'usage' ? alertSeriesKey(subject) : subject.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Topics where two alerts with the same words can still be two events (a
+ * second failed payment, a second sign-in, a second code, a second receipt): each one reaches a
+ * person, never filtered or replaced as a repeat.
+ */
+const NEVER_REPEATS: readonly MailTopic[] = ['money', 'account_risk', 'security', 'code', 'receipt'];
+
+/** A sorted email that can repeat an earlier alert: a notification whose topic is not in NEVER_REPEATS. */
+export function canRepeatAlert(result: SortResult): boolean {
+  return result.kind === 'notification' && !!result.topic && !NEVER_REPEATS.includes(result.topic);
+}
+
+/**
+ * Two alerts of one series say the same thing: a usage alert by its subject
+ * alone (its number climbs); any other only when its own text matches too,
+ * clock times, dates and digits aside. "The 14:00 run failed" and "The 15:00
+ * run failed" repeat; two contact-form submissions from different people do not.
+ */
+export function sameAlertText(topic: MailTopic | null, a: string | null | undefined, b: string | null | undefined): boolean {
+  if (topic === 'usage') return true;
+  const key = (text: string | null | undefined) => withoutTimesAndDates(text ?? '').replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
+  return key(a) === key(b);
+}
+
+/** How long after an alert was triaged its repeats are filtered. */
+export const REPEAT_ALERT_HOURS = 24;
+
+/**
+ * An alert the same sender sent with the same subject, already triaged in
+ * the last REPEAT_ALERT_HOURS, is filtered rather than triaged again. A
+ * sender rule decides first, and a usage alert never (its number climbs).
+ */
+export function filterRepeatAlert(result: SortResult, triagedRepeat: boolean): SortResult {
+  if (!triagedRepeat || !canRepeatAlert(result) || result.topic === 'usage' || result.rule_id || result.action === 'ignore') return result;
+  return { ...result, action: 'ignore', reason: 'Filtered: the same alert from this sender was already triaged in the last day.' };
 }

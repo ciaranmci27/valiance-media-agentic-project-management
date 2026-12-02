@@ -1,0 +1,13 @@
+From: Website Forms <notifications@forms.example>
+To: "Planner P." <planner@agency.example>
+Subject: New submission from Contact Form
+Date: Tue, 06 Oct 2026 1{{HOUR}}:20:00 +0000
+Message-ID: <form-submission-{{ID}}@forms.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+
+You have a new submission from Contact Form, received Oct 6, 2026 at 1{{BODY_HOUR}}:20.
+
+Name: {{NAME}}
+Email: {{EMAIL}}
+Message: {{MESSAGE}}

@@ -38,6 +38,7 @@ import { normalizeAddress, isHostname } from './email/addresses';
 import { defaultAssigneeIds, defaultAssigneesForProject, inboxDecisionRecipients, inboxDefaults, liveDefaultProject } from './inbox-handlers';
 import { messageFacts, type MessageFacts } from './speaker';
 import { decideItem, type Decision, type PolicyItem } from './triage-policy';
+import { commentKey, findSameWork } from './duplicates';
 import type { PlanItemRequest, PlanRequest } from './plan-schemas';
 
 type Row = Record<string, unknown>;
@@ -176,6 +177,85 @@ interface Prepared {
   reason: string;
 }
 
+/** How long the same comment from the same agent on a task counts as a repeat. */
+const REPEAT_COMMENT_HOURS = 24;
+
+interface DuplicateContext {
+  /** Open tasks of the projects a create_task names: one query. */
+  openTasks: { title: string; project_id: string; parent_task_id: string | null }[];
+  /** New tasks this conversation's earlier plans still propose. */
+  proposed: { title: string; project_id: string; parent_task_id: string | null }[];
+  /** The newest comment this agent left in the last day, by task. */
+  lastComment: Map<string, string>;
+}
+
+/**
+ * What a plan's items could repeat: the open tasks of the projects it adds
+ * tasks to, the new tasks this conversation still proposes, and the agent's
+ * latest comment on each task it comments on.
+ */
+async function loadDuplicateContext(actor: PlanActor, message: PlanMessage, items: PlanItemRequest[]): Promise<DuplicateContext> {
+  const { db, memberId } = actor;
+  const creates = items.flatMap((item) => (item.type === 'create_task' ? [item] : []));
+  const projectIds = [...new Set(creates.map((item) => item.project_id))];
+  const commentTaskIds = [...new Set(items.flatMap((item) => (item.type === 'comment' ? [item.task_id] : [])))];
+  const since = new Date(Date.now() - REPEAT_COMMENT_HOURS * 3_600_000).toISOString();
+  const [open, proposed, comments] = await Promise.all([
+    projectIds.length
+      ? db.from('tasks').select('title, project_id, parent_task_id').in('project_id', projectIds).neq('status', 'done').is('deleted_at', null)
+        // One page (PostgREST answers at most 1000 rows): the most recently touched, where a repeat is likeliest.
+        .order('updated_at', { ascending: false }).limit(1000)
+      : Promise.resolve({ data: [], error: null }),
+    creates.length
+      ? comms(db).from('plan_items').select('payload').eq('conversation_id', message.thread_id).eq('type', 'create_task').eq('mode', 'live').eq('state', 'pending')
+      : Promise.resolve({ data: [], error: null }),
+    commentTaskIds.length
+      ? db.from('task_comments').select('task_id, text, created_at').in('task_id', commentTaskIds).eq('user_id', memberId)
+        .is('deleted_at', null).gte('created_at', since).order('created_at', { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (open.error) throw open.error;
+  if (proposed.error) throw proposed.error;
+  if (comments.error) throw comments.error;
+  const lastComment = new Map<string, string>();
+  for (const row of (comments.data ?? []) as { task_id: string; text: string }[]) {
+    if (!lastComment.has(row.task_id)) lastComment.set(row.task_id, row.text);
+  }
+  return {
+    openTasks: (open.data ?? []) as DuplicateContext['openTasks'],
+    proposed: ((proposed.data ?? []) as { payload: Row }[]).map(({ payload }) => ({
+      title: String(payload.title ?? ''), project_id: String(payload.project_id ?? ''), parent_task_id: (payload.parent_task_id as string | null) ?? null,
+    })),
+    lastComment,
+  };
+}
+
+/**
+ * A new task that repeats open or proposed work waits for a person instead of
+ * applying; a comment that repeats the agent's latest one on the task within
+ * a day is skipped. Anything the policy already proposes or rejects stays so.
+ */
+function duplicateDecision(item: PlanItemRequest, decided: { decision: Decision; reason: string }, context: DuplicateContext, earlier: Prepared[]): { decision: Decision; reason: string } {
+  if (decided.decision !== 'apply' && decided.decision !== 'apply_unsure') return decided;
+  if (item.type === 'comment') {
+    const last = context.lastComment.get(item.task_id);
+    return last !== undefined && commentKey(last) === commentKey(item.text)
+      ? { decision: 'reject', reason: 'Same as the comment already left on this task in the last day.' }
+      : decided;
+  }
+  if (item.type !== 'create_task') return decided;
+  // A subtask is compared with its siblings, a task with the project's other top-level tasks.
+  const parent = item.parent_task_id ?? null;
+  const alike = (row: { project_id: string; parent_task_id: string | null }) => row.project_id === item.project_id && (row.parent_task_id ?? null) === parent;
+  const inPlan = findSameWork(item.title, earlier.flatMap((p) => (p.item.type === 'create_task' && alike({ project_id: p.item.project_id, parent_task_id: p.item.parent_task_id ?? null }) ? [{ title: p.item.title }] : [])));
+  if (inPlan) return { decision: 'propose', reason: `Looks like '${inPlan.title}', also in this plan.` };
+  const openTask = findSameWork(item.title, context.openTasks.filter(alike));
+  if (openTask) return { decision: 'propose', reason: `Looks like '${openTask.title}', already open.` };
+  const waiting = findSameWork(item.title, context.proposed.filter(alike));
+  if (waiting) return { decision: 'propose', reason: `Looks like '${waiting.title}', already proposed.` };
+  return decided;
+}
+
 /** Checks every item and decides it. Any invalid item rejects the plan (422 with each problem). */
 async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFacts, body: PlanRequest): Promise<Prepared[]> {
   const { db, access, channel } = actor;
@@ -259,6 +339,7 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
   // A personal assistant whose person switched off "Create tasks for me" or
   // "Remind me": those items are problems, so nothing is half applied.
   const switchedOff = await assistantSwitchesOff(db, actor.memberId, access);
+  const duplicates = await loadDuplicateContext(actor, message, items);
 
   const prepared: Prepared[] = [];
   items.forEach((item, index) => {
@@ -311,6 +392,8 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
       projectSource: projectId && !(moveFrom && !sources.get(moveFrom)) ? sources.get(projectId) ?? null : null,
       projectStatus: project ? (project.archived_at ? 'archived' : project.status as 'active' | 'completed' | 'archived') : null,
       changes,
+      // A reminder with no date applies as unsure at most.
+      undated: item.type === 'add_reminder' ? !item.remind_on : undefined,
       changesPersonSet: task ? !task.agentMade || task.personTouched : undefined,
       // A revert of something a person approved, or worked on since, waits for them.
       targetUntouched: item.type === 'revert_item'
@@ -320,9 +403,11 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
     };
     // A lead item with Leads switched off is recorded as skipped, so the plan
     // still shows what the agent saw while nothing reaches the pipeline.
-    const { decision, reason }: { decision: Decision; reason: string } = leadsOff(access, item.type)
+    const decided: { decision: Decision; reason: string } = leadsOff(access, item.type)
       ? { decision: 'reject', reason: 'module_off' }
       : decideItem({ ...facts, suspicious: body.suspicious }, policyItem);
+    const earlierInPlan = prepared.filter((p) => p.decision !== 'reject');
+    const { decision, reason } = duplicateDecision(item, decided, duplicates, earlierInPlan);
     prepared.push({ item, projectId, taskId, decision, reason });
   });
   if (problems.length) {

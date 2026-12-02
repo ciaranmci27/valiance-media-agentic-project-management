@@ -62,13 +62,15 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
     : new Set<string>();
   const ownCreated = new Set(ownLinks.filter((l) => l.relation === 'created').map((l) => l.task_id));
 
+  // Every message of the conversation, not only those the bounded read kept.
+  const conversationMessageIds = (await rows<{ id: string }>(comms(supabase).from('messages').select('id').eq('thread_id', conversationId))).map((m) => m.id);
   const [conversation, plans, allPoints, allReminders] = await Promise.all([
     rows<Row>(comms(supabase).from('conversations').select('muted_at').eq('id', conversationId)),
     rows<Row>(comms(supabase).from('plans').select('id, message_id, mode, status, summary, created_at').eq('conversation_id', conversationId).eq('mode', 'live').order('created_at')),
     rows<Row>(comms(supabase).from('reply_points').select('id, who, what, kind, project_id, by_when, urgent, to_agent, created_at').eq('conversation_id', conversationId).eq('state', 'open').order('created_at')),
     rows<Row>(supabase.from('reminders').select('id, title, remind_on, status, task_id, project_id, source_message_id')
       .eq('status', 'open').is('deleted_at', null)
-      .in('source_message_id', ((detail.thread as Row).messages as Row[]).map((m) => m.id as string))),
+      .in('source_message_id', conversationMessageIds)),
   ]);
   const points = allPoints.filter(inReach);
   const reminders = allReminders.filter(inReach);

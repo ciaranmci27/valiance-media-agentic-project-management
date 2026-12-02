@@ -9,6 +9,26 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.59 (2026-12-02)
+
+### Added
+
+- **`max_chars` on an agent's read of one email** (`GET /api/v1/inbox/messages/:id`, MCP `get_email`; default 60000, 8000 to 200000): the whole answer stays under it, with `payload_truncated`, `truncation_note`, `thread.message_count`, `thread.trimmed_messages` and `thread.trimmed_message_ids`. Read a trimmed message in full by its id. A trimmed read is never a question for a person.
+- **`addressing` on that read:** where the inbox's own person stands on the email (`owner_position`: to, cc or absent; `was_in_to_earlier`; `to_names`), matched by address with any +tag ignored. Null when the inbox has no person.
+
+### Changed
+
+- **An agent's read of one email puts the new words first.** Earlier messages in `thread.messages` carry their own words (`new_text`) with from, to, cc and sent_at; their `text` and `html_text` are null (`text_omitted: true`). `html_text` is null when `text` has words (`html_text_omitted: true`). The keys stay. A reader that needs an earlier message's whole text reads it by its id. Long threads no longer cut off the newest email.
+- **A task an agent linked to an email reads as the agent's,** also when it was linked through the API.
+- **Mail to a +tag of one of your addresses (`name+demo@`) is direct or cc, not a blind copy,** and inbox aliases count as yours.
+- **Triage rules:** a reminder with no date applies as unsure at most; on a blind copy a reply owed and a question still reach a person as suggestions; meeting notes that arrive by email suggest, after the trust checks (only a meeting package applies its links, filing and context on its own), and an Owner's own instruction still applies.
+- **Less duplicate work:** a new task that repeats an open one (in its project, the same plan or the same conversation) is suggested instead of made, and the same comment is not left twice on a task within a day.
+- **Less noise:** a newsletter is recognised by its unsubscribe footer (never a known person's mail, a teammate's or a reply), and the same alert again (same sender, subject and words, times and numbers aside) replaces the open one or, once one was triaged that day, is filtered. Money, account risk, security, codes and receipts always reach a person.
+
+### Database
+
+- `20261202000000_inbox_triage_fixes.sql`
+
 ## 2.0.58 (2026-12-02)
 
 ### Added
