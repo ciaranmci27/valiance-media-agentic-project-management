@@ -78,7 +78,7 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
   onDone?: (result: TaskTemplateRunResult<Task>) => void;
 }) {
   const router = useRouter();
-  const { projects, team, runTaskTemplate } = useApp();
+  const { projects, visibleProjects, team, runTaskTemplate } = useApp();
   const { teamMemberId, access } = useAuth();
   const { isDemoMode } = useDemo();
   const today = useBillingToday();
@@ -98,7 +98,7 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
   const [projectChoice, setProjectChoice] = useState(presetProject ?? '');
   const projectId = lockedTo ?? projectChoice;
   const project = projects.find((p) => p.id === projectId);
-  const projectChoices = projects.filter((p) => p.status !== 'archived' && canAccessProject(access, p.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const projectChoices = visibleProjects.filter((p) => p.status !== 'archived' && canAccessProject(access, p.id)).sort((a, b) => a.name.localeCompare(b.name));
 
   const [dates, setDates] = useState<Record<string, string>>(() => (keyDateList.some((k) => k.key === 'start') ? { start: today } : {} as Record<string, string>));
   const [values, setValues] = useState<Record<string, string>>({});

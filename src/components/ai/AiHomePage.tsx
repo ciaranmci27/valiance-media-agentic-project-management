@@ -57,7 +57,7 @@ function runFiltersFrom(params: URLSearchParams): RunFeedFilters {
  * each part stays mounted once opened. The open task is ?task=, everywhere.
  */
 export function AiHomePage() {
-  const { tasks, deleteTask, restoreRecord } = useApp();
+  const { allTasks, deleteTask, restoreRecord } = useApp();
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const hub = useAiHub();
@@ -148,7 +148,7 @@ export function AiHomePage() {
     <div hidden={key !== view}>{children}</div>
   );
 
-  const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) ?? null : null;
+  const viewingTask = viewingTaskId ? allTasks.find((t) => t.id === viewingTaskId) ?? null : null;
 
   return (
     <div className="animate-fadeIn min-h-screen">

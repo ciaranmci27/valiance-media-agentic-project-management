@@ -111,7 +111,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { team, tasks, projects, deleteTask, restoreRecord, updateTeamMember } = useApp();
+  const { team, allTasks, projects, deleteTask, restoreRecord, updateTeamMember } = useApp();
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const detail = useRead(agentDetailRead(agentId, isDemoMode));
@@ -253,7 +253,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   );
   const currentRun = live?.currentRun ?? data?.current_run ?? null;
   const openRun = openRunId && currentRun?.id === openRunId ? { ...currentRun, agent_name: name } : null;
-  const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) ?? null : null;
+  const viewingTask = viewingTaskId ? allTasks.find((t) => t.id === viewingTaskId) ?? null : null;
   const presence = suspended ? presenceOf(null, true) : held ? presenceOf(null, false, true) : live?.presence ?? null;
   const sentence = suspended ? 'Suspended: cannot act' : held ? 'Paused: reads and reports only' : live?.sentence ?? 'Status unknown';
   const openLimits = () => {
@@ -440,7 +440,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         run={openRun}
         onClose={() => setOpenRunId(null)}
         onOpenTask={(taskId) => { setOpenRunId(null); openTask(taskId); }}
-        taskTitle={openRun?.task_id ? tasks.find((t) => t.id === openRun.task_id)?.title ?? null : null}
+        taskTitle={openRun?.task_id ? allTasks.find((t) => t.id === openRun.task_id)?.title ?? null : null}
         projectName={openRun?.project_id ? projects.find((p) => p.id === openRun.project_id)?.name ?? null : null}
       />
       {/* Trash acts at once and offers Undo (DESIGN.md Rule 6); the panel closes, so the Undo rides on the toast. */}
@@ -709,7 +709,7 @@ function OwnersRow({ agentId, agentName, owners, ownerGroups, canManage, ready, 
 
 function RecentRuns({ agentId, agentName, onOpenTask }: { agentId: string; agentName: string; onOpenTask: (id: string) => void }) {
   const { isDemoMode } = useDemo();
-  const { tasks, projects } = useApp();
+  const { allTasks, projects } = useApp();
   const recent = useRead(agentRunFeedRead({ ...NO_RUN_FILTERS, agentId }, null, isDemoMode, 8));
   const [openId, setOpenId] = useState<string | null>(null);
   const runs = (recent.data?.runs ?? []).map((r) => ({ ...r, agent_name: agentName }));
@@ -735,7 +735,7 @@ function RecentRuns({ agentId, agentName, onOpenTask }: { agentId: string; agent
         run={open}
         onClose={() => setOpenId(null)}
         onOpenTask={(taskId) => { setOpenId(null); onOpenTask(taskId); }}
-        taskTitle={open?.task_id ? tasks.find((t) => t.id === open.task_id)?.title ?? null : null}
+        taskTitle={open?.task_id ? allTasks.find((t) => t.id === open.task_id)?.title ?? null : null}
         projectName={open?.project_id ? projects.find((p) => p.id === open.project_id)?.name ?? null : null}
       />
     </>
@@ -760,7 +760,7 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
   templateLabels: ReadonlyMap<string, string>;
   schemaFor: (templateKey: string) => SettingsField[];
 }) {
-  const { projects } = useApp();
+  const { projects, visibleProjects } = useApp();
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const takeOff = useTakeOffProject();
@@ -781,7 +781,7 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
   const notSetUp = onProjects.filter((p) => !assigned.has(p.id));
   const { shown: notSetUpShown, hidden: notSetUpHidden } = windowOf(notSetUp, pages, 20);
   const viewer = { isOwner: access?.role === 'owner', manageMembers: hasPermission(access, 'project_members.manage') };
-  const elsewhere = projects.filter((p) => p.status !== 'archived' && !assigned.has(p.id) && !onIds.has(p.id));
+  const elsewhere = visibleProjects.filter((p) => p.status !== 'archived' && !assigned.has(p.id) && !onIds.has(p.id));
   // Putting it on a new project gives it access, so only who may grant that sees them (the server's rule).
   const available = elsewhere.filter((p) => isDemoMode || canAddAgentToProject(viewer, p, agentId)).sort((a, b) => a.name.localeCompare(b.name));
   const withheld = elsewhere.length - available.length;

@@ -125,7 +125,7 @@ export function MoveTaskDialog({ tasks, isOpen, onClose, runner, targetProjectId
   intro?: ReactNode;
   onMoved?: (projectId: string) => void;
 }) {
-  const { projects, team } = useApp();
+  const { projects, visibleProjects, team } = useApp();
   const [projectId, setProjectId] = useState(targetProjectId ?? '');
   const [plan, setPlan] = useState<MovePlan | null>(null);
   const [working, setWorking] = useState<LostAccessChoice | 'plan' | null>(null);
@@ -135,11 +135,11 @@ export function MoveTaskDialog({ tasks, isOpen, onClose, runner, targetProjectId
   // Live projects other than the one they are all in already.
   const options = useMemo(() => {
     const current = new Set(tasks.map((task) => task.project_id));
-    return projects
+    return visibleProjects
       .filter((project) => project.status !== 'archived' && !(current.size === 1 && current.has(project.id)))
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((project) => ({ value: project.id, label: project.name }));
-  }, [projects, tasks]);
+  }, [visibleProjects, tasks]);
   const target = projectId ? projectName(projectId) : null;
   const one = tasks.length === 1;
 

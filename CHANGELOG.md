@@ -9,6 +9,13 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.66 (2026-12-03)
+
+### Added
+
+- **<Company> only:** a third choice in Settings > Workspace > Projects. The workspace runs as one project: the home project's tabs move into the sidebar, and other projects are hidden from lists, pickers and navigation, never deleted. Finances, payroll, timesheets and agent analytics still count every project. Switching shows what will be hidden and how to bring it back.
+- **API and MCP:** `projects_mode` accepts `home_only`.
+
 ## 2.0.65 (2026-12-03)
 
 ### Added

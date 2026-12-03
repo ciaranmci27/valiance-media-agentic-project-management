@@ -7,7 +7,7 @@
  */
 import {
   Bell, Bot, CalendarClock, CheckSquare, CircleArrowUp, Clock, CornerUpLeft, FileText, FolderKanban, Gift,
-  Hand, Inbox, KeyRound, LayoutTemplate, Mail, Megaphone, MoreHorizontal, Receipt, RefreshCw, Repeat,
+  Hand, Inbox, KeyRound, LayoutTemplate, Mail, Megaphone, MoreHorizontal, Paperclip, Receipt, RefreshCw, Repeat,
   RotateCcw, Settings, Sparkles, Target, Trash2, Undo2, UserCircle, Users, Video, Webhook, Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -39,6 +39,8 @@ export const ICONS = {
   repeats: Repeat,
   time: Clock,
   invoice: FileText,
+  /** Files attached to a project or task. */
+  files: Paperclip,
   billing: Receipt,
   /** An update posted to a project, an initiative or the portal. */
   postedUpdate: Megaphone,
@@ -84,6 +86,7 @@ export const ICON_MEANINGS: Record<IconMeaning, string> = {
   repeats: 'Repeats',
   time: 'Time',
   invoice: 'Invoice',
+  files: 'Files',
   billing: 'Billing',
   postedUpdate: 'Posted update',
   welcome: 'Welcome',

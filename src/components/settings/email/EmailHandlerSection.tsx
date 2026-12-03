@@ -49,7 +49,7 @@ function domainsOf(data: InboxSettingsList): string[] {
 
 export function EmailHandlerSection() {
   const { isDemoMode } = useDemo();
-  const { team, projects, emailsRefreshSignal } = useApp();
+  const { team, visibleProjects: projects, emailsRefreshSignal } = useApp();
   // Only an Owner chooses who gets an inbox's decisions.
   const isOwner = useAuth().access?.role === 'owner';
   const groups = useRead(isDemoMode ? null : allGroupsRead(isDemoMode)).data ?? [];

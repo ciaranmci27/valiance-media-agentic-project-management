@@ -3,7 +3,7 @@
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import {
   LayoutDashboard,
   FolderKanban,
@@ -45,6 +45,8 @@ import { financeViews, type FinanceEntryKind } from '@/lib/finance/finance-views
 import { reminderGroup } from '@/lib/reminders';
 import { placeNavItems } from '@/lib/extensions/registry';
 import { navActive } from '@/lib/nav';
+import { activeHomeNavTab, homeNavTabs, type ProjectView } from '@/lib/project-tabs';
+import { useProjectViews } from '@/components/projects/use-project-views';
 import { AiNudgeCard } from './AiNudge';
 import { useCustomNavItems } from '@/lib/extensions/hooks';
 import type { InboxAttention } from '@/lib/communications/inbox-view';
@@ -55,7 +57,9 @@ export function Sidebar() {
   const pathname = usePathname();
   // The profile row opens Settings, so it reads active anywhere in that area.
   const inSettings = pathname === '/settings' || pathname.startsWith('/settings/');
-  const { projects, team, loading, timeEntries, reminders } = useApp();
+  const searchParams = useSearchParams();
+  // Lists here show what Settings > Workspace > Projects shows (<name> only: the home project).
+  const { visibleProjects: projects, team, loading, timeEntries, reminders, homeOnly, getProject } = useApp();
   const { user, teamMemberId, access, signOut } = useAuth();
   const customNavItems = useCustomNavItems();
   const brand = useBrand();
@@ -152,14 +156,34 @@ export function Sidebar() {
   const bell = useBell();
   const unreadTasks = [...unreadByProject.values()].reduce((sum, n) => sum + n, 0);
   const financeEntry = financeViews(access).entry;
+
+  // <name> only (Settings > Workspace > Projects): no Projects entry; the
+  // home project's tabs stand in its place, each opening its tab, the one
+  // open lit. The same tabs as the page (useProjectViews), so a tab whose
+  // module or permission is off is gone here too; Billing never shows.
+  const homeProject = homeOnly ? getProject(homeOnly.id) : undefined;
+  const homeViews = useProjectViews(homeProject);
+  const homeActive = homeProject ? activeHomeNavTab(pathname, searchParams.get('tab'), homeProject.id, homeViews.layout, homeViews.customTabs) : null;
+  const homeUnread = homeProject ? unreadByProject.get(homeProject.id) ?? 0 : 0;
+  const homeEntries: NavEntry[] = homeProject ? homeNavTabs(homeProject.id, homeViews.layout).map(({ tab, href }) => ({
+    href,
+    icon: homeTabIcon(tab, homeViews.customTabs),
+    label: homeViews.tabLabel(tab),
+    active: homeActive === tab,
+    ...(tab === 'tasks' && { count: { value: homeUnread, label: `${plural(homeUnread, 'unread task')} in ${homeProject.name}`, tone: 'brand' as const } }),
+  })) : [];
+  const projectsEntries: NavEntry[] = homeOnly
+    ? homeEntries
+    : hasPermission(access, 'projects.read') || hasPermission(access, 'projects.read_all')
+      ? [{ href: '/projects', icon: FolderKanban, label: 'Projects',
+          count: { value: unreadTasks, label: `${plural(unreadTasks, 'unread task')} across your projects`, tone: 'brand' as const } }] : [];
+
   const coreNavItems: NavEntry[] = [
     { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
     { href: '/my-tasks', icon: ListTodo, label: 'My Tasks',
       count: { value: myTasksCount, label: `${myTasksCount} ${myTasksCount === 1 ? 'thing needs' : 'things need'} you`, tone: 'brand' } },
     ...(canReadInbox ? [{ href: '/inbox', icon: Inbox, label: 'Inbox', count: inboxCount(inboxAttention) }] : []),
-    ...(hasPermission(access, 'projects.read') || hasPermission(access, 'projects.read_all')
-      ? [{ href: '/projects', icon: FolderKanban, label: 'Projects',
-          count: { value: unreadTasks, label: `${plural(unreadTasks, 'unread task')} across your projects`, tone: 'brand' as const } }] : []),
+    ...projectsEntries,
     ...(hasPermission(access, 'leads.read') || hasPermission(access, 'leads.read_all') || hasPermission(access, 'leads.manage')
       ? [{ href: '/leads', icon: Target, label: 'Leads' }] : []),
     ...(hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all')
@@ -183,7 +207,7 @@ export function Sidebar() {
   const closeSidebar = () => setIsOpen(false);
 
   const renderEntry = (item: NavEntry) => {
-    const isActive = navActive(pathname, item.href);
+    const isActive = item.active ?? navActive(pathname, item.href);
 
     // Projects as a menu folds the active projects under it.
     if (item.href === '/projects' && projectsAsMenu) {
@@ -304,7 +328,8 @@ export function Sidebar() {
         href={item.href}
         onClick={closeSidebar}
         {...warmTab(item.href)}
-        className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 ${
+        aria-current={isActive ? 'page' : undefined}
+        className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
           isActive
             ? 'bg-brand-500/15 text-brand-300 glow-brand-soft'
             : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
@@ -360,7 +385,7 @@ export function Sidebar() {
           {navItems.map(renderEntry)}
 
           {/* Active projects section (Settings > Workspace > Brand), with either Projects style */}
-          {showActiveProjects && (loading || projects.length > 0) && (
+          {showActiveProjects && !homeOnly && (loading || projects.length > 0) && (
           <div className="pt-4">
             <div className="flex items-center justify-between px-3 mb-2">
               <GroupLabel className="">Active projects</GroupLabel>
@@ -495,7 +520,26 @@ export function Sidebar() {
 
 type NavCount = { value: number; label: string; tone: CountBadgeTone };
 
-type NavEntry = { href: string; icon: typeof LayoutDashboard; label: string; count?: NavCount };
+type NavEntry = {
+  href: string; icon: typeof LayoutDashboard; label: string; count?: NavCount;
+  /** Set when the path alone cannot tell (the home project's tabs share one path). */
+  active?: boolean;
+};
+
+/** A home project tab's sidebar icon (lib/icons); an install's tab brings its own. */
+const HOME_TAB_ICONS: Partial<Record<ProjectView, typeof LayoutDashboard>> = {
+  overview: ICONS.project,
+  tasks: ICONS.task,
+  communication: ICONS.email,
+  time: ICONS.time,
+  files: ICONS.files,
+  agents: ICONS.agent,
+  settings: ICONS.settings,
+};
+
+function homeTabIcon(tab: ProjectView, custom: readonly { key: string; icon?: typeof LayoutDashboard }[]) {
+  return HOME_TAB_ICONS[tab] ?? custom.find((t) => `x-${t.key}` === tab)?.icon ?? ICONS.project;
+}
 
 const NO_ATTENTION: InboxAttention = { total: 0, urgent: 0, decide: 0, reply: 0 };
 

@@ -103,3 +103,41 @@ export function resolveProjectView(
   const first = layout.find((t) => t.key === DEFAULT_PROJECT_VIEW) ?? layout[0];
   return { tab: first?.key ?? DEFAULT_PROJECT_VIEW, view: first?.views[0] ?? DEFAULT_PROJECT_VIEW };
 }
+
+/** A sidebar entry for one of the home project's tabs (<name> only). */
+export interface HomeNavTab {
+  /** The tab's key, as in the layout. */
+  tab: ProjectView;
+  /** The home project's page, opened on the tab's first view. */
+  href: string;
+}
+
+/**
+ * With the workspace set to <name> only (Settings > Workspace > Projects),
+ * the sidebar lists the home project's tabs in place of Projects: one entry
+ * per tab this viewer sees, in the page's order, each opening the tab's first
+ * view (the Overview without a ?tab=). Billing never shows: the home project
+ * is never billed. A tab's other views stay one click away in its switch.
+ */
+export function homeNavTabs(homeId: string, layout: readonly ProjectTabLayoutTab[]): HomeNavTab[] {
+  const base = `/projects/${homeId}`;
+  return layout
+    .filter((tab) => tab.key !== 'billing')
+    .map(({ key, views }) => ({ tab: key, href: views[0] === DEFAULT_PROJECT_VIEW ? base : `${base}?tab=${encodeURIComponent(views[0])}` }));
+}
+
+/**
+ * Which of those entries is open: the tab the page shows for this ?tab=
+ * (the same answer as the page, so Initiatives lights Tasks), or null away
+ * from the home project's page.
+ */
+export function activeHomeNavTab(
+  pathname: string,
+  requested: string | null | undefined,
+  homeId: string,
+  layout: readonly ProjectTabLayoutTab[],
+  custom: readonly { key: string; group?: ProjectTabGroup }[] = [],
+): ProjectView | null {
+  if (pathname !== `/projects/${homeId}`) return null;
+  return resolveProjectView(requested, layout, custom).tab;
+}

@@ -11,7 +11,8 @@ const modeSchema = z.object({ mode: z.enum(SELECTABLE_PROJECTS_MODES) }).strict(
 /**
  * Settings > Workspace > Projects (business_settings.projects_mode): Projects
  * + the home project (the default) or Projects only, which hides the home
- * project without deleting it. Any member reads it; only an Owner changes it.
+ * project without deleting it, or <name> only, where the app shows the home
+ * project alone (the others hidden, not deleted). Any member reads it; only an Owner changes it.
  * Answers { ready, mode, home_in_use, home_project: { id, name } | null }.
  */
 export async function GET(request: Request) {

@@ -13,7 +13,7 @@ import { workspaceApi } from '@/lib/agent-workspace';
 import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
 import { projectsModeRead } from '@/lib/reads';
 import {
-  projectsModeConsequence, projectsModeLabel, SELECTABLE_PROJECTS_MODES,
+  projectsModeConfirm, projectsModeConsequence, projectsModeLabel, projectsModeToast, SELECTABLE_PROJECTS_MODES,
   type ProjectsModeView, type SelectableProjectsMode,
 } from '@/lib/home-project';
 
@@ -23,8 +23,9 @@ import {
  * client project yet (internal tasks, a lead's follow-up, reminders).
  * Projects + <name> (the default) shows it first in Projects and in every
  * project picker; Projects only hides it, never deletes it, and asks first.
- * "<name> only" (the sidebar showing only the home project) comes in a later
- * release, so it is not offered yet.
+ * "<name> only" shows nothing else: the sidebar lists the home project's tabs
+ * in place of Projects, and the other projects are hidden, not deleted (it
+ * asks first too). Coming back from it applies at once and says what returned.
  */
 export function ProjectsModeSection() {
   const { isDemoMode } = useDemo();
@@ -36,8 +37,7 @@ export function ProjectsModeSection() {
 
   const state = read.data;
   const homeName = state?.home_project?.name || brand.name;
-  // A stored mode this release does not offer yet (home_only) shows as the one it reads as.
-  const current: SelectableProjectsMode = state?.home_in_use === false ? 'projects_only' : 'projects_and_home';
+  const current: SelectableProjectsMode = state?.mode ?? 'projects_and_home';
 
   const save = async (mode: SelectableProjectsMode) => {
     setBusy(true);
@@ -47,8 +47,7 @@ export function ProjectsModeSection() {
       invalidateTables(['business_settings', 'projects', 'tasks']);
       // The home project and its tasks appear or disappear everywhere at once.
       await refreshData(['projects', 'tasks', 'businessSettings']);
-      const name = next.home_project?.name || homeName;
-      toast('success', next.home_in_use ? `${name} shows in Projects` : `${name} is hidden`);
+      toast('success', projectsModeToast(current, next.mode, next.home_project?.name || homeName));
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not change it. Try again.');
     } finally {
@@ -56,7 +55,7 @@ export function ProjectsModeSection() {
     }
   };
 
-  // Hiding asks first, with exactly what happens; showing applies at once.
+  // Hiding anything asks first, with exactly what happens; showing applies at once.
   const choose = (mode: SelectableProjectsMode) => {
     if (mode === current) return;
     if (projectsModeConsequence(mode, homeName)) setConfirming(mode);
@@ -66,7 +65,9 @@ export function ProjectsModeSection() {
   const DESCRIPTIONS: Record<SelectableProjectsMode, string> = {
     projects_and_home: `${homeName} comes first in Projects and in every project picker. It holds work that belongs to no client yet: internal tasks, follow-ups and reminders. It has no client portal or invoices, and time on it is internal. The Inbox files work with no matching project there.`,
     projects_only: `Only your projects. ${homeName} is hidden, not deleted.`,
+    home_only: `Only ${homeName}. The sidebar lists its tabs in place of Projects, and every project picker offers it alone. Your other projects are hidden, not deleted.`,
   };
+  const confirm = confirming ? projectsModeConfirm(confirming, homeName) : null;
 
   return (
     <section className="glass-card rounded-xl p-4 lg:p-5" aria-labelledby="projects-mode-heading">
@@ -74,7 +75,7 @@ export function ProjectsModeSection() {
         icon={FolderKanban}
         headingId="projects-mode-heading"
         title="Projects"
-        description={`Whether the workspace has a home project, ${homeName}, for work that belongs to no client project.`}
+        description={`Whether the workspace has a home project, ${homeName}, for work that belongs to no client project, or works in ${homeName} alone.`}
       />
       {!state ? (
         <p className="text-sm text-zinc-400" role="status">{read.failed ? 'Could not load the setting.' : 'Loading'}</p>
@@ -109,9 +110,9 @@ export function ProjectsModeSection() {
           setConfirming(null);
           if (mode) void save(mode);
         }}
-        title={`Hide ${homeName}?`}
+        title={confirm?.title ?? ''}
         message={confirming ? projectsModeConsequence(confirming, homeName) ?? '' : ''}
-        confirmLabel={`Hide ${homeName}`}
+        confirmLabel={confirm?.action ?? ''}
         variant="default"
       />
     </section>

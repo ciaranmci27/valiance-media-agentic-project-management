@@ -33,7 +33,7 @@ interface ConvertLeadModalProps {
 }
 
 export function ConvertLeadModal({ isOpen, onClose, lead }: ConvertLeadModalProps) {
-  const { convertLead, updateLead } = useApp();
+  const { convertLead, updateLead, homeOnly } = useApp();
   const brand = useBrand();
   // The brand color first; a brand color that matches another swatch shows once.
   const projectColors = [...new Set([brand.colors.brand[500], ...OTHER_COLORS])];
@@ -91,7 +91,9 @@ export function ConvertLeadModal({ isOpen, onClose, lead }: ConvertLeadModalProp
     setError(null);
     try {
       const projectId = await convertLead(leadId, name, projectColor, projectDescription.trim());
-      if (projectId) await offerMove(leadId, projectId, name);
+      // <name> only: the new project is hidden, so the lead's work stays on
+      // the home project, where people see it; no move is offered.
+      if (projectId && !homeOnly) await offerMove(leadId, projectId, name);
       else onClose();
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'Try again.');
@@ -184,6 +186,12 @@ export function ConvertLeadModal({ isOpen, onClose, lead }: ConvertLeadModalProp
         />
 
         </ModalAdvanced>
+
+        {homeOnly && (
+          <p className="text-xs text-zinc-400">
+            The new project stays hidden while the workspace is set to {homeOnly.name} only. The lead&apos;s work stays on {homeOnly.name}.
+          </p>
+        )}
 
         <p className="text-xs text-zinc-400">
           No project needed?{' '}

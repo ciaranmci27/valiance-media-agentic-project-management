@@ -7,7 +7,7 @@
 import { aiNudge, type AiNudgeInput } from '@/lib/nav';
 import { fitTabs } from '@/lib/tab-overflow';
 import { overflowEntries, stepMenu, tabViewMenu } from '@/lib/tab-views';
-import { projectTabLayout, resolveProjectView, type ProjectCoreView } from '@/lib/project-tabs';
+import { activeHomeNavTab, homeNavTabs, projectTabLayout, resolveProjectView, type ProjectCoreView } from '@/lib/project-tabs';
 
 let passed = 0;
 const failures: string[] = [];
@@ -94,6 +94,28 @@ function check(label: string, ok: boolean, detail?: unknown) {
     !noAgents.some((t) => t.key === 'agents') && open('agents', noAgents) === 'overview/overview');
   check('an install tab with no group stays a tab of its own (today\'s behaviour)',
     projectTabLayout(() => true, [{ key: 'scorecard' }]).at(-1)?.views.join() === 'x-scorecard');
+}
+
+// ── <name> only: the home project's tabs are the sidebar ───────────────────
+{
+  const custom = [{ key: 'fleet', group: 'agents' as const }, { key: 'scorecard' }];
+  // The home project as the page builds it: no Billing, no client portal.
+  const home = projectTabLayout((view) => view !== 'billing' && view !== 'portal', custom);
+  const nav = homeNavTabs('h1', home);
+  const shown = nav.map((n) => `${n.tab}>${n.href}`).join('|');
+  check('one entry per tab, in the page\'s order, the Overview with no ?tab=',
+    shown === 'overview>/projects/h1|tasks>/projects/h1?tab=tasks|communication>/projects/h1?tab=communication|time>/projects/h1?tab=time|files>/projects/h1?tab=files|agents>/projects/h1?tab=agents|settings>/projects/h1?tab=settings|x-scorecard>/projects/h1?tab=x-scorecard', shown);
+  check('Billing never shows, even when a layout carries it', !homeNavTabs('h1', projectTabLayout(() => true)).some((n) => n.tab === 'billing'));
+  const noModules = projectTabLayout((view) => !['agents', 'time', 'communication', 'billing', 'portal', 'brief'].includes(view));
+  check('a tab whose module is off is not in the sidebar either',
+    homeNavTabs('h1', noModules).map((n) => n.tab).join() === 'overview,tasks,files,settings', homeNavTabs('h1', noModules));
+  const active = (path: string, tab: string | null) => activeHomeNavTab(path, tab, 'h1', home, custom);
+  check('the open tab lights its entry', active('/projects/h1', 'time') === 'time');
+  check('a view lights the tab it sits in (Initiatives lights Tasks)', active('/projects/h1', 'initiatives') === 'tasks');
+  check('an install view under Agents lights Agents', active('/projects/h1', 'x-fleet') === 'agents');
+  check('no ?tab= lights the Overview', active('/projects/h1', null) === 'overview');
+  check('a view the home project lacks lights where the page lands', active('/projects/h1', 'portal') === 'settings' && active('/projects/h1', 'billing') === 'overview');
+  check('nothing lights away from the home project', active('/projects/h2', 'tasks') === null && active('/dashboard', null) === null);
 }
 
 {

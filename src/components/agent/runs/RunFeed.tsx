@@ -68,7 +68,8 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
   /** On an agent's profile: the feed is that agent's, so the agent filter and column go. */
   lockAgent?: boolean;
 }) {
-  const { team, projects, tasks } = useApp();
+  // Runs cover every project, hidden in <name> only or not, so lookups and the filter stay whole.
+  const { team, projects, allTasks: tasks } = useApp();
   const { isDemoMode } = useDemo();
   const { teamMemberId } = useAuth();
   // Days are the profile zone's, the same as Analytics, so a range there lists the same runs here.

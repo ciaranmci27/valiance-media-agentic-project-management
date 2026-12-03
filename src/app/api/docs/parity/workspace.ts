@@ -67,13 +67,13 @@ export const WORKSPACE_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/workspace/projects-mode', group: 'Workspace', scopes: ['projects.read'],
-    description: 'Settings > Workspace > Projects: whether the workspace uses its home project. The home project (is_home: true on project reads) holds work that belongs to no client project: internal tasks, follow-ups, reminders. It is internal (no client, portal or invoices; time on it is always internal), cannot go to Trash, be archived or completed, and triage files work with no fitting project on it (shared inboxes only). Every active person but a guest can open it, and so can agents that handle a shared inbox (as project members the app keeps in step); anyone else is added as on any project. Answers { ready (false before the migration), mode (projects_and_home, the default, or projects_only), home_in_use, home_project: { id, name } or null }. Any key that reads projects. MCP: get_projects_mode.',
+    description: 'Settings > Workspace > Projects: whether the workspace uses its home project. The home project (is_home: true on project reads) holds work that belongs to no client project: internal tasks, follow-ups, reminders. It is internal (no client, portal or invoices; time on it is always internal), cannot go to Trash, be archived or completed, and triage files work with no fitting project on it (shared inboxes only). Every active person but a guest can open it, and so can agents that handle a shared inbox (as project members the app keeps in step); anyone else is added as on any project. Answers { ready (false before the migration), mode (projects_and_home, the default; projects_only; or home_only, where the app shows the home project alone), home_in_use, home_project: { id, name } or null }. Any key that reads projects. MCP: get_projects_mode.',
   },
   {
     method: 'PUT', path: '/api/v1/workspace/projects-mode', group: 'Workspace', scopes: OWNER,
-    description: `projects_and_home shows the home project first in lists and pickers (made when missing); projects_only hides it everywhere (project lists leave it out unless include_home=true), never deletes it, and its tasks come back when switched back. A person's decision: an agent's key answers 403 people_only. ${OWNER_NOTE} Answers as GET. MCP: set_projects_mode.`,
+    description: `projects_and_home shows the home project first in lists and pickers (made when missing); projects_only hides it everywhere (project lists leave it out unless include_home=true), never deletes it, and its tasks come back when switched back. home_only makes the app show the home project alone: the sidebar lists its tabs in place of Projects and pickers offer only it; the other projects are hidden in the app, not deleted, and API and MCP reads still list them. A person's decision: an agent's key answers 403 people_only. ${OWNER_NOTE} Answers as GET. MCP: set_projects_mode.`,
     body: [
-      { name: 'mode', type: "'projects_and_home'|'projects_only'", required: true, description: 'projects_and_home (the default) or projects_only. home_only comes in a later release.' },
+      { name: 'mode', type: "'projects_and_home'|'projects_only'|'home_only'", required: true, description: 'projects_and_home (the default), projects_only or home_only.' },
     ],
   },
   {

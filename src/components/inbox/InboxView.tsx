@@ -77,7 +77,7 @@ export interface InboxLink {
 
 export function InboxView({ projectId, embedded = false, emptyState, searchQuery, link }: InboxViewProps) {
   const { isDemoMode } = useDemo();
-  const { projects, tasks } = useApp();
+  const { projects, visibleProjects, tasks } = useApp();
   const { access } = useAuth();
   // Sender rules apply to every inbox: only inbox managers see and change them.
   const canManageRules = hasPermission(access, 'inbound_email.manage');
@@ -277,7 +277,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   })];
   const projectOptions = [
     { value: '', label: 'All projects' },
-    ...projects
+    ...visibleProjects
       .filter((p) => p.status !== 'archived')
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((p) => ({ value: p.id, label: p.name })),

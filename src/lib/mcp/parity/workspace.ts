@@ -104,7 +104,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_projects_mode',
     lead: 'Whether the workspace uses its home project.',
-    detail: 'Settings > Workspace > Projects. The home project (is_home on project reads) holds work that belongs to no client project: internal tasks, follow-ups, reminders. It is internal (no client, portal or invoices; time on it is internal) and triage files work with no fitting project on it. Answers { ready, mode (projects_and_home, the default, or projects_only, which hides the home project without deleting it), home_in_use, home_project: { id, name } }. Any key that reads projects.',
+    detail: 'Settings > Workspace > Projects. The home project (is_home on project reads) holds work that belongs to no client project: internal tasks, follow-ups, reminders. It is internal (no client, portal or invoices; time on it is internal) and triage files work with no fitting project on it. Answers { ready, mode (projects_and_home, the default; projects_only, which hides the home project without deleting it; or home_only, where the app shows the home project alone), home_in_use, home_project: { id, name } }. Any key that reads projects.',
     input: z.object({}).strict(),
     permission: 'projects.read',
     method: 'GET',
@@ -114,8 +114,8 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_projects_mode',
     lead: 'Show or hide the workspace\'s home project.',
-    detail: `mode projects_and_home shows the home project first in lists and pickers (made when missing); projects_only hides it, never deletes it, and its tasks come back when switched back. A person's decision: an Owner's own key or connected AI tool, never an agent (403 people_only). ${OWNER_ONLY} Answers as get_projects_mode.`,
-    input: z.object({ mode: z.enum(['projects_and_home', 'projects_only']) }).strict(),
+    detail: `mode projects_and_home shows the home project first in lists and pickers (made when missing); projects_only hides it, never deletes it, and its tasks come back when switched back; home_only makes the app show the home project alone (its tabs in the sidebar, the only project in pickers), the others hidden in the app, not deleted, and still listed over the API. A person's decision: an Owner's own key or connected AI tool, never an agent (403 people_only). ${OWNER_ONLY} Answers as get_projects_mode.`,
+    input: z.object({ mode: z.enum(['projects_and_home', 'projects_only', 'home_only']) }).strict(),
     permission: 'settings.manage',
     method: 'PUT',
     path: '/api/v1/workspace/projects-mode',

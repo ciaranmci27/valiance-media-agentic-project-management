@@ -117,7 +117,7 @@ function deleteMessage(endpoint: WebhookEndpoint): string {
  */
 export function WebhooksPanel() {
   const supabase = createClient();
-  const { projects, team } = useApp();
+  const { projects, visibleProjects, team } = useApp();
   const { access } = useAuth();
   // Invoice events need Client invoicing; without it they are neither offered nor sent.
   const billingOn = isModuleEnabled(access, 'billing');
@@ -135,7 +135,7 @@ export function WebhooksPanel() {
   const [deliveriesFor, setDeliveriesFor] = useState(ALL_ENDPOINTS);
   const deliveriesRef = useRef<HTMLDivElement>(null);
 
-  const projectOptions = projects
+  const projectOptions = visibleProjects
     .map((p) => ({ value: p.id, label: p.name }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const editingMember = dialog?.editing?.member_id ?? null;

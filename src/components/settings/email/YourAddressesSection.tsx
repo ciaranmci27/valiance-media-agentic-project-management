@@ -51,7 +51,7 @@ interface AddForm {
 
 export function YourAddressesSection() {
   const { isDemoMode } = useDemo();
-  const { team, projects, emailsRefreshSignal } = useApp();
+  const { team, projects, visibleProjects, emailsRefreshSignal } = useApp();
   const { teamMemberId } = useAuth();
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
   const headingId = useId();
@@ -154,13 +154,13 @@ export function YourAddressesSection() {
   );
 
   const projectOptions = useMemo<SelectOption[]>(() => {
-    const live = projects.filter((p) => p.status !== 'archived').sort((a, b) => a.name.localeCompare(b.name));
+    const live = visibleProjects.filter((p) => p.status !== 'archived').sort((a, b) => a.name.localeCompare(b.name));
     const listed = new Set(live.map((p) => p.id));
     // A project an address already names stays choosable, even when archived.
     const extra = [...new Set((data?.addresses ?? []).map((row) => row.project_id).filter((id): id is string => !!id && !listed.has(id)))]
       .map((id) => ({ value: id, label: projects.find((p) => p.id === id)?.name ?? 'Unknown project' }));
     return [{ value: NONE, label: 'No project' }, ...live.map((p) => ({ value: p.id, label: p.name })), ...extra];
-  }, [projects, data]);
+  }, [projects, visibleProjects, data]);
 
   const memberName = useCallback((id: string) => team.find((m) => m.id === id)?.name ?? 'Unknown member', [team]);
 

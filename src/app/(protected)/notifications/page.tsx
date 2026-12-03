@@ -46,7 +46,7 @@ export default function NotificationsPage() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { team, tasks, projects, deleteTask, restoreRecord } = useApp();
+  const { team, tasks, projects, visibleProjects, deleteTask, restoreRecord } = useApp();
   const { teamMemberId } = useAuth();
   const hub = useAiHub();
   const needsCount = hub.all.length;
@@ -60,7 +60,7 @@ export default function NotificationsPage() {
   const { taskId: viewingTaskId, openTask, closeTask } = useTaskUrlParam();
   const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) ?? null : null;
   const filterCount = updateFilterCount(filters);
-  const projectChoices = useMemo(() => [...projects].sort((x, y) => x.name.localeCompare(y.name)), [projects]);
+  const projectChoices = useMemo(() => [...visibleProjects].sort((x, y) => x.name.localeCompare(y.name)), [visibleProjects]);
 
   const setView = (next: NotificationsView) => {
     const params = new URLSearchParams(searchParams.toString());

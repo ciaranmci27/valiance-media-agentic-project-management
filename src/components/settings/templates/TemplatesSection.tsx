@@ -75,7 +75,7 @@ const STARTERS: { id: string; icon: typeof Repeat; label: string; hint: string; 
  * from its Tasks toolbar ("Manage templates").
  */
 export function TemplatesSection() {
-  const { projects } = useApp();
+  const { visibleProjects: projects } = useApp();
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const params = useSearchParams();

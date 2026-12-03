@@ -116,7 +116,7 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
   onOpen: (scheduleId: string) => void;
   onClose: () => void;
 }) {
-  const { projects, team } = useApp();
+  const { projects, visibleProjects, team } = useApp();
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const removedList = useRemovedSchedules();
@@ -155,7 +155,7 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
 
   const lockedTo = t.project_id;
   const projectId = lockedTo ?? projectChoice;
-  const projectChoices = projects.filter((p) => (p.status !== 'archived' && canAccessProject(access, p.id)) || p.id === projectChoice)
+  const projectChoices = visibleProjects.filter((p) => (p.status !== 'archived' && canAccessProject(access, p.id)) || p.id === projectChoice)
     .sort((a, b) => a.name.localeCompare(b.name));
 
   // What saving sends, in the create route's shape.

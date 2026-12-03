@@ -70,6 +70,12 @@ export interface ProjectTabExtension extends ExtensionAccess {
    * view of yours they can.
    */
   group?: ProjectTabGroup;
+  /**
+   * Its sidebar icon while the workspace shows only the home project
+   * (Settings > Workspace > Projects, <name> only), when it is a tab of its
+   * own. Left out, the project icon.
+   */
+  icon?: LucideIcon;
   component: ComponentType<{ project: Project }>;
 }
 

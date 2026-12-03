@@ -13,11 +13,12 @@ const modeSchema = z.object({ mode: z.enum(SELECTABLE_PROJECTS_MODES) }).strict(
 /**
  * Settings > Workspace > Projects over the API. GET (any key that reads
  * projects, agents too): { ready, mode, home_in_use, home_project }. PUT
- * { mode: projects_and_home | projects_only }: an Owner's own key or
+ * { mode: projects_and_home | projects_only | home_only }: an Owner's own key or
  * connected AI tool only, on a key that carries settings.manage. It is the
  * person's decision about how the workspace is laid out, so an agent never
  * changes it (people only). Projects only hides the home project (never
- * deletes it); switching back shows it and its tasks again.
+ * deletes it); switching back shows it and its tasks again. home_only makes the app show the
+ * home project alone; API reads still list every project.
  */
 export const GET = withApi(async ({ supabase }) => success(await readProjectsMode(supabase)), { permission: 'projects.read' });
 

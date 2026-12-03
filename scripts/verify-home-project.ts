@@ -24,7 +24,11 @@ import type { PGlite } from '@electric-sql/pglite';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { actAs, createFullSchemaDatabase, schemaAt, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
-import { homeProjectFirst, projectsModeConsequence, projectsModeLabel } from '../src/lib/home-project';
+import {
+  homeOnlyProject, homeOnlyScope, homeProjectFirst, projectsInMode, projectsModeConfirm, projectsModeConsequence, projectsModeLabel,
+  projectsModeToast, SELECTABLE_PROJECTS_MODES,
+} from '../src/lib/home-project';
+import { computeFinanceData } from '../src/lib/finance/summary';
 import { decideItem } from '../src/lib/communications/triage-policy';
 
 const MIGRATION = '20261204000000_home_project.sql';
@@ -223,6 +227,10 @@ async function serverRead(db: PGlite, homeId: string) {
     const shown = await setProjectsMode(service, 'projects_and_home');
     check('write: Projects + home shows it again, the same project', shown.home_in_use && shown.home_project?.id === homeId, shown);
     same('read: lists hide nothing while it is in use', await hiddenHomeProjectId(service), null);
+    const only = await setProjectsMode(service, 'home_only');
+    check('write: <name> only keeps the home project in use, the same project', only.mode === 'home_only' && only.home_in_use && only.home_project?.id === homeId, only);
+    same('read: <name> only hides the home project nowhere', await hiddenHomeProjectId(service), null);
+    await setProjectsMode(service, 'projects_and_home');
   } finally {
     await server.close();
   }
@@ -451,15 +459,90 @@ async function upgrade() {
   await db.close();
 }
 
+/**
+ * <name> only hides projects from lists, pickers and navigation, never from
+ * money or reporting. Read in source, so a new screen cannot quietly mix the
+ * two: reporting files never touch the store's scoped lists, and the scoped
+ * screens never build a list from every project.
+ */
+function sourceRules() {
+  const src = (path: string) => readFileSync(join(__dirname, '..', 'src', path), 'utf8');
+  // Money, time and reporting stay whole: every project, every task.
+  const whole = [
+    'app/(protected)/finances/page.tsx', 'app/(protected)/finances/billing/page.tsx',
+    'components/finances/PayrollPanel.tsx', 'components/finances/EmployeeEarningsDashboard.tsx',
+    'components/time/TimesheetView.tsx', 'components/agent/analytics/AgentAnalytics.tsx',
+    'components/agent/runs/RunFeed.tsx', 'lib/finance/summary.ts', 'lib/agent-analytics-model.ts',
+  ];
+  for (const file of whole) {
+    const text = src(file);
+    check(`whole: ${file} never reads visibleProjects`, !/\bvisibleProjects\b/.test(text));
+    // The store's `tasks` is scoped; reporting reads allTasks (`allTasks: tasks` is fine).
+    check(`whole: ${file} never reads the scoped tasks from the store`, !/\{[^}]*(?<!:\s*)\btasks\b[^}]*\}\s*=\s*useApp\(\)/.test(text));
+  }
+  // Lists and pickers on these screens offer only what shows.
+  const scoped: [string, RegExp][] = [
+    ['app/(protected)/dashboard/page.tsx', /\bprojects\.slice\(|\$\{projects\.length\} total/],
+    ['app/(protected)/notifications/page.tsx', /\[\.\.\.projects\]/],
+  ];
+  for (const [file, list] of scoped) check(`scoped: ${file} builds its lists from visibleProjects`, !list.test(src(file)));
+}
+
 function words() {
   same('words: Projects + the home project', projectsModeLabel('projects_and_home', 'Acme'), 'Projects + Acme');
   same('words: Projects only', projectsModeLabel('projects_only', 'Acme'), 'Projects only');
   same('words: the hide consequence', projectsModeConsequence('projects_only', 'Acme'), 'Acme will be hidden, not deleted. Its tasks come back when you switch back.');
+  same('words: <name> only', projectsModeLabel('home_only', 'Acme'), 'Acme only');
+  same('choices: Settings offers all three, the default first', [...SELECTABLE_PROJECTS_MODES], ['projects_and_home', 'projects_only', 'home_only']);
+  same('words: <name> only warns what it hides', projectsModeConsequence('home_only', 'Acme'),
+    'Only Acme will show. Your other projects are hidden, not deleted, and come back when you switch back.');
+  same('words: showing everything again asks nothing', projectsModeConsequence('projects_and_home', 'Acme'), null);
+  same('words: the confirm for <name> only', projectsModeConfirm('home_only', 'Acme'), { title: 'Show only Acme?', action: 'Show only Acme' });
+  same('words: the confirm for Projects only', projectsModeConfirm('projects_only', 'Acme'), { title: 'Hide Acme?', action: 'Hide Acme' });
+  same('toast: to <name> only', projectsModeToast('projects_and_home', 'home_only', 'Acme'), 'Only Acme shows');
+  same('toast: back from <name> only says what returns', projectsModeToast('home_only', 'projects_and_home', 'Acme'), 'Your projects show again, with Acme first');
+  same('toast: from <name> only to Projects only', projectsModeToast('home_only', 'projects_only', 'Acme'), 'Your projects show again. Acme is hidden');
+  same('toast: hiding it', projectsModeToast('projects_and_home', 'projects_only', 'Acme'), 'Acme is hidden');
+  same('toast: showing it', projectsModeToast('projects_only', 'projects_and_home', 'Acme'), 'Acme shows in Projects');
+  const view = (mode: 'projects_only' | 'projects_and_home' | 'home_only', ready = true) => ({ ready, mode, home_in_use: mode !== 'projects_only', home_project: { id: 'h', name: 'Acme' } });
+  same('scope: <name> only names the home project', homeOnlyProject(view('home_only')), { id: 'h', name: 'Acme' });
+  same('scope: the other modes hide no project', [homeOnlyProject(view('projects_and_home')), homeOnlyProject(view('projects_only')), homeOnlyProject(null)], [null, null, null]);
+  same('scope: before the migration nothing is hidden', homeOnlyProject(view('home_only', false)), null);
+  same('scope: no home project, nothing hidden', homeOnlyProject({ ...view('home_only'), home_project: null }), null);
+  const projects = [{ id: 'a' }, { id: 'h' }, { id: 'b' }];
+  same('pickers: <name> only offers the home project alone', projectsInMode(projects, 'h').map((p) => p.id), ['h']);
+  same('pickers: otherwise every project', projectsInMode(projects, null).map((p) => p.id), ['a', 'h', 'b']);
+  // Money never half-filtered: <name> only hides projects from lists, never from totals.
+  {
+    const all = [{ id: 'h', name: 'Acme', is_home: true }, { id: 'p1', name: 'Client' }];
+    const tasks = [{ id: 't1', project_id: 'h' }, { id: 't2', project_id: 'p1' }];
+    const shown = homeOnlyScope({ projects: all, tasks }, null);
+    const homeOnly = homeOnlyScope({ projects: all, tasks }, 'h');
+    same('scope: lists and pickers offer the home project alone', homeOnly.visibleProjects.map((p) => p.id), ['h']);
+    same('scope: task lists hold the home project\'s tasks alone', homeOnly.tasks.map((t) => t.id), ['t1']);
+    same('scope: money and lookups keep every project', homeOnly.projects.map((p) => p.id), ['h', 'p1']);
+    const finance = (projects: typeof all) => {
+      const data = computeFinanceData({
+        projects: projects as never,
+        invoices: [{
+          id: 'i1', project_id: 'p1', invoice_number: 'INV-1', amount: 1200, status: 'paid', invoice_type: 'fixed',
+          date: '2026-11-10', due_date: '2026-11-20', paid_date: '2026-11-12', line_items: [], deleted_at: null,
+        }] as never,
+        timeEntries: [], team: [], rateByProject: new Map(), now: Date.parse('2026-12-05T12:00:00Z'), timezone: 'UTC',
+        range: { startKey: '2026-11-01', endKey: '2026-11-30' },
+      });
+      return { earned: data.earned, received: data.received, invoiced: data.invoiced, rows: data.projectBreakdown.map((r) => `${r.id}:${r.name}:${r.invoiced}`) };
+    };
+    const before = finance(shown.projects);
+    check('finance: the fixture has money on the client project', before.invoiced === 1200, before);
+    same('finance: the summary is identical with and without <name> only', finance(homeOnly.projects), before);
+  }
   same('order: the home project comes first, the rest keep their order',
     homeProjectFirst([{ id: 'a' }, { id: 'h', is_home: true }, { id: 'b' }]).map((p) => p.id), ['h', 'a', 'b']);
 }
 
 async function main() {
+  sourceRules();
   words();
   const db = await createFullSchemaDatabase();
   try {

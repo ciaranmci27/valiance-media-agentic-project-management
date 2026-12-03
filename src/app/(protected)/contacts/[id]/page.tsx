@@ -28,7 +28,7 @@ import { useUndoTrash } from '@/components/projects/useUndoTrash';
 export default function ContactDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { getContact, getContactEmails, getProjectsByContact, getInvoicesByContact, getProject, leads, deleteProject, addProjectContact, updateContact } = useApp();
+  const { getContact, getContactEmails, getProjectsByContact, getInvoicesByContact, getProject, leads, deleteProject, addProjectContact, updateContact, homeOnly } = useApp();
   const { access } = useAuth();
   const canManageContacts = hasPermission(access, 'contacts.manage');
   const canManageProjects = hasPermission(access, 'projects.manage');
@@ -343,7 +343,8 @@ export default function ContactDetailPage() {
                   Projects <span className="text-xs font-normal tabular-nums text-zinc-500">{linkedProjects.length}</span>
                 </h2>
               </div>
-              {canManageProjects && <Button
+              {/* <name> only: a new project would be hidden, so none starts here. */}
+              {canManageProjects && !homeOnly && <Button
                 size="sm"
                 href={`/projects/new?client=${encodeURIComponent(contactId)}`}
                 icon={<Plus size={14} />}

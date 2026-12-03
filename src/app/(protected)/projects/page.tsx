@@ -8,6 +8,7 @@ import { Header } from '@/components/layout/Header';
 import { ProjectForm } from '@/components/projects/ProjectForm';
 import { CustomProjectBadges } from '@/components/projects/CustomProjectBadges';
 import { HomeProjectPill } from '@/components/projects/HomeProjectPill';
+import { HiddenByHomeOnly } from '@/components/projects/HiddenByHomeOnly';
 import { homeProjectFirst } from '@/lib/home-project';
 import { projectTrashedLine } from '@/components/projects/trash-message';
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
@@ -30,7 +31,7 @@ import { appLocale } from '@/lib/region';
 function ProjectsContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { projects, team, deleteProject, getTasksByProject, getPrimaryClient, filters, setFilters } = useApp();
+  const { visibleProjects: projects, team, deleteProject, getTasksByProject, getPrimaryClient, filters, setFilters, homeOnly, getProject, loading } = useApp();
   const { access } = useAuth();
   const unreadByProject = useUnreadByProject();
   const warmProject = useWarmProject();
@@ -46,6 +47,13 @@ function ProjectsContent() {
   useEffect(() => {
     if (canManageProjects && searchParams.get('new') === 'true') router.replace('/projects/new');
   }, [canManageProjects, searchParams, router]);
+
+  // <name> only (Settings > Workspace > Projects): there is no Projects page;
+  // the home project is the place to land, for whoever can open it.
+  const homeOnlyId = homeOnly && getProject(homeOnly.id) ? homeOnly.id : null;
+  useEffect(() => {
+    if (homeOnlyId) router.replace(`/projects/${homeOnlyId}`);
+  }, [homeOnlyId, router]);
 
   const handleEdit = (project: Project) => {
     setEditingProject(project);
@@ -268,6 +276,11 @@ function ProjectsContent() {
       />
     </section>
   );
+
+  // Whether someone can open the home project is known only once the data is in.
+  if (homeOnlyId || (homeOnly && loading)) return <div className="min-h-screen" aria-busy="true" />;
+  // Someone who cannot open the home project (a guest) hears why the list is gone.
+  if (homeOnly) return <HiddenByHomeOnly home={homeOnly} />;
 
   return (
     <>

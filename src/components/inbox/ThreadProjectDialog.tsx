@@ -32,7 +32,7 @@ interface ThreadProjectDialogProps {
  * the agent's choice and removing a project happen on the chips themselves.
  */
 export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: ThreadProjectDialogProps) {
-  const { projects } = useApp();
+  const { projects, visibleProjects } = useApp();
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const client = useMemo(() => inboxClient(isDemoMode), [isDemoMode]);
@@ -75,7 +75,7 @@ export function ThreadProjectDialog({ isOpen, onClose, detail, onSaved }: Thread
   }
 
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? detail.candidates.find((c) => c.project_id === id)?.name ?? OTHER_PROJECT;
-  const projectOptions = projects
+  const projectOptions = visibleProjects
     .filter((p) => p.status !== 'archived' || p.id === projectId)
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((p) => ({ value: p.id, label: p.name }));

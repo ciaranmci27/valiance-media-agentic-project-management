@@ -142,14 +142,14 @@ export function useTemplateRowActions({ onEdit, onUse, onSchedule }: {
  * made and their tasks stay where they are.
  */
 export function MoveTemplateDialog({ template, onClose }: { template: TaskTemplateSummary; onClose: () => void }) {
-  const { projects } = useApp();
+  const { projects, visibleProjects } = useApp();
   const { access } = useAuth();
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const options = [
     ...(template.project_id && canWriteTemplateIn(access, null) ? [{ value: 'workspace', label: 'Company-wide', detail: 'Usable in any project' }] : []),
-    ...projects
+    ...visibleProjects
       .filter((p) => p.status !== 'archived' && p.id !== template.project_id && canWriteTemplateIn(access, p.id))
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((p) => ({ value: p.id, label: p.name, group: 'Projects' })),

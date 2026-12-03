@@ -113,7 +113,9 @@ import { toast } from '@/components/ui/Toast';
 import { subtasksByParent } from '@/lib/subtasks';
 import { isTelemetryEvent } from '@/lib/agent-events';
 import { AGENT_TURNS_CACHE_TABLE } from '@/lib/agent-runs';
-import { clearReads, invalidateAllReads, invalidateTables, loadRead } from '@/lib/query-cache';
+import { clearReads, invalidateAllReads, invalidateTables, loadRead, useRead } from '@/lib/query-cache';
+import { projectsModeRead } from '@/lib/reads';
+import { homeOnlyProject, homeOnlyScope, type ProjectsModeView } from '@/lib/home-project';
 import { payrollRead } from '@/lib/finance/payroll-read';
 import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
 import { findStalePausedEntries, isStalePause } from '@/lib/time-entry-utils';
@@ -275,8 +277,28 @@ const REALTIME_CATCHUP_AFTER_MS = 60_000;
 
 interface AppContextType {
   // Data
+  /**
+   * Every project this person can read, hidden or not. Lookups, money and
+   * time use it (names on time entries, invoices, payroll, rates), so totals
+   * reconcile whatever Settings > Workspace > Projects shows.
+   */
   projects: Project[];
+  /**
+   * The projects lists, pickers and navigation offer: only the home project
+   * while the workspace is set to <name> only (the others are hidden, not
+   * deleted), else the same as projects.
+   */
+  visibleProjects: Project[];
+  /** Tasks of the visible projects: lists, pickers and nav. */
   tasks: Task[];
+  /** Every task this person can read, hidden project or not: reporting (agent analytics, run feeds) stays whole. */
+  allTasks: Task[];
+  /**
+   * The home project while the workspace shows only it (Settings > Workspace >
+   * Projects, <name> only), else null. The other projects are hidden, not
+   * deleted: projects and getProject still hold them, so money and time stay whole.
+   */
+  homeOnly: { id: string; name: string } | null;
   team: TeamMember[];
   contacts: Contact[];
   /** Every address of every readable contact; the primary mirrors contacts.email. */
@@ -581,6 +603,8 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [projects, setProjectsState] = useState<Project[]>([]);
+  // Settings > Workspace > Projects as the boot load read it (see homeOnly below).
+  const [bootProjectsMode, setBootProjectsMode] = useState<ProjectsModeView | null>(null);
   const [tasks, setTasksState] = useState<Task[]>([]);
   const [team, setTeamState] = useState<TeamMember[]>([]);
   const [contacts, setContactsState] = useState<Contact[]>([]);
@@ -872,6 +896,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const taskUpdatesRequest = canReadTaskRows
           ? fetchMyTaskUpdates(supabase).catch(() => [] as TaskUpdate[])
           : Promise.resolve([] as TaskUpdate[]);
+        // The projects mode loads with the boot data, so <name> only never
+        // paints the hidden projects first (lists and nav read it at once).
+        const projectsModeRequest = canReadProjects
+          ? loadRead(projectsModeRead(isDemoMode)).catch(() => null)
+          : Promise.resolve(null);
         const [projectsData, tasksData, teamData, contactsData, projectContactsData, leadsData, leadInteractionsData, leadProposalsData, leadFieldsData, leadContactsData, activitiesData, portalSettingsData, portalUpdatesData, portalUpdateAttachmentsData, entityFilesData, apiKeysData, timeEntriesData, projectCredentialsData, projectInvoicesData, businessSettingsData] = await Promise.all([
           canReadProjects ? safeLoad('projects', 'projects', workspaceData<Project[]>('/api/workspace/projects'), []) : Promise.resolve([]),
           canReadTaskRows ? safeLoad('tasks', 'tasks', fetchTasks(supabase), []) : Promise.resolve([]),
@@ -901,6 +930,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             : Promise.resolve(null),
         ]);
 
+        setBootProjectsMode(await projectsModeRequest);
         setProjects(projectsData);
         setTasks(tasksData);
         setTeam(teamData);
@@ -4568,10 +4598,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const getGoalsByProject = (projectId: string) => projectGoals.filter(g => g.project_id === projectId);
   const getSuggestionsByGoal = (goalId: string) => taskSuggestions.filter(s => s.goal_id === goalId);
 
+  // <name> only (Settings > Workspace > Projects): lists, pickers and task
+  // lists offer the home project alone. The setting's read refreshes when
+  // business_settings changes (live sync above), so every open screen follows.
+  // The boot answer stands in until the cached read has one (a cache reset
+  // during boot can drop the read's first answer), so nothing flashes.
+  const modeRead = useRead(user ? projectsModeRead(isDemoMode) : null);
+  const homeOnly = homeOnlyProject(modeRead.data ?? bootProjectsMode);
+  const homeOnlyId = homeOnly?.id ?? null;
+  // Money and time keep every project (homeOnlyScope); lists and pickers get the visible ones.
+  const { visibleProjects, tasks: visibleTasks } = useMemo(() => homeOnlyScope({ projects, tasks }, homeOnlyId), [projects, tasks, homeOnlyId]);
+
   // Helpers
   const getProject = (id: string) => projects.find(p => p.id === id);
   // A project's tasks are its top-level ones; their subtasks hang off them.
-  const getTasksByProject = (projectId: string) => tasks.filter(t => t.project_id === projectId && !t.parent_task_id);
+  const getTasksByProject = (projectId: string) => visibleTasks.filter(t => t.project_id === projectId && !t.parent_task_id);
   const getTeamMember = (id: string) => team.find(m => m.id === id);
   const getContact = (id: string) => contacts.find(c => c.id === id);
   const getContactsByProject = (projectId: string) => projectContacts.filter(pc => pc.project_id === projectId);
@@ -4580,7 +4621,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const projectIds = projectContacts
       .filter(pc => pc.contact_id === contactId)
       .map(pc => pc.project_id);
-    return projects.filter(p => projectIds.includes(p.id));
+    return visibleProjects.filter(p => projectIds.includes(p.id));
   };
   const getLead = (id: string) => leads.find(l => l.id === id);
   const getInteractionsByLead = (leadId: string) =>
@@ -4763,7 +4804,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return (
     <AppContext.Provider value={{
       projects,
-      tasks,
+      visibleProjects,
+      tasks: visibleTasks,
+      allTasks: tasks,
+      homeOnly,
       team,
       contacts,
       contactEmails,

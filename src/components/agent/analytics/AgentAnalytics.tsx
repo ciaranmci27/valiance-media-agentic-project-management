@@ -112,7 +112,8 @@ const isAnalyticsPrefs = (v: unknown): v is AnalyticsPrefs => {
 };
 
 export function AgentAnalytics() {
-  const { agentActivity: recentActivity, timeEntries, team, projects, tasks, taskSuggestions } = useApp();
+  // Reporting stays whole in <name> only: every project and every task.
+  const { agentActivity: recentActivity, timeEntries, team, projects, allTasks: tasks, taskSuggestions } = useApp();
   const { isDemoMode } = useDemo();
   const { access, teamMemberId } = useAuth();
   const me = team.find((m) => m.id === teamMemberId);

@@ -102,9 +102,11 @@ function DashboardContent() {
   const warmTask = useTaskWarmer();
   const trashTask = useTrashTask();
   const [overdueShown, setOverdueShown] = useState(5);
-  const { projects, tasks, contacts, leads, activities, getTeamMember, projectInvoices, timeEntries, team, employeeEarnings } = useApp();
+  const { projects, tasks, contacts, leads, activities, getTeamMember, projectInvoices, timeEntries, team, employeeEarnings, homeOnly, visibleProjects } = useApp();
   const { user, teamMemberId, access } = useAuth();
   const canManageProjects = hasPermission(access, 'projects.manage');
+  // <name> only (Settings > Workspace > Projects): no new projects from here; they would be hidden.
+  const canStartProject = canManageProjects && !homeOnly;
   const canCreateTasks = hasPermission(access, 'tasks.create');
   const canViewContacts = hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all') || hasPermission(access, 'contacts.manage');
   const canViewLeads = hasPermission(access, 'leads.read') || hasPermission(access, 'leads.read_all') || hasPermission(access, 'leads.manage');
@@ -125,7 +127,8 @@ function DashboardContent() {
     return () => window.clearInterval(id);
   }, [canReadCompanyFinance, runningTimerCount]);
 
-  const activeProjects = projects.filter(p => p.status === 'active');
+  // Lists and pickers offer what shows (<name> only: the home project); money uses every project.
+  const activeProjects = visibleProjects.filter(p => p.status === 'active');
   // Whoever runs the whole board sees the whole board. Everyone else sees their
   // own work: `tasks` holds every task on the projects they can open, so without
   // this a member's Activity chart counted tasks other people finished.
@@ -225,13 +228,13 @@ function DashboardContent() {
   const kpis: Kpi[] = financeCards.length
     ? [
         ...financeCards,
-        { label: 'Active projects', value: activeProjects.length, icon: FolderKanban, context: `${projects.length} total` },
+        { label: 'Active projects', value: activeProjects.length, icon: FolderKanban, context: `${visibleProjects.length} total` },
         ...(canViewLeads
           ? [{ label: 'Active leads', value: activeLeads.length, icon: Target, context: newLeadsThisWeek > 0 ? `${newLeadsThisWeek} new this week` : `${leads.length} total`, up: newLeadsThisWeek > 0 } as Kpi]
           : [{ label: 'In progress', value: inProgressTasks.length, icon: Clock, context: `${dueThisWeek.length} due this week` } as Kpi]),
       ]
     : [
-        { label: 'Active projects', value: activeProjects.length, icon: FolderKanban, context: `${projects.length} total` },
+        { label: 'Active projects', value: activeProjects.length, icon: FolderKanban, context: `${visibleProjects.length} total` },
         { label: 'In progress', value: inProgressTasks.length, icon: Clock, context: `${dueThisWeek.length} due this week` },
         { label: 'Completed', value: doneTasks.length, icon: CheckCircle, context: completedThisWeek > 0 ? `${completedThisWeek} this week` : 'this week', up: completedThisWeek > 0, spark: completedPerDay },
         ...(canViewLeads ? [{ label: 'Active leads', value: activeLeads.length, icon: Target, context: newLeadsThisWeek > 0 ? `${newLeadsThisWeek} new this week` : `${leads.length} total`, up: newLeadsThisWeek > 0 } as Kpi] : []),
@@ -286,7 +289,7 @@ function DashboardContent() {
   };
 
   // Projects in the overview: never more columns than there are projects, so two never strand a third of the row.
-  const overviewProjects = projects.slice(0, 6);
+  const overviewProjects = visibleProjects.slice(0, 6);
   const overviewCols = overviewProjects.length >= 3 ? 'sm:grid-cols-2 lg:grid-cols-3' : overviewProjects.length === 2 ? 'sm:grid-cols-2' : '';
 
   return (
@@ -294,14 +297,14 @@ function DashboardContent() {
       <Header
         title={`${greeting}, ${displayName.split(' ')[0]}`}
         subtitle={standing.charAt(0).toUpperCase() + standing.slice(1)}
-        actions={(canCreateTasks && activeProjects.length > 0) || canManageProjects ? (
+        actions={(canCreateTasks && activeProjects.length > 0) || canStartProject ? (
           <div className="flex items-center gap-2">
             {canCreateTasks && activeProjects.length > 0 && (
               <Button variant="secondary" icon={<ListPlus size={16} aria-hidden="true" />} onClick={() => setShowProjectPicker(true)}>
                 Add task
               </Button>
             )}
-            {canManageProjects && (
+            {canStartProject && (
               <Button href="/projects/new" icon={<Plus size={16} aria-hidden="true" />}>New project</Button>
             )}
           </div>

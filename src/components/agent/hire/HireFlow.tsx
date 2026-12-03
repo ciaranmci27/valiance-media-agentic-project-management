@@ -91,7 +91,7 @@ const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8
 export function HireFlow() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { team, projects, updateTeamMember, loading: storeLoading } = useApp();
+  const { team, projects, visibleProjects, updateTeamMember, loading: storeLoading } = useApp();
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const templates = useRead(agentTemplatesRead(isDemoMode));
@@ -152,7 +152,7 @@ export function HireFlow() {
   const step = COMPANY_HIRE_STEPS[stepIndex].key as CompanyStep;
   const template = (templates.data ?? []).find((t) => t.key === draft.templateKey) ?? null;
   const people = useMemo(() => team.filter((m) => m.role !== 'agent' && m.status !== 'suspended').sort((a, b) => a.name.localeCompare(b.name)), [team]);
-  const openProjects = useMemo(() => projects.filter((p) => p.status !== 'archived').sort((a, b) => a.name.localeCompare(b.name)), [projects]);
+  const openProjects = useMemo(() => visibleProjects.filter((p) => p.status !== 'archived').sort((a, b) => a.name.localeCompare(b.name)), [visibleProjects]);
   const done = hired !== null;
 
   // A ?project= link to an archived, trashed or unknown project is dropped once projects load, and the Projects step says so.

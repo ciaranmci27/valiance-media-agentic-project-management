@@ -35,30 +35,14 @@ import {
   agentTemplatesRead, encryptionStatusRead, inboxLandingRead, projectAgentsRead, projectBillingRunsRead, projectBriefRead, projectForecastRead,
   projectInitiativesRead, projectPaymentsRead, projectsModeRead, useBillingToday,
 } from '@/lib/reads';
-import { INITIATIVE_LABEL } from '@/lib/initiatives';
 import { isRunning } from '@/lib/time-entry-utils';
-import { hasPermission, canOpenInbox, isModuleEnabled } from '@/lib/access-control';
+import { hasPermission, canOpenInbox } from '@/lib/access-control';
 import { ProjectAgentsTab } from '@/components/agent/ProjectAgentsTab';
 import { HomeProjectPill } from '@/components/projects/HomeProjectPill';
+import { HiddenByHomeOnly } from '@/components/projects/HiddenByHomeOnly';
 import { BriefTab } from '@/components/projects/BriefTab';
-import { useCustomProjectTabs } from '@/lib/extensions/hooks';
-import { DEFAULT_PROJECT_VIEW, projectTabLayout, resolveProjectView, type ProjectCoreView, type ProjectView } from '@/lib/project-tabs';
-
-/** What each core view is called in its tab's switch. */
-const VIEW_LABELS: Record<ProjectCoreView, string> = {
-  overview: 'Overview',
-  tasks: 'Tasks',
-  initiatives: INITIATIVE_LABEL.plural,
-  communication: 'Communication',
-  time: 'Time',
-  files: 'Files',
-  brief: 'Brief',
-  credentials: 'Credentials',
-  agents: 'Agents',
-  billing: 'Billing',
-  settings: 'General',
-  portal: 'Client portal',
-};
+import { useProjectViews } from '@/components/projects/use-project-views';
+import { DEFAULT_PROJECT_VIEW, resolveProjectView, type ProjectView } from '@/lib/project-tabs';
 
 export default function ProjectDetailPage() {
   const params = useParams();
@@ -70,30 +54,21 @@ export default function ProjectDetailPage() {
   const billingToday = useBillingToday();
   const { access, teamMemberId } = useAuth();
   const canManageProject = hasPermission(access, 'projects.manage');
-  // Membership has its own grant; either one opens the project's settings
-  // (members only when that is all the viewer holds).
-  const canManageMembers = hasPermission(access, 'project_members.manage');
-  const canEditProject = canManageProject || canManageMembers;
   const canReadContacts = hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all');
-  const canReadFiles = hasPermission(access, 'files.read');
   const canReadPortal = hasPermission(access, 'portal.read') || hasPermission(access, 'portal.manage');
   const canReadCommunications = hasPermission(access, 'communications.read') || hasPermission(access, 'communications.manage');
   const canReadInbox = canOpenInbox(access);
   const canReadCredentials = hasPermission(access, 'credentials.reveal_shared') || hasPermission(access, 'credentials.manage');
   const canReadInvoices = hasPermission(access, 'invoices.read') || hasPermission(access, 'invoices.manage');
   const canReadTime = hasPermission(access, 'time.manage_own') || hasPermission(access, 'time.read_all') || hasPermission(access, 'time.manage_all');
-  // Agents and the brief belong to the AI agents module; the brief opens with read or manage (the server takes either).
-  const agentsOn = isModuleEnabled(access, 'agents');
-  const canReadBrief = agentsOn && (hasPermission(access, 'project_context.read') || hasPermission(access, 'project_context.manage'));
 
   const {
     getProject, getTasksByProject,
     deleteProject, setFilters,
-    tasks, loading, timeEntries, getInvoicesByProject, updateProject,
+    tasks, loading, timeEntries, getInvoicesByProject, updateProject, homeOnly,
   } = useApp();
   const [turningOnTime, setTurningOnTime] = useState(false);
   const cardUnread = useCardUnread();
-  const customTabs = useCustomProjectTabs();
 
   useEffect(() => { setFilters(defaultFilters); }, []);
 
@@ -123,33 +98,9 @@ export default function ProjectDetailPage() {
   // The Tasks tab says how many of the project's tasks are new or changed for you.
   const unreadTaskCount = getTasksByProject(projectId).filter((task) => !!cardUnread(task)).length;
 
-  // Who may open each view. A view with nothing they may read is left out,
-  // rather than shown empty, and a tab with no view left goes with it.
-  const canOpen: Record<ProjectCoreView, boolean> = {
-    overview: true,
-    tasks: true,
-    // Shown to anyone who can open the project; empty, it says what one is.
-    initiatives: true,
-    communication: canReadInbox || canReadCommunications,
-    // Shown whenever the viewer may use time, on or off for this project.
-    time: !!project && canReadTime,
-    files: canReadFiles,
-    brief: canReadBrief,
-    credentials: canReadCredentials,
-    agents: agentsOn,
-    // The home project is internal: no invoices and no client portal.
-    billing: canReadInvoices && !project?.is_home,
-    settings: canEditProject,
-    portal: canReadPortal && !project?.is_home,
-  };
-  // The tabs by how often they are used, each with its views (lib/project-tabs);
-  // the install's own tabs after them or, with a group, inside one.
-  const layout = projectTabLayout((view) => canOpen[view], customTabs);
-  const viewLabel = (view: ProjectView) => (view.startsWith('x-')
-    ? customTabs.find((tab) => `x-${tab.key}` === view)?.label ?? view
-    : VIEW_LABELS[view as ProjectCoreView]);
-  // A tab is named for its first view, except Settings, whose first view is General.
-  const tabLabel = (key: ProjectView) => (key === 'settings' ? 'Settings' : viewLabel(key));
+  // The tabs this viewer sees, with their names (the sidebar uses the same
+  // answer while the workspace shows only the home project).
+  const { layout, customTabs, viewLabel, tabLabel } = useProjectViews(project);
 
   // Warms what a view reads when the pointer rests on its tab or its switch.
   const viewWarm: Partial<Record<ProjectView, () => void>> = {
@@ -248,6 +199,11 @@ export default function ProjectDetailPage() {
     closeViewingTask();
   }, [viewingTaskId, loading, everyProjectTask, tasks, router, closeViewingTask]);
 
+  // <name> only: every other project is hidden, not deleted.
+  if (project && homeOnly && project.id !== homeOnly.id) {
+    return <HiddenByHomeOnly home={homeOnly} projectName={project.name} />;
+  }
+
   if (!project && hiddenHome) {
     const isOwner = access?.role === 'owner';
     return (
@@ -285,6 +241,9 @@ export default function ProjectDetailPage() {
       </div>
     );
   }
+
+  // <name> only: the sidebar is this page's tab row.
+  const sidebarTabs = !!homeOnly && project.id === homeOnly.id;
 
   // A task goes to Trash at once, with Undo (Rule 6).
   const handleDeleteTask = (id: string) => {
@@ -422,17 +381,20 @@ export default function ProjectDetailPage() {
       />
 
 
-      <div className="px-4 lg:px-6 pt-4">
-        <ProjectTabs tabs={tabs} active={activeTab} onChange={openTab} activeView={activeView} onViewChange={(view) => openView(view as ProjectView)} />
-      </div>
+      {/* <name> only: the sidebar lists this project's tabs, so the page
+          drops its own row; a tab's views keep their switch below. */}
+      {!sidebarTabs && (
+        <div className="px-4 lg:px-6 pt-4">
+          <ProjectTabs tabs={tabs} active={activeTab} onChange={openTab} activeView={activeView} onViewChange={(view) => openView(view as ProjectView)} />
+        </div>
+      )}
 
       {/* A tab's panel renders once one of its views has been opened, hidden while another tab is. */}
       {layout.map(({ key, views }) => (key === activeTab || views.some((view) => visitedViews.has(view))) && (
         <div
           key={key}
-          role="tabpanel"
           id={projectPanelId(key)}
-          aria-labelledby={projectTabId(key)}
+          {...(sidebarTabs ? { role: 'region', 'aria-label': tabLabel(key) } : { role: 'tabpanel', 'aria-labelledby': projectTabId(key) })}
           hidden={key !== activeTab}
           className="px-4 lg:px-6 pt-5 pb-4 lg:pb-6"
         >

@@ -257,7 +257,7 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
   onSchedule?: (templateId: string) => void;
   onSaved?: (template: TaskTemplateView) => void;
 }) {
-  const { projects, team } = useApp();
+  const { visibleProjects: projects, team } = useApp();
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   // The demo shows the editor to try, with saving off, as on every demo page.
