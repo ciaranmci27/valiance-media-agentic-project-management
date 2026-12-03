@@ -461,6 +461,11 @@ async function main() {
     check('readiness: get_my_status on that project says can_start_work false (time_tracking_off); in general it lists the blocker', statusGamma.body.data.can_start_work === false
       && statusGamma.body.data.skip_reason === 'time_tracking_off' && statusAll.body.data.can_start_work === true
       && statusAll.body.data.blockers.some((b: Loose) => b.project_id === s.gamma), { gamma: statusGamma.body.data, all: statusAll.body.data });
+    const homeId = (await s.q('SELECT pm.ensure_home_project() AS id'))[0].id as string;
+    await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [homeId, s.builder.id]);
+    const statusHome = await call(statusRoute.GET, 'GET', `/api/v1/agents/me/status?project_id=${homeId}`, {}, s.keys.builder);
+    check('readiness: the home project is never billed, so its tracking being off blocks nothing', statusHome.status === 200
+      && statusHome.body.data.can_start_work === true && statusHome.body.data.blockers.length === 0, statusHome.body.data);
     const mcpStatus = await runTool(s.keys.builder, s.builder.id, 'get_my_status', { task_id: gammaTask });
     check('mcp: get_my_status takes task_id', mcpStatus?.data?.skip_reason === 'time_tracking_off', mcpStatus);
 

@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.67 (2026-12-03)
+
+### Changed
+
+- **The home project never blocks an agent for time tracking.** It is internal and never billed, so `GET /api/v1/agents/me/status` and `GET /api/v1/tasks/next` no longer report `time_tracking_off` for it or tell the agent to ask for tracking to be turned on.
+
 ## 2.0.66 (2026-12-03)
 
 ### Added

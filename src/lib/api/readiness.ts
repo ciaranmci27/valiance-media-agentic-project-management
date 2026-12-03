@@ -11,7 +11,8 @@ import { apiKeyAllows } from './access';
  *   time.manage_own) and the project tracks none (time_tracking_enabled and
  *   hourly_tracking both off), so a timer would be refused. An Owner or the
  *   project's manager turns time tracking on (an answer can do it:
- *   request_approval with action project.update).
+ *   request_approval with action project.update). Never on the home project:
+ *   it is internal and never billed, so its work needs no timer.
  *
  * next_task carries can_start_work, skip_reason and blockers on the task it
  * picks; get_my_status lists blockers on the projects of the agent's open
@@ -41,10 +42,10 @@ export const workNeedsTimer = (access: AccessContext, scopes: string[]) =>
 export async function projectBlockers(db: SupabaseClient, projectIds: string[], needsTimer: boolean): Promise<WorkBlocker[]> {
   const ids = [...new Set(projectIds.filter(Boolean))];
   if (!needsTimer || ids.length === 0) return [];
-  const { data, error } = await db.from('projects').select('id, name, time_tracking_enabled, hourly_tracking').in('id', ids).is('deleted_at', null);
+  const { data, error } = await db.from('projects').select('id, name, time_tracking_enabled, hourly_tracking, is_home').in('id', ids).is('deleted_at', null);
   if (error) throw error;
   return ((data ?? []) as Row[])
-    .filter((p) => p.time_tracking_enabled !== true && p.hourly_tracking !== true)
+    .filter((p) => p.is_home !== true && p.time_tracking_enabled !== true && p.hourly_tracking !== true)
     .map((p) => ({ reason: 'time_tracking_off' as const, project_id: p.id as string, project_name: (p.name as string | null) ?? null, hint: HINT }));
 }
 
