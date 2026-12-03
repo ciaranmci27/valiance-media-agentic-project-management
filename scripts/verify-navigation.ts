@@ -6,6 +6,7 @@
  */
 import { aiNudge, type AiNudgeInput } from '@/lib/nav';
 import { fitTabs } from '@/lib/tab-overflow';
+import { overflowEntries, stepMenu, tabViewMenu } from '@/lib/tab-views';
 import { projectTabLayout, resolveProjectView, type ProjectCoreView } from '@/lib/project-tabs';
 
 let passed = 0;
@@ -93,6 +94,31 @@ function check(label: string, ok: boolean, detail?: unknown) {
     !noAgents.some((t) => t.key === 'agents') && open('agents', noAgents) === 'overview/overview');
   check('an install tab with no group stays a tab of its own (today\'s behaviour)',
     projectTabLayout(() => true, [{ key: 'scorecard' }]).at(-1)?.views.join() === 'x-scorecard');
+}
+
+{
+  // A tab's views menu: a chevron only with two views or more, the open view marked.
+  const views = [{ key: 'tasks', label: 'Tasks' }, { key: 'initiatives', label: 'Initiatives' }];
+  check('a tab with one view has no menu', tabViewMenu([views[0]], { tabOpen: true, activeView: 'tasks' }) === null);
+  check('a tab with no views has no menu', tabViewMenu(undefined, { tabOpen: true }) === null);
+  const open = tabViewMenu(views, { tabOpen: true, activeView: 'initiatives' });
+  check('the open tab\'s menu marks the open view only', open?.map((v) => `${v.key}:${v.current}`).join() === 'tasks:false,initiatives:true', open);
+  const closed = tabViewMenu(views, { tabOpen: false, activeView: 'initiatives' });
+  check('another tab\'s menu marks nothing, even when a view key matches', closed?.every((v) => !v.current) === true, closed);
+
+  const more = overflowEntries([
+    { key: 'billing' },
+    { key: 'settings', views: [{ key: 'settings', label: 'General' }, { key: 'portal', label: 'Client portal' }] },
+    { key: 'agents', views: [{ key: 'agents', label: 'Agents' }] },
+  ]);
+  const shown = more.map((e) => (e.kind === 'tab' ? `${e.tab}${e.grouped ? ':' : ''}` : `  ${e.tab}/${e.view.key}`)).join('|');
+  check('More lists each hidden tab with its views indented under it, the tab their heading', shown === 'billing|settings:|  settings/settings|  settings/portal|agents', shown);
+
+  check('ArrowDown moves down and wraps', stepMenu(0, 'ArrowDown', 3) === 1 && stepMenu(2, 'ArrowDown', 3) === 0);
+  check('ArrowUp moves up and wraps', stepMenu(1, 'ArrowUp', 3) === 0 && stepMenu(0, 'ArrowUp', 3) === 2);
+  check('Home and End jump to the ends', stepMenu(1, 'Home', 3) === 0 && stepMenu(0, 'End', 3) === 2);
+  check('from nowhere, ArrowDown takes the first and ArrowUp the last', stepMenu(-1, 'ArrowDown', 3) === 0 && stepMenu(-1, 'ArrowUp', 3) === 2);
+  check('other keys and empty menus move nothing', stepMenu(0, 'Tab', 3) === -1 && stepMenu(0, 'ArrowDown', 0) === -1);
 }
 
 if (failures.length) {

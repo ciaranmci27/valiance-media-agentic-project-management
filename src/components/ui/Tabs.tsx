@@ -1,12 +1,13 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ChevronDown, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, type LucideIcon } from 'lucide-react';
 import { LivePulse } from '@/components/ui/LivePulse';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { useIntent } from '@/lib/reads';
 import { Popover } from '@/components/ui/Popover';
 import { fitTabs } from '@/lib/tab-overflow';
+import { overflowEntries, stepMenu, tabViewMenu } from '@/lib/tab-views';
 
 /**
  * A page's sections (DESIGN.md Rule 3): an underline tab strip, so it never
@@ -16,6 +17,12 @@ import { fitTabs } from '@/lib/tab-overflow';
  * always among them, and puts the rest under More (lib/tab-overflow), so tabs
  * never slide off a phone's screen. Each panel takes `role="tabpanel"`, `id={tabPanelId(prefix, key)}`
  * and `aria-labelledby={tabId(prefix, key)}`.
+ *
+ * A tab with two or more `views` (and `onViewChange` set) shows a chevron
+ * beside its label: the label opens the tab as usual, the chevron (or
+ * ArrowDown on the focused tab) opens a menu of its views, the open one
+ * marked, to jump straight to one. On a narrow row More lists a hidden
+ * tab's views indented under it (lib/tab-views).
  *
  * For two to four views or states inside a section, use `SubNav` below.
  */
@@ -33,15 +40,28 @@ export interface TabItem<K extends string> {
   badge?: { count: number; label: string };
   /** Warms what the tab reads (reads.ts) when the pointer rests on it or it takes focus. */
   warm?: () => void;
+  /** The views inside the tab the viewer can open, in order; two or more give it a views menu. */
+  views?: TabView[];
+}
+
+export interface TabView {
+  key: string;
+  label: string;
+  /** Warms what the view reads (reads.ts) when the pointer rests on its menu item. */
+  warm?: () => void;
 }
 
 export const tabId = (prefix: string, key: string) => `${prefix}-tab-${key}`;
 export const tabPanelId = (prefix: string, key: string) => `${prefix}-panel-${key}`;
 
-export function Tabs<K extends string>({ tabs, active, onChange, label, idPrefix = 'page' }: {
+export function Tabs<K extends string>({ tabs, active, onChange, activeView, onViewChange, label, idPrefix = 'page' }: {
   tabs: TabItem<K>[];
   active: K;
   onChange: (key: K) => void;
+  /** The open view inside the open tab, marked in its views menu. */
+  activeView?: string;
+  /** Opens a view picked from a tab's views menu; without it no tab shows a menu. */
+  onViewChange?: (view: string, tab: K) => void;
   /** Names the tab list for screen readers. */
   label: string;
   /** Prefix for the tab and panel ids; unique on the page. */
@@ -53,10 +73,16 @@ export function Tabs<K extends string>({ tabs, active, onChange, label, idPrefix
   const measureRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  // The tab whose views menu is open, and the element it hangs from (that tab and its chevron).
+  const [viewsOpen, setViewsOpen] = useState<K | null>(null);
+  const viewsAnchorRef = useRef<HTMLElement | null>(null);
+  const wrapRefs = useRef<Partial<Record<string, HTMLDivElement | null>>>({});
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuOf = (tab: TabItem<K>) => (onViewChange ? tabViewMenu(tab.views, { tabOpen: tab.key === active, activeView }) : null);
   // Which tabs sit in the row (fitTabs); null until measured: every tab, as the server drew it.
   const [shownKeys, setShownKeys] = useState<string[] | null>(null);
   const activeIndex = tabs.findIndex((tab) => tab.key === active);
-  const tabsKey = tabs.map((tab) => `${tab.key}:${tab.label}:${tab.count ?? ''}:${tab.badge?.count ?? ''}:${tab.live ? 1 : 0}`).join('|');
+  const tabsKey = tabs.map((tab) => `${tab.key}:${tab.label}:${tab.count ?? ''}:${tab.badge?.count ?? ''}:${tab.live ? 1 : 0}:${menuOf(tab) ? tab.views?.length : 0}`).join('|');
 
   // A row too narrow for every tab (a phone) keeps what fits and puts the rest under More,
   // so tabs never slide off screen. The open tab always stays in the row.
@@ -95,7 +121,56 @@ export function Tabs<K extends string>({ tabs, active, onChange, label, idPrefix
     requestAnimationFrame(() => refs.current[key]?.focus());
   };
 
+  const openViews = (key: K) => {
+    viewsAnchorRef.current = wrapRefs.current[key] ?? null;
+    setMoreOpen(false);
+    setViewsOpen(key);
+    // Focus the open view's item (or the first) once the menu is drawn.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+      (items.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
+    }));
+  };
+  // Closing a menu that held focus (Escape, a click outside) puts focus back on the tab.
+  const closeViews = () => {
+    const key = viewsOpen;
+    const hadFocus = !!menuRef.current?.contains(document.activeElement);
+    setViewsOpen(null);
+    if (key && hadFocus) refs.current[key]?.focus();
+  };
+  const pickView = (view: string, key: K) => {
+    setViewsOpen(null);
+    setMoreOpen(false);
+    onViewChange?.(view, key);
+    requestAnimationFrame(() => refs.current[key]?.focus());
+  };
+  // Up, Down, Home and End move through a menu's items.
+  const onMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+    const next = stepMenu(items.indexOf(document.activeElement as HTMLElement), e.key, items.length);
+    if (next === -1) return;
+    e.preventDefault();
+    items[next]?.focus();
+  };
+
+  // Tab leaves a views menu the way Escape does: it closes and focus returns to its tab.
+  const onViewsMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Tab' && viewsOpen) {
+      e.preventDefault();
+      const key = viewsOpen;
+      setViewsOpen(null);
+      refs.current[key]?.focus();
+      return;
+    }
+    onMenuKeyDown(e);
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key === 'ArrowDown' && menuOf(tabs[index])) {
+      e.preventDefault();
+      openViews(tabs[index].key);
+      return;
+    }
     let next = -1;
     if (e.key === 'ArrowRight') next = (index + 1) % tabs.length;
     else if (e.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
@@ -128,7 +203,10 @@ export function Tabs<K extends string>({ tabs, active, onChange, label, idPrefix
       {/* Every tab and More at their natural width, unseen: what fitTabs measures. */}
       <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex h-0 overflow-hidden whitespace-nowrap" style={{ gap: TAB_GAP }}>
         {tabs.map((tab) => (
-          <span key={tab.key} data-measure-tab="" className={`${TAB_CLASS} flex-shrink-0`}>{content(tab, false)}</span>
+          <span key={tab.key} data-measure-tab="" className="flex flex-shrink-0">
+            <span className={`${TAB_CLASS} ${menuOf(tab) ? 'pr-1' : ''}`}>{content(tab, false)}</span>
+            {menuOf(tab) && <span className={CHEVRON_CLASS}><ChevronDown size={14} /></span>}
+          </span>
         ))}
         <span data-measure-more="" className={`${TAB_CLASS} flex-shrink-0`}>More<ChevronDown size={14} /></span>
       </div>
@@ -142,29 +220,55 @@ export function Tabs<K extends string>({ tabs, active, onChange, label, idPrefix
         {visible.map((tab) => {
           const selected = tab.key === active;
           const index = tabs.indexOf(tab);
+          const menu = menuOf(tab);
+          const menuOpen = viewsOpen === tab.key;
           return (
-            <button
+            // The tab and its chevron share one underline; role="presentation" keeps the tab list's children tabs.
+            <div
               key={tab.key}
-              ref={(el) => { refs.current[tab.key] = el; }}
-              type="button"
-              role="tab"
-              id={tabId(idPrefix, tab.key)}
-              aria-selected={selected}
-              aria-controls={tabPanelId(idPrefix, tab.key)}
-              tabIndex={selected ? 0 : -1}
-              onClick={() => onChange(tab.key)}
-              onKeyDown={(e) => onKeyDown(e, index)}
-              {...(tab.warm && !selected ? intent(tab.warm) : {})}
-              className={`${TAB_CLASS} flex-shrink-0 rounded-t-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
-                selected ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
+              ref={(el) => { wrapRefs.current[tab.key] = el; }}
+              role="presentation"
+              className="relative flex flex-shrink-0 items-stretch"
             >
-              {content(tab, selected)}
+              <button
+                ref={(el) => { refs.current[tab.key] = el; }}
+                type="button"
+                role="tab"
+                id={tabId(idPrefix, tab.key)}
+                aria-selected={selected}
+                aria-controls={tabPanelId(idPrefix, tab.key)}
+                aria-keyshortcuts={menu ? 'ArrowDown' : undefined}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => { setViewsOpen(null); onChange(tab.key); }}
+                onKeyDown={(e) => onKeyDown(e, index)}
+                {...(tab.warm && !selected ? intent(tab.warm) : {})}
+                className={`${TAB_CLASS} ${menu ? 'pr-1' : ''} rounded-t-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
+                  selected ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {content(tab, selected)}
+              </button>
+              {menu && (
+                // Reached by ArrowDown on the tab, so it stays out of the Tab order.
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`${tab.label} views`}
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  onClick={() => (menuOpen ? setViewsOpen(null) : openViews(tab.key))}
+                  className={`${CHEVRON_CLASS} rounded-t-md transition-colors focus:outline-none ${
+                    menuOpen || selected ? 'text-zinc-300 hover:text-white' : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                >
+                  <ChevronDown size={14} aria-hidden="true" className={`transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
+                </button>
+              )}
               <span
                 aria-hidden="true"
-                className={`absolute inset-x-2 -bottom-px h-0.5 rounded-full transition-colors ${selected ? 'bg-brand-400' : 'bg-transparent'}`}
+                className={`pointer-events-none absolute inset-x-2 -bottom-px h-0.5 rounded-full transition-colors ${selected ? 'bg-brand-400' : 'bg-transparent'}`}
               />
-            </button>
+            </div>
           );
         })}
         {hidden.length > 0 && (
@@ -173,7 +277,7 @@ export function Tabs<K extends string>({ tabs, active, onChange, label, idPrefix
             type="button"
             aria-haspopup="menu"
             aria-expanded={moreOpen}
-            onClick={() => setMoreOpen((open) => !open)}
+            onClick={() => { setViewsOpen(null); setMoreOpen((open) => !open); }}
             className={`${TAB_CLASS} flex-shrink-0 rounded-t-md text-zinc-400 transition-colors hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500`}
           >
             More
@@ -189,17 +293,86 @@ export function Tabs<K extends string>({ tabs, active, onChange, label, idPrefix
         width={208}
         className="rounded-lg border border-white/10 bg-surface-overlay py-1 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]"
       >
-        {hidden.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            role="menuitem"
-            onClick={() => { setMoreOpen(false); choose(tab.key); }}
-            className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-sm text-zinc-200 transition-colors hover:bg-white/[0.06] focus:outline-none focus-visible:bg-white/[0.06]"
-          >
-            {content(tab, false)}
-          </button>
-        ))}
+        <div onKeyDown={onMenuKeyDown}>
+          {(() => {
+            const entries = overflowEntries(hidden.map((tab) => ({ key: tab.key, views: menuOf(tab) ? tab.views : undefined })));
+            const viewItem = (tabKey: K, option: { key: string; label: string }) => {
+              const view = tabs.find((t) => t.key === tabKey)?.views?.find((v) => v.key === option.key);
+              return (
+                <button
+                  key={`${tabKey}/${option.key}`}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => pickView(option.key, tabKey)}
+                  {...(view?.warm ? intent(view.warm) : {})}
+                  className={`${MENU_ITEM_CLASS} pl-6 pr-3 text-zinc-200`}
+                >
+                  {option.label}
+                </button>
+              );
+            };
+            return entries.flatMap((entry) => {
+              if (entry.kind === 'view') return [];
+              const tab = hidden.find((t) => t.key === entry.tab)!;
+              if (!entry.grouped) {
+                return [(
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setMoreOpen(false); choose(tab.key); }}
+                    className={`${MENU_ITEM_CLASS} gap-1.5 px-3 text-zinc-200`}
+                  >
+                    {content(tab, false)}
+                  </button>
+                )];
+              }
+              // A heading over its views, named for screen readers by the group: the first view opens what the tab would.
+              return [(
+                <div key={tab.key} role="group" aria-label={tab.label}>
+                  <div role="presentation" className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-sm font-medium text-zinc-500">
+                    {content(tab, false)}
+                  </div>
+                  {entries.flatMap((e) => (e.kind === 'view' && e.tab === tab.key ? [viewItem(tab.key, e.view)] : []))}
+                </div>
+              )];
+            });
+          })()}
+        </div>
+      </Popover>
+      <Popover
+        anchorRef={viewsAnchorRef}
+        open={viewsOpen !== null}
+        onClose={closeViews}
+        align="start"
+        width={208}
+        className="rounded-lg border border-white/10 bg-surface-overlay py-1 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]"
+      >
+        <div ref={menuRef} onKeyDown={onViewsMenuKeyDown}>
+          {(() => {
+            const tab = tabs.find((t) => t.key === viewsOpen);
+            const menu = tab && menuOf(tab);
+            if (!tab || !menu) return null;
+            return menu.map((item) => {
+              const warm = tab.views?.find((v) => v.key === item.key)?.warm;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={item.current}
+                  tabIndex={-1}
+                  onClick={() => pickView(item.key, tab.key)}
+                  {...(warm && !item.current ? intent(warm) : {})}
+                  className={`${MENU_ITEM_CLASS} justify-between gap-3 px-3 ${item.current ? 'text-white' : 'text-zinc-200'}`}
+                >
+                  {item.label}
+                  {item.current && <Check size={14} aria-hidden="true" className="text-brand-400" />}
+                </button>
+              );
+            });
+          })()}
+        </div>
       </Popover>
     </div>
   );
@@ -208,6 +381,9 @@ export function Tabs<K extends string>({ tabs, active, onChange, label, idPrefix
 /** The space between tabs, in px (gap-1). */
 const TAB_GAP = 4;
 const TAB_CLASS = 'relative flex items-center gap-1.5 whitespace-nowrap px-3 pt-2 pb-2.5 text-sm font-medium';
+/** A tab's views chevron: the tab's own vertical padding, so it centres on the label. */
+const CHEVRON_CLASS = 'flex items-center pl-0.5 pr-3 pt-2 pb-2.5';
+const MENU_ITEM_CLASS = 'flex w-full items-center py-2 text-left text-sm transition-colors hover:bg-white/[0.06] focus:outline-none focus-visible:bg-white/[0.06]';
 
 export interface SubNavItem<K extends string> {
   key: K;

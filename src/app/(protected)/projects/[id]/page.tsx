@@ -160,11 +160,13 @@ export default function ProjectDetailPage() {
     credentials: canReadCredentials ? () => void warmRead(encryptionStatusRead) : undefined,
   };
 
-  // A tab opens on its first view, so it warms what that view reads.
+  // A tab opens on its first view, so it warms what that view reads. Its
+  // views give it a menu to jump straight to one (shown with two or more).
   const tabs: ProjectTab<ProjectView>[] = layout.map(({ key, views }) => ({
     key,
     label: tabLabel(key),
     warm: viewWarm[views[0]],
+    views: views.map((view) => ({ key: view, label: viewLabel(view), warm: viewWarm[view] })),
     ...(key === 'tasks' && { badge: { count: unreadTaskCount, label: `${unreadTaskCount} unread task${unreadTaskCount === 1 ? '' : 's'}` } }),
     ...(key === 'time' && { live: clockedIn }),
   }));
@@ -382,7 +384,7 @@ export default function ProjectDetailPage() {
 
 
       <div className="px-4 lg:px-6 pt-4">
-        <ProjectTabs tabs={tabs} active={activeTab} onChange={openTab} />
+        <ProjectTabs tabs={tabs} active={activeTab} onChange={openTab} activeView={activeView} onViewChange={(view) => openView(view as ProjectView)} />
       </div>
 
       {/* A tab's panel renders once one of its views has been opened, hidden while another tab is. */}

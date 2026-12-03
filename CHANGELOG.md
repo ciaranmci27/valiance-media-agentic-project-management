@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.63 (2026-12-03)
+
+### Added
+
+- **A project tab with several views has a menu:** the chevron beside Tasks, Files, Agents and Settings lists their views, so you can open Initiatives or Credentials in one step. On a phone, More lists each tab's views. The shared Tabs take a `views` list for any page.
+
 ## 2.0.62 (2026-12-02)
 
 ### Added
