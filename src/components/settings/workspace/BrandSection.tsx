@@ -6,7 +6,6 @@ import { AlertCircle, AlertTriangle, Check, ChevronDown, Database, Loader2, Pale
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { Button } from '@/components/ui/Button';
 import { Toggle } from '@/components/ui/Toggle';
-import { RadioGroup } from '@/components/ui/inputs/RadioGroup';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import {
@@ -36,8 +35,8 @@ import { measureLogoFile } from './logo-measure';
 import { OutcomeLine, type Outcome } from './OutcomeLine';
 import {
   EMPTY_INPUT,
+  brandChanges,
   checkLogoFile,
-  cleanInput,
   fetchLogoFile,
   hasCustomValues,
   removeLogo,
@@ -79,10 +78,12 @@ const IDLE: LogoState = { busy: false, error: null, guard: null, outcome: null }
 
 /**
  * Settings > Workspace > Brand: what the app, the portal, emails and invoice
- * PDFs show as the company. Text, colors and the sidebar options save
- * together from a bar that shows while anything is unsaved; logos upload on
- * their own at once. The preview shows the unsaved draft. In the demo
- * workspace everything stays on this page until a reload.
+ * PDFs show as the company. Text, colors and how the logo renders in the
+ * sidebar save together from a bar that shows while anything is unsaved;
+ * logos upload on their own at once. A save sends only Brand's own fields,
+ * so the Sidebar section's options are never touched from here. The preview
+ * shows the unsaved draft. In the demo workspace everything stays on this
+ * page until a reload.
  */
 export function BrandSection() {
   const router = useRouter();
@@ -117,7 +118,7 @@ export function BrandSection() {
   const [shadesToggled, setShadesToggled] = useState<boolean | null>(null);
   const shadesId = useId();
 
-  const preview = resolveBrand({ ...saved, ...cleanInput(form) });
+  const preview = resolveBrand({ ...saved, ...brandChanges(form) });
   const generated: BrandScale = form.brandColor ? generateShades(form.brandColor) : defaults.colors.brand;
   const accentFallback = form.brandColor ? preview.colors.brand[700] : defaults.colors.accent;
   const overrides = form.brandShades ?? {};
@@ -164,7 +165,7 @@ export function BrandSection() {
 
   const save = async () => {
     if (!dirty || saving || invalid.size > 0 || migration) return;
-    const input = cleanInput(form);
+    const input = brandChanges(form);
     if (local) {
       setLocalSettings({ ...saved, ...input });
       setDraft(null);
@@ -176,7 +177,7 @@ export function BrandSection() {
     setSaving(false);
     if (result.ok) {
       // Edits typed while it saved stay as the next draft.
-      setDraft((current) => (current && !sameInput(current, input) ? current : null));
+      setDraft((current) => (current && !sameInput(current, { ...current, ...input }) ? current : null));
       setBar({ tone: 'done', text: 'Brand saved. Everyone sees it now.' });
       router.refresh();
     } else if (!result.migration) {
@@ -189,13 +190,15 @@ export function BrandSection() {
     setBar(null);
   };
 
+  /** Writes Brand's own fields of `input` at once (Reset and its Undo); the sidebar options stay as they are. */
   const applyWhole = async (input: BrandSettingsInput): Promise<string | null> => {
+    const changes = brandChanges(input);
     if (local) {
-      setLocalSettings({ ...saved, ...input });
+      setLocalSettings({ ...saved, ...changes });
       return null;
     }
     setSaving(true);
-    const result = await saveBrand(input);
+    const result = await saveBrand(changes);
     setSaving(false);
     if (!result.ok) return result.message;
     router.refresh();
@@ -223,7 +226,7 @@ export function BrandSection() {
     setShadesToggled(null);
     setResetLine({
       tone: 'done',
-      text: 'Name, colors and sidebar options are back to the defaults. Logos stay.',
+      text: 'Name and colors are back to the defaults. Logos stay.',
       onUndo: () => { void restore(previous); },
     });
   };
@@ -419,6 +422,14 @@ export function BrandSection() {
                     onFile={(file) => { void upload('dark', file); }}
                     onRemove={() => { void remove('dark'); }}
                   />
+                  <ul>
+                    <SwitchRow
+                      label="Invert the logo in the sidebar"
+                      description="Flips the logo's colors, so a dark logo shows on the dark sidebar. Not needed with a dark theme logo."
+                      checked={form.invertLogoInSidebar}
+                      onChange={(invertLogoInSidebar) => edit({ invertLogoInSidebar })}
+                    />
+                  </ul>
                 </LogoSlots>
                 <LogoSlots title="Square">
                   <LogoField
@@ -518,47 +529,6 @@ export function BrandSection() {
                 />
               </Group>
 
-              <Group title="Sidebar">
-                <ul className="divide-y divide-white/[0.06]">
-                  <SwitchRow
-                    label="Show the name under the logo"
-                    description="Prints your name in small letters under the logo, for a mark without words."
-                    checked={form.showNameUnderLogo}
-                    onChange={(showNameUnderLogo) => edit({ showNameUnderLogo })}
-                  />
-                  <SwitchRow
-                    label="Invert the logo in the sidebar"
-                    description="Flips the logo's colors, so a dark logo shows on the dark sidebar. Not needed with a dark-background logo."
-                    checked={form.invertLogoInSidebar}
-                    onChange={(invertLogoInSidebar) => edit({ invertLogoInSidebar })}
-                  />
-                  <li className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 py-4">
-                    <div className="min-w-0 flex-1 basis-64">
-                      <p className="text-sm font-medium text-zinc-100">Projects item</p>
-                      <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
-                        Page opens the Projects page, for many client projects. Menu folds every active project under Projects, so a team with a few opens one from anywhere.
-                      </p>
-                    </div>
-                    <RadioGroup
-                      ariaLabel="Projects item"
-                      orientation="horizontal"
-                      className="mt-0.5 flex-shrink-0"
-                      value={form.sidebarProjects}
-                      onChange={(sidebarProjects) => edit({ sidebarProjects })}
-                      options={[
-                        { value: 'list', label: 'Page' },
-                        { value: 'menu', label: 'Menu' },
-                      ]}
-                    />
-                  </li>
-                  <SwitchRow
-                    label="Show active projects"
-                    description="Lists your first five active projects in their own section below the menu, one click from any page."
-                    checked={form.sidebarActiveProjects}
-                    onChange={(sidebarActiveProjects) => edit({ sidebarActiveProjects })}
-                  />
-                </ul>
-              </Group>
             </fieldset>
 
             <aside aria-label="Preview" className="min-w-0 @2xl:sticky @2xl:top-6 @2xl:self-start">
@@ -570,7 +540,7 @@ export function BrandSection() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-zinc-100">Reset to default</p>
-                <p className="mt-0.5 text-xs text-zinc-400">Sets the name, colors and sidebar options back to the defaults (the Projects page, with active projects shown). Logos stay; remove them one by one above.</p>
+                <p className="mt-0.5 text-xs text-zinc-400">Sets the name, tagline, description and colors back to the defaults. Logos and the Sidebar options stay; remove logos one by one above.</p>
               </div>
               <Button
                 variant="secondary"
@@ -675,11 +645,13 @@ function ContrastLine({ shade600 }: { shade600: string }) {
   );
 }
 
-function SwitchRow({ label, description, checked, onChange }: {
+/** One switch in a hairline row list: label and a line on what it does, the switch on the right. Shared with SidebarSection. */
+export function SwitchRow({ label, description, checked, onChange, disabled = false }: {
   label: string;
   description: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
+  disabled?: boolean;
 }) {
   const id = useId();
   return (
@@ -691,6 +663,7 @@ function SwitchRow({ label, description, checked, onChange }: {
       <Toggle
         checked={checked}
         onChange={onChange}
+        disabled={disabled}
         aria-labelledby={`${id}-label`}
         aria-describedby={`${id}-description`}
         className="mt-0.5 flex-shrink-0"

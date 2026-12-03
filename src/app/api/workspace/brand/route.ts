@@ -3,14 +3,14 @@ import { foreignOrigin, isDemoWorkspace, requireOwner } from '@/lib/api/owner-ro
 import {
   auditSettingsInApp,
   readWorkspaceBrand,
+  patchWorkspaceBrand,
   saveWorkspaceBrand,
-  setSidebarProjects,
   settingsErrorResponse,
 } from '@/lib/api/workspace-settings';
 
 /**
- * Settings > Workspace > Brand: the name, colors and sidebar options (logos
- * upload on /api/workspace/brand/logo). Owner only. Everyone reads the brand
+ * Settings > Workspace > Brand and Sidebar: the name, colors and sidebar
+ * options (logos upload on /api/workspace/brand/logo). Owner only. Everyone reads the brand
  * through the page render (getBrand); only this route, its API twin
  * (/api/v1/workspace/brand) and the logo route write it, and each write
  * expires the cached brand at once (lib/api/workspace-settings.ts).
@@ -49,16 +49,16 @@ async function save(request: NextRequest, write: typeof saveWorkspaceBrand) {
   }
 }
 
-/** The whole brand form. */
+/** The whole brand form (older clients); fields left out fall back to the defaults. */
 export async function PUT(request: NextRequest) {
   return save(request, saveWorkspaceBrand);
 }
 
 /**
- * Sets how the sidebar shows projects (the Projects item's style and, when
- * sent, the active projects section), and nothing else: the setup wizard
- * picks them from the preset without sending the whole brand form.
+ * Changes only the fields sent and keeps the rest as stored: Settings >
+ * Workspace's Brand and Sidebar sections each send their own fields, so one
+ * never overwrites the other, and the setup wizard sends only what it sets.
  */
 export async function PATCH(request: NextRequest) {
-  return save(request, setSidebarProjects);
+  return save(request, patchWorkspaceBrand);
 }

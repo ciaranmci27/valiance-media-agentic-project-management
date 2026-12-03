@@ -1,6 +1,6 @@
 import { isHexColor } from './shades';
 import { cleanShades } from './resolve';
-import { logoKindShape, type BrandSettingsInput, type LogoKind, type SidebarProjectsStyle } from './types';
+import { logoKindShape, type BrandSettings, type BrandSettingsInput, type LogoKind, type SidebarProjectsStyle } from './types';
 
 /** Longest values the brand table accepts (matches its CHECK constraints). */
 export const BRAND_LIMITS = { name: 60, tagline: 60, description: 200 } as const;
@@ -60,6 +60,24 @@ export function parseBrandInput(body: unknown): Parsed {
     },
     error: null,
   };
+}
+
+/** The brand fields a save writes: everything but the logos. */
+export const BRAND_FIELDS = [
+  'name', 'tagline', 'description', 'brandColor', 'brandShades', 'accentColor',
+  'invertLogoInSidebar', 'showNameUnderLogo', 'sidebarProjects', 'sidebarActiveProjects',
+] as const;
+
+/**
+ * A partial save laid over what is stored: each field sent replaces the
+ * stored one (null puts a text or color back to the default), every field
+ * left out keeps its stored value. Settings > Workspace saves Brand and
+ * Sidebar this way, so one section's save never touches the other's fields.
+ */
+export function mergeBrandChanges(stored: BrandSettings, changes: Record<string, unknown>): Record<string, unknown> {
+  const merged: Record<string, unknown> = {};
+  for (const field of BRAND_FIELDS) merged[field] = field in changes ? changes[field] : stored[field];
+  return merged;
 }
 
 /** Upload limits per logo kind, in bytes. */

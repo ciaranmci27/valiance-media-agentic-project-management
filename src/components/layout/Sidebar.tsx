@@ -92,7 +92,7 @@ export function Sidebar() {
   }, [timeEntries, teamMemberId, isTimeEnabled]);
   const { isEnvForcedDemo, isDemoMode } = useDemo();
   const [isOpen, setIsOpen] = useState(false);
-  // With projects as a menu (Settings > Workspace > Brand), the Projects item
+  // With projects as a menu (Settings > Workspace > Sidebar), the Projects item
   // folds every active project under it. Closed each time the app loads; it
   // stays as set while moving between pages. The active projects section is
   // its own option, with either style.
@@ -384,7 +384,7 @@ export function Sidebar() {
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto sidebar-scroll">
           {navItems.map(renderEntry)}
 
-          {/* Active projects section (Settings > Workspace > Brand), with either Projects style */}
+          {/* Active projects section (Settings > Workspace > Sidebar), with either Projects style */}
           {showActiveProjects && !homeOnly && (loading || projects.length > 0) && (
           <div className="pt-4">
             <div className="flex items-center justify-between px-3 mb-2">

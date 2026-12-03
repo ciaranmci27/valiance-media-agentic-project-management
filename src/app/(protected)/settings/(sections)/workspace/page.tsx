@@ -6,11 +6,18 @@ import { FeaturesSection } from '@/components/settings/workspace/FeaturesSection
 import { RegionSection } from '@/components/settings/workspace/RegionSection';
 import { SignInMethodsSection } from '@/components/settings/workspace/SignInMethodsSection';
 import { ProjectsModeSection } from '@/components/settings/workspace/ProjectsModeSection';
+import { SidebarSection } from '@/components/settings/workspace/SidebarSection';
 import { ProviderPlansSection } from '@/components/settings/workspace/ProviderPlansSection';
 import { CompanyKnowledgeSection } from '@/components/settings/workspace/CompanyKnowledgeSection';
 import { useSettingsAccess } from '@/components/settings/settings-groups';
 
-/** Workspace: the parts of the app the workspace uses, its brand, whether it has a home project, how people sign in, its region, company knowledge, AI provider plans and, while it needs attention, its encryption key (Owners only). */
+/**
+ * Workspace: the parts of the app the workspace uses, whether it has a home
+ * project, what the sidebar shows, its brand (set once, so it sits below the
+ * settings people come back to), how people sign in, its region, company
+ * knowledge, AI provider plans and, while it needs attention, its encryption
+ * key (Owners only).
+ */
 export default function WorkspaceSettingsPage() {
   const { show } = useSettingsAccess();
   return (
@@ -20,14 +27,19 @@ export default function WorkspaceSettingsPage() {
           <FeaturesSection />
         </div>
       )}
-      {show.brand && (
-        <div id="brand" className="scroll-mt-6">
-          <BrandSection />
-        </div>
-      )}
       {show.projectsMode && (
         <div id="projects-mode" className="scroll-mt-6">
           <ProjectsModeSection />
+        </div>
+      )}
+      {show.sidebar && (
+        <div id="sidebar" className="scroll-mt-6">
+          <SidebarSection />
+        </div>
+      )}
+      {show.brand && (
+        <div id="brand" className="scroll-mt-6">
+          <BrandSection />
         </div>
       )}
       {show.signInMethods && (

@@ -7,7 +7,7 @@ import { useApp } from '@/lib/store';
 
 /**
  * What a project page, or Projects, says while the workspace is set to
- * <name> only (Settings > Workspace > Projects): hidden, not deleted, with
+ * Home project only (Settings > Workspace > Projects): hidden, not deleted, with
  * the way back. Owners get Open Settings; anyone who can open the home
  * project gets a link to it, and anyone else (a guest) the Dashboard.
  */
@@ -28,7 +28,7 @@ export function HiddenByHomeOnly({ home, projectName }: {
       <Header title={projectName ?? 'Projects'} />
       <div className="p-6 text-center">
         <p className="text-zinc-400 mb-4">
-          {what} hidden, not deleted: the workspace is set to {home.name} only.{' '}
+          {what} hidden, not deleted: the workspace is set to Home project only.{' '}
           {isOwner ? 'Show your projects again from Settings.' : 'An Owner can show them again from Settings.'}
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2">

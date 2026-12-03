@@ -18,14 +18,17 @@ import {
 } from '@/lib/home-project';
 
 /**
- * Settings > Workspace (Owners only), under Brand: whether the workspace has
- * a home project, a project named after it for work that belongs to no
- * client project yet (internal tasks, a lead's follow-up, reminders).
- * Projects + <name> (the default) shows it first in Projects and in every
- * project picker; Projects only hides it, never deletes it, and asks first.
- * "<name> only" shows nothing else: the sidebar lists the home project's tabs
- * in place of Projects, and the other projects are hidden, not deleted (it
- * asks first too). Coming back from it applies at once and says what returned.
+ * Settings > Workspace (Owners only), under Features: whether the workspace
+ * has a home project, a project named after it for work that belongs to no
+ * client project yet (internal tasks, a lead's follow-up, reminders). The
+ * choices name the concept ("home project"), since the project carries the
+ * company's own name; the descriptions name it once.
+ * Projects + home project (the default) shows it first in Projects and in
+ * every project picker; Projects only hides it, never deletes it, and asks
+ * first. Home project only shows nothing else: the sidebar lists the home
+ * project's tabs in place of Projects, and the other projects are hidden,
+ * not deleted (it asks first too). Coming back from it applies at once and
+ * says what returned.
  */
 export function ProjectsModeSection() {
   const { isDemoMode } = useDemo();
@@ -63,9 +66,9 @@ export function ProjectsModeSection() {
   };
 
   const DESCRIPTIONS: Record<SelectableProjectsMode, string> = {
-    projects_and_home: `${homeName} comes first in Projects and in every project picker. It holds work that belongs to no client yet: internal tasks, follow-ups and reminders. It has no client portal or invoices, and time on it is internal. The Inbox files work with no matching project there.`,
-    projects_only: `Only your projects. ${homeName} is hidden, not deleted.`,
-    home_only: `Only ${homeName}. The sidebar lists its tabs in place of Projects, and every project picker offers it alone. Your other projects are hidden, not deleted.`,
+    projects_and_home: `Your home project comes first in Projects and in every project picker. It has no client portal or invoices, and time on it is internal. The Inbox files work with no matching project there.`,
+    projects_only: 'Only your projects. The home project is hidden, not deleted.',
+    home_only: `Only your home project. The sidebar lists its tabs in place of Projects, and every project picker offers it alone. Your other projects are hidden, not deleted.`,
   };
   const confirm = confirming ? projectsModeConfirm(confirming, homeName) : null;
 
@@ -75,7 +78,7 @@ export function ProjectsModeSection() {
         icon={FolderKanban}
         headingId="projects-mode-heading"
         title="Projects"
-        description={`Whether the workspace has a home project, ${homeName}, for work that belongs to no client project, or works in ${homeName} alone.`}
+        description={`A home project holds work that belongs to no client project yet: internal tasks, follow-ups and reminders. Yours is ${homeName}.`}
       />
       {!state ? (
         <p className="text-sm text-zinc-400" role="status">{read.failed ? 'Could not load the setting.' : 'Loading'}</p>
@@ -92,7 +95,7 @@ export function ProjectsModeSection() {
             disabled={busy || isDemoMode}
             options={SELECTABLE_PROJECTS_MODES.map((mode) => ({
               value: mode,
-              label: projectsModeLabel(mode, homeName),
+              label: projectsModeLabel(mode),
               description: DESCRIPTIONS[mode],
             }))}
           />

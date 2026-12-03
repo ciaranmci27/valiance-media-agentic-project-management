@@ -26,21 +26,26 @@ export function homeProjectInUse(mode: ProjectsMode): boolean {
   return mode !== 'projects_only';
 }
 
-/** The choice as Settings words it, with the home project's name. */
-export function projectsModeLabel(mode: ProjectsMode, homeName: string): string {
+/**
+ * The choice as Settings words it. The labels name the concept, the home
+ * project, never the project itself: it is named after the workspace, so
+ * "Projects + Acme" read like the company, not a project. The descriptions
+ * and the confirm name it once.
+ */
+export function projectsModeLabel(mode: ProjectsMode): string {
   if (mode === 'projects_only') return 'Projects only';
-  if (mode === 'home_only') return `${homeName} only`;
-  return `Projects + ${homeName}`;
+  if (mode === 'home_only') return 'Home project only';
+  return 'Projects + home project';
 }
 
 /**
  * What switching to a choice hides, for the confirm step; null when it hides
- * nothing (coming back from <name> only shows the projects again, so it
- * applies at once and the toast says what came back).
+ * nothing (coming back from Home project only shows the projects again, so
+ * it applies at once and the toast says what came back).
  */
 export function projectsModeConsequence(mode: ProjectsMode, homeName: string): string | null {
-  if (mode === 'projects_only') return `${homeName} will be hidden, not deleted. Its tasks come back when you switch back.`;
-  if (mode === 'home_only') return `Only ${homeName} will show. Your other projects are hidden, not deleted, and come back when you switch back.`;
+  if (mode === 'projects_only') return `Your home project, ${homeName}, will be hidden, not deleted. It and its tasks come back when you switch back.`;
+  if (mode === 'home_only') return `Only your home project, ${homeName}, will show. Your other projects are hidden, not deleted, and come back when you switch back.`;
   return null;
 }
 
@@ -52,10 +57,10 @@ export function projectsModeConfirm(mode: ProjectsMode, homeName: string): { tit
 
 /** The toast after a switch: what shows now, and what came back. */
 export function projectsModeToast(from: ProjectsMode, to: ProjectsMode, homeName: string): string {
-  if (to === 'home_only') return `Only ${homeName} shows`;
+  if (to === 'home_only') return `Only your home project, ${homeName}, shows now`;
   const back = from === 'home_only' ? 'Your projects show again' : null;
-  if (to === 'projects_only') return back ? `${back}. ${homeName} is hidden` : `${homeName} is hidden`;
-  return back ? `${back}, with ${homeName} first` : `${homeName} shows in Projects`;
+  if (to === 'projects_only') return back ? `${back}. Your home project, ${homeName}, is hidden` : `Your home project, ${homeName}, is hidden`;
+  return back ? `${back}, with your home project, ${homeName}, first` : `Your home project, ${homeName}, shows first in Projects`;
 }
 
 /** The answer of GET /api/workspace/projects-mode and /api/v1/workspace/projects-mode. */

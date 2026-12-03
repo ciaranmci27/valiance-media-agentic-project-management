@@ -9,6 +9,14 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.68 (2026-12-03)
+
+### Changed
+
+- **Settings > Workspace has a Sidebar section** for the name under the logo, the Projects item and active projects. Each switch saves at once with Undo. Brand keeps the name, colors and logos (with Invert the logo), and its Reset no longer touches the sidebar. The page now runs Features, Projects, Sidebar, then Brand.
+- **Saving one section never overwrites another:** the app's own `PATCH /api/workspace/brand` changes only the fields it is sent.
+- **The projects choices say "home project":** Projects + home project, Projects only, Home project only. The section header names yours once.
+
 ## 2.0.67 (2026-12-03)
 
 ### Changed

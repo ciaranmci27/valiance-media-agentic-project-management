@@ -121,8 +121,9 @@ export function WorkspaceStep({ onNext, onSkip, onBack }: WizardStepProps) {
     }
     setSaving(true);
     setError(null);
-    // A save sends every field, so the rest goes back as it is.
-    const result = await saveBrand(cleanInput({ ...toInput(settings), name: nameValue, brandColor: colorValue }));
+    // Only the name and color are sent; the server keeps everything else as stored.
+    const clean = cleanInput({ ...toInput(settings), name: nameValue, brandColor: colorValue });
+    const result = await saveBrand({ name: clean.name, brandColor: clean.brandColor });
     setSaving(false);
     if (!result.ok) {
       setError(`Not saved. ${result.message}`);

@@ -112,8 +112,8 @@ export function UsageStep({ onNext, onSkip, onBack }: WizardStepProps) {
     // The preset also sets how the sidebar shows projects: an agency's many
     // client projects open from the Projects page with the active ones listed
     // in their own section; a team's or a solo business's few fold under
-    // Projects as a menu. A custom mix keeps what is set. Best effort: Brand
-    // settings can change it.
+    // Projects as a menu. A custom mix keeps what is set. Best effort: Settings >
+    // Workspace > Sidebar can change it.
     const preset = presetFor(chosen);
     if (preset) {
       const agency = preset === 'agency';

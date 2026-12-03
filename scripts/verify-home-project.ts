@@ -489,21 +489,22 @@ function sourceRules() {
 }
 
 function words() {
-  same('words: Projects + the home project', projectsModeLabel('projects_and_home', 'Acme'), 'Projects + Acme');
-  same('words: Projects only', projectsModeLabel('projects_only', 'Acme'), 'Projects only');
-  same('words: the hide consequence', projectsModeConsequence('projects_only', 'Acme'), 'Acme will be hidden, not deleted. Its tasks come back when you switch back.');
-  same('words: <name> only', projectsModeLabel('home_only', 'Acme'), 'Acme only');
+  // The labels name the concept, never the project (named after the company, "Projects + Acme" read like the company).
+  same('words: Projects + home project', projectsModeLabel('projects_and_home'), 'Projects + home project');
+  same('words: Projects only', projectsModeLabel('projects_only'), 'Projects only');
+  same('words: the hide consequence names the home project', projectsModeConsequence('projects_only', 'Acme'), 'Your home project, Acme, will be hidden, not deleted. It and its tasks come back when you switch back.');
+  same('words: Home project only', projectsModeLabel('home_only'), 'Home project only');
   same('choices: Settings offers all three, the default first', [...SELECTABLE_PROJECTS_MODES], ['projects_and_home', 'projects_only', 'home_only']);
   same('words: <name> only warns what it hides', projectsModeConsequence('home_only', 'Acme'),
-    'Only Acme will show. Your other projects are hidden, not deleted, and come back when you switch back.');
+    'Only your home project, Acme, will show. Your other projects are hidden, not deleted, and come back when you switch back.');
   same('words: showing everything again asks nothing', projectsModeConsequence('projects_and_home', 'Acme'), null);
   same('words: the confirm for <name> only', projectsModeConfirm('home_only', 'Acme'), { title: 'Show only Acme?', action: 'Show only Acme' });
   same('words: the confirm for Projects only', projectsModeConfirm('projects_only', 'Acme'), { title: 'Hide Acme?', action: 'Hide Acme' });
-  same('toast: to <name> only', projectsModeToast('projects_and_home', 'home_only', 'Acme'), 'Only Acme shows');
-  same('toast: back from <name> only says what returns', projectsModeToast('home_only', 'projects_and_home', 'Acme'), 'Your projects show again, with Acme first');
-  same('toast: from <name> only to Projects only', projectsModeToast('home_only', 'projects_only', 'Acme'), 'Your projects show again. Acme is hidden');
-  same('toast: hiding it', projectsModeToast('projects_and_home', 'projects_only', 'Acme'), 'Acme is hidden');
-  same('toast: showing it', projectsModeToast('projects_only', 'projects_and_home', 'Acme'), 'Acme shows in Projects');
+  same('toast: to Home project only', projectsModeToast('projects_and_home', 'home_only', 'Acme'), 'Only your home project, Acme, shows now');
+  same('toast: back from Home project only says what returns', projectsModeToast('home_only', 'projects_and_home', 'Acme'), 'Your projects show again, with your home project, Acme, first');
+  same('toast: from Home project only to Projects only', projectsModeToast('home_only', 'projects_only', 'Acme'), 'Your projects show again. Your home project, Acme, is hidden');
+  same('toast: hiding it', projectsModeToast('projects_and_home', 'projects_only', 'Acme'), 'Your home project, Acme, is hidden');
+  same('toast: showing it', projectsModeToast('projects_only', 'projects_and_home', 'Acme'), 'Your home project, Acme, shows first in Projects');
   const view = (mode: 'projects_only' | 'projects_and_home' | 'home_only', ready = true) => ({ ready, mode, home_in_use: mode !== 'projects_only', home_project: { id: 'h', name: 'Acme' } });
   same('scope: <name> only names the home project', homeOnlyProject(view('home_only')), { id: 'h', name: 'Acme' });
   same('scope: the other modes hide no project', [homeOnlyProject(view('projects_and_home')), homeOnlyProject(view('projects_only')), homeOnlyProject(null)], [null, null, null]);

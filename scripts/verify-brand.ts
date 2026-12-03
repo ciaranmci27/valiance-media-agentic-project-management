@@ -5,6 +5,9 @@
  *   back out of it.
  * - What an Owner sets wins over core's defaults, field by field.
  * - The save body and logo uploads are checked before anything is stored.
+ * - Settings > Workspace's Brand and Sidebar save the same record, each
+ *   sending only its own fields over what is stored, so neither overwrites
+ *   the other's saved or unsaved values.
  * - In the database: one row, readable by anyone, written only by the
  *   service role, with CHECK constraints that refuse a bad color.
  *
@@ -30,7 +33,8 @@ import {
   type BrandSettings,
 } from '../src/lib/brand';
 import { rowToSettings, type WorkspaceBrandRow } from '../src/lib/brand/resolve';
-import { BRAND_LIMITS, imageSize, parseBrandInput, sniffImage, squareCrop } from '../src/lib/brand/validate';
+import { BRAND_LIMITS, imageSize, mergeBrandChanges, parseBrandInput, sniffImage, squareCrop } from '../src/lib/brand/validate';
+import { EMPTY_INPUT, SIDEBAR_FIELDS, brandChanges, sameInput, toInput } from '../src/components/settings/workspace/brand-settings';
 import { logoLuminance, logoShapeProblem, logoToneHint } from '../src/components/settings/workspace/logo-checks';
 
 const MIGRATION_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261121001500_workspace_brand.sql'), 'utf8');
@@ -130,6 +134,35 @@ function cleaning() {
   const cleaned = cleanShades({ 50: '#ffffff', 100: 'red', 500: '#12345', 900: '#000000', 700: '#1e1b4b' });
   check('clean: only valid shades survive, upper cased', JSON.stringify(cleaned) === JSON.stringify({ 50: '#FFFFFF', 700: '#1E1B4B' }), cleaned);
   check('clean: nothing valid is null', cleanShades({ 100: 'red' }) === null && cleanShades('#fff') === null && cleanShades(['#FFFFFF']) === null);
+}
+
+/** The server's partial save (patchWorkspaceBrand): the changes over what is stored, parsed as the route parses them. */
+function patchStored(stored: BrandSettings, changes: Record<string, unknown>): BrandSettings {
+  const parsed = parseBrandInput(mergeBrandChanges(stored, changes));
+  if (parsed.error !== null) throw new Error(parsed.error);
+  return { ...stored, ...parsed.data };
+}
+
+function sectionSaves() {
+  const stored: BrandSettings = { ...EMPTY_BRAND_SETTINGS, name: 'Acme', brandColor: '#5B8A8A' };
+  // Brand opened with an unsaved name; meanwhile Sidebar saves its options.
+  const brandDraft = { ...toInput(stored), name: 'Acme Studio' };
+  const afterSidebar = patchStored(stored, { showNameUnderLogo: true, sidebarProjects: 'menu', sidebarActiveProjects: false });
+  check('sections: a sidebar save keeps the stored brand name and color', afterSidebar.name === 'Acme' && afterSidebar.brandColor === '#5B8A8A', afterSidebar);
+  // Brand's draft still holds the sidebar options as they were when it opened.
+  const afterBrand = patchStored(afterSidebar, brandChanges(brandDraft) as unknown as Record<string, unknown>);
+  check('sections: a brand save from an older draft keeps the sidebar options saved since', afterBrand.name === 'Acme Studio'
+    && afterBrand.showNameUnderLogo === true && afterBrand.sidebarProjects === 'menu' && afterBrand.sidebarActiveProjects === false, afterBrand);
+  check('sections: Brand sends none of the sidebar fields', SIDEBAR_FIELDS.every((field) => !(field in brandChanges(brandDraft))));
+  // A sidebar save after a brand name change made elsewhere (another tab, the API).
+  const renamed = patchStored(stored, { name: 'Acme Labs' });
+  check('sections: a sidebar save keeps a brand name changed elsewhere', patchStored(renamed, { showNameUnderLogo: true }).name === 'Acme Labs');
+  // Brand's Reset puts back only what Brand owns.
+  const reset = patchStored(afterBrand, brandChanges(EMPTY_INPUT) as unknown as Record<string, unknown>);
+  check('sections: Brand reset clears the name and colors and keeps the sidebar options', reset.name === null && reset.brandColor === null
+    && reset.showNameUnderLogo === true && reset.sidebarProjects === 'menu' && reset.sidebarActiveProjects === false, reset);
+  check('sections: a changed sidebar option alone leaves Brand clean', sameInput(toInput(stored), toInput(afterSidebar)));
+  check('sections: the invert switch stays with Brand', 'invertLogoInSidebar' in brandChanges(brandDraft));
 }
 
 function sniffing() {
@@ -301,6 +334,7 @@ async function main() {
   resolving();
   parsing();
   cleaning();
+  sectionSaves();
   sniffing();
   logoSlots();
   await upgrade();

@@ -34,7 +34,7 @@ export const WORKSPACE_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/workspace/brand', group: 'Workspace', scopes: OWNER,
-    description: `Settings > Workspace > Brand. ${OWNER_NOTE} Answers { settings (as stored; null means the default), brand (resolved, defaults filled in), defaults }. MCP: get_workspace_brand.`,
+    description: `Settings > Workspace > Brand and Sidebar. ${OWNER_NOTE} Answers { settings (as stored; null means the default), brand (resolved, defaults filled in), defaults }. MCP: get_workspace_brand.`,
   },
   {
     method: 'PATCH', path: '/api/v1/workspace/brand', group: 'Workspace', scopes: OWNER,

@@ -47,8 +47,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   { key: 'account', href: '/settings/account', label: 'Account', icon: User, sectionIds: ['profile', 'timezone', 'sign-in', 'password', 'appearance'] },
   // New versions of the app and how to install them (Owners only).
   { key: 'updates', href: '/settings/updates', label: 'Updates', icon: CircleArrowUp, sectionIds: ['updates'] },
-  // Workspace-wide: the modules, the brand, how people sign in and the region (Owners only).
-  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'brand', 'projects-mode', 'sign-in-methods', 'region', 'company-knowledge', 'provider-plans', 'encryption'] },
+  // Workspace-wide: the modules, the home project, the sidebar, the brand, how people sign in and the region (Owners only).
+  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'projects-mode', 'sidebar', 'brand', 'sign-in-methods', 'region', 'company-knowledge', 'provider-plans', 'encryption'] },
   // Playbooks for repeat work: company-wide ones and every project's own. Anyone who uses or writes templates.
   { key: 'templates', href: '/settings/templates', label: 'Templates', icon: LayoutTemplate, sectionIds: ['templates'] },
   { key: 'notifications', href: '/settings/notifications', label: 'Notifications', icon: Bell, sectionIds: ['notifications'] },
@@ -141,6 +141,8 @@ export function useSettingsAccess() {
     features: isOwner,
     // The workspace's name, logo and colors: they change the app for everyone, so Owners only.
     brand: isOwner,
+    // Name under the logo, the Projects item and the active projects section: they change the sidebar for everyone, so Owners only, as brand.
+    sidebar: isOwner,
     // Currency, number and date format: every amount everyone sees, so Owners only.
     region: isOwner,
     // The app key and the values saved with it. The demo workspace has no database to check.
@@ -190,7 +192,7 @@ export function useSettingsAccess() {
     dataRetention: isOwner,
     // Email and password, Google or both: Owners only. The demo workspace shows it, with nothing to change.
     signInMethods: isOwner,
-    // Projects + the home project, or Projects only: Owners only. The demo workspace shows it, with nothing to change.
+    // Projects + home project, Projects only or Home project only: Owners only. The demo workspace shows it, with nothing to change.
     projectsMode: isOwner,
     // Whether people may connect AI tools at all: Owners only.
     connectAiSetting: isOwner && !isDemoMode,
@@ -198,7 +200,7 @@ export function useSettingsAccess() {
 
   // A group shows in the menu while at least one of its sections does.
   const visibleGroups: Record<SettingsGroupKey, boolean> = {
-    workspace: show.features || show.brand || show.projectsMode || show.signInMethods || show.region || show.companyKnowledge || show.providerPlans || show.encryption,
+    workspace: show.features || show.projectsMode || show.sidebar || show.brand || show.signInMethods || show.region || show.companyKnowledge || show.providerPlans || show.encryption,
     templates: show.templates,
     updates: show.updates,
     account: true,

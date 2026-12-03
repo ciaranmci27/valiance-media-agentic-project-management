@@ -189,7 +189,7 @@ export function ConvertLeadModal({ isOpen, onClose, lead }: ConvertLeadModalProp
 
         {homeOnly && (
           <p className="text-xs text-zinc-400">
-            The new project stays hidden while the workspace is set to {homeOnly.name} only. The lead&apos;s work stays on {homeOnly.name}.
+            The new project stays hidden while the workspace is set to Home project only. The lead&apos;s work stays on {homeOnly.name}.
           </p>
         )}
 

@@ -21,8 +21,8 @@ const brandPatchSchema = z.object({
 }).strict().refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one field');
 
 /**
- * Settings > Workspace > Brand over the API: the name, tagline, description,
- * colors and sidebar options (logos upload in Settings). Owner only, by role,
+ * Settings > Workspace > Brand and Sidebar over the API: the name, tagline,
+ * description, colors and sidebar options (logos upload in Settings). Owner only, by role,
  * on a key that carries settings.manage. PATCH changes only the fields sent
  * (null puts a text or color back to the default) by the same checks and
  * writer as Settings, and the app shows the change on the next page load.

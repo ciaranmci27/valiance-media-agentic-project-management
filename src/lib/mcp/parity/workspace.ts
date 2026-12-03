@@ -60,7 +60,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_workspace_brand',
     lead: "Read the workspace's brand: name, colors, sidebar.",
-    detail: `Settings > Workspace > Brand. Answers { settings (as stored; null means the default), brand (resolved, defaults filled in, with the generated color scale), defaults }. ${OWNER_ONLY}`,
+    detail: `Settings > Workspace > Brand and Sidebar. Answers { settings (as stored; null means the default), brand (resolved, defaults filled in, with the generated color scale), defaults }. ${OWNER_ONLY}`,
     input: z.object({}).strict(),
     permission: 'settings.manage',
     method: 'GET',

@@ -18,8 +18,9 @@ import { LOGO_MAX_BYTES } from '@/lib/brand/validate';
 
 /**
  * The Owner's side of the workspace brand, shared by Settings > Workspace >
- * Brand and the setup wizard's first step: one read, one save, and the logo
- * uploads. Every screen else reads the brand from the page render
+ * Brand and Sidebar and the setup wizard: one read, one save, and the logo
+ * uploads. Every save sends only the fields it changes and the server keeps
+ * the rest as stored, so Brand and Sidebar never overwrite each other. Every screen else reads the brand from the page render
  * (useBrand), so a successful write is followed by router.refresh().
  */
 
@@ -92,21 +93,18 @@ async function run(request: () => Promise<Response>): Promise<BrandResult> {
   }
 }
 
-export function saveBrand(input: BrandSettingsInput): Promise<BrandResult> {
+/** Saves only the fields sent; the server keeps every other one as stored. */
+export function saveBrand(changes: Partial<BrandSettingsInput>): Promise<BrandResult> {
   return run(() => fetch('/api/workspace/brand', {
-    method: 'PUT',
+    method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
+    body: JSON.stringify(changes),
   }));
 }
 
 /** Sets only how the sidebar shows projects (the setup wizard, from the preset). */
 export function saveSidebarProjects(sidebarProjects: SidebarProjectsStyle, sidebarActiveProjects?: boolean): Promise<BrandResult> {
-  return run(() => fetch('/api/workspace/brand', {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sidebarProjects, sidebarActiveProjects }),
-  }));
+  return saveBrand(sidebarActiveProjects === undefined ? { sidebarProjects } : { sidebarProjects, sidebarActiveProjects });
 }
 
 export function uploadLogo(kind: LogoKind, file: File): Promise<BrandResult> {
@@ -204,6 +202,31 @@ export const EMPTY_INPUT: BrandSettingsInput = {
   sidebarActiveProjects: true,
 };
 
+/**
+ * Which section owns each saved field. Brand: the name, colors and how the
+ * logo renders. Sidebar: how the sidebar shows the name and the projects.
+ */
+export const SIDEBAR_FIELDS = ['showNameUnderLogo', 'sidebarProjects', 'sidebarActiveProjects'] as const;
+export type SidebarField = typeof SIDEBAR_FIELDS[number];
+export type SidebarInput = Pick<BrandSettingsInput, SidebarField>;
+export const BRAND_FORM_FIELDS = ['name', 'tagline', 'description', 'brandColor', 'brandShades', 'accentColor', 'invertLogoInSidebar'] as const;
+export type BrandFormField = typeof BRAND_FORM_FIELDS[number];
+export type BrandFormInput = Pick<BrandSettingsInput, BrandFormField>;
+
+/** The body Brand's save sends: its own fields only, cleaned as the server stores them. */
+export function brandChanges(input: BrandSettingsInput): BrandFormInput {
+  const clean = cleanInput(input);
+  return {
+    name: clean.name,
+    tagline: clean.tagline,
+    description: clean.description,
+    brandColor: clean.brandColor,
+    brandShades: clean.brandShades,
+    accentColor: clean.accentColor,
+    invertLogoInSidebar: clean.invertLogoInSidebar,
+  };
+}
+
 /** The fields the form saves, from what is stored. */
 export function toInput(settings: BrandSettings): BrandSettingsInput {
   return {
@@ -247,22 +270,20 @@ export function cleanInput(input: BrandSettingsInput): BrandSettingsInput {
   };
 }
 
+/** True when Brand's own fields match (the sidebar options belong to Sidebar and are not compared). */
 export function sameInput(a: BrandSettingsInput, b: BrandSettingsInput): boolean {
-  const x = cleanInput(a);
-  const y = cleanInput(b);
+  const x = brandChanges(a);
+  const y = brandChanges(b);
   return x.name === y.name
     && x.tagline === y.tagline
     && x.description === y.description
     && x.brandColor === y.brandColor
     && x.accentColor === y.accentColor
     && x.invertLogoInSidebar === y.invertLogoInSidebar
-    && x.showNameUnderLogo === y.showNameUnderLogo
-    && x.sidebarProjects === y.sidebarProjects
-    && x.sidebarActiveProjects === y.sidebarActiveProjects
     && BRAND_SHADES.every((shade) => (x.brandShades?.[shade] ?? null) === (y.brandShades?.[shade] ?? null));
 }
 
-/** True when something differs from the defaults (Reset has something to do). */
+/** True when one of Brand's own fields differs from the default (its Reset has something to do). */
 export function hasCustomValues(input: BrandSettingsInput): boolean {
   return !sameInput(input, EMPTY_INPUT);
 }

@@ -7,7 +7,7 @@ import { afterResponse } from '@/lib/api/after-response';
 import { isSchemaMissing } from '@/lib/api/owner-route';
 import { DEFAULT_BRAND, resolveBrand, type BrandSettings } from '@/lib/brand';
 import { expireBrand, readStoredBrand, type StoredBrand } from '@/lib/brand/server';
-import { parseBrandInput, type ParsedBrandInput } from '@/lib/brand/validate';
+import { mergeBrandChanges, parseBrandInput, type ParsedBrandInput } from '@/lib/brand/validate';
 import { moneyFormatPattern } from '@/lib/format';
 import { MODULE_IDS, normalizeModules, type ModuleId } from '@/lib/modules/registry';
 import { DEFAULT_REGION, parseRegionInput, sameRegion, type Region } from '@/lib/region';
@@ -250,62 +250,18 @@ export async function saveWorkspaceBrand(service: SupabaseClient, memberId: stri
   return writeBrand(service, memberId, parsed.data, await storedBrand(service), 'PUT');
 }
 
-/** The brand fields a save writes: everything but the logos. */
-const BRAND_FIELDS = [
-  'name', 'tagline', 'description', 'brandColor', 'brandShades', 'accentColor',
-  'invertLogoInSidebar', 'showNameUnderLogo', 'sidebarProjects', 'sidebarActiveProjects',
-] as const;
-
 /**
  * Changes only the fields sent (null clears a text or color to the default),
  * keeping the rest as stored, by the same checks and writer as the form.
+ * Settings > Workspace's Brand and Sidebar sections and the setup wizard
+ * save this way (the in-app PATCH), as does /api/v1/workspace/brand.
  */
-export async function patchWorkspaceBrand(service: SupabaseClient, memberId: string, changes: Record<string, unknown>): Promise<SettingsWrite<BrandPayload>> {
+export async function patchWorkspaceBrand(service: SupabaseClient, memberId: string, changes: unknown): Promise<SettingsWrite<BrandPayload>> {
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw badRequest('Send a JSON body');
   const before = await storedBrand(service);
-  const merged: Record<string, unknown> = {};
-  for (const field of BRAND_FIELDS) merged[field] = field in changes ? changes[field] : before.settings[field];
-  const parsed = parseBrandInput(merged);
+  const parsed = parseBrandInput(mergeBrandChanges(before.settings, changes as Record<string, unknown>));
   if (parsed.error !== null) throw badRequest(parsed.error);
   return writeBrand(service, memberId, parsed.data, before, 'PATCH');
-}
-
-/**
- * Sets how the sidebar shows projects (the Projects item's style and, when
- * sent, the active projects section), and nothing else: the setup wizard
- * picks them from the preset without sending the whole brand form.
- */
-export async function setSidebarProjects(service: SupabaseClient, memberId: string, body: unknown): Promise<SettingsWrite<BrandPayload>> {
-  const style = (body as { sidebarProjects?: unknown } | null)?.sidebarProjects;
-  if (style !== 'list' && style !== 'menu') throw badRequest('sidebarProjects must be list or menu');
-  const section = (body as { sidebarActiveProjects?: unknown } | null)?.sidebarActiveProjects;
-  if (section !== undefined && typeof section !== 'boolean') throw badRequest('sidebarActiveProjects must be true or false');
-
-  const before = await storedBrand(service);
-  const sectionChanges = section !== undefined && section !== before.settings.sidebarActiveProjects;
-  if (before.settings.sidebarProjects === style && !sectionChanges) return { data: brandPayload(before.settings), audit: null };
-
-  let { error } = await service.from('workspace_brand').upsert(
-    { id: true, sidebar_projects: style, ...(sectionChanges ? { sidebar_active_projects: section } : {}), updated_by: memberId },
-    { onConflict: 'id' },
-  );
-  // Code deployed before its migration: the style still saves.
-  if (error && isSchemaMissing(error) && sectionChanges) {
-    ({ error } = await service.from('workspace_brand').upsert({ id: true, sidebar_projects: style, updated_by: memberId }, { onConflict: 'id' }));
-  }
-  if (error) throw isSchemaMissing(error) ? migrationRequired() : error;
-
-  expireCache(expireBrand);
-  const settings: BrandSettings = { ...before.settings, sidebarProjects: style, ...(sectionChanges ? { sidebarActiveProjects: section as boolean } : {}) };
-  return {
-    data: brandPayload(settings),
-    audit: {
-      method: 'PATCH',
-      entity_type: 'workspace_brand',
-      request_body: { sidebarProjects: style, ...(section === undefined ? {} : { sidebarActiveProjects: section }) },
-      before_snapshot: before.settings,
-      after_snapshot: settings,
-    },
-  };
 }
 
 // ─── Region ───────────────────────────────────────────────────────────
