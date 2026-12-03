@@ -373,6 +373,33 @@ async function main() {
     check('host: only agents are served (422 not_an_agent)', notAgent.status === 422 && reason(notAgent) === 'not_an_agent', notAgent.body);
     const bound = await call(keyAgentsRoute.PUT, 'PUT', `/api/v1/api-keys/${hostKeyId}/agents`, { id: hostKeyId }, s.keys.owner, { agent_ids: [s.builder.id] });
     check('host: an Owner binds it to agents', bound.status === 200 && bound.body.data.agent_ids.join() === s.builder.id && bound.body.data.agents[0].name === 'Builder', bound.body);
+    // The same from the app (AI > Agent server, Settings > Developers): /api/workspace/api-keys/{id}/agents.
+    {
+      const { getServiceClient } = await import('../src/lib/api/supabase-service');
+      const { resolveMemberAccess } = await import('../src/lib/api/access');
+      const { hostKeyAgentsInApp, setHostKeyAgentsInApp } = await import('../src/lib/api/host-keys');
+      const service = getServiceClient();
+      const person = async (memberId: string) => ({ memberId, access: (await resolveMemberAccess(service, memberId))! });
+      const outcome = async (run: () => Promise<Loose>) => {
+        try { return { ok: true, data: await run() }; } catch (error) { return { ok: false, status: (error as Loose).statusCode, reason: (error as Loose).details?.reason }; }
+      };
+      const appByMorgan = await outcome(async () => setHostKeyAgentsInApp(service, await person(s.morgan.id), hostKeyId, { agent_ids: [s.scout.id] }));
+      check('app: only an Owner binds a host key', !appByMorgan.ok && appByMorgan.status === 403, appByMorgan);
+      const appReadByMorgan = await outcome(async () => hostKeyAgentsInApp(service, await person(s.morgan.id), hostKeyId));
+      check('app: only an Owner reads a host key\'s agents', !appReadByMorgan.ok && appReadByMorgan.status === 403, appReadByMorgan);
+      const appNotHost = await outcome(async () => setHostKeyAgentsInApp(service, await person(s.owner.id), s.keyRows.get(s.keys.owner)!, { agent_ids: [s.scout.id] }));
+      check('app: only a key that carries agents.host (422 not_a_host_key)', !appNotHost.ok && appNotHost.reason === 'not_a_host_key', appNotHost);
+      const appBadId = await outcome(async () => hostKeyAgentsInApp(service, await person(s.owner.id), 'not-a-key'));
+      check('app: a malformed key id reads as missing', !appBadId.ok && appBadId.status === 404, appBadId);
+      const auditBefore = (await s.q<Loose>("SELECT count(*)::int AS n FROM pm.api_audit_log WHERE entity_id = $1 AND via = 'app'", [hostKeyId]))[0].n;
+      const appBound = await outcome(async () => setHostKeyAgentsInApp(service, await person(s.owner.id), hostKeyId, { agent_ids: [s.builder.id, s.scout.id] }));
+      check('app: an Owner binds it from the app, named', appBound.ok && appBound.data.agent_ids.length === 2 && appBound.data.agents.map((a: Loose) => a.name).sort().join() === 'Builder,Scout', appBound);
+      const auditAfter = (await s.q<Loose>("SELECT count(*)::int AS n FROM pm.api_audit_log WHERE entity_id = $1 AND via = 'app'", [hostKeyId]))[0].n;
+      check('app: binding is audited as from the app', auditAfter === auditBefore + 1, { auditBefore, auditAfter });
+      const appRead = await outcome(async () => hostKeyAgentsInApp(service, await person(s.owner.id), hostKeyId));
+      check('app: an Owner reads what it serves', appRead.ok && appRead.data.agent_ids.length === 2, appRead);
+      await setHostKeyAgentsInApp(service, await person(s.owner.id), hostKeyId, { agent_ids: [s.builder.id] });
+    }
     const mcpBound = await runTool(s.keys.owner, s.owner.id, 'get_host_key_agents', { key_id: hostKeyId });
     check('mcp: get_host_key_agents reads it', mcpBound?.data?.agent_ids?.[0] === s.builder.id, mcpBound);
     const notBound = await call(eventsRoute.GET, 'GET', `/api/v1/events?agents=${s.scout.id}`, {}, s.keys.host);

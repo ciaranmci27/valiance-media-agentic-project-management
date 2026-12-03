@@ -2,7 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { AccessContext } from '@/lib/access-control';
 import { isModuleEnabled } from '@/lib/access-control';
-import { accessAllowsProject, resolveMemberAccess } from './access';
+import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
+import { insertAuditRows } from './audit';
 import type { ClaimActor } from './claims';
 import { loadAgentStatus } from './agent-status';
 import { ApiError, badRequest, forbidden, moduleOff, notFound } from './errors';
@@ -166,4 +167,58 @@ export async function assertHostKeyOwner(db: SupabaseClient, caller: { access: A
   if ((holder as Row | null)?.role !== 'owner') {
     throw new ApiError(422, 'VALIDATION_ERROR', 'A host key must be an Owner\'s key', { reason: 'host_key_not_owner' });
   }
+}
+
+const KEY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A signed-in member acting from the app (AI > Agent server, Settings > Developers). */
+export interface HostKeyAppCaller {
+  memberId: string;
+  access: AccessContext;
+}
+
+/** The app's gate, as withApi's for the v1 route: api_keys.manage_all on the app channel, a well-formed key id. */
+function appGate(caller: HostKeyAppCaller, keyId: string): void {
+  if (!accessAllows(caller.access, 'api_keys.manage_all', 'app')) {
+    throw forbidden('Only an Owner binds a host key to agents', { reason: 'owner_only' });
+  }
+  if (!KEY_ID.test(keyId)) throw notFound('API key');
+}
+
+/**
+ * GET /api/workspace/api-keys/{id}/agents: the app's mirror of GET
+ * /api/v1/api-keys/{id}/agents, by the same rules (an Owner, a live host
+ * key that is an Owner's).
+ */
+export async function hostKeyAgentsInApp(db: SupabaseClient, caller: HostKeyAppCaller, keyId: string) {
+  appGate(caller, keyId);
+  await assertHostKeyOwner(db, caller, keyId);
+  return hostKeyView(db, keyId);
+}
+
+/**
+ * PUT /api/workspace/api-keys/{id}/agents: the app's mirror of PUT
+ * /api/v1/api-keys/{id}/agents (MCP set_host_key_agents), by the same
+ * rules, audited as from the app.
+ */
+export async function setHostKeyAgentsInApp(db: SupabaseClient, caller: HostKeyAppCaller, keyId: string, body: SetHostAgents) {
+  appGate(caller, keyId);
+  await assertHostKeyOwner(db, caller, keyId);
+  const before = await hostKeyView(db, keyId);
+  const after = await setHostKeyAgents(db, caller, keyId, body);
+  const { error } = await insertAuditRows(db, {
+    method: 'PUT',
+    endpoint: `/api/workspace/api-keys/${keyId}/agents`,
+    entity_type: 'api_key',
+    entity_id: keyId,
+    api_key_id: null,
+    team_member_id: caller.memberId,
+    request_body: body,
+    before_snapshot: before,
+    after_snapshot: after,
+    status_code: 200,
+    via: 'app',
+  });
+  if (error) console.error('[API] host key audit write failed', error);
+  return after;
 }

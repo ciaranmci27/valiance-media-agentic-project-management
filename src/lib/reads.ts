@@ -21,6 +21,7 @@ import {
 } from '@/lib/communications/inbox-types';
 import { listTaskFiles, taskFileCandidates, type TaskFileCandidates, type TaskFileView } from '@/lib/task-files/client';
 import { invalidateTables, peekRead, useRead, warmReads, type Read } from '@/lib/query-cache';
+import type { HostKeyAgents } from '@/lib/host-keys-ui';
 import type { QuestionView } from '@/lib/questions';
 import type { BlockedCommentSignal, BlockedRunSignal } from '@/lib/autonomy';
 import type { NotificationFeedView, NotificationGroupPage, NotificationPage, NotificationView, Snooze, UpdateFilters } from '@/lib/notifications';
@@ -1536,6 +1537,16 @@ export const assistantSetupsRead: Read<AssistantSetupView[]> = {
   tables: ['assistant_setups', 'groups'],
   load: async () => (await workspaceApi<{ setups: AssistantSetupView[] }>('/api/workspace/assistants/setups')).setups ?? [],
 };
+
+/** The agents an agent server key runs (Owner): AI > Company AI > Agents and Settings > Developers. */
+export function hostKeyAgentsRead(keyId: string): Read<HostKeyAgents> {
+  return {
+    key: `host-key-agents:${keyId}`,
+    tables: ['api_keys', 'team_members'],
+    ttlMs: 60_000,
+    load: () => workspaceApi<HostKeyAgents>(`/api/workspace/api-keys/${encodeURIComponent(keyId)}/agents`),
+  };
+}
 
 /** Settings > Assistants: the agent service that runs everyone's assistants (Owner). */
 export const assistantServiceRead: Read<AssistantServiceView> = {

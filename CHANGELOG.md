@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.62 (2026-12-02)
+
+### Added
+
+- **Agent server in AI Agents:** an Owner sets up the computer that runs the workspace's agents in one dialog: tick the agents it runs, make its key (shown once, kept on screen until Done), and see each server key with the agents it runs. Edit agents, Pause and Revoke work from the row. A server key never expires unless an Owner sets a date.
+- **`GET` and `PUT /api/workspace/api-keys/:id/agents`:** the app's own path to the existing host key binding, with the same rules as `/api/v1/api-keys/:id/agents` (Owner only, a live key carrying only `agents.host`, active agents).
+
+### Changed
+
+- **Settings > Developers** shows what each agent server key runs, with Edit agents in its menu.
+
 ## 2.0.61 (2026-12-02)
 
 ### Added

@@ -18,6 +18,7 @@ import {
   myHubItems, orgChartRows, orgChartSplit, orgPresence, type AiHomeViewer, type HubItem,
 } from '@/lib/ai-home';
 import type { QuestionView } from '@/lib/questions';
+import { HOST_KEY_EXPIRES_IN_DAYS, hostKeyExpiry, hostServesSummary, makeHostKey } from '@/lib/host-keys-ui';
 import type { Comment, Project, Task, TeamMember } from '@/lib/types';
 
 let passed = 0;
@@ -244,9 +245,52 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     split.chart.map((n) => n.id).join() === 'a,b,p' && split.suspended.map((n) => n.id).join() === 's1,s2', split);
 }
 
-if (failures.length) {
-  console.error(`ai-home: ${failures.length} failed, ${passed} passed`);
-  for (const failure of failures) console.error(`  x ${failure}`);
-  process.exit(1);
+// ── Agent server keys (lib/host-keys-ui.ts) ─────────────────────────────
+{
+  check('agent server: a new server key never expires (an Owner makes it; no workspace lifetime caps an Owner)', HOST_KEY_EXPIRES_IN_DAYS === null, HOST_KEY_EXPIRES_IN_DAYS);
+  const now = new Date('2026-12-02T12:00:00Z');
+  const fmt = (iso: string) => iso.slice(0, 10);
+  check('agent server: no expiry, nothing to show', hostKeyExpiry(null, now, fmt) === null);
+  const far = hostKeyExpiry('2027-03-01T00:00:00Z', now, fmt);
+  check('agent server: a far expiry is a quiet date', far?.soon === false && far.label === 'Expires 2027-03-01', far);
+  const near = hostKeyExpiry('2026-12-12T12:00:00Z', now, fmt);
+  check('agent server: inside 14 days it warns, in days', near?.soon === true && near.label === 'Expires in 10 days', near);
+  const edge = hostKeyExpiry('2026-12-16T11:00:00Z', now, fmt);
+  check('agent server: 13 days and change still warns', edge?.soon === true && edge.label === 'Expires in 14 days', edge);
+  const tomorrow = hostKeyExpiry('2026-12-03T06:00:00Z', now, fmt);
+  check('agent server: under a day reads "in 1 day"', tomorrow?.soon === true && tomorrow.label === 'Expires in 1 day', tomorrow);
+  const agents = [
+    { id: 'a', name: 'Alexa', status: 'active' },
+    { id: 'j', name: 'Jeff', status: 'active' },
+    { id: 's', name: 'Scout', status: 'suspended' },
+  ];
+  check('agent server: a suspended agent is named as not served', hostServesSummary(agents) === 'Runs Alexa and Jeff. Scout is suspended, not served', hostServesSummary(agents));
+  check('agent server: Serves wording for Settings', hostServesSummary(agents.slice(0, 2), 'Serves') === 'Serves Alexa and Jeff');
+  check('agent server: only suspended ones', hostServesSummary([agents[2]]) === 'Runs no agents yet. Scout is suspended, not served', hostServesSummary([agents[2]]));
 }
-console.log(`ai-home: all ${passed} checks passed`);
+
+// ── Agent server: make the key, then bind it (the setup dialog) ────────
+const setupChecks = (async () => {
+  const made = { key: { id: 'k1', name: 'Agent server' }, secret: 'pk_live_x' };
+  const binds: string[][] = [];
+  const ok = await makeHostKey(['a', 'j'], { create: async () => made, bind: async (_id, ids) => { binds.push(ids); return { key_id: 'k1', agent_ids: ids, agents: [] }; } });
+  check('setup: makes the key, then binds the ticked agents', ok?.secret === 'pk_live_x' && ok.bindError === null && binds[0]?.join() === 'a,j', { ok, binds });
+  const none = await makeHostKey([], { create: async () => made, bind: async () => { throw new Error('should not bind'); } });
+  check('setup: nothing ticked makes the key and binds nothing', none?.secret === 'pk_live_x' && none.bindError === null && none.bound === null, none);
+  const failed = await makeHostKey(['a'], { create: async () => made, bind: async () => { throw new Error('Every id must be an active agent'); } });
+  check('setup: a failed bind keeps the secret and says so', failed?.secret === 'pk_live_x' && failed.bindError === 'Every id must be an active agent', failed);
+  const notMade = await makeHostKey(['a'], { create: async () => undefined, bind: async () => { throw new Error('no'); } });
+  check('setup: no key made, nothing to show', notMade === null, notMade);
+})();
+{
+}
+
+// The setup dialog's checks are async: report once they are done.
+void setupChecks.then(() => {
+  if (failures.length) {
+    console.error(`ai-home: ${failures.length} failed, ${passed} passed`);
+    for (const failure of failures) console.error(`  x ${failure}`);
+    process.exit(1);
+  }
+  console.log(`ai-home: all ${passed} checks passed`);
+});

@@ -443,6 +443,8 @@ interface AppContextType {
   /** Creates a key on the server; resolves to the full key, shown once, or undefined on failure. */
   /** expiresInDays: days until it ends, null for no expiry; left out, the workspace's personal key lifetime. */
   addApiKey: (name: string, scopes: string[], expiresInDays?: number | null) => Promise<string | undefined>;
+  /** As addApiKey, resolving to the new key's row with its secret (shown once), for a screen that acts on the key next. */
+  createApiKey: (name: string, scopes: string[], expiresInDays?: number | null) => Promise<{ key: ApiKey; secret: string } | undefined>;
   revokeApiKey: (id: string) => void;
   /** Renames a key and/or replaces its scopes on the server; the secret stays the same. Throws the server's message on failure. */
   updateApiKey: (id: string, changes: { name?: string; scopes?: string[] }) => Promise<ApiKey | undefined>;
@@ -3826,7 +3828,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
 
   // API Key CRUD
-  const addApiKeyAction = async (name: string, scopes: string[], expiresInDays?: number | null): Promise<string | undefined> => {
+  const addApiKeyAction = async (name: string, scopes: string[], expiresInDays?: number | null): Promise<string | undefined> =>
+    (await createApiKeyAction(name, scopes, expiresInDays))?.secret;
+
+  const createApiKeyAction = async (name: string, scopes: string[], expiresInDays?: number | null): Promise<{ key: ApiKey; secret: string } | undefined> => {
     if (skipSupabase) return undefined;
 
     try {
@@ -3840,7 +3845,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const { key, secret } = payload.data as { key: ApiKey; secret: string };
       setApiKeys(prev => [key, ...prev]);
       notify(adminMemberIds(), `New API key created: "${name}"`, `${actorName()} generated an API key.`, '/settings/developers#api-keys', 'member', null, 'api_keys');
-      return secret;
+      return { key, secret };
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'Failed to create API key');
       return undefined;
@@ -4829,6 +4834,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       getRunningTimer,
       getTimeEntriesByProject,
       addApiKey: addApiKeyAction,
+      createApiKey: createApiKeyAction,
       revokeApiKey: revokeApiKeyAction,
       updateApiKey: updateApiKeyAction,
       rotateApiKey: rotateApiKeyAction,

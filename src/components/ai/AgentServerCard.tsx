@@ -1,0 +1,189 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import { Ban, PauseCircle, Pencil, PlayCircle, Plus, Server } from 'lucide-react';
+import { demoBlocked } from '@/components/settings/assistants/demo';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Pill } from '@/components/ui/Pill';
+import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
+import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
+import { toast } from '@/components/ui/Toast';
+import { UndoLine } from '@/components/ui/UndoLine';
+import { useDemo } from '@/lib/demo-context';
+import { keyPauseAction } from '@/lib/developers-settings';
+import { hostKeyExpiry, hostServesSummary, nextHostKeyName, workingHostKeys } from '@/lib/host-keys-ui';
+import { useRead } from '@/lib/query-cache';
+import { hostKeyAgentsRead } from '@/lib/reads';
+import { useApp } from '@/lib/store';
+import { formatAgo, formatDay } from '@/lib/time-format';
+import type { ApiKey } from '@/lib/types';
+import { AgentServerDialog } from './AgentServerDialog';
+import { HostAgentsModal } from './HostAgentsModal';
+
+/**
+ * AI > Company AI > Agents, under the org chart (Owners): the agent server,
+ * the computer that runs the company's agents' workers. "Set up agent
+ * server" (then "Add another server") opens AgentServerDialog: tick the
+ * agents, Make key, copy the key once. Each working server key is a row: the
+ * agents it runs (PUT /api/workspace/api-keys/{id}/agents, the app's PUT
+ * /api/v1/api-keys/{id}/agents), when it was last used and when it expires,
+ * Tick agents on a key that runs none, and Edit agents, Pause or Resume, and
+ * Revoke. Settings > Developers shows the same on the key.
+ */
+export function AgentServerCard() {
+  const { apiKeys, team, setApiKeyPaused, revokeApiKey } = useApp();
+  const { isDemoMode } = useDemo();
+  const keys = useMemo(() => workingHostKeys(apiKeys, team), [apiKeys, team]);
+  const [shown, setShown] = useState(SHOW_MORE_STEP);
+
+  // Fixed when the dialog opens, so its title and key name stay put once the new key lists.
+  const [settingUp, setSettingUp] = useState<{ title: string; keyName: string } | null>(null);
+
+  const [editing, setEditing] = useState<ApiKey | null>(null);
+  const [revoking, setRevoking] = useState<ApiKey | null>(null);
+  const [pausedHere, setPausedHere] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState(false);
+
+  const setUp = () => {
+    if (demoBlocked(isDemoMode)) return;
+    setSettingUp({ title: keys.length ? 'Add another server' : 'Set up agent server', keyName: nextHostKeyName(keys) });
+  };
+  const edit = (key: ApiKey) => { if (!demoBlocked(isDemoMode)) setEditing(key); };
+
+  const pause = async (key: ApiKey, paused: boolean) => {
+    if (demoBlocked(isDemoMode)) return;
+    try {
+      await setApiKeyPaused(key.id, paused);
+      if (paused) setPausedHere(key.id);
+      else {
+        setPausedHere((current) => (current === key.id ? null : current));
+        toast('success', `${key.name} works again`);
+      }
+    } catch (error) {
+      toast('error', error instanceof Error ? error.message : 'Could not change the key');
+    }
+  };
+  const undoPause = async (key: ApiKey) => {
+    setUndoing(true);
+    try {
+      await setApiKeyPaused(key.id, false);
+      setPausedHere(null);
+    } catch (error) {
+      toast('error', error instanceof Error ? error.message : 'Could not resume the key');
+    } finally {
+      setUndoing(false);
+    }
+  };
+
+  const actionsFor = (key: ApiKey): RowAction[] => [
+    { label: 'Edit agents', icon: <Pencil size={14} aria-hidden="true" />, onClick: () => edit(key) },
+    ...(keyPauseAction(key) === 'pause' ? [{ label: 'Pause', icon: <PauseCircle size={14} aria-hidden="true" />, onClick: () => void pause(key, true) }] : []),
+    ...(keyPauseAction(key) === 'resume' ? [{ label: 'Resume', icon: <PlayCircle size={14} aria-hidden="true" />, onClick: () => void pause(key, false) }] : []),
+    { label: 'Revoke', icon: <Ban size={14} aria-hidden="true" />, onClick: () => setRevoking(key), variant: 'danger', divider: true },
+  ];
+
+  const setUpButton = (variant: 'primary' | 'secondary', label: string) => (
+    <Button size="sm" variant={variant} icon={<Plus size={14} aria-hidden="true" />} onClick={setUp}>{label}</Button>
+  );
+
+  let body;
+  if (keys.length === 0) {
+    body = (
+      <EmptyState compact icon={<Server />} title="No agent server yet"
+        description="Tick the agents it runs and make its key. One key covers every agent on that computer."
+        action={setUpButton('primary', 'Set up agent server')} />
+    );
+  } else {
+    body = (
+      <>
+        <ul aria-label="Agent server keys" className="divide-y divide-white/[0.06]">
+          {keys.slice(0, shown).map((key) => (
+            <HostKeyRow key={key.id} apiKey={key} actions={actionsFor(key)} onTickAgents={() => edit(key)}
+              notice={pausedHere === key.id && key.paused_at
+                ? <UndoLine className="mt-2" onUndo={() => void undoPause(key)} busy={undoing}>Paused {key.name}.</UndoLine>
+                : undefined} />
+          ))}
+        </ul>
+        <ShowMore shown={Math.min(shown, keys.length)} total={keys.length} onMore={() => setShown(shown + SHOW_MORE_STEP)} noun="keys" className="border-t border-white/[0.06]" />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Card
+        title="Agent server"
+        icon={<Server />}
+        id="agent-server"
+        description="The computer that runs your agents. Give it one key, then tick the agents it runs."
+        action={keys.length > 0 ? setUpButton('secondary', 'Add another server') : undefined}
+        bodyClassName="pb-1"
+      >
+        {body}
+      </Card>
+
+      <AgentServerDialog isOpen={!!settingUp} onClose={() => setSettingUp(null)}
+        title={settingUp?.title ?? 'Set up agent server'} keyName={settingUp?.keyName ?? nextHostKeyName(keys)} />
+
+      <HostAgentsModal apiKey={editing} onClose={() => setEditing(null)} />
+
+      <ConfirmDialog
+        isOpen={!!revoking}
+        onClose={() => setRevoking(null)}
+        onConfirm={() => {
+          if (!revoking) return;
+          revokeApiKey(revoking.id);
+          toast('success', `${revoking.name} revoked`);
+          setRevoking(null);
+        }}
+        title="Revoke this key?"
+        message={revoking ? `"${revoking.name}" stops working at once, and its server stops running your agents until it gets a new key.` : ''}
+        confirmLabel="Revoke"
+        variant="danger"
+      />
+    </>
+  );
+}
+
+/** One server key: its name, the agents it runs, when it was last used. */
+function HostKeyRow({ apiKey, actions, notice, onTickAgents }: { apiKey: ApiKey; actions: RowAction[]; notice?: React.ReactNode; onTickAgents: () => void }) {
+  const read = useRead(hostKeyAgentsRead(apiKey.id));
+  const running = read.data?.agents.filter((a) => a.status === 'active').length ?? 0;
+  const expiry = hostKeyExpiry(apiKey.expires_at, new Date(), (iso) => formatDay(iso));
+  return (
+    <li className="flex items-start gap-3 px-4 py-3 lg:px-5">
+      <Server size={16} className="mt-0.5 flex-shrink-0 text-zinc-500" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="truncate text-sm font-medium text-white">{apiKey.name}</span>
+          <code className="font-mono text-xs text-zinc-500">{apiKey.key_prefix}...</code>
+          {apiKey.paused_at && <Pill tone="waiting" dot>Paused</Pill>}
+          {expiry?.soon && <Pill tone="problem" dot>{expiry.label}</Pill>}
+        </p>
+        {read.failed && !read.data ? (
+          <p className="mt-0.5 text-xs text-zinc-400">
+            Could not read its agents.{' '}
+            <button type="button" onClick={read.reload} className="rounded font-medium text-zinc-200 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Try again</button>
+          </p>
+        ) : !read.data ? (
+          <span className="mt-1.5 block h-3 w-40 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" aria-hidden="true" />
+        ) : (
+          <p className="mt-0.5 text-xs text-zinc-300">{hostServesSummary(read.data.agents)}</p>
+        )}
+        <p className="mt-0.5 text-xs text-zinc-500">
+          {apiKey.last_used_at ? `Last used ${formatAgo(apiKey.last_used_at, { midSentence: true })}` : 'Not used yet'}
+          {expiry && !expiry.soon ? `. ${expiry.label}` : ''}
+        </p>
+        {notice}
+      </div>
+      <div className="flex flex-shrink-0 items-center gap-2">
+        {/* A server with nothing to run: the next step, right on its row. */}
+        {read.data && running === 0 && <Button size="sm" variant="secondary" onClick={onTickAgents}>Tick agents</Button>}
+        <RowActionsMenu actions={actions} label={`Actions for ${apiKey.name}`} />
+      </div>
+    </li>
+  );
+}

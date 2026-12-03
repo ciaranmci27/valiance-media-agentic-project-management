@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Ban, Bot, ChevronLeft, KeyRound, PauseCircle, Pencil, PlayCircle, Plus, RefreshCw, ShieldOff, Users } from 'lucide-react';
+import { Ban, Bot, ChevronLeft, KeyRound, PauseCircle, Pencil, PlayCircle, Plus, RefreshCw, Server, ShieldOff, Users } from 'lucide-react';
 import { SubNav } from '@/components/ui/Tabs';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Avatar } from '@/components/ui/Avatar';
@@ -19,6 +19,9 @@ import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHead
 import { EditApiKeyModal } from '@/components/settings/EditApiKeyModal';
 import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog';
 import { RotateApiKeyDialog } from '@/components/settings/RotateApiKeyDialog';
+import { HostAgentsModal } from '@/components/ai/HostAgentsModal';
+import { HostKeyServes } from '@/components/ai/HostKeyServes';
+import { isHostKeyRow } from '@/lib/host-keys-ui';
 import { EndedKeyList, KeyHolderList, KeyList, KeyRow, holderSummary } from '@/components/settings/keys/KeyRows';
 import { canEditApiKey, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { AGENT_KEYS_WHO, agentKeyRow, browseKeys, keyEnded, keyPauseAction, keysInScope, replacedKeyIds, type KeyGroup, type KeyHolder, type KeyListScope } from '@/lib/developers-settings';
@@ -81,6 +84,8 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
   const [revokeTarget, setRevokeTarget] = useState<ApiKey | null>(null);
   const [editTarget, setEditTarget] = useState<ApiKey | null>(null);
   const [rotateTarget, setRotateTarget] = useState<ApiKey | null>(null);
+  // An agent server key whose agents are being edited (Owners: lib/host-keys-ui.ts).
+  const [hostTarget, setHostTarget] = useState<ApiKey | null>(null);
   const [tab, setTab] = useState<KeyTab>('active');
   const [revokingUnused, setRevokingUnused] = useState(false);
   const [now] = useState(() => Date.now());
@@ -147,12 +152,20 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
   const pauseNotice = (key: ApiKey) => (pausedHere?.id === key.id && key.paused_at
     ? <UndoLine className="mt-2" onUndo={() => void undoPause()} busy={undoing}>Paused {pausedHere.name}.</UndoLine>
     : undefined);
+  // An agent server key (agents.host, an Owner's): only an Owner reads or binds its agents.
+  const servesAgents = (key: ApiKey) => isOwner && !isDemoMode && isHostKeyRow(key) && !!key.team_member_id && memberOf(key.team_member_id)?.role === 'owner';
+  const rowNotice = (key: ApiKey) => {
+    const paused = pauseNotice(key);
+    if (!servesAgents(key)) return paused;
+    return <><HostKeyServes keyId={key.id} />{paused}</>;
+  };
 
   const revokeAction = (key: ApiKey): RowAction => ({ label: 'Revoke', icon: <Ban size={14} aria-hidden="true" />, onClick: () => setRevokeTarget(key), variant: 'danger', divider: true });
   // Agent keys: always listed, editable and revocable; Open Connect only where the profile opens.
   const agentRow = agentKeyRow({ agentsOn, canManageAgents: hasPermission(access, 'agents.manage'), canManageAllKeys });
 
   const actionsFor = (key: ApiKey, own: boolean): RowAction[] => [
+    ...(servesAgents(key) ? [{ label: 'Edit agents', icon: <Server size={14} aria-hidden="true" />, onClick: () => setHostTarget(key) }] : []),
     ...(canEditApiKey(access, teamMemberId, key)
       // An agent key's powers are the agent's one list (its Access tab): here only its name.
       ? [{ label: key.team_member_id && agentIds.has(key.team_member_id) ? 'Edit name' : 'Edit name and access', icon: <Pencil size={14} aria-hidden="true" />, onClick: () => setEditTarget(key) }]
@@ -205,7 +218,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
           label={who.own ? 'Your API keys' : 'API keys'}
           keys={working}
           renderRow={(key) => (
-            <KeyRow key={key.id} apiKey={key} replaced={replaced.has(key.id)} actions={actionsFor(key, who.own)} notice={pauseNotice(key)} />
+            <KeyRow key={key.id} apiKey={key} replaced={replaced.has(key.id)} actions={actionsFor(key, who.own)} notice={rowNotice(key)} />
           )}
         />
       ) : tab === 'paused' ? (
@@ -355,6 +368,8 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
       {showRevokeUnused && <RevokeUnusedKeysDialog isOpen={revokingUnused} onClose={() => setRevokingUnused(false)} demoKeys={apiKeys} team={team} />}
 
       <RotateApiKeyDialog apiKey={rotateTarget} onClose={() => setRotateTarget(null)} />
+
+      <HostAgentsModal apiKey={hostTarget} onClose={() => setHostTarget(null)} />
 
       <EditApiKeyModal
         apiKey={editTarget}

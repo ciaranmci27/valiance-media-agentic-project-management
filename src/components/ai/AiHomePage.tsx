@@ -24,6 +24,7 @@ import { AgentsPauseBanner, PauseAllButton } from '@/components/agent/AgentsPaus
 import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { AgentAnalytics } from '@/components/agent/analytics/AgentAnalytics';
 import { AgentOrgChart } from './AgentOrgChart';
+import { AgentServerCard } from './AgentServerCard';
 import { SetupTab } from './SetupTab';
 import { YourAssistantTab } from './YourAssistantTab';
 
@@ -174,7 +175,13 @@ export function AiHomePage() {
             <NeedsYouView scope="company" needs={hub.company.needs} items={hub.company.items} onOpenTask={openTask} />
             <SubNav label="Company AI views" active={view} onChange={(next) => setPlace('company', next)}
               items={COMPANY_VIEWS.map((key) => ({ key, label: COMPANY_VIEW_LABELS[key] }))} />
-            {viewPanel('agents', <AgentOrgChart onHire={canHire ? () => router.push(HIRE_HREF) : undefined} />)}
+            {viewPanel('agents', (
+              <div className="space-y-6">
+                <AgentOrgChart onHire={canHire ? () => router.push(HIRE_HREF) : undefined} />
+                {/* The computer that runs the agents' workers: one key for it, an Owner's. */}
+                {access?.role === 'owner' && <AgentServerCard />}
+              </div>
+            ))}
             {viewPanel('runs', <RunFeed filters={runFilters} onChange={setRunFeed} onOpenTask={openTask} />)}
             {viewPanel('analytics', <AgentAnalytics />)}
           </div>
