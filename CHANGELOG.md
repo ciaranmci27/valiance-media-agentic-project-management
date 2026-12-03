@@ -9,6 +9,16 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.65 (2026-12-03)
+
+### Added
+
+- **`POST /api/workspace/leads/:id/convert`:** the app's own path to convert a lead, sharing `/api/v1/leads/:id/convert`'s code and rules (leads.manage, and a lead the member can open).
+
+### Changed
+
+- **Converting a lead in the app works again.** The browser called the convert function directly, which could no longer create the project after the table grant hardening; it now goes through the server. A failed convert keeps the dialog open with the reason.
+
 ## 2.0.64 (2026-12-03)
 
 ### Added

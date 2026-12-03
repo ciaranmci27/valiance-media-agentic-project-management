@@ -46,13 +46,24 @@ export function ConvertLeadModal({ isOpen, onClose, lead }: ConvertLeadModalProp
   // form keeps what was typed and the action stays off, so it runs once.
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  // A conversion that failed: the modal stays open with the reason, ready to try again.
+  const [error, setError] = useState<string | null>(null);
 
+  // The form fills when the modal opens for a lead, not on every change to the
+  // lead object: a save or its rollback replaces that object, and the typed
+  // name and the failure reason must survive it.
+  const filledFor = useRef<string | null>(null);
   useEffect(() => {
-    if (lead && isOpen && !submittingRef.current) {
-      setProjectName(lead.company || lead.name || '');
-      setProjectColor(brand.colors.brand[500]);
-      setProjectDescription('');
+    if (!isOpen || !lead) {
+      filledFor.current = null;
+      return;
     }
+    if (filledFor.current === lead.id || submittingRef.current) return;
+    filledFor.current = lead.id;
+    setProjectName(lead.company || lead.name || '');
+    setProjectColor(brand.colors.brand[500]);
+    setProjectDescription('');
+    setError(null);
   }, [lead, isOpen, brand.colors.brand]);
 
   // Once the project exists, the lead's follow-ups on the home project can move with it.
@@ -77,10 +88,13 @@ export function ConvertLeadModal({ isOpen, onClose, lead }: ConvertLeadModalProp
     const leadId = lead.id;
     submittingRef.current = true;
     setSubmitting(true);
+    setError(null);
     try {
       const projectId = await convertLead(leadId, name, projectColor, projectDescription.trim());
       if (projectId) await offerMove(leadId, projectId, name);
       else onClose();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Try again.');
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -134,6 +148,7 @@ export function ConvertLeadModal({ isOpen, onClose, lead }: ConvertLeadModalProp
       primaryAction={{ label: 'Create project', form: 'convert-lead-form', disabled: !projectName.trim(), busy: submitting }}
     >
       <form id="convert-lead-form" onSubmit={handleSubmit} className="space-y-4">
+        {error && <p role="alert" className="rounded-lg bg-red-500/15 px-3 py-2 text-sm text-red-300">Could not convert the lead: {error}</p>}
         <Input
           label="Project name"
           value={projectName}

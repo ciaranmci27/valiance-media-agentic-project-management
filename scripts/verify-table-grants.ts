@@ -73,8 +73,9 @@ const MEMBER_TABLES: Record<string, string> = {
   group_member_counts: 'SELECT', project_agent_counts: 'SELECT',
   task_template_run_stats: 'SELECT',
   // A full row policy (ALL, or all four commands) and no delete guard: the
-  // browser store and pm.save_task, pm.convert_lead (SECURITY INVOKER) write
-  // these as the member.
+  // browser store and pm.save_task (SECURITY INVOKER) write these as the
+  // member. pm.convert_lead also inserts a project, so the app runs it from
+  // the server (/api/workspace/leads/{id}/convert).
   agent_activities: ALL, agent_billing_gap_reviews: ALL, business_settings: ALL,
   client_addresses: ALL, client_domains: ALL, contact_emails: ALL, endpoints: ALL,
   inbox_access: ALL, inboxes: ALL, invoice_line_shares: ALL,

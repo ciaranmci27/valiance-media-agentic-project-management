@@ -394,7 +394,10 @@ interface AppContextType {
   addLead: (lead: Omit<Lead, 'id' | 'created_at' | 'updated_at'>) => void;
   updateLead: (id: string, updates: Partial<Lead>) => Promise<boolean>;
   deleteLead: (id: string) => Promise<boolean>;
-  /** Answers the new project's id once saved, or null (demo mode, or it failed). */
+  /**
+   * Answers the new project's id once saved, or null in demo mode. On a
+   * failure it rolls back, says so, and rejects with the server's error.
+   */
   convertLead: (leadId: string, projectName: string, projectColor: string, projectDescription: string) => Promise<string | null>;
 
   // Lead Interaction CRUD
@@ -2643,7 +2646,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (skipSupabase) return null;
 
     try {
-      const result = await convertLeadQuery(supabase, lead, projectName, projectColor, projectDescription, teamMemberId);
+      // The server converts (members hold no INSERT on projects): the same
+      // service and rights as POST /api/v1/leads/{id}/convert.
+      const result = await workspaceApi<Awaited<ReturnType<typeof convertLeadQuery>>>(`/api/workspace/leads/${encodeURIComponent(leadId)}/convert`, {
+        method: 'POST',
+        body: { project_name: projectName, project_color: projectColor, project_description: projectDescription },
+      });
       // Replace optimistic contact if we created one
       if (optimisticContact) {
         setContacts(prev => prev.map(c => c.id === optimisticContactId ? result.contact : c));
@@ -2668,8 +2676,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLeads(prev => prev.map(l =>
         l.id === leadId ? lead : l
       ));
-      toast('error', 'Failed to convert lead');
-      return null;
+      // The convert dialog shows the reason inline, so no toast here.
+      throw err;
     }
   };
 
