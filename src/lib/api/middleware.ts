@@ -8,6 +8,7 @@ import { assertBadKeyBudget, noteBadKey, trustedClientIp } from './bad-key-limit
 import { passRequestGate, pausedRefusal, projectPausedRefusal, pauseExempt, type RequestGate } from './request-gate';
 import { writeGateRefusal } from './write-gate';
 import { ApiError, unauthorized, forbidden, tooManyRequests, badRequest, notFound, moduleOff } from './errors';
+import { homeProjectError } from './home-project';
 import { errorResponse } from './response';
 import { JSON_BODY_LIMIT, assertDeclaredBodySize, readBodyText } from './body-limit';
 import { accessAllows, accessAllowsProject, moduleOffFor, resolveMemberAccess } from './access';
@@ -681,6 +682,9 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         if (Number.isFinite(ownReset)) response.headers.set('Retry-After', retryAfterSeconds(ownReset));
         return applyRateLimitHeaders(response, rateInfo);
       }
+      // What the home project may never do (an invoice, a portal, Trash): the database's own words, 409.
+      const home = homeProjectError(err);
+      if (home instanceof ApiError) return applyRateLimitHeaders(errorResponse(home.statusCode, home.code, home.message, home.details), rateInfo);
       // Attach a request id so an opaque 500 can be traced to its server log.
       const requestId = crypto.randomUUID();
       console.error(`[API Error] request_id=${requestId}`, err);

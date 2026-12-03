@@ -929,10 +929,14 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
     </ul>
   );
 
-  const workTypeOptions = [
-    { value: 'client', label: 'Client work' },
-    { value: 'internal', label: 'Internal work' },
-  ];
+  // Time on the home project is always internal (the database keeps it so).
+  const isHome = getProject(projectId)?.is_home === true;
+  const workTypeOptions = isHome
+    ? [{ value: 'internal', label: 'Internal work' }]
+    : [
+      { value: 'client', label: 'Client work' },
+      { value: 'internal', label: 'Internal work' },
+    ];
   const memberSelectOptions = memberOptions.map((m) => ({
     value: m.id,
     label: m.name,
@@ -1133,7 +1137,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
             )}
             <div className="min-w-0">
               <Select
-                value={timerWorkType}
+                value={isHome ? 'internal' : timerWorkType}
                 onChange={(value) => setTimerWorkType(value as 'client' | 'internal')}
                 options={workTypeOptions}
               />
@@ -1233,7 +1237,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
             placeholder="What did you work on?"
           />
           <Select
-            value={manualWorkType}
+            value={isHome ? 'internal' : manualWorkType}
             onChange={(value) => setManualWorkType(value as 'client' | 'internal')}
             options={workTypeOptions}
           />
@@ -1421,7 +1425,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
               />
             )}
             <Select
-              value={editState.workType}
+              value={isHome ? 'internal' : editState.workType}
               onChange={(v) => setEditState({ ...editState, workType: v as 'client' | 'internal' })}
               options={workTypeOptions}
             />

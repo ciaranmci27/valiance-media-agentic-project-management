@@ -106,8 +106,11 @@ async function main() {
     check('mapped: one candidate is mapped', await scope(db, oneMapped.message, ids.birch) === 'mapped');
     const stranger = await message(db);
     const strangerView = (await one(db, 'SELECT pm.message_scope($1) AS s', [stranger.message])).s as Row;
-    check('stranger: an unmapped sender touches nothing', await scope(db, stranger.message, ids.acme) === null
-      && JSON.stringify([strangerView.bases, strangerView.projects, strangerView.any_project, strangerView.any_source]) === '[[],[],false,null]', strangerView);
+    // Only the workspace's home project, as the fallback (20261204000000_home_project.sql; verify-home-project.ts).
+    const home = (await one(db, 'SELECT id FROM pm.projects WHERE is_home')).id;
+    check('stranger: an unmapped sender touches no client project, only the home project as guessed', await scope(db, stranger.message, ids.acme) === null
+      && JSON.stringify([strangerView.bases, (strangerView.projects as Row[]).map((row) => [row.project_id, row.source]), strangerView.any_project, strangerView.any_source])
+        === JSON.stringify([['home'], [[home, 'guessed']], false, null]), strangerView);
     const teammate = await message(db, { teammate: true });
     check('team: a verified teammate may touch any project taking mail, as guessed; not a finished one',
       await scope(db, teammate.message, ids.delta) === 'guessed' && await scope(db, teammate.message, ids.cobalt) === null);

@@ -5,6 +5,7 @@ import { parsePagination, sanitizeSearch, validateSort, readPage } from '@/lib/a
 import { createProjectFromApi } from '@/lib/api/project-create';
 import { logAudit } from '@/lib/api/audit';
 import { accessAllows, sanitizeProjectForAccess } from '@/lib/api/access';
+import { hiddenHomeProjectId } from '@/lib/api/home-project';
 
 export const GET = withApi(async ({ supabase, searchParams, access }) => {
   const { page, limit, offset } = parsePagination(searchParams);
@@ -24,6 +25,11 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
 
   if (!includeArchived) {
     query = query.is('archived_at', null);
+  }
+  // Projects only hides the home project (is_home): left out unless asked for.
+  if (searchParams.get('include_home') !== 'true') {
+    const hiddenHome = await hiddenHomeProjectId(supabase);
+    if (hiddenHome) query = query.neq('id', hiddenHome);
   }
   if (status) query = query.eq('status', status);
   const autonomousEnabled = searchParams.get('autonomous_enabled');

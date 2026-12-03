@@ -7,6 +7,8 @@ import { useApp, defaultFilters } from '@/lib/store';
 import { Header } from '@/components/layout/Header';
 import { ProjectForm } from '@/components/projects/ProjectForm';
 import { CustomProjectBadges } from '@/components/projects/CustomProjectBadges';
+import { HomeProjectPill } from '@/components/projects/HomeProjectPill';
+import { homeProjectFirst } from '@/lib/home-project';
 import { projectTrashedLine } from '@/components/projects/trash-message';
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { Button } from '@/components/ui/Button';
@@ -67,7 +69,8 @@ function ProjectsContent() {
         p.description.toLowerCase().includes(searchLower))
     : projects;
 
-  const activeProjects = filtered.filter(p => p.status === 'active');
+  // The home project comes first (it is always active).
+  const activeProjects = homeProjectFirst(filtered.filter(p => p.status === 'active'));
   const completedProjects = filtered.filter(p => p.status === 'completed');
   const archivedProjects = filtered.filter(p => p.status === 'archived');
 
@@ -77,9 +80,10 @@ function ProjectsContent() {
     return { pct: tasks.length > 0 ? Math.round((done / tasks.length) * 100) : 0, total: tasks.length };
   };
 
+  // The home project never goes to Trash: Settings > Workspace > Projects hides it instead.
   const buildActions = (p: Project): RowAction[] => [
     { label: 'Edit', icon: <Edit size={14} />, onClick: () => handleEdit(p) },
-    { label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger', onClick: () => void trashProject(p) },
+    ...(p.is_home ? [] : [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, onClick: () => void trashProject(p) }]),
   ];
 
   // A project's unread tasks, the same badge as beside it in the sidebar.
@@ -107,6 +111,7 @@ function ProjectsContent() {
                 {p.color && <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />}
                 <span className="truncate">{p.name}</span>
               </Link>
+              <HomeProjectPill project={p} />
               {unreadBadge(p)}
               <CustomProjectBadges project={p} />
             </div>
@@ -165,6 +170,7 @@ function ProjectsContent() {
           >
             {p.name}
           </Link>
+          <HomeProjectPill project={p} />
           {unreadBadge(p)}
           <CustomProjectBadges project={p} />
         </div>

@@ -764,6 +764,33 @@ async function main() {
     const [stored] = await q('SELECT count(*)::int AS n FROM pm.api_idempotency_keys WHERE path = $1', [headerPath]);
     check('send back: a stored Idempotency-Key answer for the plan is dropped', stored.n === 0, stored);
 
+    // ---- The home project: a shared inbox's triage agent files on it --------------------------
+    // Sorter reads projects by membership only (projects.read, no read_all). It handles the shared
+    // Support inbox, so the home project's rule lets it open the home project (20261204000000).
+    {
+      const sorter = id(95);
+      const support = id(96);
+      await q("INSERT INTO pm.team_members (id, name, email, role) VALUES ($1, 'Sorter', 'sorter-bot@agency.example', 'agent')", [sorter]);
+      await q("INSERT INTO pm.inboxes (id, name, address, triage_mode) VALUES ($1, 'Support', 'support@agency.example', 'plans')", [support]);
+      await q('INSERT INTO pm.inbox_handlers (inbox_id, handler_member_id, is_primary) VALUES ($1, $2, true)', [support, sorter]);
+      const sorterPermissions = ['inbound_email.read', 'inbound_email.triage', 'tasks.read', 'tasks.create', 'projects.read'];
+      await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+        SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [sorter, sorterPermissions]);
+      const sorterKey = `pk_live_${randomUUID().replace(/-/g, '')}`;
+      await q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions)
+        VALUES ('Sorter', 'pk_live', $1, $2, $3, 'scoped')`, [sha(sorterKey), sorter, sorterPermissions]);
+      const [home] = await q<{ id: string }>('SELECT id FROM pm.projects WHERE is_home');
+      const internal = await message(db, { inbox: support, candidates: [], from: 'vendor@supplies.example', to: ['support@agency.example'] });
+      const response = await planRoute.POST(new NextRequest(`http://localhost/api/v1/inbox/messages/${internal.message}/plan`, {
+        method: 'POST',
+        headers: { 'x-api-key': sorterKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ summary: 'Renew the office supplies order', items: [{ type: 'create_task', intent: 'new_work', project_id: home.id, title: 'Renew the supplies order' }] }),
+      }), { params: Promise.resolve({ id: internal.message }) } as never);
+      const filed = await response.json() as Body;
+      const item = (filed.data?.items as Row[] | undefined)?.[0];
+      check('home project: a projects.read agent that handles a shared inbox files a plan on it', [200, 201].includes(response.status) && !!item && item.decision !== 'reject', { status: response.status, body: filed });
+    }
+
     // ---- Nobody signed in writes plans ------------------------------------------------------
     await db.exec(`RESET ROLE; INSERT INTO auth.users (id, email) VALUES ('${id(90)}', 'rae@agency.example')`);
     await db.query("SELECT set_config('request.jwt.claim.sub', $1, false)", [id(90)]);

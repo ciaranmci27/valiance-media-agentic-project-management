@@ -9,6 +9,7 @@ import { subtaskSummaries } from '@/lib/api/subtasks';
 import { hiddenSubtaskIds, postgrestList, trashedProjectIds } from '@/lib/supabase/trash';
 import { badRequest } from '@/lib/api/errors';
 import { initiativesMigrationPending, missingInitiativesSchema } from '@/lib/api/initiatives';
+import { hiddenHomeProjectId } from '@/lib/api/home-project';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -47,6 +48,11 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
   if (status) query = query.eq('status', status);
   if (priority) query = query.eq('priority', priority);
   if (projectId) query = query.eq('project_id', projectId);
+  // Projects only hides the home project's tasks too (kept, back when it shows), unless that project is asked for.
+  if (!projectId) {
+    const hiddenHome = await hiddenHomeProjectId(supabase);
+    if (hiddenHome) query = query.neq('project_id', hiddenHome);
+  }
   if (assigneeId) query = query.eq('task_assignees.member_id', assigneeId);
   const taskType = searchParams.get('task_type');
   if (taskType) query = query.eq('task_type', taskType);

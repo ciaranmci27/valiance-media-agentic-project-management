@@ -155,7 +155,8 @@ async function main() {
     check('owner: full view of a member', owner?.view === 'full' && owner.member.email === 'maya@example.com', owner?.member);
     check('owner: work counts leave out done, Trash and subtasks of a trashed parent', owner?.work?.open === 2 && owner.work.overdue === 1 && owner.work.done_last_30 === 1, owner?.work);
     check('owner: open tasks listed soonest due first', JSON.stringify(owner?.work?.tasks.map((t) => t.title)) === JSON.stringify(['Overdue in shared', 'Open in private']), owner?.work?.tasks);
-    check('owner: projects without the one in Trash', JSON.stringify(owner?.projects.map((p) => p.name)) === JSON.stringify(['Maya only', 'Shared work']), owner?.projects);
+    // Workspace: the home project (20261204000000), which every person is on.
+    check('owner: projects without the one in Trash, with the home project', JSON.stringify(owner?.projects.map((p) => p.name)) === JSON.stringify(['Maya only', 'Shared work', 'Workspace']), owner?.projects);
     check('owner: hours this week and last 30 days', owner?.time?.week_hours === 2 && owner.time.last_30_hours === 5 && owner.time.running === false, owner?.time);
     check('owner: the first 30 actions, newest first, with a cursor', owner?.activity?.items.length === 30 && !!owner.activity.next_cursor
       && owner.activity.items[0].text === 'Updated task number 33' && owner.activity.source === 'team', owner?.activity?.items.slice(0, 2));
@@ -181,7 +182,7 @@ async function main() {
     check('member: colleague view with email and role', colleague?.view === 'colleague' && colleague.member.email === 'maya@example.com' && colleague.member.role === 'member', colleague?.member);
     check('member: no hours, activity, usage or last active', colleague !== null && !('time' in colleague) && !('activity' in colleague) && !('usage' in colleague) && !('last_active_at' in colleague), colleague && Object.keys(colleague));
     check('member: only tasks in shared projects', colleague?.work?.open === 1 && colleague.work.tasks.length === 1 && colleague.work.tasks[0].title === 'Overdue in shared', colleague?.work);
-    check('member: only shared projects', JSON.stringify(colleague?.projects.map((p) => p.name)) === JSON.stringify(['Shared work']), colleague?.projects);
+    check('member: only shared projects (and the home project everyone is on)', JSON.stringify(colleague?.projects.map((p) => p.name)) === JSON.stringify(['Shared work', 'Workspace']), colleague?.projects);
 
     // ---- Guests ------------------------------------------------------------
     const guest = await view('guest', ids.maya);

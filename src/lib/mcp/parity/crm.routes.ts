@@ -4,6 +4,7 @@ import * as contact from '@/app/api/v1/contacts/[id]/route';
 import * as contactEmails from '@/app/api/v1/contacts/[id]/emails/route';
 import * as leadArchive from '@/app/api/v1/leads/[id]/archive/route';
 import * as leadConvert from '@/app/api/v1/leads/[id]/convert/route';
+import * as leadHomeItems from '@/app/api/v1/leads/[id]/home-items/route';
 import * as leadContacts from '@/app/api/v1/leads/[id]/contacts/route';
 import * as leadContact from '@/app/api/v1/leads/[id]/contacts/[contactId]/route';
 import * as leadFields from '@/app/api/v1/leads/[id]/fields/route';
@@ -54,6 +55,7 @@ export const CRM_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unknow
   // Leads
   '/api/v1/leads/{id}/archive': leadArchive,
   '/api/v1/leads/{id}/convert': leadConvert,
+  '/api/v1/leads/{id}/home-items': leadHomeItems,
   '/api/v1/leads/{id}/contacts': leadContacts,
   '/api/v1/leads/{id}/contacts/{contactId}': leadContact,
   '/api/v1/leads/{id}/fields': leadFields,

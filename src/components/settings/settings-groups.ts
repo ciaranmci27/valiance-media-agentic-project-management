@@ -48,7 +48,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   // New versions of the app and how to install them (Owners only).
   { key: 'updates', href: '/settings/updates', label: 'Updates', icon: CircleArrowUp, sectionIds: ['updates'] },
   // Workspace-wide: the modules, the brand, how people sign in and the region (Owners only).
-  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'brand', 'sign-in-methods', 'region', 'company-knowledge', 'provider-plans', 'encryption'] },
+  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'brand', 'projects-mode', 'sign-in-methods', 'region', 'company-knowledge', 'provider-plans', 'encryption'] },
   // Playbooks for repeat work: company-wide ones and every project's own. Anyone who uses or writes templates.
   { key: 'templates', href: '/settings/templates', label: 'Templates', icon: LayoutTemplate, sectionIds: ['templates'] },
   { key: 'notifications', href: '/settings/notifications', label: 'Notifications', icon: Bell, sectionIds: ['notifications'] },
@@ -190,13 +190,15 @@ export function useSettingsAccess() {
     dataRetention: isOwner,
     // Email and password, Google or both: Owners only. The demo workspace shows it, with nothing to change.
     signInMethods: isOwner,
+    // Projects + the home project, or Projects only: Owners only. The demo workspace shows it, with nothing to change.
+    projectsMode: isOwner,
     // Whether people may connect AI tools at all: Owners only.
     connectAiSetting: isOwner && !isDemoMode,
   };
 
   // A group shows in the menu while at least one of its sections does.
   const visibleGroups: Record<SettingsGroupKey, boolean> = {
-    workspace: show.features || show.brand || show.signInMethods || show.region || show.companyKnowledge || show.providerPlans || show.encryption,
+    workspace: show.features || show.brand || show.projectsMode || show.signInMethods || show.region || show.companyKnowledge || show.providerPlans || show.encryption,
     templates: show.templates,
     updates: show.updates,
     account: true,

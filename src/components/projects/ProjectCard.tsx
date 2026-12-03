@@ -12,6 +12,7 @@ import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { parseDateOnly } from '@/lib/date-utils';
 import { appLocale } from '@/lib/region';
 import { CustomProjectBadges } from './CustomProjectBadges';
+import { HomeProjectPill } from './HomeProjectPill';
 
 interface ProjectCardProps {
   project: Project;
@@ -55,6 +56,7 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
           </span>
           <div className="mt-1 flex items-center gap-1.5 flex-wrap">
             <StatusBadge status={project.status} />
+            <HomeProjectPill project={project} />
             <CustomProjectBadges project={project} />
             {primaryClient?.contact && (
               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-white/[0.06] text-zinc-300">
@@ -71,7 +73,7 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
               label={`Actions for ${project.name}`}
               actions={[
                 ...(onEdit ? [{ label: 'Edit', icon: <Edit size={14} />, onClick: () => onEdit(project) }] : []),
-                ...(onDelete ? [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, divider: !!onEdit, onClick: () => onDelete(project.id) }] : []),
+                ...(onDelete && !project.is_home ? [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, divider: !!onEdit, onClick: () => onDelete(project.id) }] : []),
               ]}
             />
           </div>

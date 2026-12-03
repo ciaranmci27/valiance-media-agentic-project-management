@@ -82,7 +82,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
   sales: {
     tables: ['leads', 'lead_contacts', 'lead_fields', 'lead_interactions', 'lead_members', 'lead_proposals'],
     rpcs: ['can_access_lead', 'lead_is_live'],
-    routes: ['api/v1/leads', '(protected)/leads'],
+    routes: ['api/v1/leads', 'api/workspace/leads', '(protected)/leads'],
   },
   portal: {
     tables: ['portal_settings', 'portal_events', 'portal_pin_misses', 'portal_updates', 'portal_update_attachments'],
@@ -237,6 +237,8 @@ export const CORE_ROUTES: string[] = [
   'api/oauth', 'api/workspace/connect-ai', 'api/v1/mcp',
   // Signing in with Google: leaving for Google (sign-in, an invite, the first Owner, linking) and the sign-in methods switch (Owner).
   'api/auth', 'api/workspace/sign-in-methods',
+  // Settings > Workspace > Projects: the home project shown or hidden (Owner changes it; everyone reads it).
+  'api/workspace/projects-mode',
   // Context at every level (company knowledge, a group's, an agent's notes, a person's memory), as the project brief is core.
   'api/v1/context', 'api/workspace/context',
   // Groups and linked identities (chat accounts) are about people, with AI agents on or off.
@@ -290,6 +292,8 @@ export const CORE_RPCS: string[] = [
   'storage_object_allowed',
   // The workspace region: the currency new money is stamped with, and amounts as the app writes them.
   'workspace_currency', 'format_money',
+  // The home project hidden by Projects only: a row policy on projects and tasks (20261204000000).
+  'hidden_home_project_id',
 ];
 
 /**

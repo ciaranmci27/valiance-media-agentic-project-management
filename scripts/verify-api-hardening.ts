@@ -21,6 +21,9 @@ import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 
+/** The seed's 60 tied projects, its own project and the workspace's home project (20261204000000). */
+const ALL_PROJECTS = 62;
+
 let passed = 0;
 const failures: string[] = [];
 function check(label: string, ok: boolean, detail?: unknown) {
@@ -121,7 +124,7 @@ async function main() {
     const pastTasks = await call(tasksRoute.GET, 'GET', '/api/v1/tasks?limit=100&page=3', {}, s.keys.owner);
     check('a task page past the end keeps the real total', pastTasks.status === 200 && pastTasks.body.meta?.total === tasksTotal && tasksTotal === TIED_TASKS, [tasksTotal, pastTasks.body?.meta]);
     const mcpProjects = await mcpRun(s.keys.owner, 'list_projects', { page: 50 });
-    check('MCP list_projects past the end is an empty page, not a 500', mcpProjects?.ok === true && mcpProjects.data?.length === 0 && mcpProjects.meta?.total === 61, mcpProjects);
+    check('MCP list_projects past the end is an empty page, not a 500', mcpProjects?.ok === true && mcpProjects.data?.length === 0 && mcpProjects.meta?.total === ALL_PROJECTS, mcpProjects);
     const mcpTasks = await mcpRun(s.keys.owner, 'search_tasks', { page: 50 });
     check('MCP search_tasks past the end is an empty page, not a 500', mcpTasks?.ok === true && mcpTasks.data?.length === 0 && mcpTasks.meta?.total === TIED_TASKS, mcpTasks);
 
@@ -144,8 +147,8 @@ async function main() {
     }
     const projectsRoute = await route('projects');
     const projects = await pageThrough('projects', projectsRoute.GET, 'sort=name&order=asc', 7);
-    check('paging projects sorted by a tied name returns every project exactly once', !projects.error && projects.ids.length === 61
-      && new Set(projects.ids).size === 61, { rows: projects.ids.length, distinct: new Set(projects.ids).size });
+    check('paging projects sorted by a tied name returns every project exactly once', !projects.error && projects.ids.length === ALL_PROJECTS
+      && new Set(projects.ids).size === ALL_PROJECTS, { rows: projects.ids.length, distinct: new Set(projects.ids).size });
 
     // --- Dates ---------------------------------------------------------------------------------
     const create = (body: Loose, apiKey = s.keys.owner) => call(tasksRoute.POST, 'POST', '/api/v1/tasks', {}, apiKey, { project_id: s.project, title: 'Dated', ...body });

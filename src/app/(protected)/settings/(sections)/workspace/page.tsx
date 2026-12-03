@@ -5,11 +5,12 @@ import { BrandSection } from '@/components/settings/workspace/BrandSection';
 import { FeaturesSection } from '@/components/settings/workspace/FeaturesSection';
 import { RegionSection } from '@/components/settings/workspace/RegionSection';
 import { SignInMethodsSection } from '@/components/settings/workspace/SignInMethodsSection';
+import { ProjectsModeSection } from '@/components/settings/workspace/ProjectsModeSection';
 import { ProviderPlansSection } from '@/components/settings/workspace/ProviderPlansSection';
 import { CompanyKnowledgeSection } from '@/components/settings/workspace/CompanyKnowledgeSection';
 import { useSettingsAccess } from '@/components/settings/settings-groups';
 
-/** Workspace: the parts of the app the workspace uses, its brand, how people sign in, its region, company knowledge, AI provider plans and, while it needs attention, its encryption key (Owners only). */
+/** Workspace: the parts of the app the workspace uses, its brand, whether it has a home project, how people sign in, its region, company knowledge, AI provider plans and, while it needs attention, its encryption key (Owners only). */
 export default function WorkspaceSettingsPage() {
   const { show } = useSettingsAccess();
   return (
@@ -22,6 +23,11 @@ export default function WorkspaceSettingsPage() {
       {show.brand && (
         <div id="brand" className="scroll-mt-6">
           <BrandSection />
+        </div>
+      )}
+      {show.projectsMode && (
+        <div id="projects-mode" className="scroll-mt-6">
+          <ProjectsModeSection />
         </div>
       )}
       {show.signInMethods && (

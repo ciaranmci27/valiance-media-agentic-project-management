@@ -151,6 +151,8 @@ function projectSummary(row: Record<string, unknown>) {
     status: row.status,
     description: short(row.description),
     member_ids: row.member_ids,
+    // The workspace's home project: internal work that belongs to no client project.
+    is_home: row.is_home === true,
     autonomous_enabled: row.autonomous_enabled,
     repo_path: row.repo_path,
     archived_at: row.archived_at,
@@ -333,11 +335,12 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_projects',
     lead: 'List the projects this key can see.',
-    detail: 'Summaries; read one project in full with get_project.',
+    detail: 'Summaries; read one project in full with get_project. is_home marks the workspace\'s home project (internal work that belongs to no client project); while get_projects_mode says projects_only it is hidden unless include_home is true.',
     input: z.object({
       search: z.string().min(1).max(200).optional(),
       status: z.enum(['active', 'completed', 'archived']).optional(),
       include_archived: z.boolean().optional(),
+      include_home: z.boolean().optional(),
       autonomous_enabled: z.boolean().optional(),
       sort: z.enum(['created_at', 'updated_at', 'name', 'status']).optional(),
       order, page, limit: limit(25),
@@ -3148,7 +3151,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'create_task_from_email',
     lead: 'Create the task an email asks for, linked to it.',
     detail:
-      "On a project in the email's project_scope (422 project_out_of_scope otherwise, and nothing is created), linked to the email as created and filed on its conversation. The fields are create_task's; source_note says why, in your words. Your rules apply as on create_task: if new tasks need approval you get a task suggestion (needs_approval: true, the email's message_id in its metadata) and nothing is linked yet; if finished work goes to review, a done task starts In Review. Left out, project_id and assignee_ids come from the email's inbox defaults (its message's inbox.default_project_id and default_assignee_ids); what you send always wins. Needs tasks.create and inbound_email.triage. To link a task that already exists, use links on record_email_triage or a link_task plan item.",
+      "On a project in the email's project_scope (422 project_out_of_scope otherwise, and nothing is created), linked to the email as created and filed on its conversation. The fields are create_task's; source_note says why, in your words. Your rules apply as on create_task: if new tasks need approval you get a task suggestion (needs_approval: true, the email's message_id in its metadata) and nothing is linked yet; if finished work goes to review, a done task starts In Review. Left out, project_id and assignee_ids come from the email's inbox defaults (its message's inbox.default_project_id, which is the workspace's home project when the inbox has none and nothing maps the email elsewhere, and default_assignee_ids); what you send always wins. Needs tasks.create and inbound_email.triage. To link a task that already exists, use links on record_email_triage or a link_task plan item.",
     input: z.object({
       message_id: id('message_id'),
       project_id: id('project_id').optional().describe("Default: the inbox's default project; required when it has none"),

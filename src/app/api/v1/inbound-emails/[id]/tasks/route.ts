@@ -7,7 +7,7 @@ import { createTaskWithRules } from '@/lib/api/create-task';
 import { createEmailTaskSchema, createTaskSchema } from '@/lib/schemas';
 import { loadTriageableMessage } from '@/lib/communications/agent-access';
 import { comms } from '@/lib/communications/db';
-import { defaultAssigneesForProject, inboxDefaults, liveDefaultProject } from '@/lib/communications/inbox-handlers';
+import { defaultAssigneesForProject, defaultProjectForMessage, inboxDefaults } from '@/lib/communications/inbox-handlers';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +24,8 @@ type CreateTaskRequest = z.infer<typeof createEmailTaskSchema>;
  * task is created in review.
  *
  * What the body leaves out, the email's inbox fills: project_id from its
- * default project (when live), assignee_ids from its default assignees who
+ * default project (when live; with none, the workspace's home project when
+ * nothing maps the email to another project), assignee_ids from its default assignees who
  * can open the project (a member, or a group's leads; only for a key that
  * may assign others). Sent values always win, [] included; with no default
  * the request reads as before (project_id required, no one assigned).
@@ -36,7 +37,8 @@ export const POST = withApi<CreateTaskRequest, { id: string }>(async (ctx) => {
   }
   const message = await loadTriageableMessage(supabase, teamMemberId, access, params.id);
   const defaults = body.project_id === undefined || body.assignee_ids === undefined ? await inboxDefaults(supabase, message.inbox_id) : null;
-  const defaultProject = body.project_id === undefined && defaults ? await liveDefaultProject(supabase, defaults) : null;
+  // The inbox's own default, else the home project when nothing maps this email elsewhere.
+  const defaultProject = body.project_id === undefined && defaults ? await defaultProjectForMessage(supabase, defaults, message.id) : null;
   // No project sent and no default: refused exactly as the task API refuses it.
   const projectId = body.project_id ?? defaultProject ?? createTaskSchema.parse(body).project_id;
   const { data: source, error: scopeError } = await comms(supabase).rpc('scope_source', { p_message_id: message.id, p_project_id: projectId });

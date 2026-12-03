@@ -302,6 +302,8 @@ interface AppContextType {
   loadErrors: LoadKey[];
   /** Re-reads only the failed datasets; data that loaded is never overwritten with a blank. */
   retryFailedLoads: () => Promise<void>;
+  /** Re-reads these datasets now, for a change that moves several at once (the home project's setting). */
+  refreshData: (keys: LoadKey[]) => Promise<void>;
 
   // Filters
   filters: FilterState;
@@ -392,7 +394,8 @@ interface AppContextType {
   addLead: (lead: Omit<Lead, 'id' | 'created_at' | 'updated_at'>) => void;
   updateLead: (id: string, updates: Partial<Lead>) => Promise<boolean>;
   deleteLead: (id: string) => Promise<boolean>;
-  convertLead: (leadId: string, projectName: string, projectColor: string, projectDescription: string) => void;
+  /** Answers the new project's id once saved, or null (demo mode, or it failed). */
+  convertLead: (leadId: string, projectName: string, projectColor: string, projectDescription: string) => Promise<string | null>;
 
   // Lead Interaction CRUD
   addLeadInteraction: (interaction: Omit<LeadInteraction, 'id' | 'created_at' | 'updated_at'>) => void;
@@ -1183,6 +1186,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const refreshData = async (keys: LoadKey[]) => {
+    await Promise.all(keys.map(key => retryLoad(key)));
+  };
+  const refreshDataRef = useRef(refreshData);
+  refreshDataRef.current = refreshData;
+
   const retryFailedLoads = async () => {
     const keys = loadErrors;
     if (keys.length === 0) return;
@@ -1265,6 +1274,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (row.activity_type === 'turn.completed') invalidateTables([AGENT_TURNS_CACHE_TABLE]);
             return;
           }
+        }
+        // The home project's setting (projects_mode) shows or hides a project
+        // and its tasks at once, so every list that holds them re-reads.
+        if (payload.table === 'business_settings') {
+          invalidateTables(['business_settings', 'projects', 'tasks']);
+          queue('projects');
+          queue('tasks');
+          void refreshDataRef.current(['businessSettings']);
+          return;
         }
         // Screens' cached reads (query-cache) refresh on the same events.
         invalidateTables([payload.table]);
@@ -2549,9 +2567,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const convertLeadAction = async (leadId: string, projectName: string, projectColor: string, projectDescription: string) => {
+  const convertLeadAction = async (leadId: string, projectName: string, projectColor: string, projectDescription: string): Promise<string | null> => {
     const lead = leads.find(l => l.id === leadId);
-    if (!lead) return;
+    if (!lead) return null;
 
     const optimisticProjectId = crypto.randomUUID();
     const optimisticPcId = crypto.randomUUID();
@@ -2622,7 +2640,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLeads(prev => prev.map(l =>
       l.id === leadId ? { ...l, status: 'won' as const, contact_id: optimisticContactId, updated_at: now } : l
     ));
-    if (skipSupabase) return;
+    if (skipSupabase) return null;
 
     try {
       const result = await convertLeadQuery(supabase, lead, projectName, projectColor, projectDescription, teamMemberId);
@@ -2639,6 +2657,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       notify(allMemberIds(), `Lead "${lead.name}" converted to project`, `${actorName()} converted the lead.`, `/leads/${leadId}`, 'lead', leadId, 'lead_conversions');
+      return (result.project as Project).id;
     } catch (err) {
       // Rollback
       if (optimisticContact) {
@@ -2650,6 +2669,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         l.id === leadId ? lead : l
       ));
       toast('error', 'Failed to convert lead');
+      return null;
     }
   };
 
@@ -4755,6 +4775,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       loading,
       loadErrors,
       retryFailedLoads,
+      refreshData,
       filters,
       setFilters,
       viewMode,

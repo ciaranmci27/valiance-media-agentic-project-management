@@ -9,6 +9,23 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.64 (2026-12-03)
+
+### Added
+
+- **A home project for the company:** every workspace gets one project named after the company (from Brand), renamable, marked Home. It is the shared catch-all: every active person is on it, and every agent that handles a shared inbox. Mail from a shared inbox that names no project lands there; mail in a personal inbox never does. It is internal and never billed, and it cannot be trashed.
+- **Settings > Workspace > Projects:** an Owner chooses Projects only, or Projects plus the home project (the default). Hiding it never deletes it; its work comes back when it is shown again. The switch updates open screens at once.
+- **Converting a lead** offers to move the lead's open tasks and reminders from the home project into the new project.
+- **API and MCP:** `GET`/`PUT /api/v1/workspace/projects-mode` (`get_projects_mode`, `set_projects_mode`, people only), `GET`/`POST /api/v1/leads/:id/home-items` (`list_lead_home_items`, `move_lead_home_items`), and `include_home` on project lists.
+
+### Changed
+
+- **The home project's People list** locks the people its rule adds; people added by hand stay editable.
+
+### Database
+
+- `20261204000000_home_project.sql`
+
 ## 2.0.63 (2026-12-03)
 
 ### Added

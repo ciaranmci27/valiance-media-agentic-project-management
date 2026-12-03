@@ -4,6 +4,8 @@ import { patchProject } from '@/lib/supabase/queries';
 import { createProjectFromSession, ProjectCreateError, restrictProjectFields, validateMemberIds } from '@/lib/api/project-create';
 import { moveToTrash, TRASH_ERROR_STATUS, TrashError } from '@/lib/supabase/trash';
 import { plainDbError } from '@/lib/api/plain-error';
+import { hiddenHomeProjectId, homeProjectError } from '@/lib/api/home-project';
+import { homeProjectFirst } from '@/lib/home-project';
 
 function errorResponse(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -26,11 +28,15 @@ export async function GET() {
     if (access.project_ids.length === 0) return NextResponse.json({ data: [] });
     query = query.in('id', access.project_ids);
   }
+  // Projects only hides the home project: never deleted, and back when the setting shows it.
+  const hiddenHome = await hiddenHomeProjectId(service);
+  if (hiddenHome) query = query.neq('id', hiddenHome);
 
   const { data, error } = await query;
   if (error) return plainDbError(error);
 
-  const projects = (data || []).map((project) => {
+  // The home project first, so every list and picker reading the store shows it first.
+  const projects = homeProjectFirst(data || []).map((project) => {
     const normalized = {
       ...project,
       member_ids: (project.project_members || []).map((row: { member_id: string }) => row.member_id),
@@ -86,6 +92,8 @@ export async function PATCH(request: Request) {
     const project = await patchProject(service, body.id, updates, memberIds);
     return NextResponse.json({ data: sanitizeProjectForAccess(project as unknown as Record<string, unknown>, access) });
   } catch (error) {
+    const home = homeProjectError(error);
+    if (home !== error) return errorResponse((home as Error).message, 409);
     return errorResponse(error instanceof Error ? error.message : 'Failed to update project', 500);
   }
 }

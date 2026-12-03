@@ -30,15 +30,16 @@ import { Edit, Trash2, Clock } from 'lucide-react';
 import { useTrashTask } from '@/components/tasks/useTrashTask';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { warmRead, warmReads } from '@/lib/query-cache';
+import { useRead, warmRead, warmReads } from '@/lib/query-cache';
 import {
   agentTemplatesRead, encryptionStatusRead, inboxLandingRead, projectAgentsRead, projectBillingRunsRead, projectBriefRead, projectForecastRead,
-  projectInitiativesRead, projectPaymentsRead, useBillingToday,
+  projectInitiativesRead, projectPaymentsRead, projectsModeRead, useBillingToday,
 } from '@/lib/reads';
 import { INITIATIVE_LABEL } from '@/lib/initiatives';
 import { isRunning } from '@/lib/time-entry-utils';
 import { hasPermission, canOpenInbox, isModuleEnabled } from '@/lib/access-control';
 import { ProjectAgentsTab } from '@/components/agent/ProjectAgentsTab';
+import { HomeProjectPill } from '@/components/projects/HomeProjectPill';
 import { BriefTab } from '@/components/projects/BriefTab';
 import { useCustomProjectTabs } from '@/lib/extensions/hooks';
 import { DEFAULT_PROJECT_VIEW, projectTabLayout, resolveProjectView, type ProjectCoreView, type ProjectView } from '@/lib/project-tabs';
@@ -104,6 +105,12 @@ export default function ProjectDetailPage() {
   const [visitedViews, setVisitedViews] = useState<Set<ProjectView>>(() => new Set());
 
   const project = getProject(projectId);
+  // A missing project may be the home project while Settings hides it
+  // (Projects only). The setting names only the home project, so asking
+  // tells nothing about any other project.
+  const projectsModeState = useRead(!project && !loading ? projectsModeRead(isDemoMode) : null);
+  const projectsMode = projectsModeState.data;
+  const hiddenHome = projectsMode && !projectsMode.home_in_use && projectsMode.home_project?.id === projectId ? projectsMode.home_project : null;
 
   // The project's tasks with their subtasks, which open in the panel.
   const everyProjectTask = tasks.filter(t => t.project_id === projectId);
@@ -130,9 +137,10 @@ export default function ProjectDetailPage() {
     brief: canReadBrief,
     credentials: canReadCredentials,
     agents: agentsOn,
-    billing: canReadInvoices,
+    // The home project is internal: no invoices and no client portal.
+    billing: canReadInvoices && !project?.is_home,
     settings: canEditProject,
-    portal: canReadPortal,
+    portal: canReadPortal && !project?.is_home,
   };
   // The tabs by how often they are used, each with its views (lib/project-tabs);
   // the install's own tabs after them or, with a group, inside one.
@@ -240,6 +248,30 @@ export default function ProjectDetailPage() {
     closeViewingTask();
   }, [viewingTaskId, loading, everyProjectTask, tasks, router, closeViewingTask]);
 
+  if (!project && hiddenHome) {
+    const isOwner = access?.role === 'owner';
+    return (
+      <div className="animate-fadeIn min-h-screen">
+        <Header title={hiddenHome.name} />
+        <div className="p-6 text-center">
+          <p className="text-zinc-400 mb-4">
+            {hiddenHome.name} is hidden, not deleted: the workspace is set to Projects only.{' '}
+            {isOwner ? 'Show it again from Settings.' : 'An Owner can show it again from Settings.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {isOwner && <Button href="/settings/workspace#projects-mode">Open Settings</Button>}
+            <Button variant="secondary" href="/projects">Back to Projects</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Until that answer is in, say nothing rather than "doesn't exist" first.
+  if (!project && !loading && !projectsMode && !projectsModeState.failed) {
+    return <div className="min-h-screen" aria-busy="true" />;
+  }
+
   if (!project) {
     return (
       <div className="animate-fadeIn min-h-screen">
@@ -284,8 +316,8 @@ export default function ProjectDetailPage() {
               manageProject: canManageProject,
               time: timeTrackingOn,
               inbox: canReadInbox,
-              invoices: canReadInvoices,
-              portal: canReadPortal,
+              invoices: canReadInvoices && !project?.is_home,
+              portal: canReadPortal && !project?.is_home,
               contacts: canReadContacts,
             }}
           />
@@ -361,7 +393,13 @@ export default function ProjectDetailPage() {
       {/* Header: the name and the actions that apply on every tab. Status,
           dates, people and progress are on the Overview. */}
       <Header
-        title={project.name}
+        title={project.is_home ? (
+          <>
+            {project.name}{' '}
+            {/* The Home pill beside the name, as on the Projects list. */}
+            <HomeProjectPill project={project} className="ml-1 align-middle tracking-normal" />
+          </>
+        ) : project.name}
         // A long name wraps; the actions menu stays beside it instead of on a row of its own.
         wrapTitle
         actions={
@@ -374,7 +412,8 @@ export default function ProjectDetailPage() {
                 // to Trash with everything in it, restorable from Settings, Trash.
                 actions={[
                   { label: 'Edit project', icon: <Edit size={14} />, onClick: () => openView('settings') },
-                  { label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger', divider: true, onClick: () => trashProject(project.id, project.name) },
+                  // The home project never goes to Trash (Settings > Workspace > Projects hides it).
+                  ...(project.is_home ? [] : [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, divider: true, onClick: () => trashProject(project.id, project.name) }]),
                 ]}
               />
             )}

@@ -698,7 +698,7 @@ async function main() {
     const { inboxDefaults, defaultAssigneeIds } = await import('../src/lib/communications/inbox-handlers');
     const detailRoute = await import('../src/app/api/v1/inbound-emails/[id]/route');
     const inboxOf = async (key: string, messageId: string) => (await call(detailRoute.GET, 'GET', `/api/v1/inbound-emails/${messageId}`, key, { id: messageId })).body?.data?.inbox;
-    const NEW_FIELDS = ['handled_by_me', 'primary_handler', 'default_assignee', 'default_assignee_ids', 'default_project_id', 'decision_recipient'];
+    const NEW_FIELDS = ['handled_by_me', 'primary_handler', 'default_assignee', 'default_assignee_ids', 'default_project_id', 'decision_recipient', 'default_project_is_home'];
     const plainA = await inboxOf(keys.scout, toScout.message);
     const rowA = (await q('SELECT id, name, address FROM pm.inboxes WHERE id = $1', [ids.inboxA]))[0];
     check('inbox: the old fields first, unchanged, then the new ones', JSON.stringify(Object.keys(plainA ?? {})) === JSON.stringify(['id', 'name', 'address', ...NEW_FIELDS])

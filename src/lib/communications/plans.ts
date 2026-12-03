@@ -35,7 +35,7 @@ import { addTaskFile, type TaskFilesContext } from '@/lib/task-files/service';
 import { comms } from './db';
 import { inboxPeopleIds } from './inbox-visibility';
 import { normalizeAddress, isHostname } from './email/addresses';
-import { defaultAssigneeIds, defaultAssigneesForProject, inboxDecisionRecipients, inboxDefaults, isMissingSchema, liveDefaultProject } from './inbox-handlers';
+import { defaultAssigneeIds, defaultAssigneesForProject, defaultProjectForMessage, inboxDecisionRecipients, inboxDefaults, isMissingSchema } from './inbox-handlers';
 import { messageFacts, type MessageFacts } from './speaker';
 import { requeuedSince } from './requeued';
 import { decideItem, type Decision, type PolicyItem } from './triage-policy';
@@ -542,7 +542,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
       // Whose reminder: the inbox's default assignee, else the Owner. Its project when it names neither a task nor a project:
       // the inbox's default, when the agent reaches it and the email may touch it (else none, as before).
       const reminderOwner = ((await defaultAssigneeIds(db, defaults)) ?? [])[0] ?? owner;
-      const fallbackProject = !item.task_id && !item.project_id ? await liveDefaultProject(db, defaults) : null;
+      const fallbackProject = !item.task_id && !item.project_id ? await defaultProjectForMessage(db, defaults, message.id) : null;
       let reminderProject: string | null = null;
       if (fallbackProject && accessAllowsProject(access, fallbackProject, actor.channel)) {
         const { data: inScope, error: scopeError } = await comms(db).rpc('scope_source', { p_message_id: message.id, p_project_id: fallbackProject });

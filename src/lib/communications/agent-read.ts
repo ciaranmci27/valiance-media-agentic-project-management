@@ -207,13 +207,16 @@ async function conversationProjects(supabase: SupabaseClient, conversationIds: s
 async function projectScope(supabase: SupabaseClient, messageId: string): Promise<Row> {
   const { data, error } = await comms(supabase).rpc('message_scope', { p_message_id: messageId });
   if (error) throw error;
-  const scope = (data ?? {}) as { bases?: string[]; projects?: { project_id: string; source: string }[]; any_project?: boolean; any_source?: string | null };
+  const scope = (data ?? {}) as { bases?: string[]; projects?: { project_id: string; source: string }[]; any_project?: boolean; any_source?: string | null; home_project_id?: string | null };
   const names = await projectNames(supabase, (scope.projects ?? []).map((row) => row.project_id));
+  const home = scope.home_project_id ?? null;
   return {
     bases: scope.bases ?? [],
-    projects: (scope.projects ?? []).map((row) => ({ project_id: row.project_id, name: names.get(row.project_id) ?? null, source: row.source })),
+    projects: (scope.projects ?? []).map((row) => ({ project_id: row.project_id, name: names.get(row.project_id) ?? null, source: row.source, is_home: row.project_id === home })),
     any_project: scope.any_project ?? false,
     any_source: scope.any_source ?? null,
+    // The workspace's home project when it is this message's fallback (nothing maps it elsewhere), else null.
+    home_project_id: home,
   };
 }
 
@@ -668,7 +671,12 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
       new_text: body.new_text,
       new_text_truncated: body.new_text_truncated,
       // handled_by_me, primary_handler, the defaults and decision_recipient: names only, never member data.
-      inbox: { id: inbox.data.id, name: inbox.data.name, address: inbox.data.address, ...handling },
+      // With no default of its own, the inbox's default is the home project when it is this message's fallback.
+      inbox: {
+        id: inbox.data.id, name: inbox.data.name, address: inbox.data.address, ...handling,
+        default_project_id: handling.default_project_id ?? (scope.home_project_id as string | null) ?? null,
+        default_project_is_home: !handling.default_project_id && !!scope.home_project_id,
+      },
       thread_id: message.thread_id,
       conversation_id: message.thread_id,
       channel: currentRow.channel,

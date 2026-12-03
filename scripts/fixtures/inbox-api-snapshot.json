@@ -3631,7 +3631,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
     "conversation_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
@@ -3646,16 +3647,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -4433,7 +4437,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
     "conversation_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
@@ -4448,16 +4453,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -5183,7 +5191,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example>",
     "conversation_id": "<thread:Planner/BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example>",
@@ -5211,11 +5220,13 @@
       {
        "project_id": "<ids.birch>",
        "name": "Birch Partners",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -5405,7 +5416,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/bounce-7@mx.google.example>",
     "conversation_id": "<thread:Planner/bounce-7@mx.google.example>",
@@ -5416,7 +5428,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -5656,7 +5669,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
     "conversation_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
@@ -5690,16 +5704,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -6362,7 +6379,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/client-footer-1@birchpartners.example>",
     "conversation_id": "<thread:Planner/client-footer-1@birchpartners.example>",
@@ -6390,11 +6408,13 @@
       {
        "project_id": "<ids.birch>",
        "name": "Birch Partners",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -6556,7 +6576,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/cs-desk@gmail.example>",
     "conversation_id": "<thread:Planner/cs-desk@gmail.example>",
@@ -6593,21 +6614,25 @@
       {
        "project_id": "<project:Bob Desk>",
        "name": "Bob Desk",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       },
       {
        "project_id": "<project:Bob Plumbing>",
        "name": "Bob Plumbing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<project:Bob Side Gig>",
        "name": "Bob Side Gig",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -6775,7 +6800,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/cs-one@gmail.example>",
     "conversation_id": "<thread:Planner/cs-one@gmail.example>",
@@ -6803,11 +6829,13 @@
       {
        "project_id": "<project:Bob Plumbing>",
        "name": "Bob Plumbing",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -6968,7 +6996,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/cs-two@gmail.example>",
     "conversation_id": "<thread:Planner/cs-two@gmail.example>",
@@ -6996,16 +7025,19 @@
       {
        "project_id": "<project:Bob Plumbing>",
        "name": "Bob Plumbing",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       },
       {
        "project_id": "<project:Bob Side Gig>",
        "name": "Bob Side Gig",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -7239,7 +7271,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
     "conversation_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
@@ -7254,16 +7287,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -8015,7 +8051,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
     "conversation_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
@@ -8030,16 +8067,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -8765,7 +8805,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
     "conversation_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
@@ -8799,16 +8840,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -9471,7 +9515,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/form-submission-1@forms.example>",
     "conversation_id": "<thread:Planner/form-submission-1@forms.example>",
@@ -9482,7 +9527,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -9755,7 +9801,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/form-submission-1@forms.example>",
     "conversation_id": "<thread:Planner/form-submission-1@forms.example>",
@@ -9766,7 +9813,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -10039,7 +10087,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/form-submission-1@forms.example>",
     "conversation_id": "<thread:Planner/form-submission-1@forms.example>",
@@ -10050,7 +10099,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -10329,7 +10379,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
     "conversation_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
@@ -10362,16 +10413,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -11019,7 +11073,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-agent@agency.example>",
     "conversation_id": "<thread:Planner/fw-agent@agency.example>",
@@ -11030,7 +11085,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -11189,7 +11245,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-apple@agency.example>",
     "conversation_id": "<thread:Planner/fw-apple@agency.example>",
@@ -11218,11 +11275,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -11389,7 +11448,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-client@cliffbuilders.example>",
     "conversation_id": "<thread:Planner/fw-client@cliffbuilders.example>",
@@ -11417,11 +11477,13 @@
       {
        "project_id": "<project:Cliff Builders>",
        "name": "Cliff Builders",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -11588,7 +11650,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-desk@agency.example>",
     "conversation_id": "<thread:Planner/fw-desk@agency.example>",
@@ -11626,16 +11689,19 @@
       {
        "project_id": "<project:Forward Desk>",
        "name": "Forward Desk",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       },
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -11822,7 +11888,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-eml@agency.example>",
     "conversation_id": "<thread:Planner/fw-eml@agency.example>",
@@ -11851,11 +11918,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -12045,7 +12114,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-far@agency.example>",
     "conversation_id": "<thread:Planner/fw-far@agency.example>",
@@ -12074,11 +12144,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -12268,7 +12340,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-gmail@agency.example>",
     "conversation_id": "<thread:Planner/fw-gmail@agency.example>",
@@ -12297,11 +12370,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -12488,7 +12563,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-html@agency.example>",
     "conversation_id": "<thread:Planner/fw-html@agency.example>",
@@ -12517,11 +12593,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -12694,7 +12772,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-outlook@agency.example>",
     "conversation_id": "<thread:Planner/fw-outlook@agency.example>",
@@ -12723,11 +12802,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -12914,7 +12995,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-prospect@agency.example>",
     "conversation_id": "<thread:Planner/fw-prospect@agency.example>",
@@ -12927,7 +13009,8 @@
      ],
      "projects": [],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -13174,7 +13257,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-suspended@agency.example>",
     "conversation_id": "<thread:Planner/fw-suspended@agency.example>",
@@ -13185,7 +13269,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -13344,7 +13429,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-unknown@agency.example>",
     "conversation_id": "<thread:Planner/fw-unknown@agency.example>",
@@ -13372,11 +13458,13 @@
       {
        "project_id": "<project:Cliff Builders>",
        "name": "Cliff Builders",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -13535,7 +13623,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-unverified@agency.example>",
     "conversation_id": "<thread:Planner/fw-unverified@agency.example>",
@@ -13546,7 +13635,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -13713,7 +13803,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fwd-3@agency.example>",
     "conversation_id": "<thread:Planner/fwd-3@agency.example>",
@@ -13724,7 +13815,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -13910,7 +14002,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/guess@agency.example>",
     "conversation_id": "<thread:Planner/guess@agency.example>",
@@ -13938,11 +14031,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -14128,7 +14223,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/html-only-4@mail.gmail.com>",
     "conversation_id": "<thread:Planner/html-only-4@mail.gmail.com>",
@@ -14150,11 +14246,13 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -14321,7 +14419,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
     "conversation_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
@@ -14356,11 +14455,13 @@
       {
        "project_id": "<project:GLOBEX Rebrand>",
        "name": "GLOBEX Rebrand",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -14633,7 +14734,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
     "conversation_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
@@ -14668,11 +14770,13 @@
       {
        "project_id": "<project:GLOBEX Rebrand>",
        "name": "GLOBEX Rebrand",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -15011,7 +15115,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
     "conversation_id": "<thread:Planner/attach-8-again@acme-roofing.example>",
@@ -15026,16 +15131,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -15747,7 +15855,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/ooo-5@acme-roofing.example>",
     "conversation_id": "<thread:Planner/ooo-5@acme-roofing.example>",
@@ -15762,16 +15871,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -15959,7 +16071,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
     "conversation_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
@@ -15992,16 +16105,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -16676,7 +16792,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/oversized-10@birchpartners.example>",
     "conversation_id": "<thread:Planner/oversized-10@birchpartners.example>",
@@ -16704,11 +16821,13 @@
       {
        "project_id": "<ids.birch>",
        "name": "Birch Partners",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -17011,7 +17130,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/oversized-10@birchpartners.example>",
     "conversation_id": "<thread:Planner/oversized-10@birchpartners.example>",
@@ -17039,11 +17159,13 @@
       {
        "project_id": "<ids.birch>",
        "name": "Birch Partners",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -17319,7 +17441,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/own-domain@acme-roofing.example>",
     "conversation_id": "<thread:Planner/own-domain@acme-roofing.example>",
@@ -17334,16 +17457,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -17511,7 +17637,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/pa-cross@oldco.example>",
     "conversation_id": "<thread:Planner/pa-cross@oldco.example>",
@@ -17547,11 +17674,13 @@
       {
        "project_id": "<ids.birch>",
        "name": "Birch Partners",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -17720,7 +17849,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/pa-new@acme-roofing.example>",
     "conversation_id": "<thread:Planner/pa-new@acme-roofing.example>",
@@ -17765,26 +17895,31 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.birch>",
        "name": "Birch Partners",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       },
       {
        "project_id": "<project:GLOBEX Rebrand>",
        "name": "GLOBEX Rebrand",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -17968,7 +18103,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
     "conversation_id": "<thread:Planner/newsletter-6@acme-supplies.example>",
@@ -18004,11 +18140,13 @@
       {
        "project_id": "<project:GLOBEX Rebrand>",
        "name": "GLOBEX Rebrand",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -18281,7 +18419,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
     "conversation_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
@@ -18316,21 +18455,25 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<project:GLOBEX Rebrand>",
        "name": "GLOBEX Rebrand",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -18993,7 +19136,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/pa-shelved@oldco.example>",
     "conversation_id": "<thread:Planner/pa-shelved@oldco.example>",
@@ -19020,11 +19164,13 @@
       {
        "project_id": "<project:Old client>",
        "name": "Old client",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -19177,7 +19323,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/pa-two-a@oldco.example>",
     "conversation_id": "<thread:Planner/pa-two-a@oldco.example>",
@@ -19213,16 +19360,19 @@
       {
        "project_id": "<ids.birch>",
        "name": "Birch Partners",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       },
       {
        "project_id": "<project:GLOBEX Rebrand>",
        "name": "GLOBEX Rebrand",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -19375,7 +19525,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/pa-two-b@oldco.example>",
     "conversation_id": "<thread:Planner/pa-two-b@oldco.example>",
@@ -19411,16 +19562,19 @@
       {
        "project_id": "<ids.birch>",
        "name": "Birch Partners",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       },
       {
        "project_id": "<project:GLOBEX Rebrand>",
        "name": "GLOBEX Rebrand",
-       "source": "address"
+       "source": "address",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -19587,7 +19741,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/prospect-colleague@prospect.example>",
     "conversation_id": "<thread:Planner/prospect-colleague@prospect.example>",
@@ -19598,7 +19753,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -19779,7 +19935,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/fw-prospect@agency.example>",
     "conversation_id": "<thread:Planner/fw-prospect@agency.example>",
@@ -19790,7 +19947,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -20042,7 +20200,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/public-domain@acme-roofing.example>",
     "conversation_id": "<thread:Planner/public-domain@acme-roofing.example>",
@@ -20057,16 +20216,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -20256,7 +20418,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/quiet@agency.example>",
     "conversation_id": "<thread:Planner/quiet@agency.example>",
@@ -20269,7 +20432,8 @@
      ],
      "projects": [],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -20469,7 +20633,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/related@agency.example>",
     "conversation_id": "<thread:Planner/related@agency.example>",
@@ -20497,11 +20662,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "guessed"
+       "source": "guessed",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -20684,7 +20851,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/run-failed-1@datahealth.example>",
     "conversation_id": "<thread:Planner/run-failed-1@datahealth.example>",
@@ -20695,7 +20863,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -20968,7 +21137,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/run-failed-1@datahealth.example>",
     "conversation_id": "<thread:Planner/run-failed-1@datahealth.example>",
@@ -20979,7 +21149,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -21252,7 +21423,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/run-failed-1@datahealth.example>",
     "conversation_id": "<thread:Planner/run-failed-1@datahealth.example>",
@@ -21263,7 +21435,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -21553,7 +21726,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/settle-1@agency.example>",
     "conversation_id": "<thread:Planner/settle-1@agency.example>",
@@ -21566,7 +21740,8 @@
      ],
      "projects": [],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -21844,7 +22019,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/settle-1@agency.example>",
     "conversation_id": "<thread:Planner/settle-1@agency.example>",
@@ -21858,7 +22034,8 @@
      ],
      "projects": [],
      "any_project": true,
-     "any_source": "person"
+     "any_source": "person",
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -22112,7 +22289,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/stranger@unknown-co.example>",
     "conversation_id": "<thread:Planner/stranger@unknown-co.example>",
@@ -22123,7 +22301,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -22306,7 +22485,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/team-cc-two@agency.example>",
     "conversation_id": "<thread:Planner/team-cc-two@agency.example>",
@@ -22335,16 +22515,19 @@
       {
        "project_id": "<project:Cliff Builders>",
        "name": "Cliff Builders",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -22556,7 +22739,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/team-cc@agency.example>",
     "conversation_id": "<thread:Planner/team-cc@agency.example>",
@@ -22585,11 +22769,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -22773,7 +22959,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/tt-1@agency.example>",
     "conversation_id": "<thread:Planner/tt-1@agency.example>",
@@ -22802,11 +22989,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -23051,7 +23240,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/tt-2@agency.example>",
     "conversation_id": "<thread:Planner/tt-2@agency.example>",
@@ -23080,11 +23270,13 @@
       {
        "project_id": "<project:Cliff Builders>",
        "name": "Cliff Builders",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": true,
-     "any_source": "guessed"
+     "any_source": "guessed",
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -23260,7 +23452,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/tt-1@agency.example>",
     "conversation_id": "<thread:Planner/tt-1@agency.example>",
@@ -23288,11 +23481,13 @@
       {
        "project_id": "<project:Vera Studio>",
        "name": "Vera Studio",
-       "source": "mapped"
+       "source": "mapped",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -23534,7 +23729,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
     "conversation_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
@@ -23567,16 +23763,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -24229,7 +24428,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/unlisted@acme-roofing.example>",
     "conversation_id": "<thread:Planner/unlisted@acme-roofing.example>",
@@ -24244,16 +24444,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {
@@ -24432,7 +24635,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
     "conversation_id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
@@ -24465,16 +24669,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "person"
+       "source": "person",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -25122,7 +25329,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/usage-50@tool.example>",
     "conversation_id": "<thread:Planner/usage-50@tool.example>",
@@ -25133,7 +25341,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -25286,7 +25495,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/usage-75@tool.example>",
     "conversation_id": "<thread:Planner/usage-75@tool.example>",
@@ -25297,7 +25507,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -25464,7 +25675,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/usage-90@tool.example>",
     "conversation_id": "<thread:Planner/usage-90@tool.example>",
@@ -25475,7 +25687,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -25642,7 +25855,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/verify-10@agency.example>",
     "conversation_id": "<thread:Planner/verify-10@agency.example>",
@@ -25653,7 +25867,8 @@
      "bases": [],
      "projects": [],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [],
     "thread": {
@@ -25806,7 +26021,8 @@
      "default_assignee": null,
      "default_assignee_ids": [],
      "default_project_id": null,
-     "decision_recipient": null
+     "decision_recipient": null,
+     "default_project_is_home": false
     },
     "thread_id": "<thread:Planner/your-address@acme-roofing.example>",
     "conversation_id": "<thread:Planner/your-address@acme-roofing.example>",
@@ -25821,16 +26037,19 @@
       {
        "project_id": "<ids.acme>",
        "name": "Acme Roofing",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       },
       {
        "project_id": "<ids.acme2>",
        "name": "Acme Gutters LLC",
-       "source": "inferred"
+       "source": "inferred",
+       "is_home": false
       }
      ],
      "any_project": false,
-     "any_source": null
+     "any_source": null,
+     "home_project_id": null
     },
     "candidates": [
      {

@@ -35,6 +35,8 @@ const MEMBER_FUNCTIONS = [
   'contact_is_live', 'credential_is_live', 'file_entity_is_live', 'invoice_is_live',
   'lead_is_live', 'portal_update_is_live', 'project_is_live', 'retainer_is_live',
   'task_is_live', 'time_entry_is_live',
+  // The home project hidden by Projects only (20261204000000): a row policy on projects and tasks.
+  'hidden_home_project_id',
   // Storage row policies (20261127001200): who reads and writes a stored file.
   'storage_object_allowed',
   // Column defaults and check constraints.
@@ -202,7 +204,8 @@ async function main() {
   await fresh.query("INSERT INTO pm.tasks (project_id, title, created_by) VALUES ($1, 'Redesign the homepage', $3), ($2, 'Fleet brochure', $3)", [mine, theirs, owner]);
 
   await actAs(fresh, MEMBER);
-  const projects = (await q<{ name: string }>('SELECT name FROM pm.projects ORDER BY name')).map((p) => p.name);
+  // The home project (20261204000000) is every person's, so it is left out here.
+  const projects = (await q<{ name: string }>('SELECT name FROM pm.projects WHERE NOT is_home ORDER BY name')).map((p) => p.name);
   check('member: reads the project they are on, not the other', JSON.stringify(projects) === JSON.stringify(['Acme']), projects);
   const tasks = (await q<{ title: string }>('SELECT title FROM pm.tasks ORDER BY title')).map((t) => t.title);
   check('member: reads their project\'s tasks, not the other\'s', JSON.stringify(tasks) === JSON.stringify(['Redesign the homepage']), tasks);

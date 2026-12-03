@@ -83,6 +83,11 @@ async function seed(db: PGlite) {
   ];
   for (const [who, memberId, name, role] of people) {
     await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [AUTH[who], `${who}@agency.example`]);
+    // The home project's rule already put the new member on it (20261204000000): off it before the id
+    // changes (without the rule putting them straight back), and the update puts them back on.
+    await db.exec('ALTER TABLE pm.project_members DISABLE TRIGGER sync_home_project_members');
+    await db.query('DELETE FROM pm.project_members WHERE member_id = (SELECT id FROM pm.team_members WHERE auth_user_id = $1)', [AUTH[who]]);
+    await db.exec('ALTER TABLE pm.project_members ENABLE TRIGGER sync_home_project_members');
     await db.query("UPDATE pm.team_members SET id = $2, name = $3, role = $4, status = 'active' WHERE auth_user_id = $1", [AUTH[who], memberId, name, role]);
   }
   await db.query(`INSERT INTO pm.team_members (id, name, email, role, status) VALUES ($1, 'Scout', 'scout@agency.example', 'agent', 'active')`, [ids.scout]);

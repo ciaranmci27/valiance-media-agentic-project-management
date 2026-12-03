@@ -421,7 +421,10 @@ async function main() {
 
   const count = async (user: string, table: string) => {
     await actAs(db, user);
-    return (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM pm.${table}`)).rows[0].n;
+    // The workspace's home project (20261204000000) is never in Trash, and every person is on it: counted apart.
+    const apart = table === 'projects' ? ' WHERE NOT is_home'
+      : table === 'project_members' ? ' WHERE project_id NOT IN (SELECT id FROM pm.projects WHERE is_home)' : '';
+    return (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM pm.${table}${apart}`)).rows[0].n;
   };
 
   // --- The guard -----------------------------------------------------------

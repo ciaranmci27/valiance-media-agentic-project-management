@@ -55,6 +55,7 @@ import type { IdentityView } from '@/lib/identities';
 import { CONNECT_SCOPES, type MyConnectionsView } from '@/lib/connect-ai';
 import type { AiSetupView } from '@/lib/ai-setup';
 import { GOOGLE_NOT_LINKED, type AccountSignInView, type SignInMethodsView } from '@/lib/sign-in';
+import type { ProjectsModeView } from '@/lib/home-project';
 import type { AssistantActivity, AssistantServiceView, AssistantSetupView, AssistantStatusRow, MyAssistantView } from '@/lib/assistant';
 import {
   DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_ASSISTANT_SETUPS, DEMO_ASSISTANT_STATUS, DEMO_CHAT_CONNECTIONS, DEMO_MY_ASSISTANT, DEMO_MY_ASSISTANT_ACTIVITY,
@@ -1596,6 +1597,36 @@ export const connectAiSettingRead: Read<{ ready: boolean; enabled: boolean; api_
   tables: ['business_settings'],
   load: () => workspaceApi('/api/workspace/connect-ai'),
 };
+
+/** Settings > Workspace > Projects: whether the workspace uses its home project (business_settings.projects_mode). */
+export function projectsModeRead(isDemo: boolean): Read<ProjectsModeView> {
+  return {
+    key: `projects-mode${isDemo ? ':demo' : ''}`,
+    tables: ['business_settings', 'projects'],
+    load: async () => (isDemo
+      ? { ready: true, mode: 'projects_and_home', home_in_use: true, home_project: null }
+      : workspaceApi<ProjectsModeView>('/api/workspace/projects-mode')),
+  };
+}
+
+/**
+ * The home project's people the rule put there (project_members.home_rule):
+ * everyone active on the team, and agents that handle a shared inbox. The
+ * database adds them back if they are taken off, so the form locks them.
+ * Empty before the migration, and in the demo.
+ */
+export function homeRuleMembersRead(projectId: string, isDemo: boolean): Read<string[]> {
+  return {
+    key: `home-rule-members:${projectId}${isDemo ? ':demo' : ''}`,
+    tables: ['project_members'],
+    load: async () => {
+      if (isDemo) return [];
+      const { data, error } = await createClient().from('project_members').select('member_id').eq('project_id', projectId).eq('home_rule', true);
+      if (error) return [];
+      return (data ?? []).map((row: { member_id: string }) => row.member_id);
+    },
+  };
+}
 
 /** Settings > Workspace: how people sign in, and whether Google is on in Supabase (Owner). The demo shows both on. */
 export function signInMethodsRead(isDemo: boolean): Read<SignInMethodsView> {

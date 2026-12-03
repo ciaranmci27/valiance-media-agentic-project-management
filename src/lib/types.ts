@@ -10,6 +10,8 @@ export interface Project {
   description: string;
   color: string;
   status: 'active' | 'completed' | 'archived';
+  /** The workspace's home project (Settings > Workspace > Projects): internal work that belongs to no client project. */
+  is_home?: boolean;
   start_date: string | null;
   due_date: string | null;
   hourly_tracking: boolean;

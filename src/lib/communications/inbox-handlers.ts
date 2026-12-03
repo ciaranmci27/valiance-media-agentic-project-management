@@ -305,3 +305,23 @@ export async function liveDefaultProject(db: SupabaseClient, defaults: InboxDefa
   if (error) throw error;
   return data ? defaults.default_project_id : null;
 }
+
+/**
+ * The project a message's work goes on when it names none: the inbox's own
+ * default when it is live, else the workspace's home project when it is
+ * this message's fallback (a shared inbox, the setting uses it and nothing
+ * maps the message to another project: pm.home_project_fallback). Null when
+ * neither applies, so a client's mapped email never lands on the home
+ * project, and a personal inbox's mail only goes where its person set.
+ */
+export async function defaultProjectForMessage(db: SupabaseClient, defaults: InboxDefaults, messageId: string): Promise<string | null> {
+  const own = await liveDefaultProject(db, defaults);
+  if (own) return own;
+  const { data, error } = await comms(db).rpc('home_project_fallback', { p_message_id: messageId });
+  if (error) {
+    // Before the migration there is no home project.
+    if (isMissingSchema(error) || error.code === 'PGRST202' || error.code === '42883') return null;
+    throw error;
+  }
+  return (data as string | null) ?? null;
+}

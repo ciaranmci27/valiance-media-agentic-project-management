@@ -10,7 +10,10 @@ import { mergeRefs, labelSizeClass } from './_shared';
 export interface MultiSelectOption {
   value: string;
   label: string;
+  /** A selected, disabled option is locked: it cannot be unticked or removed from its chip. */
   disabled?: boolean;
+  /** A short line under the label in the list (why an option is locked, for example). */
+  hint?: string;
 }
 
 /** Accessible, token-based MultiSelect configuration. */
@@ -185,8 +188,11 @@ export const MultiSelect = forwardRef<HTMLButtonElement, MultiSelectProps>(funct
     }
   };
 
+  const lockedValues = new Set(options.filter((o) => o.disabled).map((o) => o.value));
+
   const removeChip = (optionValue: string, e: React.MouseEvent | React.KeyboardEvent) => {
     e.stopPropagation();
+    if (lockedValues.has(optionValue)) return;
     onChange?.(value.filter((v) => v !== optionValue));
   };
 
@@ -270,7 +276,7 @@ export const MultiSelect = forwardRef<HTMLButtonElement, MultiSelectProps>(funct
             className={`inline-flex items-center gap-1 ${chipSize} bg-input-accent-subtle text-input-accent-subtle-fg rounded-input-sm font-medium`}
           >
             <span className="truncate max-w-[100px]">{lbl}</span>
-            <span
+            {!lockedValues.has(value[i]) && <span
               role="button"
               tabIndex={0}
               onClick={(e) => removeChip(value[i], e)}
@@ -284,7 +290,7 @@ export const MultiSelect = forwardRef<HTMLButtonElement, MultiSelectProps>(funct
               className="p-0.5 -mr-0.5 rounded-input-sm hover:bg-input-accent/20 hover:text-input-accent-subtle-fg transition-colors cursor-pointer"
             >
               <X size={10} />
-            </span>
+            </span>}
           </span>
         ))}
         {selectedLabels.length > 3 && (
@@ -467,7 +473,10 @@ export const MultiSelect = forwardRef<HTMLButtonElement, MultiSelectProps>(funct
                           <Check size={10} strokeWidth={3} className="text-input-accent-fg" />
                         )}
                       </span>
-                      <span className="flex-1">{option.label}</span>
+                      <span className="flex-1 min-w-0">
+                        {option.label}
+                        {option.hint && <span className="block text-xs text-input-text-subtle">{option.hint}</span>}
+                      </span>
                     </div>
                   );
                 })

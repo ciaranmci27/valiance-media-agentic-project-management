@@ -21,6 +21,9 @@ import { SaveBar } from '@/components/ui/SaveBar';
 import { ProjectColorPicker } from './ProjectColorPicker';
 import { useBrand } from '@/lib/brand/context';
 import { useAuth } from '@/lib/auth-context';
+import { useDemo } from '@/lib/demo-context';
+import { useRead } from '@/lib/query-cache';
+import { homeRuleMembersRead } from '@/lib/reads';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { formatMoney, formatNumber, moneyAffix } from '@/lib/format';
 import { appLocale } from '@/lib/region';
@@ -341,6 +344,18 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
     // leaves the project's stored setting as it was.
     timeOn: isModuleEnabled(access, 'time'),
   };
+  // On the home project, the people its rule added come back if unticked: they are locked.
+  const { isDemoMode } = useDemo();
+  const homeRule = new Set(useRead(project.is_home ? homeRuleMembersRead(project.id, isDemoMode) : null).data ?? []);
+  const peopleOption = (m: { id: string; name: string; role?: string }) => {
+    const option = memberOption(m);
+    if (!homeRule.has(m.id)) return option;
+    return {
+      ...option,
+      disabled: true,
+      hint: m.role === 'agent' ? `On ${project.name} while it handles a shared inbox` : `On ${project.name} while active on the team`,
+    };
+  };
 
   // Only the fields changed are held, over the project as it is now: a live
   // refresh never wipes an edit, and never leaves an untouched field stale.
@@ -457,12 +472,15 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
           placeholder="Website refresh"
           error={errors.name}
         />
-        <Select
-          label="Status"
-          value={fields.status}
-          onChange={(status) => set({ status: status as Project['status'] })}
-          options={STATUS_OPTIONS}
-        />
+        {/* The home project stays active: Settings > Workspace > Projects hides it instead. */}
+        {!project.is_home && (
+          <Select
+            label="Status"
+            value={fields.status}
+            onChange={(status) => set({ status: status as Project['status'] })}
+            options={STATUS_OPTIONS}
+          />
+        )}
         <Textarea
           label="Description"
           value={fields.description}
@@ -490,7 +508,8 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
     title: 'People',
     body: (
       <>
-        {rights.manageContacts && (
+        {/* The home project is internal: it has no client. */}
+        {rights.manageContacts && !project.is_home && (
           <div>
             <Select
               label="Primary client"
@@ -520,7 +539,8 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
         {rights.manageMembers && (
           <MultiSelect
             label="Team members"
-            options={team.map(memberOption)}
+            options={team.map(peopleOption)}
+            description={homeRule.size ? `Everyone active on the team, and agents that handle a shared inbox, are on ${project.name} by rule. Add others here.` : undefined}
             value={fields.memberIds}
             onChange={(memberIds) => set({ memberIds })}
             placeholder="Select team members"
@@ -564,10 +584,11 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
             checked={fields.timeTracking}
             onChange={(timeTracking) => set({ timeTracking })}
             label="Track time on this project"
-            description="People log hours here; billing can draft invoices from them."
+            // The home project is never billed: time on it is internal.
+            description={project.is_home ? 'People log hours here. Time on it is internal and never billed.' : 'People log hours here; billing can draft invoices from them.'}
           />
         )}
-        {rights.timeOn && fields.timeTracking && rights.manageBilling && (
+        {rights.timeOn && fields.timeTracking && rights.manageBilling && !project.is_home && (
           <Select
             label="Client billing"
             value={fields.clientTimeBilling}
@@ -656,7 +677,8 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
     ),
   });
 
-  if (rights.manageBilling) sections.push({
+  // The home project takes no invoices, so it has nothing to bill to.
+  if (rights.manageBilling && !project.is_home) sections.push({
     key: 'billing',
     icon: Receipt,
     title: 'Billing',

@@ -111,6 +111,22 @@ A message may touch:
   and `sender_verified`.
 - **answered**: any open project, but only for the email a person answered
   the agent's question on. Other emails in the conversation don't inherit it.
+- **home**: the workspace's home project (`projects.is_home`, Settings >
+  Workspace > Projects), filed as `guessed`, only as the fallback and only
+  for a **shared** inbox: mail in a personal inbox (`inboxes.owner_member_id`
+  set) never falls back to it, since its work would become visible to the
+  whole team; there the only default project is one the person set. For a
+  shared inbox: while the setting uses it (not `projects_only`) and nothing maps the message to
+  another project (no other project on its conversation, no project endpoint
+  it came through, no mapping candidate). `pm.home_project_fallback(message)`
+  decides; `message_scope` answers it as `home_project_id`. A client's email
+  that maps to a client project never reaches the home project.
+  Who may file on it: the home project is the company's shared catch-all.
+  Every active person but a guest can open it, and so can every agent that
+  handles a shared inbox (as its handler or through a handler group), by
+  project membership the database keeps in step
+  (`pm.sync_home_project_members`, rows marked `project_members.home_rule`).
+  Anyone else is added by hand, as on any project.
 
 "Open" is `project_accepts_messages`: not trashed, not archived, status
 `active`.
@@ -219,7 +235,7 @@ older triage says so beside the switch.
 - what the Owner owes: `reply_owed`, a point on `pm.reply_points`, one per thing owed, amended rather than repeated
 - corrections: `revert_item`, `mute_conversation`
 - facts and leads: `add_context`, `propose_mapping`, `create_lead`, `log_interaction`
-- `ask`: filing only, at most one open per conversation, and only when there is no default
+- `ask`: filing only, at most one open per conversation, and only when there is no default. The home project is that default when it is in the message's scope (`project_scope.home_project_id`, the inbox's `default_project_id` with `default_project_is_home`): work with no fitting project (a lead's follow-up, an internal task, a reminder) goes on it instead of asking which project
 
 **Who is speaking** is worked out by the app (`speaker.ts`), never by the
 agent: owner, teammate, client, client_colleague, prospect, machine or

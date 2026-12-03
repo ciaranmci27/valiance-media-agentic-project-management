@@ -352,7 +352,8 @@ async function main() {
       const t = PM_TOOLS.find((tool) => tool.name === name)!;
       return outcomeResult(await t.run(t.input.parse(args) as Record<string, unknown>, routeCaller({ key: apiKey, origin: 'http://localhost' }), { memberId }), t.write).structuredContent as Loose;
     };
-    const projectIds = (answer: Answer) => ((answer.body?.data ?? []) as Loose[]).map((p) => p.id).sort();
+    // The workspace's home project (20261204000000) is everyone's, so it is left out of these reach comparisons.
+    const projectIds = (answer: Answer) => ((answer.body?.data ?? []) as Loose[]).filter((p) => !p.is_home).map((p) => p.id).sort();
     const jeffWorks = async (label: string) => {
       const answer = await v1(v1Projects.GET, 'GET', '/api/v1/projects', {}, s.keys.jeff.secret);
       const row = (await s.q<Loose>('SELECT expires_at, revoked_at, rotated_from FROM pm.api_keys WHERE id = $1', [s.keys.jeff.id]))[0];

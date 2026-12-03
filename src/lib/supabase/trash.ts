@@ -72,7 +72,7 @@ function toTrashError(error: { code?: string; message: string }): Error {
   switch (error.code) {
     case 'P0002': return new TrashError('not_found', 'Not found');
     case '42501': return new TrashError('forbidden', error.message);
-    case '55000': return new TrashError('blocked', error.message.replace(/^PAYMENT_RECORDED_ELSEWHERE: /, ''));
+    case '55000': return new TrashError('blocked', error.message.replace(/^(PAYMENT_RECORDED_ELSEWHERE|HOME_PROJECT): /, ''));
     case '22023': return new TrashError('invalid', error.message);
     default: return new Error(error.message);
   }
