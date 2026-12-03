@@ -37,7 +37,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const ids = {
   owner: id(1), planner: id(2), tom: id(3),
   acme: id(10), birch: id(11), old: id(12),
-  inbox: id(20),
+  inbox: id(20), tomInbox: id(21),
   agentTask: id(30), personTask: id(31),
 };
 let next = 100;
@@ -59,8 +59,9 @@ async function seed(db: PGlite) {
       ('${ids.agentTask}', '${ids.acme}', 'Swap the hero image', '${ids.planner}', '2026-11-10'),
       ('${ids.personTask}', '${ids.acme}', 'Footer links', '${ids.owner}', '2026-11-20');
     UPDATE pm.business_settings SET inbound_email_domain = 'relay.example.test';
-    INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode)
-      VALUES ('${ids.inbox}', 'Planner', 'planner@agency.example', '${ids.planner}', 'plans');
+    -- Apply automatically is on here, so the plans below exercise applying; "Suggestions first" turns it off.
+    INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode, auto_apply)
+      VALUES ('${ids.inbox}', 'Planner', 'planner@agency.example', '${ids.planner}', 'plans', true);
   `);
   const permissions = ['inbound_email.read', 'inbound_email.triage', 'inbound_email.signal', 'tasks.read', 'tasks.create', 'tasks.manage_all',
     'projects.read', 'projects.read_all', 'reminders.manage_own', 'files.read', 'files.upload', 'project_context.manage', 'leads.manage'];
@@ -75,12 +76,13 @@ async function seed(db: PGlite) {
 /** A conversation with one message from `from`; returns both ids. */
 async function message(db: PGlite, fields: {
   conversation?: string; from?: string; to?: string[]; trust?: string; candidates?: string[]; teammate?: string; delivery?: string;
-  subject?: string; minutesAgo?: number; status?: string;
+  subject?: string; minutesAgo?: number; status?: string; inbox?: string;
 } = {}) {
+  const inbox = fields.inbox ?? ids.inbox;
   const conversation = fields.conversation ?? id(next++);
   const received = new Date(Date.now() - (fields.minutesAgo ?? 30) * 60_000).toISOString();
   if (!fields.conversation) {
-    await db.query('INSERT INTO pm.conversations (id, inbox_id, last_message_at) VALUES ($1, $2, $3)', [conversation, ids.inbox, received]);
+    await db.query('INSERT INTO pm.conversations (id, inbox_id, last_message_at) VALUES ($1, $2, $3)', [conversation, inbox, received]);
   } else {
     await db.query('UPDATE pm.conversations SET last_message_at = $2 WHERE id = $1', [conversation, received]);
   }
@@ -88,7 +90,7 @@ async function message(db: PGlite, fields: {
   await db.query(`INSERT INTO pm.messages (id, inbox_id, thread_id, status, provider, provider_email_id, internet_message_id,
       received_at, subject, kind, auth, sender_member_id, sender_verified, delivery, text_body, new_text)
     VALUES ($1, $2, $3, $4, 'test', $11, $11, $5, $6, 'person', $7, $8, $9, $10, 'Hi Planner, please swap the hero image.', 'Hi Planner, please swap the hero image.')`, [
-    messageId, ids.inbox, conversation, fields.status ?? 'new', received, fields.subject ?? 'Hero image',
+    messageId, inbox, conversation, fields.status ?? 'new', received, fields.subject ?? 'Hero image',
     JSON.stringify({ trust: fields.trust ?? 'trusted' }), fields.teammate ?? null, (fields.trust ?? 'trusted') === 'trusted', fields.delivery ?? 'direct', `m-${messageId}`,
   ]);
   await db.query("INSERT INTO pm.participants (message_id, kind, address) VALUES ($1, 'from', $2)", [messageId, fields.from ?? 'dana@acme.example']);
@@ -246,8 +248,8 @@ async function main() {
       items: [{ type: 'add_reminder', intent: 'waiting_on', title: 'Check Dana sent the logo files', task_id: ids.agentTask }],
     });
     const [undatedItem] = (undated.body.data?.items ?? []) as Row[];
-    check('dateless reminder: applies, but as unsure', undated.status === 201 && undatedItem?.decision === 'apply_unsure' && undatedItem.state === 'done',
-      [undated.status, undatedItem?.decision, undatedItem?.state]);
+    check('dateless reminder: applies with Undo, its reason saying to check when', undated.status === 201 && undatedItem?.decision === 'apply' && undatedItem.state === 'done'
+      && /No date/.test(String(undatedItem.decision_reason)), [undated.status, undatedItem?.decision, undatedItem?.state, undatedItem?.decision_reason]);
 
     // ---- Invalid items reject the plan ----------------------------------------------
     const bad = await message(db);
@@ -377,7 +379,7 @@ async function main() {
       summary: 'New date', items: [{ type: 'update_task', intent: 'change', task_id: ids.agentTask, changes: { due_date: '2026-11-14' } }],
     });
     const moveItem = (moved.body.data?.items as Row[])?.[0];
-    check('fields: a date the agent set moves as unsure', moveItem?.decision === 'apply_unsure' && moveItem.state === 'done', moveItem);
+    check('fields: a date the agent set moves', moveItem?.decision === 'apply' && moveItem.state === 'done', moveItem);
     await q("UPDATE pm.tasks SET due_date = '2026-11-30' WHERE id = $1", [ids.agentTask]);
     const changed = await plans.undoItem(agent, moveItem.id as string);
     check('undo: a field a person changed since is left alone and reported', (changed as Row).changed_since === true, changed);
@@ -463,10 +465,16 @@ async function main() {
 
     const stale = await message(db);
     const staleProposal = await plan(stale.message, { summary: 'Old proposal', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.birch, title: 'Stale Birch idea' }] });
-    await q("UPDATE pm.plan_items SET created_at = now() - interval '15 days' WHERE id = $1", [(staleProposal.body.data?.items as Row[])[0].id]);
+    const staleId = (staleProposal.body.data?.items as Row[])[0].id;
+    // Suggestions are most of the agent's work now: two weeks is not long enough to lapse.
+    await q("UPDATE pm.plan_items SET created_at = now() - interval '15 days' WHERE id = $1", [staleId]);
+    await plans.expireWaiting(service);
+    const [stillWaiting15] = await q('SELECT state FROM pm.plan_items WHERE id = $1', [staleId]);
+    check('expiry: a suggestion two weeks old still waits', stillWaiting15.state === 'pending', stillWaiting15);
+    await q("UPDATE pm.plan_items SET created_at = now() - interval '31 days' WHERE id = $1", [staleId]);
     const expired = await plans.expireWaiting(service);
-    const [lapsed] = await q('SELECT state FROM pm.plan_items WHERE id = $1', [(staleProposal.body.data?.items as Row[])[0].id]);
-    check('expiry: a proposal waiting over two weeks lapses quietly', expired.proposals >= 1 && lapsed.state === 'expired', [expired, lapsed]);
+    const [lapsed] = await q('SELECT state FROM pm.plan_items WHERE id = $1', [staleId]);
+    check('expiry: a suggestion waiting over 30 days lapses quietly', expired.proposals >= 1 && lapsed.state === 'expired', [expired, lapsed]);
 
     // ---- Review fixes -----------------------------------------------------------------------
     // The inbox decides: a live plan on an inbox not switched to plans is recorded as shadow.
@@ -605,6 +613,156 @@ async function main() {
     const alertThree = await message(db, { subject: 'Data health: run failed' });
     const thirdAlert = await plan(alertThree.message, { summary: 'Run failed a day later', items: [{ type: 'comment', intent: 'context', task_id: alertTask, text: 'Data health: run failed at 15:00 UTC. Shopify sync timed out.' }] });
     check('comments: the same comment after a day applies again', ((thirdAlert.body.data?.items ?? []) as Row[])[0]?.state === 'done', thirdAlert.body.data?.items);
+
+    // ---- Suggestions first ------------------------------------------------------------------
+    // Apply automatically off (every inbox's default): everything the policy allows waits as a
+    // suggestion, email and meeting alike, under one bell notification per message.
+    await q('UPDATE pm.inboxes SET auto_apply = false WHERE id = $1', [ids.inbox]);
+    const suggested = await message(db, { subject: 'Launch checklist' });
+    const suggestedPlan = await plan(suggested.message, {
+      summary: 'Dana lists the launch work.',
+      items: [
+        { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Write the launch email' },
+        { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Book the launch photo shoot' },
+        { type: 'comment', intent: 'change', task_id: ids.agentTask, text: 'Dana: launch is the 14th.' },
+        { type: 'add_reminder', intent: 'waiting_on', title: 'Chase Dana for the launch copy', remind_on: '2026-12-10' },
+        { type: 'link_task', intent: 'context', task_id: ids.personTask, relation: 'related' },
+        { type: 'reply_owed', intent: 'reply_owed', who: 'Dana', what: 'Confirm the launch date', kind: 'info', project_id: ids.acme },
+      ],
+    });
+    const suggestedItems = (suggestedPlan.body.data?.items ?? []) as Row[];
+    const work = suggestedItems.filter((i) => i.type !== 'reply_owed');
+    check('suggestions first: with Apply automatically off, every change waits as a suggestion',
+      suggestedPlan.status === 201 && work.length === 5 && work.every((i) => i.decision === 'propose' && i.state === 'pending'),
+      suggestedItems.map((i) => [i.type, i.decision, i.state]));
+    check('suggestions first: the reply owed still reaches a person at once', suggestedItems.find((i) => i.type === 'reply_owed')?.state === 'done', suggestedItems);
+    const [launchTasks] = await q("SELECT count(*)::int AS n FROM pm.tasks WHERE title IN ('Write the launch email', 'Book the launch photo shoot')");
+    const [launchStatus] = await q('SELECT status FROM pm.messages WHERE id = $1', [suggested.message]);
+    check('suggestions first: nothing is created and the message waits on a person', launchTasks.n === 0 && launchStatus.status === 'needs_human', [launchTasks, launchStatus]);
+    await settle();
+    const bells = await q("SELECT message FROM pm.team_member_notifications WHERE entity_type = 'question' AND entity_id = $1", [suggested.message]);
+    check('suggestions first: five suggestions ring one bell, which counts them', bells.length === 1 && /5 suggestions to add/.test(String(bells[0].message)), bells);
+    const addedOne = await inboxPlans.acceptPlanItem(ownerCtx, work[0].id as string);
+    const [stillOne] = await q("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_type = 'question' AND entity_id = $1", [suggested.message]);
+    const [launchEmail] = await q("SELECT id FROM pm.tasks WHERE title = 'Write the launch email' AND deleted_at IS NULL");
+    check('suggestions first: Add applies one as the person\'s; the bell stays one', !!addedOne && !!launchEmail && stillOne.n === 1, [addedOne, launchEmail, stillOne]);
+
+    // Apply automatically on: what the policy allows applies, with Undo; money, an unverified
+    // sender and a stranger still wait whatever the setting.
+    await q('UPDATE pm.inboxes SET auto_apply = true WHERE id = $1', [ids.inbox]);
+    const autoMsg = await message(db, { subject: 'Invoice and a banner' });
+    const autoPlan = await plan(autoMsg.message, {
+      summary: 'Dana wants a new banner and asks when the invoice is paid.',
+      items: [
+        { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Design the holiday banner' },
+        { type: 'add_reminder', intent: 'money', title: 'Check the November invoice was paid', remind_on: '2026-12-15' },
+      ],
+    });
+    const autoItems = (autoPlan.body.data?.items ?? []) as Row[];
+    check('apply automatically: the banner task applies; the invoice reminder still waits',
+      autoItems[0]?.decision === 'apply' && autoItems[0]?.state === 'done' && autoItems[1]?.decision === 'propose' && autoItems[1]?.state === 'pending'
+        && /Money/.test(String(autoItems[1]?.decision_reason)), autoItems.map((i) => [i.type, i.decision, i.state, i.decision_reason]));
+    const undoBanner = await inboxPlans.undoPlanItem(ownerCtx, autoItems[0].id as string);
+    const [banner] = await q("SELECT deleted_at FROM pm.tasks WHERE title = 'Design the holiday banner'");
+    check('apply automatically: the applied task keeps its Undo', !!banner?.deleted_at && !(undoBanner as Row).changed_since, [undoBanner, banner]);
+    const unverified = await message(db, { trust: 'unknown', subject: 'Quick favour' });
+    const unverifiedPlan = await plan(unverified.message, { summary: 'A request', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Swap the footer logo' }] });
+    check('apply automatically: an unverified sender\'s request still waits', (unverifiedPlan.body.data?.items as Row[])?.[0]?.state === 'pending', unverifiedPlan.body.data?.items);
+    const strangerMsg = await message(db, { from: 'someone@unknown.example', candidates: [], subject: 'Partnership' });
+    const strangerPlan = await plan(strangerMsg.message, { summary: 'A pitch', items: [{ type: 'create_lead', intent: 'new_business', name: 'Unknown Co' }] });
+    check('apply automatically: a stranger\'s lead still waits', (strangerPlan.body.data?.items as Row[])?.[0]?.state === 'pending', strangerPlan.body.data?.items);
+
+    // ---- A personal inbox's person is its instruction-giver ------------------------------------
+    // Tom (a Member) owns a personal inbox Planner sorts. Writing to Planner there, he gives
+    // instructions as the Owner does on a shared inbox; on the shared inbox he stays a teammate.
+    await q('UPDATE pm.inboxes SET auto_apply = false WHERE id = $1', [ids.inbox]);
+    await q(`INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode, owner_member_id, created_by)
+      VALUES ($1, 'Tom', 'tom@agency.example', $2, 'plans', $3, $3)`, [ids.tomInbox, ids.planner, ids.tom]);
+    await q('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [ids.tomInbox, ids.planner]);
+    // Tom works on Acme only.
+    await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [ids.acme, ids.tom]);
+    const tomAsks = await message(db, { inbox: ids.tomInbox, from: 'tom@agency.example', to: ['tom@agency.example'], teammate: ids.tom, subject: 'Planner, make a task' });
+    // Written to the agent: its address is the inbox's own.
+    await q("UPDATE pm.participants SET address = 'tom@agency.example' WHERE message_id = $1 AND kind = 'to'", [tomAsks.message]);
+    const tomContext = await call(contextRoute.GET, 'GET', `/api/v1/inbox/messages/${tomAsks.message}/context`, { id: tomAsks.message });
+    check('personal inbox: its person writing to the agent is the instruction-giver (speaker owner)', tomContext.body.data?.speaker === 'owner', tomContext.body.data?.speaker ?? tomContext.body);
+    const tomPlan = await plan(tomAsks.message, { summary: 'Tom asks for a task.', items: [{ type: 'create_task', intent: 'owner_instruction', project_id: ids.acme, title: 'Tom asked for this task' }] });
+    check('personal inbox: their own instruction applies with Apply automatically off', ((tomPlan.body.data?.items ?? []) as Row[])[0]?.state === 'done', tomPlan.body.data?.items ?? tomPlan.body);
+    // Applied at once, it is held to Tom's own reach, as his Add would be: Birch is not his.
+    const tomBirch = await message(db, { inbox: ids.tomInbox, from: 'tom@agency.example', to: ['tom@agency.example'], teammate: ids.tom, subject: 'Planner, a Birch task' });
+    await q("UPDATE pm.participants SET address = 'tom@agency.example' WHERE message_id = $1 AND kind = 'to'", [tomBirch.message]);
+    await q("INSERT INTO pm.message_candidates (message_id, project_id, reason) VALUES ($1, $2, 'sender') ON CONFLICT DO NOTHING", [tomBirch.message, ids.birch]);
+    const tomBirchPlan = await plan(tomBirch.message, { summary: 'Tom asks for a Birch task.', items: [{ type: 'create_task', intent: 'owner_instruction', project_id: ids.birch, title: 'Tom wants this on Birch' }] });
+    const tomBirchItem = ((tomBirchPlan.body.data?.items ?? []) as Row[])[0];
+    const [tomBirchTask] = await q("SELECT count(*)::int AS n FROM pm.tasks WHERE title = 'Tom wants this on Birch'");
+    check('personal inbox: an instruction on a project the person cannot open is not applied with the agent\'s reach',
+      tomBirchPlan.status === 201 && tomBirchItem?.state !== 'done' && tomBirchTask.n === 0, [tomBirchPlan.status, tomBirchItem?.decision, tomBirchItem?.state, tomBirchItem?.decision_reason, tomBirchTask]);
+    // The scope and person-set checks for them are policy rows (verify-triage-policy.ts): a
+    // verified teammate's message reaches every project open to messages, so the scope check
+    // bites only on one that is not.
+    const tomShared = await message(db, { from: 'tom@agency.example', teammate: ids.tom, subject: 'Planner, make a task' });
+    const tomSharedContext = await call(contextRoute.GET, 'GET', `/api/v1/inbox/messages/${tomShared.message}/context`, { id: tomShared.message });
+    const tomSharedPlan = await plan(tomShared.message, { summary: 'Tom asks for a task.', items: [{ type: 'create_task', intent: 'owner_instruction', project_id: ids.acme, title: 'Tom asked here too' }] });
+    check('shared inbox: Tom stays a teammate and his request is a suggestion', tomSharedContext.body.data?.speaker === 'teammate'
+      && ((tomSharedPlan.body.data?.items ?? []) as Row[])[0]?.state === 'pending', [tomSharedContext.body.data?.speaker, tomSharedPlan.body.data?.items]);
+    await q('UPDATE pm.inboxes SET auto_apply = true WHERE id = $1', [ids.inbox]);
+
+    // ---- Send back, then a new plan ----------------------------------------------------------
+    // A plan after a send back is new work: never the earlier plan replayed from an idempotency key.
+    const resent = await message(db, { subject: 'Homepage copy' });
+    const firstTry = await plan(resent.message, {
+      summary: 'Dana wants new homepage copy.', idempotency_key: 'session-1:homepage',
+      items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Rewrite the homepage copy' }],
+    });
+    const firstPlanId = firstTry.body.data?.plan.id;
+    await inboxService.sendBackToAgent(ownerCtx, resent.conversation, resent.message);
+    const secondTry = await plan(resent.message, {
+      summary: 'Dana wants new homepage copy.', idempotency_key: 'session-1:homepage',
+      items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Rewrite the homepage copy' }],
+    });
+    check('send back: the same key and body after a send back plans afresh, not a replay',
+      secondTry.status === 201 && secondTry.body.data?.replayed === false && !!secondTry.body.data?.plan.id && secondTry.body.data?.plan.id !== firstPlanId,
+      [secondTry.status, secondTry.body.data?.replayed, firstPlanId, secondTry.body.data?.plan.id]);
+    const [resentStatus] = await q('SELECT status FROM pm.messages WHERE id = $1', [resent.message]);
+    check('send back: the new plan moves the message on from New', resentStatus.status !== 'new', resentStatus);
+    const changedBody = await plan(resent.message, {
+      summary: 'Dana wants new homepage copy, shorter.', idempotency_key: 'session-1:homepage',
+      items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Rewrite the homepage copy, shorter' }],
+    });
+    check('send back: the key is still a key: another body with it now is 409', changedBody.status === 409, changedBody.body);
+    const retried = await plan(resent.message, {
+      summary: 'Dana wants new homepage copy.', idempotency_key: 'session-1:homepage',
+      items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Rewrite the homepage copy' }],
+    });
+    check('send back: a retry of the new plan replays it', retried.status === 200 && retried.body.data?.replayed === true && retried.body.data?.plan.id === secondTry.body.data?.plan.id, retried.body.data?.plan);
+    // The card's Replaced toggle reads the earlier reply from the thread.
+    const resentThread = await inboxService.threadDetail(ownerCtx, resent.conversation);
+    const resentShown = resentThread.messages.find((m) => m.id === resent.message);
+    check('send back: the thread shows the new reply, with the one it replaced as earlier',
+      resentShown?.plan?.id === secondTry.body.data?.plan.id && resentShown?.plan?.earlier?.id === firstPlanId && resentShown?.plan?.earlier?.summary === 'Dana wants new homepage copy.'
+        && !resentShown?.plan?.earlier?.earlier, resentShown?.plan);
+    // The older triage route: the same, a triage after a send back is recorded, never the old one replayed.
+    const triageRoute = await import('../src/app/api/v1/inbound-emails/[id]/triage/route');
+    const older = await message(db, { subject: 'Older triage' });
+    const triageBody = { outcome: 'no_action', urgent: false, summary: 'Nothing to do yet.', idempotency_key: 'older-key-1', links: [] };
+    const olderFirst = await call(triageRoute.POST, 'POST', `/api/v1/inbound-emails/${older.message}/triage`, { id: older.message }, triageBody);
+    await inboxService.sendBackToAgent(ownerCtx, older.conversation, older.message);
+    const olderSecond = await call(triageRoute.POST, 'POST', `/api/v1/inbound-emails/${older.message}/triage`, { id: older.message }, triageBody);
+    const [olderStatus] = await q('SELECT status FROM pm.messages WHERE id = $1', [older.message]);
+    check('send back: the older triage route records a new triage after a send back, not a replay',
+      olderFirst.status === 201 && olderSecond.status === 201 && olderSecond.body.data?.replayed === false
+        && olderSecond.body.data?.triage.id !== olderFirst.body.data?.triage.id && olderStatus.status === 'handled',
+      [olderFirst.status, olderSecond.status, olderSecond.body.data?.replayed, olderStatus]);
+
+    // The Idempotency-Key header's stored answer is dropped by a send back too.
+    const headered = await message(db, { subject: 'Footer links' });
+    await plan(headered.message, { summary: 'Footer links', items: [{ type: 'comment', intent: 'change', task_id: ids.personTask, text: 'Dana: footer links look fine.' }] });
+    const headerPath = `/api/v1/inbox/messages/${headered.message}/plan`;
+    await q(`INSERT INTO pm.api_idempotency_keys (api_key_id, path, idempotency_key, request_hash, state, response_status, response_body, completed_at)
+      SELECT id, $1, 'hdr-1', 'h', 'completed', 201, '{}', now() FROM pm.api_keys LIMIT 1`, [headerPath]);
+    await inboxService.sendBackToAgent(ownerCtx, headered.conversation, headered.message);
+    const [stored] = await q('SELECT count(*)::int AS n FROM pm.api_idempotency_keys WHERE path = $1', [headerPath]);
+    check('send back: a stored Idempotency-Key answer for the plan is dropped', stored.n === 0, stored);
 
     // ---- Nobody signed in writes plans ------------------------------------------------------
     await db.exec(`RESET ROLE; INSERT INTO auth.users (id, email) VALUES ('${id(90)}', 'rae@agency.example')`);

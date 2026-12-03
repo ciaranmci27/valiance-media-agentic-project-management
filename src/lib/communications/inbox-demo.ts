@@ -758,7 +758,7 @@ let settings: InboxSettings[] = [
   {
     id: INBOX_SCOUT.id, name: 'Scout', address: INBOX_SCOUT.address, routing_local_part: 'scout', routing_domain: relay,
     routing_address: `scout@${relay}`, handler_member_id: SCOUT.id, enabled: true, retention_days: 90, max_attachment_mb: 25,
-    agent_readable_types: ['image', 'pdf', 'text'], summary_interval_minutes: 30, filter_auto_mail: true, aliases: [], triage_mode: 'legacy', verification_code: 'VM-7K2Q',
+    agent_readable_types: ['image', 'pdf', 'text'], summary_interval_minutes: 30, filter_auto_mail: true, aliases: [], triage_mode: 'legacy', auto_apply: false, verification_code: 'VM-7K2Q',
     verified_at: hoursAgo(240), last_received_at: hoursAgo(0.6), last_error: null, last_error_at: null,
     access_member_ids: [SCOUT.id, SARAH.id], message_count: 9, project_address_count: 0, created_at: hoursAgo(300), owner_member_id: null,
     ...demoHandlers(SCOUT.id),
@@ -766,7 +766,7 @@ let settings: InboxSettings[] = [
   {
     id: INBOX_BILLING.id, name: 'Billing', address: INBOX_BILLING.address, routing_local_part: 'billing', routing_domain: relay,
     routing_address: `billing@${relay}`, handler_member_id: ATLAS.id, enabled: true, retention_days: 180, max_attachment_mb: 10,
-    agent_readable_types: ['pdf'], summary_interval_minutes: 60, filter_auto_mail: true, aliases: [], triage_mode: 'legacy', verification_code: 'VM-3XPA',
+    agent_readable_types: ['pdf'], summary_interval_minutes: 60, filter_auto_mail: true, aliases: [], triage_mode: 'legacy', auto_apply: false, verification_code: 'VM-3XPA',
     verified_at: null, last_received_at: hoursAgo(9), last_error: 'Attachment invoice-scan.tiff was over the 10 MB limit and was not stored',
     last_error_at: hoursAgo(9), access_member_ids: [ATLAS.id], message_count: 1, project_address_count: 0, created_at: hoursAgo(20), owner_member_id: null,
     ...demoHandlers(ATLAS.id),
@@ -794,6 +794,7 @@ function applyInput(base: InboxSettings, input: InboxSettingsInput): InboxSettin
     default_project_id: pick('default_project_id'),
     decision_member_id: pick('decision_member_id'),
     decision_group_id: pick('decision_group_id'),
+    auto_apply: pick('auto_apply'),
     routing_local_part: local,
     routing_domain: domain,
     routing_address: `${local}@${domain}`,
@@ -860,7 +861,7 @@ export const demoInboxSettings = {
       routing_address: `${local}@${relay}`, handler_member_id: input.handler_member_id, enabled: input.enabled, aliases: [], verified_at: null,
       verification_code: 'VM-DEMO', last_received_at: null, last_error: null, last_error_at: null, message_count: 0, project_address_count: 0,
       access_member_ids: [...new Set([...input.access_member_ids, ...(input.handler_member_id ? [input.handler_member_id] : [])])],
-      created_at: new Date().toISOString(), owner_member_id: 'demo-you', ...demoHandlers(input.handler_member_id),
+      created_at: new Date().toISOString(), owner_member_id: 'demo-you', triage_mode: 'plans', auto_apply: input.auto_apply ?? false, ...demoHandlers(input.handler_member_id),
     };
     mine = [...mine, created];
     return structuredClone(created);
@@ -871,6 +872,7 @@ export const demoInboxSettings = {
     if (!base) throw new Error('Inbox not found');
     const updated: InboxSettings = {
       ...base, address: input.address.toLowerCase(), handler_member_id: input.handler_member_id, enabled: input.enabled,
+      auto_apply: input.auto_apply ?? base.auto_apply,
       handlers: demoHandlers(input.handler_member_id).handlers,
       access_member_ids: [...new Set([...input.access_member_ids, ...(input.handler_member_id ? [input.handler_member_id] : [])])],
     };

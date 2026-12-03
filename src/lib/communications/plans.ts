@@ -18,11 +18,11 @@
  * file_message_project), so scope, access and soft delete hold here too.
  */
 import { createHash } from 'node:crypto';
-import { RESTORABLE_TYPES } from './plan-item-kinds';
+import { PROPOSAL_DAYS, RESTORABLE_TYPES } from './plan-item-kinds';
 import { PROPOSALS_WAITING } from './inbox-decisions';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
-import { accessAllows, accessAllowsProject } from '@/lib/api/access';
+import { accessAllows, accessAllowsProject, resolveMemberAccess } from '@/lib/api/access';
 import { ApiError, moduleOff, notFound } from '@/lib/api/errors';
 import { createTaskAs, suggestInstead } from '@/lib/api/create-task';
 import { loadMemberRules } from '@/lib/api/agent-rules';
@@ -35,8 +35,9 @@ import { addTaskFile, type TaskFilesContext } from '@/lib/task-files/service';
 import { comms } from './db';
 import { inboxPeopleIds } from './inbox-visibility';
 import { normalizeAddress, isHostname } from './email/addresses';
-import { defaultAssigneeIds, defaultAssigneesForProject, inboxDecisionRecipients, inboxDefaults, liveDefaultProject } from './inbox-handlers';
+import { defaultAssigneeIds, defaultAssigneesForProject, inboxDecisionRecipients, inboxDefaults, isMissingSchema, liveDefaultProject } from './inbox-handlers';
 import { messageFacts, type MessageFacts } from './speaker';
+import { requeuedSince } from './requeued';
 import { decideItem, type Decision, type PolicyItem } from './triage-policy';
 import { commentKey, findSameWork } from './duplicates';
 import type { PlanItemRequest, PlanRequest } from './plan-schemas';
@@ -340,6 +341,16 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
   // "Remind me": those items are problems, so nothing is half applied.
   const switchedOff = await assistantSwitchesOff(db, actor.memberId, access);
   const duplicates = await loadDuplicateContext(actor, message, items);
+  // A personal inbox's person instructing their agent: held to their own reach, as their Add would be.
+  const speakerAccess = facts.inboxPerson && facts.senderMemberId ? await resolveMemberAccess(db, facts.senderMemberId) : null;
+  const speakerReach = new Map<number, boolean>();
+  if (speakerAccess && facts.senderMemberId) {
+    const person = { access: speakerAccess, memberId: facts.senderMemberId, channel: 'app' as const };
+    for (const [index, item] of items.entries()) speakerReach.set(index, (await reachOf(db, person, item)) === 'ok');
+  } else if (facts.inboxPerson) {
+    // Their access could not be read: nothing applies on their word alone.
+    items.forEach((_, index) => speakerReach.set(index, false));
+  }
 
   const prepared: Prepared[] = [];
   items.forEach((item, index) => {
@@ -400,6 +411,7 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
         ? (revertTarget?.state === 'accepted' ? false : revertTask ? revertTask.agentMade && !revertTask.personTouched : true)
         : task ? task.agentMade && !task.personTouched : undefined,
       teammateOwnReview: !!task && facts.speaker === 'teammate' && !!facts.senderMemberId && task.assignees.includes(facts.senderMemberId),
+      speakerReach: speakerReach.get(index),
     };
     // A lead item with Leads switched off is recorded as skipped, so the plan
     // still shows what the agent saw while nothing reaches the pipeline.
@@ -881,7 +893,7 @@ export async function inboxAgentName(db: SupabaseClient, inboxId: string): Promi
 }
 
 /** How long a proposal waits before it lapses quietly, and a question or a reply owed. */
-export const PROPOSAL_DAYS = 14;
+export { PROPOSAL_DAYS };
 export const WAITING_DAYS = 30;
 
 /**
@@ -938,7 +950,7 @@ export async function syncWaitingNotification(db: SupabaseClient, message: PlanM
   const proposals = ((pending ?? []) as { type: string }[]).length - asks.length;
   const parts = [
     asks.length ? (asks[0].payload.question as string) : null,
-    proposals ? `${proposals} proposal${proposals === 1 ? '' : 's'} to approve` : null,
+    proposals ? `${proposals} suggestion${proposals === 1 ? '' : 's'} to add` : null,
     (owed ?? []).length ? `${(owed ?? []).length} repl${(owed ?? []).length === 1 ? 'y' : 'ies'} owed` : null,
   ].filter(Boolean);
   // The inbox's decision recipient when it names one (as POST /notifications audience owner), else everyone who can act on it.
@@ -974,6 +986,16 @@ async function applyPending(actor: PlanActor, message: PlanMessage, planId: stri
   }
 }
 
+/** The inbox's Apply automatically setting; off before the column exists (a database not yet migrated). */
+export async function inboxAutoApply(db: SupabaseClient, inboxId: string): Promise<boolean> {
+  const { data, error } = await comms(db).from('inboxes').select('auto_apply').eq('id', inboxId).maybeSingle();
+  if (error) {
+    if (isMissingSchema(error)) return false;
+    throw error;
+  }
+  return (data as { auto_apply?: boolean } | null)?.auto_apply === true;
+}
+
 /** A live plan still being applied, by another request, if one started in the last few minutes. */
 const APPLYING_GRACE_MS = 5 * 60_000;
 
@@ -993,7 +1015,13 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
   if (key) {
     const { data: prior, error } = await comms(db).from('plans').select('id, status, request_hash, created_at').eq('message_id', message.id).eq('mode', mode).eq('idempotency_key', key).maybeSingle();
     if (error) throw error;
-    if (prior) {
+    // A plan from before the message went back to New (sent back, or its
+    // question answered) is not this request's: the key is released and the
+    // request plans afresh, so a re-plan never gets the old plan back.
+    if (prior && await requeuedSince(db, message.id, (prior as Row).created_at as string)) {
+      const { error: releaseError } = await comms(db).from('plans').update({ idempotency_key: null }).eq('id', (prior as Row).id as string).eq('idempotency_key', key);
+      if (releaseError) throw releaseError;
+    } else if (prior) {
       const row = prior as Row;
       if (row.request_hash !== hash) {
         throw new PlanError(409, 'CONFLICT', 'This idempotency_key was already used for a different plan of this message', { reason: 'idempotency_conflict', plan_id: row.id });
@@ -1015,7 +1043,7 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
     }
   }
 
-  const facts = await messageFacts(db, message.id);
+  const facts = { ...(await messageFacts(db, message.id)), autoApply: await inboxAutoApply(db, message.inbox_id) };
   const prepared = await prepare(actor, message, facts, body);
   const { data: plan, error: planError } = await comms(db).from('plans').insert({
     message_id: message.id,
@@ -1125,25 +1153,38 @@ export async function loadPlanItem(db: SupabaseClient, itemId: string): Promise<
   return { item: row, message: message as PlanMessage };
 }
 
-/** What a proposal touches (its project, its task's project, a reminder) must be in the person's reach. */
-async function assertCanReach(actor: PlanActor, item: PlanItemRequest): Promise<void> {
-  const denied = () => new PlanError(403, 'FORBIDDEN', 'You cannot open what this would change');
+/**
+ * Whether what an item touches (its project, its task's project, a reminder)
+ * is in a person's reach: 'gone' when the task or reminder no longer exists.
+ * Accepting a proposal needs it; so does a personal inbox's person's
+ * instruction that would apply at once (prepare).
+ */
+async function reachOf(db: SupabaseClient, person: { access: AccessContext; memberId: string; channel: 'api' | 'app' }, item: PlanItemRequest): Promise<'ok' | 'denied' | 'task_gone' | 'reminder_gone'> {
   const taskId = itemTaskId(item);
-  const tasks = await loadTasks(actor.db, taskId ? [taskId] : []);
+  const tasks = await loadTasks(db, taskId ? [taskId] : []);
   if (taskId) {
     const task = tasks.get(taskId);
-    if (!task) throw new PlanError(404, 'NOT_FOUND', 'That task no longer exists');
-    if (!accessAllowsProject(actor.access, task.project_id, actor.channel)) throw denied();
+    if (!task) return 'task_gone';
+    if (!accessAllowsProject(person.access, task.project_id, person.channel)) return 'denied';
   }
   const projectId = itemProject(item, tasks);
-  if (projectId && !accessAllowsProject(actor.access, projectId, actor.channel)) throw denied();
+  if (projectId && !accessAllowsProject(person.access, projectId, person.channel)) return 'denied';
   if ('reminder_id' in item) {
-    const { data: reminder } = await actor.db.from('reminders').select('owner_id, created_by, project_id').eq('id', item.reminder_id).is('deleted_at', null).maybeSingle();
+    const { data: reminder } = await db.from('reminders').select('owner_id, created_by, project_id').eq('id', item.reminder_id).is('deleted_at', null).maybeSingle();
     const row = reminder as { owner_id: string; created_by: string | null; project_id: string | null } | null;
-    if (!row) throw new PlanError(404, 'NOT_FOUND', 'That reminder no longer exists');
-    const reach = row.owner_id === actor.memberId || row.created_by === actor.memberId || (!!row.project_id && accessAllowsProject(actor.access, row.project_id, actor.channel));
-    if (!reach) throw denied();
+    if (!row) return 'reminder_gone';
+    const reach = row.owner_id === person.memberId || row.created_by === person.memberId || (!!row.project_id && accessAllowsProject(person.access, row.project_id, person.channel));
+    if (!reach) return 'denied';
   }
+  return 'ok';
+}
+
+/** What a proposal touches must be in the person's reach. */
+async function assertCanReach(actor: PlanActor, item: PlanItemRequest): Promise<void> {
+  const reach = await reachOf(actor.db, actor, item);
+  if (reach === 'task_gone') throw new PlanError(404, 'NOT_FOUND', 'That task no longer exists');
+  if (reach === 'reminder_gone') throw new PlanError(404, 'NOT_FOUND', 'That reminder no longer exists');
+  if (reach === 'denied') throw new PlanError(403, 'FORBIDDEN', 'You cannot open what this would change');
 }
 
 /** A person accepts a proposal (optionally edited): applied as theirs. */

@@ -9,6 +9,24 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.61 (2026-12-02)
+
+### Added
+
+- **Apply automatically, per inbox** (`auto_apply` on `PUT /api/v1/inbox/inboxes/:id` and `PUT /api/v1/me/inboxes/:id`, MCP `update_email_inbox` and `update_my_inbox`; default off). Off, every agent plan item is a suggestion a person adds or skips. On, the agent applies what the rules allow and each applied item keeps Undo. A personal inbox's person sets it on their own inbox, and people who manage inboxes set it on shared ones; an agent changing it gets `403 people_only`.
+- **Replaced and Latest on an agent card:** after Send back, the same card shows the new reply, and Replaced shows the earlier one read-only. The thread read gains `plan.summary` and `plan.earlier`.
+
+### Changed
+
+- **The agent suggests first, for email and meetings alike.** Money, account and security matters, strangers, prospects, unverified senders and suspicious mail always wait for a person, whatever the setting. The inbox person's own instruction to the agent applies at once, within what that person could do themselves; only the workspace Owner skips the scope checks.
+- **An item is either applied or suggested.** The in-between "unsure" state is gone from the card; older unsure items show as applied, with Undo. Rule reasons that only say "this is a suggestion" are hidden.
+- **Suggestions wait 30 days** (was 14), and an expired one stays on the card, folded, instead of disappearing. The bell reads "N suggestions to add", still one per email.
+- **An email sent back to the agent is planned again.** A repeated `idempotency_key` or `Idempotency-Key` no longer answers with the plan or triage made before the send back, answer or Move to Inbox.
+
+### Database
+
+- `20261202100000_suggestions_first.sql`
+
 ## 2.0.60 (2026-12-02)
 
 ### Added

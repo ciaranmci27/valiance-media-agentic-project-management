@@ -12,6 +12,7 @@ import { triageSchema, type TriageRequest } from '@/lib/communications/schemas';
 import { comms } from '@/lib/communications/db';
 import { outreachPlacement } from '@/lib/communications/outreach';
 import { messageFacts } from '@/lib/communications/speaker';
+import { requeuedSince } from '@/lib/communications/requeued';
 import type { MailTopic, SortAction } from '@/lib/communications/sorting';
 
 export const dynamic = 'force-dynamic';
@@ -71,12 +72,23 @@ async function conversationJson(supabase: SupabaseClient, conversationId: string
   return data as Recorded['thread'];
 }
 
-/** A retry of a key already used on this email: the first triage, unchanged. */
+/**
+ * A retry of a key already used on this email: the first triage, unchanged.
+ * A triage from before the email went back to New (sent back, or its question
+ * answered) is not a retry of this request: its key is released and the
+ * request is new work.
+ */
 async function priorTriage(supabase: SupabaseClient, message: AccessibleMessage, key: string, hash: string): Promise<Recorded | null> {
   const { data: prior, error } = await comms(supabase).from('triage').select('*')
     .eq('message_id', message.id).eq('idempotency_key', key).maybeSingle();
   if (error) throw error;
   if (!prior) return null;
+  if (await requeuedSince(supabase, message.id, (prior as { created_at: string }).created_at)) {
+    const { error: releaseError } = await comms(supabase).from('triage').update({ idempotency_key: null })
+      .eq('id', (prior as { id: string }).id).eq('idempotency_key', key);
+    if (releaseError) throw releaseError;
+    return null;
+  }
   const { request_hash: priorHash, ...triage } = prior as { id: string; request_hash: string | null };
   if (priorHash !== hash) throw idempotencyConflict(triage.id);
   return { triage, status: message.status, thread: await conversationJson(supabase, message.thread_id), replayed: true };

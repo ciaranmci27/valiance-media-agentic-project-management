@@ -8,6 +8,9 @@
  */
 import type { PlanItemType } from './triage-policy';
 
+/** How long a suggestion waits before it lapses (expired, still shown folded on the card). */
+export const PROPOSAL_DAYS = 30;
+
 /** The sections of the agent's card, in the order a person settles them. */
 export const PLAN_GROUPS = ['task', 'reminder', 'comment', 'existing', 'lead', 'other'] as const;
 export type PlanGroup = typeof PLAN_GROUPS[number];

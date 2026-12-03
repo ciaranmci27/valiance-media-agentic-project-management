@@ -134,6 +134,12 @@ export const inboxSettingsSchema = z.object({
   aliases: z.array(z.string().trim().toLowerCase().max(320)).max(20).optional(),
   /** Which triage runs the inbox: the older one, both (plans in shadow, for comparing), or plans. Left out, it stays. */
   triage_mode: z.enum(['legacy', 'shadow', 'plans']).optional(),
+  /**
+   * Apply automatically, I can undo: what the triage policy allows is applied
+   * instead of waiting as a suggestion. Left out, it stays. Only a person
+   * changes it (an agent sending a different value is 403 people_only).
+   */
+  auto_apply: z.boolean().optional(),
   access_member_ids: z.array(z.string().uuid()).max(100),
   /**
    * Who else handles it, beside handler_member_id (the primary): members or
@@ -161,6 +167,8 @@ export const myInboxSchema = z.object({
   handler_member_id: z.string().uuid().nullable(),
   enabled: z.boolean(),
   access_member_ids: z.array(z.string().uuid()).max(100),
+  /** Apply automatically, I can undo. Left out, it stays as it is. */
+  auto_apply: z.boolean().optional(),
 }).strict();
 export type MyInboxRequest = z.infer<typeof myInboxSchema>;
 

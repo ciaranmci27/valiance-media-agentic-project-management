@@ -1,17 +1,27 @@
 /**
  * The triage policy: for each item of an agent's plan, whether the app
- * applies it, applies it as unsure (shown as unsure, one tap to undo),
- * proposes it (it waits for a person) or rejects it. Pure: the caller
- * gathers the facts (who is speaking, the project's scope source, who set a
- * field) and stores the decision with its reason.
+ * applies it, proposes it (a suggestion that waits for a person) or rejects
+ * it. Pure: the caller gathers the facts (who is speaking, the project's scope
+ * source, who set a field, the inbox's Apply automatically setting) and
+ * stores the decision with its reason.
  *
- * The rules, in order (app/COMMUNICATIONS.md, Triage plans):
+ * Suggestions first (app/COMMUNICATIONS.md, Triage plans): the rules below
+ * say what may happen at all. What they allow is still only a suggestion
+ * unless the inbox has Apply automatically on, or the person wrote to the
+ * agent telling it to (intent owner_instruction: being told is the
+ * approval); even then, strangers and
+ * prospects, a suspicious message, a sender who is not verified, and
+ * anything about money or the account always wait for a person. A question
+ * (ask) and a reply owed tell a person something rather than change work, so
+ * they keep the rules' decision whatever the setting.
+ *
+ * The rules, in order:
  * 1. Some items need a particular speaker: only the Owner mutes a conversation;
  *    only the Owner or a teammate undoes an earlier item. Nothing a client says
  *    deletes or reverts anything.
  * 2. A meeting (channel meeting) only suggests: it links, files and adds
  *    context; everything else proposes.
- *    The Owner writing to the agent is an instruction: applied. Their own mail copied
+ *    The Owner writing to the agent is an instruction: allowed. Their own mail copied
  *    to the inbox yields only his promises, what he waits on and context; his
  *    forward with no note only links and context.
  * 3. A suspicious message, or an untrusted sender, only proposes. Meeting
@@ -25,11 +35,15 @@
  * 6. A finished project takes no new tasks; a project outside the message's
  *    scope is proposed, never refused.
  * 7. Each type's own rule: facts and mappings and leads propose; field
- *    changes are unsure when the agent set the old value, proposed when a
+ *    changes are allowed when the agent set the old value, proposed when a
  *    person did.
  * 8. Low confidence, or work aimed at someone other than the Owner or the
- *    company, applies as unsure.
- * A reminder with no date applies as unsure at most, whoever asked for it.
+ *    company, is allowed with a reason saying so.
+ * A reminder with no date says so in its reason, whoever asked for it.
+ *
+ * Older plans stored a fourth decision, apply_unsure (applied, shown as
+ * unsure). decideItem never returns it now; stored rows keep it and read as
+ * applied, with Undo.
  */
 
 export const PLAN_ITEM_TYPES = [
@@ -52,7 +66,10 @@ export type Addressee = typeof ADDRESSEES[number];
 export type Speaker = 'owner' | 'teammate' | 'client' | 'client_colleague' | 'prospect' | 'vendor' | 'machine' | 'stranger';
 export type Trust = 'trusted' | 'untrusted' | 'unknown';
 export type Delivery = 'direct' | 'group' | 'cc' | 'bcc' | 'forwarded' | 'broadcast';
+/** A decision as stored on plan_items: apply_unsure is only on older rows (read as applied). */
 export type Decision = 'apply' | 'apply_unsure' | 'propose' | 'reject';
+/** What decideItem returns. */
+export type PolicyOutcome = Exclude<Decision, 'apply_unsure'>;
 
 export interface PolicyMessage {
   speaker: Speaker;
@@ -68,6 +85,14 @@ export interface PolicyMessage {
   meeting?: boolean;
   /** Meeting notes that arrived by email (sorted meeting_notes by the From address alone, so not proof of who sent them). */
   mailedMeetingNotes?: boolean;
+  /**
+   * The speaker is a personal inbox's own person, not the workspace Owner: they
+   * instruct their agent as the Owner does, but only within their own reach and
+   * the message's scope (speakerReach, projectSource), like their own Add.
+   */
+  inboxPerson?: boolean;
+  /** The inbox's "Apply automatically, I can undo" setting (inboxes.auto_apply). Off or left out: everything is a suggestion. */
+  autoApply?: boolean;
 }
 
 export interface PolicyItem {
@@ -90,12 +115,27 @@ export interface PolicyItem {
   teammateOwnReview?: boolean;
   /** add_reminder: it has no remind_on, so nothing says when it should remind. */
   undated?: boolean;
+  /** inboxPerson only: false when that person could not do it themselves (a project or task they cannot open). */
+  speakerReach?: boolean;
 }
 
 export interface PolicyDecision {
+  decision: PolicyOutcome;
+  reason: string;
+}
+
+/** The rules' own answer, before suggestions first: apply_unsure is "allowed, but say why it may be off". */
+interface RuleDecision {
   decision: Decision;
   reason: string;
 }
+
+/** Why an allowed item waits when Apply automatically is off. The thread leaves this reason out: every suggestion has it. */
+export const ASK_FIRST_REASON = 'A suggestion: nothing happens until you add it.';
+const MEETING_REASON = 'A meeting suggests; you add what you want.';
+const MAILED_NOTES_REASON = 'Meeting notes suggest; you add what you want.';
+/** Reasons that only say "this is a suggestion": the card leaves them out, since every suggestion row is one. */
+export const PLAIN_SUGGESTION_REASONS: readonly string[] = [ASK_FIRST_REASON, MEETING_REASON, MAILED_NOTES_REASON];
 
 const OWNER_COPIED_INTENTS: PlanIntent[] = ['commitment', 'waiting_on', 'context'];
 const FILING_TYPES: PlanItemType[] = ['link_task', 'file_project'];
@@ -105,18 +145,58 @@ const PERSON_FIELDS = ['assignee_ids', 'status', 'ai_readiness', 'acceptance_cri
 /** Items that create nothing outward: a blind copy still shows them to a person. */
 const BCC_PROPOSED_TYPES: PlanItemType[] = ['reply_owed', 'ask'];
 
-const decided = (decision: Decision, reason: string): PolicyDecision => ({ decision, reason });
+const decided = (decision: Decision, reason: string): RuleDecision => ({ decision, reason });
 
-export function decideItem(message: PolicyMessage, item: PolicyItem): PolicyDecision {
-  const decision = decideByRules(message, item);
-  // A reminder with no date cannot remind on its own: a person checks when it should.
-  if (decision.decision === 'apply' && item.type === 'add_reminder' && item.undated) {
-    return decided('apply_unsure', 'No date, so check when it should remind you.');
+/**
+ * A personal inbox's person speaks with the Owner's voice to their own agent,
+ * but not with the Owner's reach: what they could not do themselves, what is
+ * outside the message's scope, and a field another person set wait.
+ */
+function inboxPersonWaits(message: PolicyMessage, item: PolicyItem): RuleDecision | null {
+  if (!message.inboxPerson) return null;
+  if (item.speakerReach === false) return decided('propose', 'You cannot open what this would change, so it waits for someone who can.');
+  if (item.hasProject && item.projectSource === null && !['reply_owed', 'ask'].includes(item.type)) {
+    return decided('propose', 'This message is not tied to that project, so it waits for your OK.');
   }
-  return decision;
+  if (item.type === 'update_task' && item.changesPersonSet) return decided('propose', 'A person set this, so the change waits for your OK.');
+  return null;
+}
+const outcome = (decision: PolicyOutcome, reason: string): PolicyDecision => ({ decision, reason });
+
+/** Items that tell a person something rather than change work: they keep the rules' decision. */
+const NOTICE_TYPES: PlanItemType[] = ['ask', 'reply_owed'];
+
+/** Why an item always waits for a person, whatever the setting; null when it may apply. */
+function alwaysWaits(message: PolicyMessage, item: PolicyItem): string | null {
+  if (message.suspicious) return 'This message looks suspicious, so nothing happens without your OK.';
+  if (message.speaker === 'stranger') return 'From someone you have not worked with, so it waits for your OK.';
+  if (message.speaker === 'prospect') return 'From a prospect, not a client yet, so it waits for your OK.';
+  if (message.trust !== 'trusted') return 'The sender could not be verified, so it waits for your OK.';
+  if (item.intent === 'money') return 'Money always waits for your OK.';
+  if (item.intent === 'account_risk') return 'Account and access matters always wait for your OK.';
+  return null;
 }
 
-function decideByRules(message: PolicyMessage, item: PolicyItem): PolicyDecision {
+export function decideItem(message: PolicyMessage, item: PolicyItem): PolicyDecision {
+  let ruled = decideByRules(message, item);
+  // A reminder with no date cannot remind on its own: a person checks when it should.
+  if (ruled.decision === 'apply' && item.type === 'add_reminder' && item.undated) {
+    ruled = decided('apply_unsure', 'No date, so check when it should remind you.');
+  }
+  if (ruled.decision === 'reject' || ruled.decision === 'propose') return outcome(ruled.decision, ruled.reason);
+  // A question or a reply owed reaches a person either way.
+  if (NOTICE_TYPES.includes(item.type)) return outcome('apply', ruled.reason);
+  const waits = alwaysWaits(message, item);
+  if (waits) return outcome('propose', waits);
+  // The person telling the agent to do it is the approval: it applies whatever the setting.
+  const instructed = message.speaker === 'owner' && message.addressedToAgent && !message.ownerForwardWithoutNote && item.intent === 'owner_instruction';
+  if (instructed) return outcome('apply', ruled.reason);
+  if (!message.autoApply) return outcome('propose', ASK_FIRST_REASON);
+  // Applied automatically, with Undo; an unsure one keeps the reason it may be off.
+  return outcome('apply', ruled.decision === 'apply_unsure' ? ruled.reason : 'Applied automatically. You can undo it.');
+}
+
+function decideByRules(message: PolicyMessage, item: PolicyItem): RuleDecision {
   // An item that is noise has nothing to do.
   if (item.intent === 'noise') return decided('reject', 'Noise produces nothing.');
 
@@ -133,7 +213,7 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): PolicyDecision
   if (message.meeting) {
     return [...FILING_TYPES, 'add_context'].includes(item.type)
       ? decided('apply', 'The meeting is linked and filed.')
-      : decided('propose', 'A meeting suggests; you add what you want.');
+      : decided('propose', MEETING_REASON);
   }
 
   // 3. The Owner.
@@ -141,7 +221,7 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): PolicyDecision
     if (item.projectStatus && item.projectStatus !== 'active' && item.type === 'create_task') {
       return decided('propose', 'That project is finished, so a new task on it waits for your OK.');
     }
-    return decided('apply', 'The Owner asked for it.');
+    return inboxPersonWaits(message, item) ?? decided('apply', 'The Owner asked for it.');
   }
 
   // Meeting notes mailed in: the From address sorted them, which anyone can
@@ -151,10 +231,12 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): PolicyDecision
     if (message.trust === 'untrusted') return decided('propose', 'The sender could not be verified, so nothing happens without your OK.');
     return FILING_TYPES.includes(item.type)
       ? decided('apply', 'The meeting notes are linked and filed.')
-      : decided('propose', 'Meeting notes suggest; you add what you want.');
+      : decided('propose', MAILED_NOTES_REASON);
   }
 
   if (message.speaker === 'owner') {
+    const waits = (FILING_TYPES.includes(item.type) || item.type === 'add_context' || OWNER_COPIED_INTENTS.includes(item.intent)) ? inboxPersonWaits(message, item) : null;
+    if (waits) return waits;
     if (message.ownerForwardWithoutNote) {
       return [...FILING_TYPES, 'add_context'].includes(item.type)
         ? decided('apply', 'Context from the Owner\'s forward.')
@@ -201,7 +283,7 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): PolicyDecision
   }
 
   // 7. The type's own rule.
-  let decision: PolicyDecision;
+  let decision: RuleDecision;
   switch (item.type) {
     case 'add_context':
     case 'propose_mapping':
@@ -234,7 +316,7 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): PolicyDecision
 
   // 8. Unsure: low confidence, or work aimed at someone else.
   if (decision.decision === 'apply' && (item.confidence === 'unsure' || ['teammate', 'client', 'other'].includes(item.addressee))) {
-    return decided('apply_unsure', item.confidence === 'unsure' ? 'Applied, not sure.' : 'Applied; it is aimed at someone other than the Owner.');
+    return decided('apply_unsure', item.confidence === 'unsure' ? 'The agent is not sure of this one: check it.' : 'It is aimed at someone other than you: check it.');
   }
   return decision;
 }

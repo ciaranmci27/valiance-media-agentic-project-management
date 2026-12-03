@@ -37,7 +37,7 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/inbox/threads/:threadId', group: GROUP, scopes: READ,
-    description: 'One conversation, as the Inbox shows it: every email oldest first with its triage, attachments and linked tasks, the projects it is filed on, its plans (items with ids), replies owed, can_triage (whether the key\'s member may act on it) reply_draft (its newest) and reply_drafter (who writes a draft asked for here, or null). 404 for a conversation in an inbox the key cannot read. MCP: get_inbox_thread (bounded text).',
+    description: 'One conversation, as the Inbox shows it: every email oldest first with its triage, attachments and linked tasks, the projects it is filed on, its plans (items with ids; each email\'s newest live plan, with summary and, when it was planned again after a send back or an answer, earlier: the plan it replaced, read only), replies owed, can_triage (whether the key\'s member may act on it) reply_draft (its newest) and reply_drafter (who writes a draft asked for here, or null). 404 for a conversation in an inbox the key cannot read. MCP: get_inbox_thread (bounded text).',
     params: [threadParam],
   },
   {
@@ -53,7 +53,7 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'POST', path: '/api/v1/inbox/threads/:threadId/send-back', group: GROUP, scopes: PERSON,
-    description: `Back to the agent: the email (the newest by default) is New again and the agent plans it again; what its earlier plans still waited on settles as superseded. 409 when it already waits. Answers { message_id, superseded }.${PERSON_NOTE} MCP: send_inbox_thread_to_agent.`,
+    description: `Back to the agent: the email (the newest by default) is New again and the agent plans it again; what its earlier plans still waited on settles as superseded. The agent's next plan for it is new work: an idempotency_key (or Idempotency-Key header) used before the send back no longer replays the earlier plan. The thread then shows the new plan, with the one it replaced as plan.earlier. 409 when it already waits. Answers { message_id, superseded }.${PERSON_NOTE} MCP: send_inbox_thread_to_agent.`,
     params: [threadParam],
     body: [{ name: 'message_id', type: 'uuid', required: false, description: 'The email; the newest by default' }],
   },

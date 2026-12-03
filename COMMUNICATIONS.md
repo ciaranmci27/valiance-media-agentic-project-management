@@ -165,10 +165,35 @@ one pure policy (`triage-policy.ts`), then applies, stores and undoes them
 
 | Decision | Meaning |
 | --- | --- |
-| apply | done now |
-| apply_unsure | done now, shown as unsure, one tap to undo |
-| propose | waits for a person, who is notified (one bell notification per message) |
+| apply | done now, with Undo on its row |
+| propose | a suggestion: waits for a person, who adds or skips it and is notified (one bell notification per message). After 30 days unanswered it expires, and stays on the card, folded, as Expired |
 | reject | not done, with the reason |
+
+Plans from before 2.0.60 may also hold `apply_unsure` (applied, then shown as
+unsure). The policy no longer returns it; such rows read as applied, with Undo.
+
+**Suggestions first.** Every inbox starts with every agent change as a
+suggestion, the same rows with Add and Skip for email and meetings, inside the
+agent's card. An inbox's **Apply automatically** switch (`inboxes.auto_apply`,
+off by default) applies what the rules below allow instead, each with Undo.
+The person's own instruction to the agent (the Owner, or the inbox's person,
+writing to the agent: intent `owner_instruction`, such as "make a task for
+this") applies whatever the switch says: being told is the approval. It still
+meets every reject rule and the checks below.
+Whatever the switch says, these always wait for a person: strangers and
+prospects, a suspicious plan, a sender who is not verified (trust other than
+`trusted`), and any item whose intent is `money` or `account_risk` (security
+included). A question (`ask`) and a reply owed tell a person something rather
+than change work, so they keep the rules' decision either way. Reasons that
+only say "a suggestion" (`PLAIN_SUGGESTION_REASONS`) are left off the rows;
+any other reason (money, an unknown sender, a person set it) shows.
+
+Who changes the switch: on a personal inbox only its owner (Settings › Email ›
+Your inbox, or `PUT /api/v1/me/inboxes/:id`); on a shared inbox whoever
+manages inboxes (Settings › Email, `PUT /api/v1/inbox/inboxes/:id`). Agents
+never do: an agent sending a different value is 403 `people_only`. Only plans
+triage reads it, and meetings, which are always planned; an inbox on the
+older triage says so beside the switch.
 
 **Item intents.** Every item names why it exists:
 
@@ -198,19 +223,29 @@ one pure policy (`triage-policy.ts`), then applies, stores and undoes them
 
 **Who is speaking** is worked out by the app (`speaker.ts`), never by the
 agent: owner, teammate, client, client_colleague, prospect, machine or
-stranger. The app also records whether the agent was addressed.
+stranger. The app also records whether the agent was addressed. On a personal
+inbox its own person (the verified sender is the inbox's `owner_member_id`) is
+`owner`, like the workspace Owner on a shared inbox: their instruction to the
+agent, their mute, their copied mail and their forward with no note follow the
+Owner's rules below, with the Owner's voice but not the Owner's reach: what
+that person could not do themselves (a project or task they cannot open), what
+is outside the message's scope, and a field another person set wait as
+suggestions, exactly as their own Add would be held. Only the workspace Owner
+skips those checks. Anyone else keeps their class; a shared inbox is unchanged.
 
-**The policy, in order:**
+**The rules, in order** (what may happen at all; suggestions first then decides whether it applies or waits):
 1. Only the Owner mutes. Only the Owner or a teammate undoes earlier work. A client's cancel becomes a comment and a reply owed.
-2. The Owner writing to the agent is an instruction. Mail the Owner is copied on yields only the Owner's promises, what the Owner waits on, and context. A forward from the Owner with no note is context only.
+2. The Owner writing to the agent is an instruction (allowed). Mail the Owner is copied on yields only the Owner's promises, what the Owner waits on, and context. A forward from the Owner with no note is context only.
 3. A suspicious plan or an untrusted sender only proposes. An unknown sender proposes money and account matters.
 4. A blind copy only files, except that a reply owed and a question still reach a person as suggestions. Bulk mail only feeds money, account risk and context.
 5. Strangers and prospects reach no client work.
 6. A completed or archived project takes no new task. A project outside the message's scope is proposed, never refused.
-7. Facts, mappings and leads propose. A field a person set is proposed; one the agent set changes as unsure. Assignment, readiness and status wait for a person, except a teammate putting their own task in review.
-8. Low confidence, or work aimed at someone other than the Owner or the company, applies as unsure. A reminder with no date applies as unsure at most.
+7. Facts, mappings and leads propose. A field a person set is proposed; one the agent set may change. Assignment, readiness and status wait for a person, except a teammate putting their own task in review.
+8. Low confidence, work aimed at someone other than the Owner or the company, and a reminder with no date are allowed, with a reason saying what to check.
 
-Meeting notes suggest, however they arrive. A meeting is checked right after rule 1: links, filing and context apply, the rest proposes. An email sorted `meeting_notes` is sorted by its From address alone, which anyone can fake, so it comes after the Owner's instruction and the trust checks of rule 3: links and filing apply, the rest proposes.
+Meeting notes suggest, however they arrive. A meeting is checked right after rule 1: links, filing and context are allowed (applied only with Apply automatically on), the rest proposes. An email sorted `meeting_notes` is sorted by its From address alone, which anyone can fake, so it comes after the Owner's instruction and the trust checks of rule 3: links and filing are allowed, the rest proposes.
+
+**Send back.** A person sends a message back to the agent (`POST /api/v1/inbox/threads/:threadId/send-back`): what its plans still waited on is superseded and the message is New again (`requeued_at`). The agent's next plan is new work: an `idempotency_key` or `Idempotency-Key` header used before the send back no longer replays the earlier plan (`requeued.ts`); the older triage route does the same. The same agent card then shows the new reply; its header's **Replaced** shows the reply it replaced, read only, and **Latest** goes back (`plan.earlier` on the thread). One card, for email and meetings.
 
 **Live and shadow.** `inboxes.triage_mode` picks the triage an inbox runs:
 

@@ -30,7 +30,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_email_inbox',
     lead: 'Make a shared email inbox.',
-    detail: `Send the whole form, as Settings does: name, address, routing_local_part and routing_domain (empty takes the address's local part and the relay domain), handler_member_id (its agent, or null), enabled, retention_days, max_attachment_mb, agent_readable_types, summary_interval_minutes, filter_auto_mail, access_member_ids (who else reads it); handlers, defaults, aliases and triage_mode are optional. Who gets its decisions is an Owner's choice. ${MANAGE}`,
+    detail: `Send the whole form, as Settings does: name, address, routing_local_part and routing_domain (empty takes the address's local part and the relay domain), handler_member_id (its agent, or null), enabled, retention_days, max_attachment_mb, agent_readable_types, summary_interval_minutes, filter_auto_mail, access_member_ids (who else reads it); handlers, defaults, aliases, triage_mode and auto_apply (Apply automatically, I can undo; off by default) are optional. Who gets its decisions is an Owner's choice; auto_apply is a person's, never an agent's (403 people_only). ${MANAGE}`,
     input: inboxSettingsSchema,
     permission: 'inbound_email.triage',
     method: 'POST',
@@ -191,7 +191,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_my_inbox',
     lead: 'Change one of your own inboxes; send every field.',
-    detail: `address, handler_member_id, enabled and access_member_ids, all of them. ${PERSON_ONLY}`,
+    detail: `address, handler_member_id, enabled and access_member_ids, all of them; auto_apply (Apply automatically, I can undo) is optional and stays when left out. ${PERSON_ONLY}`,
     input: z.object({ inbox_id: inboxId, ...myInboxSchema.shape }).strict(),
     permission: 'tasks.read',
     module: 'inbox',

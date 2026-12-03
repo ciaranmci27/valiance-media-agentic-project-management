@@ -25,6 +25,7 @@ const inboxForm = [
   { name: 'handlers', type: '{ member_id | group_id }[]', required: false, description: 'Who else handles it; left out, they stay' },
   { name: 'aliases', type: 'string[]', required: false, description: 'Other addresses that reach it; left out, they stay' },
   { name: 'triage_mode', type: 'legacy|shadow|plans', required: false, description: 'Left out, it stays' },
+  { name: 'auto_apply', type: 'boolean', required: false, description: 'Apply automatically, I can undo (default false: the agent only suggests). On, what the triage policy allows is applied, with Undo; money, account matters, strangers, prospects and unverified senders still wait. Plans triage and meetings only. Left out, it stays. Only a person changes it: an agent sending a different value is 403 people_only' },
   { name: 'default_assignee_member_id / default_assignee_group_id', type: 'uuid | null', required: false, description: 'Who new work goes to (one of the pair)' },
   { name: 'default_project_id', type: 'uuid | null', required: false, description: 'The project used when a request names none' },
   { name: 'decision_member_id / decision_group_id', type: 'uuid | null', required: false, description: "Who gets its decisions (one of the pair). An Owner's choice: anyone else sending a change is 403" },
@@ -34,6 +35,7 @@ const myInboxForm = [
   { name: 'handler_member_id', type: 'uuid | null', required: true, description: 'One of your agents to sort it, or nobody' },
   { name: 'enabled', type: 'boolean', required: true, description: 'On or off' },
   { name: 'access_member_ids', type: 'uuid[]', required: true, description: 'Who else reads it' },
+  { name: 'auto_apply', type: 'boolean', required: false, description: 'Apply automatically, I can undo (default false: your agent only suggests). Left out, it stays' },
 ];
 
 /** Email setup: Settings > Email, your own inbox, a project's email. */

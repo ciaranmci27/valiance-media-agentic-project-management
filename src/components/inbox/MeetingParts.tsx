@@ -12,6 +12,7 @@ import {
   MEETING_PACKAGE_LABELS, type InboxAttachment, type InboxMeeting, type InboxPlanItem, type MeetingPackageKind,
 } from '@/lib/communications/inbox-types';
 import { formatDay, formatMeetingTime } from './inbox-badges';
+import { PLAIN_SUGGESTION_REASONS } from '@/lib/communications/triage-policy';
 
 /** Guests shown before "Show all": a long list folds. */
 const ATTENDEES_SHOWN = 4;
@@ -94,7 +95,7 @@ export function MeetingDetails({ meeting }: { meeting: InboxMeeting }) {
   );
 }
 
-/** A waiting suggestion as the checklist shows it: the plan item and the message it came from. */
+/** A waiting suggestion, an email's or a meeting's: the plan item as the card shows it. */
 export type MeetingSuggestion = InboxPlanItem;
 
 /** What Change may edit before adding: a suggested task's title and due date, a reminder's title. */
@@ -103,7 +104,7 @@ export interface SuggestionEdits {
   due_date?: string | null;
 }
 
-/** The line after Add all or Nothing to do, with its Undo while it is in reach. */
+/** The line Nothing to do leaves, with its Undo while it is in reach. */
 export interface SuggestionsOutcome {
   text: string;
   onUndo?: () => void;
@@ -125,15 +126,13 @@ const BODY_FOLD = 220;
  * One suggestion waiting for an OK: what it is, why it waits, and Add,
  * Change (title and due date first) or Skip. Nothing exists until it is added.
  */
-export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject, showReason = false, className = 'rounded-lg bg-white/[0.03] px-3 py-2.5' }: {
+export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject, className = 'rounded-lg bg-white/[0.03] px-3 py-2.5' }: {
   item: MeetingSuggestion;
   onAdd?: (item: MeetingSuggestion, edits?: SuggestionEdits) => Promise<boolean>;
   onSkip?: (item: MeetingSuggestion) => Promise<void>;
   pending: boolean;
   busy: boolean;
   showProject: boolean;
-  /** Why it waits for an OK (an email's proposal); a meeting's always wait, so they leave it out. */
-  showReason?: boolean;
   /** The row's own surface; inside a divided list it takes only padding. */
   className?: string;
 }) {
@@ -151,6 +150,8 @@ export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject,
     void onAdd?.(item, edits).then((added) => { if (added) setChanging(false); });
   };
   const name = headline(item);
+  // Why it waits, when that says more than "a suggestion" (money, an unknown sender, a person set it).
+  const reason = item.decision_reason && !PLAIN_SUGGESTION_REASONS.includes(item.decision_reason) ? item.decision_reason : null;
   // A comment's task opens where it lives, so the person can read it before adding to it.
   const taskHref = item.type === 'comment' && item.task_id && item.project_id ? `/projects/${item.project_id}?task=${item.task_id}` : null;
   const long = (item.body?.length ?? 0) > BODY_FOLD;
@@ -179,7 +180,7 @@ export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject,
             )}
           </p>
           {showProject && item.project_name && <p className="mt-0.5 truncate text-[11px] text-zinc-400">{item.project_name}</p>}
-          {showReason && item.decision_reason && <p className="mt-1 break-words text-xs text-zinc-300 [overflow-wrap:anywhere]">{item.decision_reason}</p>}
+          {reason && <p className="mt-1 break-words text-xs text-zinc-300 [overflow-wrap:anywhere]">{reason}</p>}
           {item.body && (
             <div className="mt-1">
               <p className={`whitespace-pre-line break-words text-xs leading-relaxed text-zinc-300 [overflow-wrap:anywhere] ${long && !open ? 'line-clamp-3' : ''}`}>

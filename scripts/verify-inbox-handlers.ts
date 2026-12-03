@@ -219,10 +219,11 @@ async function seed(db: PGlite) {
     INSERT INTO pm.group_members (group_id, member_id, role) VALUES
       ('${ids.support}', '${ids.mia}', 'member'), ('${ids.support}', '${ids.nina}', 'lead'), ('${ids.bots}', '${ids.gale}', 'member');
     UPDATE pm.business_settings SET inbound_email_domain = 'relay.example.test';
-    INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode) VALUES
-      ('${ids.inboxA}', 'Scout', 'scout@agency.example', '${ids.scout}', 'plans'),
-      ('${ids.inboxB}', 'Atlas', 'atlas@agency.example', '${ids.atlas}', 'plans'),
-      ('${ids.inboxC}', 'Spare', 'spare@agency.example', NULL, 'plans');
+    -- Apply automatically on: these plans test where applied work goes (assignees, defaults).
+    INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode, auto_apply) VALUES
+      ('${ids.inboxA}', 'Scout', 'scout@agency.example', '${ids.scout}', 'plans', true),
+      ('${ids.inboxB}', 'Atlas', 'atlas@agency.example', '${ids.atlas}', 'plans', true),
+      ('${ids.inboxC}', 'Spare', 'spare@agency.example', NULL, 'plans', true);
   `);
   for (const member of [ids.mia, ids.nina]) {
     await db.query("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'projects.read_all', 'api', 'deny'), ($1, 'projects.read_all', 'app', 'deny') ON CONFLICT DO NOTHING", [member]);

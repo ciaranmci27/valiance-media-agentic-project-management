@@ -1,5 +1,6 @@
 import { inboxAgentName, syncWaitingNotification, type PlanMessage } from './plans';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { forgetStoredAnswers } from './requeued';
 import { linkMaker } from './link-maker';
 import { API_ENDPOINT_PERMISSION_SET, type AccessChannel, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { accessAllows, accessAllowsProject, apiKeyAllows } from '@/lib/api/access';
@@ -1223,6 +1224,7 @@ export async function sendBackToAgent(ctx: InboxContext, threadId: string, messa
   const { error } = await comms(ctx.service).from('messages')
     .update({ status: 'new', reviewed_at: null, reviewed_by: null }).eq('id', target.id).neq('status', 'receiving');
   if (error) throw error;
+  await forgetStoredAnswers(ctx.service, target.id);
   return { message_id: target.id, superseded: superseded.length };
 }
 
@@ -1278,6 +1280,7 @@ export async function answerAgentQuestion(ctx: InboxContext, threadId: string, m
   const { error } = await comms(ctx.service).from('messages')
     .update({ status: 'new', reviewed_at: null, reviewed_by: null }).eq('id', target.id).neq('status', 'receiving');
   if (error) throw error;
+  await forgetStoredAnswers(ctx.service, target.id);
   // A plan's open question on the conversation is answered. Bookkeeping only:
   // the answer is stored and with the agent whatever happens here.
   try {
@@ -1335,15 +1338,23 @@ function planItemLabel(item: Row, project: (id: string) => string | null, task: 
   }
 }
 
-/** The newest live plan per message on a thread, and its open and settled replies owed. */
+/**
+ * The newest live plan per message on a thread (with the one before it, the
+ * reply it replaced, when the message was planned again), and the thread's
+ * open and settled replies owed.
+ */
 async function threadPlans(ctx: InboxContext, threadId: string, messageIds: string[]) {
   const plans = messageIds.length
-    ? await many<{ id: string; message_id: string; status: InboxPlan['status']; created_at: string }>(comms(ctx.service).from('plans')
-      .select('id, message_id, status, created_at').eq('conversation_id', threadId).eq('mode', 'live').order('created_at', { ascending: false }))
+    ? await many<{ id: string; message_id: string; status: InboxPlan['status']; created_at: string; summary: string | null }>(comms(ctx.service).from('plans')
+      .select('id, message_id, status, created_at, summary').eq('conversation_id', threadId).eq('mode', 'live').order('created_at', { ascending: false }))
     : [];
   const newest = new Map<string, (typeof plans)[number]>();
-  for (const plan of plans) if (!newest.has(plan.message_id)) newest.set(plan.message_id, plan);
-  const planIds = [...newest.values()].map((plan) => plan.id);
+  const earlier = new Map<string, (typeof plans)[number]>();
+  for (const plan of plans) {
+    if (!newest.has(plan.message_id)) newest.set(plan.message_id, plan);
+    else if (!earlier.has(plan.message_id)) earlier.set(plan.message_id, plan);
+  }
+  const planIds = [...newest.values(), ...earlier.values()].map((plan) => plan.id);
   const [items, points] = await Promise.all([
     planIds.length
       ? many<Row & { plan_id: string; position: number }>(comms(ctx.service).from('plan_items')
@@ -1359,13 +1370,12 @@ async function threadPlans(ctx: InboxContext, threadId: string, messageIds: stri
     points,
     forMessage(messageId: string, project: (id: string) => string | null, task: (id: string) => string | null,
       done: { task: (id: string) => boolean; reminder: (id: string) => boolean }): InboxPlan | null {
-      const plan = newest.get(messageId);
-      if (!plan) return null;
-      return {
-        id: plan.id,
-        status: plan.status,
-        created_at: plan.created_at,
-        items: items.filter((item) => item.plan_id === plan.id && item.type !== 'ask').map((item): InboxPlanItem => ({
+      const present = (one: (typeof plans)[number]): InboxPlan => ({
+        id: one.id,
+        status: one.status,
+        created_at: one.created_at,
+        summary: one.summary,
+        items: items.filter((item) => item.plan_id === one.id && item.type !== 'ask').map((item): InboxPlanItem => ({
           id: item.id as string,
           type: item.type as string,
           intent: item.intent as string,
@@ -1392,7 +1402,11 @@ async function threadPlans(ctx: InboxContext, threadId: string, messageIds: stri
               : typeof ((item.result ?? {}) as Row).reminder_id === 'string' && done.reminder(((item.result ?? {}) as Row).reminder_id as string),
           } : {}),
         })),
-      };
+      });
+      const plan = newest.get(messageId);
+      if (!plan) return null;
+      const replaced = earlier.get(messageId);
+      return { ...present(plan), ...(replaced ? { earlier: present(replaced) } : {}) };
     },
   };
 }

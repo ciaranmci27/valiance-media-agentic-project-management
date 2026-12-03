@@ -4,6 +4,7 @@ import { describeRule, liveRuleFor, liveRulesForKey, readRules, ruleInboxOf, rul
 import { assertCanManageInboxes, assertId, canManageInboxes, InboxError, loadTriageableThread, many, one, type InboxContext } from './inbox-service';
 import { actingForOf, triageableInboxIdsFor } from './inbox-visibility';
 import { domainOf, organizationalDomain } from './email/addresses';
+import { forgetStoredAnswers } from './requeued';
 import { comms } from '@/lib/communications/db';
 
 /**
@@ -179,6 +180,7 @@ export async function moveToInbox(ctx: InboxContext, threadId: string, messageId
     ...(rule ? { sender_rule_id: rule.id } : {}),
   }).eq('id', message.id).eq('status', 'ignored');
   if (error) throw error;
+  await forgetStoredAnswers(ctx.service, message.id);
   return { message_id: message.id, rule };
 }
 

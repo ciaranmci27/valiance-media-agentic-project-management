@@ -18,7 +18,8 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
-import { OWNERS_READ_PERSONAL_LINE, type InboxSettings, type MyInboxInput } from '@/lib/communications/inbox-types';
+import { AUTO_APPLY_WORDS, OWNERS_READ_PERSONAL_LINE, type InboxSettings, type MyInboxInput } from '@/lib/communications/inbox-types';
+import { AutoApplyToggle } from '@/components/settings/email/InboxForm';
 import type { TeamMember } from '@/lib/types';
 
 /**
@@ -38,6 +39,8 @@ interface FormState {
   address: string;
   handler: string;
   access_member_ids: string[];
+  /** Apply automatically, I can undo (off: your agent only suggests). */
+  auto_apply: boolean;
 }
 
 const byName = (a: TeamMember, b: TeamMember) => a.name.localeCompare(b.name);
@@ -53,6 +56,7 @@ function inputOf(form: FormState, enabled: boolean): MyInboxInput {
     handler_member_id: handler,
     enabled,
     access_member_ids: form.access_member_ids.filter((id) => id !== handler),
+    auto_apply: form.auto_apply,
   };
 }
 
@@ -80,7 +84,7 @@ export function PersonalInboxSection() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<InboxSettings | null>(null);
-  const [form, setForm] = useState<FormState>({ address: '', handler: '', access_member_ids: [] });
+  const [form, setForm] = useState<FormState>({ address: '', handler: '', access_member_ids: [], auto_apply: false });
   const [addressError, setAddressError] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
 
@@ -135,8 +139,8 @@ export function PersonalInboxSection() {
   const openForm = (inbox: InboxSettings | null) => {
     if (inbox && togglingRef.current.has(inbox.id)) return;
     setForm(inbox
-      ? { address: inbox.address, handler: inbox.handler_member_id ?? NOBODY, access_member_ids: inbox.access_member_ids.filter((id) => id !== inbox.handler_member_id) }
-      : { address: '', handler: agents.length === 1 ? agents[0].id : '', access_member_ids: [] });
+      ? { address: inbox.address, handler: inbox.handler_member_id ?? NOBODY, access_member_ids: inbox.access_member_ids.filter((id) => id !== inbox.handler_member_id), auto_apply: inbox.auto_apply }
+      : { address: '', handler: agents.length === 1 ? agents[0].id : '', access_member_ids: [], auto_apply: false });
     setAddressError(undefined);
     setEditing(inbox);
     setFormOpen(true);
@@ -419,6 +423,12 @@ function MyInboxForm({
         <p className="text-xs text-zinc-400">Optional, for example an assistant. Nobody else sees it.</p>
       </div>
 
+      {handler && (
+        <div className="max-w-xl">
+          <AutoApplyToggle checked={form.auto_apply} triageMode={editing?.triage_mode ?? 'plans'} onChange={(checked) => onChange({ ...form, auto_apply: checked })} />
+        </div>
+      )}
+
       <div className="flex gap-2 pt-4 border-t border-white/[0.08]">
         <Button type="submit" disabled={saving}>
           {saving ? 'Saving...' : editing ? 'Save changes' : 'Connect'}
@@ -524,6 +534,12 @@ function MyInboxCard({
           <dt className="text-zinc-400">Who else can read it</dt>
           <dd className="text-zinc-200 break-words">{others.length ? others.join(', ') : 'Nobody else'}</dd>
         </div>
+        {inbox.handler_member_id && (
+          <div className="min-w-0">
+            <dt className="text-zinc-400">{handler ? `${handler.name}'s changes` : "The agent's changes"}</dt>
+            <dd className="text-zinc-200">{inbox.auto_apply ? AUTO_APPLY_WORDS.on : AUTO_APPLY_WORDS.off}</dd>
+          </div>
+        )}
       </dl>
 
       {/* While waiting, the checklist below says so; the line would repeat it. */}

@@ -58,6 +58,28 @@ function requirePersonal(ctx: InboxContext) {
   }
 }
 
+/**
+ * Apply automatically is a person's choice, never an agent's: an agent may
+ * send the value back unchanged (a whole form read and sent back), never a
+ * different one. Who the person must be is the caller's check: a personal
+ * inbox's owner (updateMyInbox), or whoever manages a shared one (updateInbox).
+ */
+function assertCanSetAutoApply(ctx: InboxContext, before: Pick<InboxSettings, 'auto_apply'>, value: boolean | undefined) {
+  if (value === undefined || value === before.auto_apply) return;
+  if (ctx.access.role === 'agent') {
+    throw new InboxError(403, 'Only a person turns Apply automatically on or off, never an agent.', 'people_only');
+  }
+}
+
+async function saveAutoApply(ctx: InboxContext, id: string, before: Pick<InboxSettings, 'auto_apply'>, value: boolean | undefined) {
+  if (value === undefined || value === before.auto_apply) return;
+  const { error } = await comms(ctx.service).from('inboxes').update({ auto_apply: value }).eq('id', id);
+  if (error) {
+    if (isMissingSchema(error)) throw new InboxError(409, 'Apply automatically needs the 20261202100000_suggestions_first migration first.');
+    throw error;
+  }
+}
+
 const PERSONAL_INBOX_LOCKED = "This is someone's personal inbox. Only they change it; you can turn it off or on.";
 
 async function many<T extends Row>(query: PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
@@ -84,29 +106,35 @@ async function projectAddressCount(service: SupabaseClient, inboxId: string): Pr
   return count ?? 0;
 }
 
-/** What an inbox has beside its row: its handlers and its defaults. */
+/** What an inbox has beside its row: its handlers, its defaults and Apply automatically. */
 interface InboxExtras {
   handlers: InboxHandler[];
   defaults: InboxDefaults;
+  autoApply: boolean;
 }
 
-const NO_EXTRAS: InboxExtras = { handlers: [], defaults: NO_DEFAULTS };
+const NO_EXTRAS: InboxExtras = { handlers: [], defaults: NO_DEFAULTS, autoApply: false };
 
 /** Each inbox's handlers (primary first) and defaults; none before the migration. */
 async function inboxExtras(service: SupabaseClient, ids: string[]): Promise<Map<string, InboxExtras>> {
   const out = new Map<string, InboxExtras>();
   if (ids.length === 0) return out;
-  const [handlers, defaults] = await Promise.all([
+  const [handlers, defaults, autoApply] = await Promise.all([
     inboxHandlerRows(service, ids),
     comms(service).from('inboxes').select(`id, ${DEFAULT_COLUMNS}`).in('id', ids),
+    // Read apart, so a database without the column (before 20261202100000) still lists its defaults.
+    comms(service).from('inboxes').select('id, auto_apply').in('id', ids),
   ]);
   if (defaults.error && !isMissingSchema(defaults.error)) throw defaults.error;
+  if (autoApply.error && !isMissingSchema(autoApply.error)) throw autoApply.error;
   const defaultsById = new Map(((defaults.error ? [] : defaults.data ?? []) as Row[]).map((row) => [row.id as string, readDefaults(row)]));
+  const autoApplied = new Set(((autoApply.error ? [] : autoApply.data ?? []) as Row[]).filter((row) => row.auto_apply === true).map((row) => row.id as string));
   for (const id of ids) {
     out.set(id, {
       handlers: handlers.filter((row) => row.inbox_id === id)
         .map((row) => ({ member_id: row.handler_member_id, group_id: row.handler_group_id, is_primary: row.is_primary })),
       defaults: defaultsById.get(id) ?? NO_DEFAULTS,
+      autoApply: autoApplied.has(id),
     });
   }
   return out;
@@ -129,6 +157,7 @@ function present(row: Row, access: string[], messages: number, projectAddresses:
     filter_auto_mail: Boolean(row.filter_auto_mail),
     aliases: (row.aliases as string[] | null) ?? [],
     triage_mode: ((row.triage_mode as string | null) ?? 'legacy') as InboxSettings['triage_mode'],
+    auto_apply: extras.autoApply,
     verification_code: row.verification_code as string,
     verified_at: (row.verified_at as string | null) ?? null,
     last_received_at: (row.last_received_at as string | null) ?? null,
@@ -369,6 +398,7 @@ async function inboxById(ctx: InboxContext, id: string, owner: { shared: true } 
 
 export async function createInbox(ctx: InboxContext, input: InboxSettingsRequest): Promise<InboxSettings> {
   requireManage(ctx);
+  assertCanSetAutoApply(ctx, { auto_apply: false }, input.auto_apply);
   const { address, memberIds, aliases } = await validate(ctx, input);
   const patch = await defaultsPatch(ctx, input, null);
   const { data, error } = await comms(ctx.service).from('inboxes').insert({
@@ -390,6 +420,7 @@ export async function createInbox(ctx: InboxContext, input: InboxSettingsRequest
   }).select('id').single();
   if (error) friendly(error);
   const id = (data as { id: string }).id;
+  await saveAutoApply(ctx, id, { auto_apply: false }, input.auto_apply);
   await saveHandlersAndDefaults(ctx, id, input, patch);
   await setAccess(ctx, id, memberIds);
   return inboxById(ctx, id);
@@ -398,7 +429,8 @@ export async function createInbox(ctx: InboxContext, input: InboxSettingsRequest
 export async function updateInbox(ctx: InboxContext, inboxId: string, input: InboxSettingsRequest): Promise<InboxSettings> {
   requireManage(ctx);
   const id = assertId(inboxId, 'inbox id');
-  await inboxById(ctx, id, { shared: true });
+  const before = await inboxById(ctx, id, { shared: true });
+  assertCanSetAutoApply(ctx, before, input.auto_apply);
   const { address, memberIds, aliases } = await validate(ctx, input);
   const patch = await defaultsPatch(ctx, input, await inboxDefaults(ctx.service, id));
   const { error } = await comms(ctx.service).from('inboxes').update({
@@ -417,6 +449,7 @@ export async function updateInbox(ctx: InboxContext, inboxId: string, input: Inb
     ...(input.triage_mode ? { triage_mode: input.triage_mode } : {}),
   }).eq('id', id);
   if (error) friendly(error);
+  await saveAutoApply(ctx, id, before, input.auto_apply);
   await saveHandlersAndDefaults(ctx, id, input, patch);
   await setAccess(ctx, id, memberIds);
   return inboxById(ctx, id);
@@ -516,6 +549,7 @@ export async function createMyInbox(ctx: InboxContext, input: MyInboxRequest): P
   }).select('id').single();
   if (error) friendly(error);
   const id = (data as { id: string }).id;
+  await saveAutoApply(ctx, id, { auto_apply: false }, input.auto_apply);
   await setAccess(ctx, id, memberIds);
   return inboxById(ctx, id, { memberId: ctx.memberId });
 }
@@ -523,7 +557,8 @@ export async function createMyInbox(ctx: InboxContext, input: MyInboxRequest): P
 export async function updateMyInbox(ctx: InboxContext, inboxId: string, input: MyInboxRequest): Promise<InboxSettings> {
   requirePersonal(ctx);
   const id = assertId(inboxId, 'inbox id');
-  await inboxById(ctx, id, { memberId: ctx.memberId });
+  const before = await inboxById(ctx, id, { memberId: ctx.memberId });
+  assertCanSetAutoApply(ctx, before, input.auto_apply);
   const { address, memberIds } = await validateMine(ctx, input);
   const { error } = await comms(ctx.service).from('inboxes').update({
     address,
@@ -531,6 +566,7 @@ export async function updateMyInbox(ctx: InboxContext, inboxId: string, input: M
     enabled: input.enabled,
   }).eq('id', id).eq('owner_member_id', ctx.memberId);
   if (error) friendly(error);
+  await saveAutoApply(ctx, id, before, input.auto_apply);
   await setAccess(ctx, id, memberIds);
   return inboxById(ctx, id, { memberId: ctx.memberId });
 }

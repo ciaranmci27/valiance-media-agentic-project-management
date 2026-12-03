@@ -12,6 +12,7 @@ import { Toggle } from '@/components/ui/inputs/Toggle';
 import { NumberInput } from '@/components/ui/inputs/NumberInput';
 import {
   AGENT_READABLE_TYPES,
+  AUTO_APPLY_WORDS,
   type AgentReadableType,
   type InboxSettings,
   type InboxSettingsInput,
@@ -74,6 +75,7 @@ export function inboxInput(inbox: InboxSettings): InboxSettingsInput {
     summary_interval_minutes: inbox.summary_interval_minutes,
     filter_auto_mail: inbox.filter_auto_mail,
     triage_mode: inbox.triage_mode,
+    auto_apply: inbox.auto_apply,
     access_member_ids: inbox.access_member_ids,
   };
 }
@@ -101,6 +103,8 @@ export interface InboxFormState {
   agent_readable_types: AgentReadableType[];
   filter_auto_mail: boolean;
   triage_mode: 'legacy' | 'shadow' | 'plans';
+  /** Apply automatically, I can undo (off: the agent only suggests). */
+  auto_apply: boolean;
   access_member_ids: string[];
   /** Who else handles it beside the main handler: member ids, and groups as group:<id>. */
   extra_handlers: string[];
@@ -132,6 +136,7 @@ export function emptyInboxForm(team: TeamMember[]): InboxFormState {
     agent_readable_types: [...AGENT_READABLE_TYPES],
     filter_auto_mail: true,
     triage_mode: 'plans',
+    auto_apply: false,
     access_member_ids: [],
     extra_handlers: [],
     default_assignee: '',
@@ -167,6 +172,7 @@ export function formFromInbox(inbox: InboxSettings, team: TeamMember[]): InboxFo
     agent_readable_types: [...inbox.agent_readable_types],
     filter_auto_mail: inbox.filter_auto_mail,
     triage_mode: inbox.triage_mode,
+    auto_apply: inbox.auto_apply,
     access_member_ids: [...inbox.access_member_ids],
     extra_handlers: (inbox.handlers ?? []).filter((h) => !h.is_primary)
       .map((h) => pickerOf(h.member_id, h.group_id)).filter(Boolean),
@@ -236,6 +242,7 @@ export function inboxRequest(form: InboxFormState, enabled: boolean, { decisions
     summary_interval_minutes: Number(form.summary_interval_minutes),
     filter_auto_mail: form.filter_auto_mail,
     triage_mode: form.triage_mode,
+    auto_apply: form.auto_apply,
     // The handler can always read its inbox.
     access_member_ids: unique([...form.access_member_ids, ...(handler ? [handler] : [])]),
     handlers: [...extras.ownerIds.map((member_id) => ({ member_id })), ...extras.groupIds.map((group_id) => ({ group_id }))],
@@ -402,6 +409,11 @@ export function InboxForm({
           {form.handler_kind === 'none' || handler ? handlerSentence(handler) : 'Choose who reads it.'}
           {form.handler_kind === 'agent' && agents.length === 0 && ' No agents on the team yet.'}
         </p>
+        {form.handler_kind === 'agent' && (
+          <div className="max-w-xl">
+            <AutoApplyToggle checked={form.auto_apply} triageMode={form.triage_mode} onChange={(checked) => onChange('auto_apply', checked)} />
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -627,5 +639,26 @@ export function InboxForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Apply automatically, I can undo: the same switch on a shared inbox (here)
+ * and on your own (Your inbox). Off, it reads "Ask me first". On the older
+ * triage it says it covers the inbox's meetings only, since only plans
+ * (and meetings, which are always planned) follow it.
+ */
+export function AutoApplyToggle({ checked, triageMode, onChange }: {
+  checked: boolean;
+  triageMode: InboxSettings['triage_mode'];
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <Toggle
+      label={<>{AUTO_APPLY_WORDS.label}<span className="ml-2 text-xs font-normal text-zinc-400">{checked ? AUTO_APPLY_WORDS.onSwitch : AUTO_APPLY_WORDS.off}</span></>}
+      checked={checked}
+      onChange={onChange}
+      description={triageMode === 'plans' ? AUTO_APPLY_WORDS.help : `${AUTO_APPLY_WORDS.help} ${AUTO_APPLY_WORDS.olderTriage}`}
+    />
   );
 }

@@ -9,7 +9,7 @@ import { CopyValueButton, relativeTime } from '@/components/settings/EmailConnec
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { TRIAGE_MODE_OPTIONS, handlerSentence } from '@/components/settings/email/InboxForm';
 import { currentError, inboxStatus, STATUS_DOT } from '@/components/settings/email/inbox-status';
-import type { InboxSettings } from '@/lib/communications/inbox-types';
+import { AUTO_APPLY_WORDS, type InboxSettings } from '@/lib/communications/inbox-types';
 import type { TeamMember } from '@/lib/types';
 
 /**
@@ -152,6 +152,12 @@ export function InboxCard({
           <dt className="text-zinc-400">Triage</dt>
           <dd className="text-zinc-200">{triage}</dd>
         </div>
+        {handler?.role === 'agent' && (
+          <div className="min-w-0">
+            <dt className="text-zinc-400">The agent&apos;s changes</dt>
+            <dd className="text-zinc-200">{inbox.auto_apply ? AUTO_APPLY_WORDS.on : AUTO_APPLY_WORDS.off}</dd>
+          </div>
+        )}
         {(assignee || defaultProject || decider) && (
           <div className="min-w-0 sm:col-span-2">
             <dt className="text-zinc-400">When a request leaves it out</dt>

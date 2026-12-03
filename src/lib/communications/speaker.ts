@@ -8,6 +8,8 @@
  *
  * - owner / teammate: the verified teammate behind the message
  *   (sender_member_id: an active person whose From passed DKIM), by role;
+ *   on a personal inbox its own person is owner too (the inbox's
+ *   owner_member_id), since that inbox's agent takes instructions from them;
  * - machine: automated or bulk mail, or a notification or marketing sort;
  * - prospect: the sender is a live lead's email address;
  * - client: the sender maps to a project (a contact, client address or domain);
@@ -42,14 +44,14 @@ export async function messageFacts(supabase: SupabaseClient, messageId: string):
   const row = message as Row;
   const [participants, inbox, candidates, filed] = await Promise.all([
     comms(supabase).from('participants').select('kind, address').eq('message_id', messageId),
-    comms(supabase).from('inboxes').select('address, routing_address, handler_member_id').eq('id', row.inbox_id as string).single(),
+    comms(supabase).from('inboxes').select('address, routing_address, handler_member_id, owner_member_id').eq('id', row.inbox_id as string).single(),
     comms(supabase).from('message_candidates').select('project_id').eq('message_id', messageId).limit(1),
     comms(supabase).from('conversation_projects').select('source').eq('conversation_id', row.thread_id as string),
   ]);
   for (const result of [participants, inbox, candidates, filed]) if (result.error) throw result.error;
   const recipients = (participants.data ?? []) as { kind: string; address: string }[];
   const fromAddress = recipients.find((r) => r.kind === 'from')?.address ?? null;
-  const box = inbox.data as { address: string; routing_address: string; handler_member_id: string | null };
+  const box = inbox.data as { address: string; routing_address: string; handler_member_id: string | null; owner_member_id?: string | null };
   const senderMemberId = (row.sender_member_id as string | null) ?? null;
 
   // The other handlers: member handlers, and the members of handler groups.
@@ -85,7 +87,9 @@ export async function messageFacts(supabase: SupabaseClient, messageId: string):
   const footerOnly = row.auto_mail_reason === UNSUBSCRIBE_FOOTER_REASON && row.kind === 'person';
   const machine = (!!row.auto_mail_reason && !footerOnly) || row.kind === 'notification' || row.kind === 'marketing';
   let speaker: Speaker;
-  if (sender) speaker = sender.role === 'owner' ? 'owner' : 'teammate';
+  // The instruction-giver: the workspace Owner, and on a personal inbox its own person (the
+  // verified sender is the inbox's owner_member_id), who stands to their agent as the Owner does.
+  if (sender) speaker = sender.role === 'owner' || (!!box.owner_member_id && sender.id === box.owner_member_id) ? 'owner' : 'teammate';
   else if (machine) speaker = 'machine';
   else if ((leads.data ?? []).length > 0) speaker = 'prospect';
   else if ((candidates.data ?? []).length > 0) speaker = 'client';
@@ -107,6 +111,7 @@ export async function messageFacts(supabase: SupabaseClient, messageId: string):
     addressedToAgent,
     suspicious: false,
     ownerForwardWithoutNote: speaker === 'owner' && forwarded && (note ?? '').length < 3,
+    inboxPerson: !!sender && sender.role !== 'owner' && !!box.owner_member_id && sender.id === box.owner_member_id,
     ...meetingFacts(row),
     fromAddress,
     senderMemberId,

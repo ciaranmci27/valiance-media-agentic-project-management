@@ -295,6 +295,43 @@ async function main() {
     const created = await settings.createMyInbox(ned, { address: 'ned@partner.example', handler_member_id: ids.scout, enabled: true, access_member_ids: [] });
     check('settings: a Member connects their own inbox, owned by them, its agent granted', created.owner_member_id === ids.ned && created.access_member_ids.includes(ids.scout));
     check('settings: their list holds only their own', (await settings.listMyInboxes(ned)).inboxes.every((row) => row.owner_member_id === ids.ned));
+    // Apply automatically: off for every inbox; a personal inbox's owner changes theirs, whoever
+    // manages inboxes changes a shared one, and an agent never does.
+    check('auto apply: a new inbox asks first', created.auto_apply === false, created.auto_apply);
+    const miaInbox = (await settings.listMyInboxes(mia)).inboxes.find((row) => row.id === ids.personal)!;
+    check('auto apply: an existing inbox asks first too', miaInbox.auto_apply === false, miaInbox.auto_apply);
+    const miaOn = await settings.updateMyInbox(mia, ids.personal, {
+      address: miaInbox.address, handler_member_id: miaInbox.handler_member_id, enabled: true,
+      access_member_ids: miaInbox.access_member_ids.filter((id) => id !== miaInbox.handler_member_id), auto_apply: true,
+    });
+    const [miaRow] = (await db.query<Row>('SELECT auto_apply FROM pm.inboxes WHERE id = $1', [ids.personal])).rows;
+    check('auto apply: the owner of a personal inbox turns it on', miaOn.auto_apply === true && miaRow.auto_apply === true, [miaOn.auto_apply, miaRow]);
+    const sharedNow = (await settings.listInboxSettings(owner)).inboxes.find((row) => row.id === ids.shared)!;
+    const sharedForm = {
+      name: sharedNow.name, address: sharedNow.address, routing_local_part: sharedNow.routing_local_part, routing_domain: sharedNow.routing_domain,
+      handler_member_id: sharedNow.handler_member_id, enabled: sharedNow.enabled, retention_days: sharedNow.retention_days,
+      max_attachment_mb: sharedNow.max_attachment_mb, agent_readable_types: sharedNow.agent_readable_types,
+      summary_interval_minutes: sharedNow.summary_interval_minutes, filter_auto_mail: sharedNow.filter_auto_mail, access_member_ids: sharedNow.access_member_ids,
+    };
+    // An agent that manages inboxes (granted on the API) is still an agent.
+    const managingAgent = { ...owner, memberId: ids.scout, access: { ...owner.access, role: 'agent' as const, member_id: ids.scout } };
+    check('auto apply: an agent that manages inboxes cannot turn it on', await status(() => settings.updateInbox(managingAgent, ids.shared, { ...sharedForm, auto_apply: true })) === 403);
+    const [sharedRow] = (await db.query<Row>('SELECT auto_apply FROM pm.inboxes WHERE id = $1', [ids.shared])).rows;
+    check('auto apply: so the shared inbox still asks first', sharedRow.auto_apply === false, sharedRow);
+    check('auto apply: the agent may send it back unchanged with the rest of the form',
+      (await settings.updateInbox(managingAgent, ids.shared, { ...sharedForm, auto_apply: false })).auto_apply === false);
+    check('auto apply: nor can an agent create a shared inbox with it on', await status(() => settings.createInbox(managingAgent, {
+      ...sharedForm, name: 'Agent made', address: 'agentmade@agency.example', routing_local_part: '', auto_apply: true,
+    })) === 403);
+    check('auto apply: a Member who does not manage inboxes cannot change a shared one', await status(() => settings.updateInbox(ned, ids.shared, { ...sharedForm, auto_apply: true })) === 403);
+    const sharedOn = await settings.updateInbox(owner, ids.shared, { ...sharedForm, auto_apply: true });
+    check('auto apply: an Owner turns it on for a shared inbox', sharedOn.auto_apply === true, sharedOn.auto_apply);
+    check('auto apply: left out of the form, it stays as it is', (await settings.updateInbox(owner, ids.shared, sharedForm)).auto_apply === true);
+    await settings.updateInbox(owner, ids.shared, { ...sharedForm, auto_apply: false });
+    await settings.updateMyInbox(mia, ids.personal, {
+      address: miaInbox.address, handler_member_id: miaInbox.handler_member_id, enabled: true,
+      access_member_ids: miaInbox.access_member_ids.filter((id) => id !== miaInbox.handler_member_id), auto_apply: false,
+    });
     check('settings: nobody edits another member\'s inbox through Your inbox', await status(() => settings.updateMyInbox(ned, ids.personal, {
       address: 'x@agency.example', handler_member_id: null, enabled: true, access_member_ids: [],
     })) === 404);

@@ -121,6 +121,18 @@ export function inboxDisplayName(inbox: Pick<InboxSummary, 'name' | 'owner'>, vi
 }
 
 /** The one line a personal inbox's people see while Owners may read it. */
+/** Settings > Email: the words for an inbox's Apply automatically switch, the same on a personal and a shared inbox. */
+export const AUTO_APPLY_WORDS = {
+  label: 'Apply automatically',
+  help: 'Off: the agent suggests and you approve. On: it applies what it is sure of and you can undo. Money, account and unknown senders always wait for you.',
+  /** An inbox on the older triage: its email is not planned, but its meetings always are. */
+  olderTriage: 'This inbox runs the current triage for email, so this covers its meetings only.',
+  /** Beside the switch, and on the inbox's card. */
+  off: 'Ask me first',
+  onSwitch: 'On, with Undo',
+  on: 'Applied automatically, with Undo',
+} as const;
+
 export const OWNERS_READ_PERSONAL_LINE = 'Owners in this workspace can read personal inboxes';
 
 export interface ThreadProject {
@@ -352,7 +364,15 @@ export interface InboxPlan {
   id: string;
   status: 'applying' | 'applied' | 'partial' | 'undone';
   created_at: string;
+  /** What the agent said about the message in this reply. */
+  summary?: string | null;
   items: InboxPlanItem[];
+  /**
+   * The reply this one replaced: the message's live plan before it, when the
+   * message was planned again (sent back, or its question answered). Read
+   * only; shown behind the card's Replaced toggle.
+   */
+  earlier?: InboxPlan | null;
 }
 
 export interface InboxReplyPoint {
@@ -564,6 +584,12 @@ export interface InboxSettings {
   aliases: string[];
   /** Which triage runs it: legacy (the older one), shadow (both; plans only recorded), plans. */
   triage_mode: 'legacy' | 'shadow' | 'plans';
+  /**
+   * Apply automatically, I can undo: what the triage policy allows is applied
+   * (with Undo) instead of waiting as a suggestion. Off by default. Money,
+   * account matters, strangers, prospects and unverified senders always wait.
+   */
+  auto_apply: boolean;
   verification_code: string;
   verified_at: string | null;
   last_received_at: string | null;
@@ -637,6 +663,8 @@ export interface MyInboxInput {
   handler_member_id: string | null;
   enabled: boolean;
   access_member_ids: string[];
+  /** Apply automatically; left out, it stays as it is. */
+  auto_apply?: boolean;
 }
 
 export interface InboxSettingsInput {
@@ -653,6 +681,8 @@ export interface InboxSettingsInput {
   filter_auto_mail: boolean;
   aliases?: string[];
   triage_mode?: 'legacy' | 'shadow' | 'plans';
+  /** Apply automatically; left out, it stays as it is. People only. */
+  auto_apply?: boolean;
   access_member_ids: string[];
   /** The handlers beside the primary; left out, they stay as they are. */
   handlers?: { member_id?: string; group_id?: string }[];

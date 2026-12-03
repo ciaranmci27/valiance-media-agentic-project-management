@@ -68,8 +68,9 @@ async function seed(db: PGlite) {
     INSERT INTO pm.project_members (project_id, member_id) VALUES
       ('${ids.hi}', '${ids.pat}'), ('${ids.hi}', '${ids.mia}'), ('${ids.p4tf}', '${ids.mia}'), ('${ids.third}', '${ids.mia}'), ('${ids.hi}', '${ids.scout}');
     UPDATE pm.business_settings SET inbound_email_domain = 'relay.example.test';
-    INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode)
-      VALUES ('${ids.inbox}', 'Happy Innovations', 'hi@agency.example', '${ids.planner}', 'plans');
+    -- Apply automatically on: the resend checks start from a plan that applied.
+    INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode, auto_apply)
+      VALUES ('${ids.inbox}', 'Happy Innovations', 'hi@agency.example', '${ids.planner}', 'plans', true);
   `);
   const permissions = ['inbound_email.read', 'inbound_email.triage', 'inbound_email.signal', 'tasks.read', 'tasks.create', 'tasks.manage_all',
     'projects.read', 'projects.read_all', 'reminders.manage_own', 'files.read', 'files.upload', 'project_context.manage', 'project_members.manage'];
