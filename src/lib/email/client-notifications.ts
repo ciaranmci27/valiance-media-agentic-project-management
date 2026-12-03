@@ -1190,7 +1190,7 @@ async function notifyApprovers(
     budget_extended: 'Budget update',
   };
   const title = `${labels[type]} ready for review`;
-  const link = `/projects/${project.id}?tab=communications&pending=${commId}`;
+  const link = `/projects/${project.id}?tab=communication&pending=${commId}`;
   for (const userId of recipients) {
     supabase
       .rpc('upsert_notification', {

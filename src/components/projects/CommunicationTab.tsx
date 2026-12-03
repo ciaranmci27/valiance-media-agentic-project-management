@@ -20,7 +20,7 @@ interface CommunicationTabProps {
   onViewChange: (view: CommunicationView) => void;
   canReadInbox: boolean;
   canReadSent: boolean;
-  /** Absent when the viewer cannot open the Client portal tab. */
+  /** Absent when the viewer cannot open the Client portal (under Settings). */
   onOpenPortal?: () => void;
   /** A link into the inbox from elsewhere in the project: a thread to open, or a task to filter by. */
   emailLink?: InboxLink;

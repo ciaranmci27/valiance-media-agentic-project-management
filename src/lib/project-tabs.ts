@@ -1,0 +1,105 @@
+/**
+ * A project page's tabs and the views inside them. Pure, so the mapping from
+ * a ?tab= value to what opens is checked on its own (scripts/verify-navigation.ts).
+ *
+ * The URL's ?tab= names a view, never just a tab: ?tab=initiatives opens the
+ * Tasks tab on its Initiatives view. Every view has its own key, so a link
+ * built before views were grouped under tabs (Initiatives, Brief,
+ * Credentials, Client portal, an install's x-<key> tab) still opens the same
+ * screen. A tab's own key is its first view's key.
+ */
+
+/** The core views, in the order they sit inside their tab. */
+export type ProjectCoreView =
+  | 'overview' | 'tasks' | 'initiatives' | 'communication' | 'time'
+  | 'files' | 'brief' | 'credentials' | 'agents' | 'billing' | 'settings' | 'portal';
+
+/** A core view, or an install's own tab (src/custom `projectTabs`), keyed x-<key>. */
+export type ProjectView = ProjectCoreView | `x-${string}`;
+
+/** The core tabs, by how often people use them, each with its views in order. */
+export const PROJECT_TABS = [
+  ['overview'],
+  ['tasks', 'initiatives'],
+  ['communication'],
+  ['time'],
+  ['files', 'brief', 'credentials'],
+  ['agents'],
+  ['billing'],
+  ['settings', 'portal'],
+] as const satisfies readonly (readonly ProjectCoreView[])[];
+
+/** A core tab an install's own tab may sit under as a view (`group` on a `projectTabs` entry). */
+export const PROJECT_TAB_GROUPS = ['files', 'agents', 'settings'] as const;
+export type ProjectTabGroup = (typeof PROJECT_TAB_GROUPS)[number];
+
+export const DEFAULT_PROJECT_VIEW: ProjectView = 'overview';
+
+/**
+ * Names links once used that were never a view's key: the billing
+ * notifications the database writes (?tab=invoices) and client message
+ * approval emails already sent (?tab=communications).
+ */
+export const PROJECT_VIEW_ALIASES: Readonly<Record<string, ProjectCoreView>> = {
+  invoices: 'billing',
+  communications: 'communication',
+};
+
+export interface ProjectTabLayoutTab {
+  /** The tab's key: its first view's key, visible to this viewer or not. */
+  key: ProjectView;
+  /** The views this viewer may open, in order; never empty. */
+  views: ProjectView[];
+}
+
+/**
+ * The tabs this viewer sees, each with the views they may open. A tab with
+ * no view they may open is left out. An install's tab sits under its
+ * `group` tab, after the core views; without a group it is a tab of its own
+ * after the core ones.
+ */
+export function projectTabLayout(
+  canOpen: (view: ProjectCoreView) => boolean,
+  custom: readonly { key: string; group?: ProjectTabGroup }[] = [],
+): ProjectTabLayoutTab[] {
+  const tabs: { key: ProjectView; all: ProjectView[] }[] = PROJECT_TABS.map((views) => ({ key: views[0], all: [...views] }));
+  for (const tab of custom) {
+    const view = `x-${tab.key}` as const;
+    const home = tab.group ? tabs.find((t) => t.key === tab.group) : undefined;
+    if (home) home.all.push(view);
+    else tabs.push({ key: view, all: [view] });
+  }
+  return tabs
+    .map(({ key, all }) => ({ key, views: all.filter((view) => view.startsWith('x-') || canOpen(view as ProjectCoreView)) }))
+    .filter((tab) => tab.views.length > 0);
+}
+
+/** Where a view lives in the full table (this viewer's access aside): its tab's key, or null for an unknown name. */
+function homeTabOf(view: string, custom: readonly { key: string; group?: ProjectTabGroup }[]): ProjectView | null {
+  const core = PROJECT_TABS.find((views) => (views as readonly string[]).includes(view));
+  if (core) return core[0];
+  const own = custom.find((tab) => `x-${tab.key}` === view);
+  return own ? (own.group ?? view as ProjectView) : null;
+}
+
+/**
+ * What a ?tab= value opens for this viewer: the tab and the view inside it.
+ * An old name opens the view it meant. A view this viewer may not open lands
+ * on the first one they may in the same tab (a viewer who may read the client
+ * portal but not edit the project opens ?tab=settings on the portal); an
+ * unknown name, or a tab with nothing for them, opens the Overview.
+ */
+export function resolveProjectView(
+  requested: string | null | undefined,
+  layout: readonly ProjectTabLayoutTab[],
+  custom: readonly { key: string; group?: ProjectTabGroup }[] = [],
+): { tab: ProjectView; view: ProjectView } {
+  const name = requested && Object.hasOwn(PROJECT_VIEW_ALIASES, requested) ? PROJECT_VIEW_ALIASES[requested] : requested ?? '';
+  const exact = layout.find((tab) => tab.views.includes(name as ProjectView));
+  if (exact) return { tab: exact.key, view: name as ProjectView };
+  const home = homeTabOf(name, custom);
+  const tab = home ? layout.find((t) => t.key === home) : undefined;
+  if (tab) return { tab: tab.key, view: tab.views[0] };
+  const first = layout.find((t) => t.key === DEFAULT_PROJECT_VIEW) ?? layout[0];
+  return { tab: first?.key ?? DEFAULT_PROJECT_VIEW, view: first?.views[0] ?? DEFAULT_PROJECT_VIEW };
+}

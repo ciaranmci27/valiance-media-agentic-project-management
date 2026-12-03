@@ -9,6 +9,7 @@ import type { AgentActivity, FleetAgentActivity, Project } from '@/lib/types';
 import type { DateRange } from '@/lib/finance/summary';
 import type { AgentAnalyticsModel } from '@/lib/agent-analytics-model';
 import type { AttributionDelta } from '@/lib/agent-telemetry-analytics';
+import type { ProjectTabGroup } from '@/lib/project-tabs';
 
 /**
  * The plug-in points an install fills from src/custom. Core reads them; an
@@ -53,11 +54,22 @@ export interface PageExtension extends ExtensionAccess {
   component: ComponentType<CustomPageProps>;
 }
 
-/** A tab on a project page, after the core tabs. */
+/**
+ * A tab on a project page, after the core tabs; or, with `group`, a view
+ * inside one of them (its switch beside the core views).
+ */
 export interface ProjectTabExtension extends ExtensionAccess {
   /** Letters, numbers and dashes; the tab's address is ?tab=x-<key>. */
   key: string;
   label: string;
+  /**
+   * The core tab it sits under as a view: 'files' (beside Files, Brief and
+   * Credentials), 'agents' (beside Agents) or 'settings' (beside the
+   * project's settings and Client portal). Left out, it is a tab of its own
+   * after the core ones. A core tab the viewer cannot see still shows for a
+   * view of yours they can.
+   */
+  group?: ProjectTabGroup;
   component: ComponentType<{ project: Project }>;
 }
 

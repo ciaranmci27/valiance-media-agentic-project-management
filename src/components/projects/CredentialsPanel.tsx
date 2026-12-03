@@ -470,24 +470,28 @@ export function CredentialsPanel({ projectId }: CredentialsPanelProps) {
   // The toolbar and a group of tiles, the shape of what loads.
   if (encryptionStatus === 'loading') {
     return (
-      <Skeleton label="Loading credentials">
-        <div className="flex items-center gap-3 mb-5">
-          <Bone className="h-9 flex-1 sm:flex-initial sm:w-64 rounded-lg" />
-          <Bone className="h-9 w-9 sm:w-36 ml-auto rounded-lg" />
-        </div>
-        <Bone className="h-2.5 w-16 mb-3" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="glass-card rounded-xl p-4 flex items-center gap-3">
-              <Bone className="w-9 h-9 rounded-lg flex-shrink-0" />
-              <div className="flex-1 space-y-2">
-                <Bone className={`h-3.5 ${i % 2 ? 'w-2/3' : 'w-1/2'}`} />
-                <Bone className="h-2.5 w-20" />
+      <>
+        {/* The real TabToolbar, where the loaded list has it, so the tab's view
+            switch is already in its place and keeps focus when the list arrives. */}
+        <TabToolbar
+          extra={<Bone className="h-9 flex-1 sm:flex-initial sm:w-64 rounded-lg" />}
+          primary={<Bone className="h-9 w-9 sm:w-36 rounded-lg" />}
+        />
+        <Skeleton label="Loading credentials">
+          <Bone className="h-2.5 w-16 mb-3" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="glass-card rounded-xl p-4 flex items-center gap-3">
+                <Bone className="w-9 h-9 rounded-lg flex-shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <Bone className={`h-3.5 ${i % 2 ? 'w-2/3' : 'w-1/2'}`} />
+                  <Bone className="h-2.5 w-20" />
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      </Skeleton>
+            ))}
+          </div>
+        </Skeleton>
+      </>
     );
   }
 

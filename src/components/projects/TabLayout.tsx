@@ -1,7 +1,7 @@
 'use client';
 
 import { Tooltip } from '@/components/ui/Tooltip';
-import { cloneElement, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, createContext, useContext, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { ArrowRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -28,6 +28,16 @@ interface TabToolbarProps {
 }
 
 /**
+ * A tab's switch between its views (a project's Tasks | Initiatives), handed
+ * to the view inside it. The view's TabToolbar puts it first on its row, so
+ * the tab's switch and the view's own control (Board | List | Calendar) share
+ * one row instead of stacking. A view with no toolbar leaves it to the page,
+ * which shows it on its own above the view (see the project page).
+ */
+const TabViewSwitchContext = createContext<ReactNode>(null);
+export const TabViewSwitchProvider = TabViewSwitchContext.Provider;
+
+/**
  * The row that opens every project tab. Slots, not free children, so every tab
  * reads the same: search, then the view or filter control, then any extras;
  * secondary actions and the one primary action on the right.
@@ -38,9 +48,16 @@ interface TabToolbarProps {
  * (`contents`), so the desktop row is one flat line as before.
  */
 export function TabToolbar({ search, filters, extra, actions, primary }: TabToolbarProps) {
-  if (!search && !filters && !extra && !actions && !primary) return null;
+  const viewSwitch = useContext(TabViewSwitchContext);
+  if (!viewSwitch && !search && !filters && !extra && !actions && !primary) return null;
   return (
     <div className="flex flex-wrap items-center gap-3 mb-5">
+      {viewSwitch && (
+        // First on the row from sm up; on phones a row of its own above the search.
+        <div data-tab-view-switch="" className="order-first w-full max-w-full overflow-x-auto scrollbar-none sm:order-none sm:w-auto">
+          {viewSwitch}
+        </div>
+      )}
       {search && (
         <div className="order-1 flex-1 min-w-0 sm:order-none sm:flex-initial sm:w-64">
           <TextInput

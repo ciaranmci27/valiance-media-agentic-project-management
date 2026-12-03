@@ -6,6 +6,7 @@ import {
   type AccessContext,
 } from '@/lib/access-control';
 import { isModuleId } from '@/lib/modules/registry';
+import { PROJECT_TAB_GROUPS } from '@/lib/project-tabs';
 import {
   API_METHODS,
   API_ROUTE_AUTH,
@@ -99,7 +100,12 @@ export function defineExtensions(input: ExtensionsInput = {}): Extensions {
   unique(pages, (page) => page.slug.toLowerCase(), 'pages', 'slug');
 
   checkKeys(projectTabs, 'project tabs');
-  projectTabs.forEach((tab) => checkAccess(`project tab ${tab.key}`, tab));
+  projectTabs.forEach((tab) => {
+    if (tab.group !== undefined && !(PROJECT_TAB_GROUPS as readonly string[]).includes(tab.group)) {
+      fail(`project tab ${tab.key}: group is ${PROJECT_TAB_GROUPS.map((g) => `'${g}'`).join(', ')} or left out.`);
+    }
+    checkAccess(`project tab ${tab.key}`, tab);
+  });
   checkKeys(projectBadges, 'project badges');
   projectBadges.forEach((badge) => checkAccess(`project badge ${badge.key}`, badge));
   checkKeys(dashboardWidgets, 'dashboard widgets');

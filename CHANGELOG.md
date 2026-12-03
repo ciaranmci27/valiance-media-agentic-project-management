@@ -9,6 +9,18 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.60 (2026-12-02)
+
+### Added
+
+- **`group` on an install's project tab** (`projectTabs` in `src/custom/index.ts`): `'files'`, `'agents'` or `'settings'` shows the tab as a view inside that core tab instead of its own tab. Left out, it stays a tab after the core ones.
+
+### Changed
+
+- **A project has 8 tabs, ordered by use:** Overview, Tasks, Communication, Time, Files, Agents, Billing and Settings. Initiatives is a view of Tasks; Brief and Credentials are views of Files; the Client portal is a view of Settings. `?tab=` names the view, so every earlier link (`?tab=initiatives`, `brief`, `credentials`, `portal`) opens the same place, and `?tab=invoices` and `?tab=communications` now open Billing and Communication.
+- **A project's settings are its Settings tab** instead of a side panel. Edit project opens it. Save sends only the fields you changed, and leaving with unsaved edits asks first. The Projects list and a contact's page keep the quick-edit panel.
+- **Confirmation dialogs render above the page,** so one opened from a hidden view still shows.
+
 ## 2.0.59 (2026-12-02)
 
 ### Added

@@ -15,7 +15,7 @@ import {
   settingsSummary, sortRoster, validateHireStep, validateSettings, windowOf, AVATAR_TONE_COUNT, NEEDS_YOU_GROUP_BY_AGENT_AFTER,
   NO_ROSTER_FILTERS, SELECT_SEARCH_AFTER, type NeedsYouEntry, type RosterFacts,
 } from '@/lib/agents-ui';
-import { emptyProjectBasics, projectPayload, projectUpdatePayload, validateProjectBasics } from '@/lib/project-form';
+import { changedFields, emptyProjectBasics, mergeDraft, projectPayload, projectUpdatePayload, validateProjectBasics } from '@/lib/project-form';
 import { AGENT_FIELDS } from '@/lib/api/project-create';
 import { newKeyFrom, WorkspaceApiError } from '@/lib/agent-workspace';
 import { canAddAgentToProject, needsClamp, projectsLine, rosterProjects, showMoreLabel } from '@/lib/agents-ui';
@@ -348,6 +348,25 @@ function agent(i: number, fields: Partial<RosterFacts> = {}): RosterFacts {
     projectUpdatePayload(projectPayload({ ...blank, name: 'Site' }, everyRight, existing, ME), everyRight)];
   const fleetKeys = payloads.flatMap((p) => Object.keys(p).filter((key) => (AGENT_FIELDS as readonly string[]).includes(key)));
   check('project payloads never carry a fleet column', fleetKeys.length === 0, fleetKeys);
+}
+
+// ── Editing a project: the draft holds only real changes ──────────────
+{
+  const rights = { manageBilling: true, manageMembers: true, manageContacts: true, timeOn: true };
+  const live = { ...emptyProjectBasics(ME), name: 'Site', timeTracking: false };
+  let draft = mergeDraft(null, { timeTracking: true }, live);
+  check('a changed field is held', draft?.timeTracking === true, draft);
+  draft = mergeDraft(draft, { timeTracking: false }, live);
+  check('changed back, it leaves the draft (nothing left: null)', draft === null, draft);
+  // Time tracking turned on from the Time tab: the form follows it, and a rename keeps it on.
+  const turnedOn = { ...live, timeTracking: true };
+  draft = mergeDraft(draft, { name: 'Site 2' }, turnedOn);
+  const fields = { ...turnedOn, ...draft };
+  check('a later rename keeps the live time tracking', fields.timeTracking === true && fields.name === 'Site 2', fields);
+  const sent = changedFields(projectPayload(fields, rights, null, ME), projectPayload(turnedOn, rights, null, ME));
+  check('the save sends only the changed field', Object.keys(sent).join() === 'name' && sent.name === 'Site 2', sent);
+  check('lists compare by value', mergeDraft({ memberIds: [MATE] }, { memberIds: [ME] }, { ...live, memberIds: [ME] }) === null);
+  check('nothing changed, nothing sent', Object.keys(changedFields(projectPayload(live, rights, null, ME), projectPayload(live, rights, null, ME))).length === 0);
 }
 
 // ── Responses ─────────────────────────────────────────────────────────

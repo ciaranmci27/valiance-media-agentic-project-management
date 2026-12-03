@@ -120,3 +120,25 @@ export function projectUpdatePayload(payload: Partial<Project>, rights: Pick<Pro
   }
   return update;
 }
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * An edit form's draft after a change: only the fields that differ from the
+ * project as it is now. A field changed and then changed back leaves the
+ * draft, so it follows the live project again (turned on from the Time tab,
+ * renamed by someone else) instead of holding a stale value a later save
+ * would write back. Null when nothing differs.
+ */
+export function mergeDraft<T extends object>(draft: Partial<T> | null, patch: Partial<T>, base: T): Partial<T> | null {
+  const next: Partial<T> = { ...draft, ...patch };
+  for (const key of Object.keys(next) as (keyof T)[]) {
+    if (same(next[key], base[key])) delete next[key];
+  }
+  return Object.keys(next).length ? next : null;
+}
+
+/** The fields of `next` that differ from `prev`: what an edit save sends, so a field nobody changed is never written. */
+export function changedFields<T extends object>(next: T, prev: Partial<T>): Partial<T> {
+  return Object.fromEntries(Object.entries(next).filter(([key, value]) => !same(value, prev[key as keyof T]))) as Partial<T>;
+}

@@ -46,7 +46,7 @@ export const GET = withApi(async ({ supabase, access }) => {
     date: row.project_invoices?.date ?? null,
     due_date: row.project_invoices?.due_date ?? null,
     summary: row.summary,
-    link: `${getSiteUrl().replace(/\/$/, '')}/projects/${row.project_id}?tab=invoices`,
+    link: `${getSiteUrl().replace(/\/$/, '')}/projects/${row.project_id}?tab=billing`,
     drafted_at: row.created_at,
   })));
 }, { permission: 'invoices.read' });

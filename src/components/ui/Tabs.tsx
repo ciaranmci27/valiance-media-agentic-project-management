@@ -216,6 +216,8 @@ export interface SubNavItem<K extends string> {
   icon?: LucideIcon;
   /** Shown from sm up; phones show the icon alone when one is set. */
   hideLabelOnMobile?: boolean;
+  /** Warms what the view reads (reads.ts) when the pointer rests on it or it takes focus. */
+  warm?: () => void;
 }
 
 /**
@@ -230,6 +232,7 @@ export function SubNav<K extends string>({ items, active, onChange, label }: {
   label: string;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const intent = useIntent();
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let next = -1;
     if (e.key === 'ArrowRight') next = (index + 1) % items.length;
@@ -252,6 +255,7 @@ export function SubNav<K extends string>({ items, active, onChange, label }: {
           aria-label={item.icon && item.hideLabelOnMobile ? item.label : undefined}
           onClick={() => onChange(item.key)}
           onKeyDown={(e) => onKeyDown(e, index)}
+          {...(item.warm && item.key !== active ? intent(item.warm) : {})}
           className={`seg-item flex items-center gap-1.5 whitespace-nowrap ${item.key === active ? 'is-active' : ''}`}
         >
           {item.icon && <item.icon size={16} aria-hidden="true" />}

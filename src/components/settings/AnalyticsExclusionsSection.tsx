@@ -116,7 +116,7 @@ export function AnalyticsExclusionsSection() {
       <SettingsSectionHeader
         icon={ShieldOff}
         title="Analytics exclusions"
-        description="Visits from these IP addresses are left out of every project's portal analytics. Each project's portal is switched on from its own Client portal tab."
+        description="Visits from these IP addresses are left out of every project's portal analytics. Each project's portal is switched on from its Settings tab, under Client portal."
       />
 
       {excludedIps.length > 0 && (

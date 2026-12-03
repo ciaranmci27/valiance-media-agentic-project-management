@@ -1,13 +1,13 @@
 'use client';
 
-import { Fragment, useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { useCardUnread } from '@/components/tasks/TaskUnread';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useApp, defaultFilters } from '@/lib/store';
 import { Header } from '@/components/layout/Header';
 import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
-import { ProjectForm } from '@/components/projects/ProjectForm';
+import { ProjectSettings } from '@/components/projects/ProjectForm';
 import { ProjectContactsPanel } from '@/components/projects/ProjectContactsPanel';
 import { ClientPortalTab } from '@/components/projects/ClientPortalTab';
 import { CommunicationTab } from '@/components/projects/CommunicationTab';
@@ -18,7 +18,7 @@ import { ProjectOverview } from '@/components/projects/ProjectOverview';
 import { projectTrashedLine } from '@/components/projects/trash-message';
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { ProjectTabs, projectPanelId, projectTabId, type ProjectTab } from '@/components/projects/ProjectTabs';
-import { EmptyCard } from '@/components/projects/TabLayout';
+import { EmptyCard, SubNav, TabViewSwitchProvider } from '@/components/projects/TabLayout';
 import { ProjectTaskViews } from '@/components/projects/ProjectTaskViews';
 import { InitiativesTab } from '@/components/initiatives/InitiativesTab';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
@@ -41,10 +41,23 @@ import { hasPermission, canOpenInbox, isModuleEnabled } from '@/lib/access-contr
 import { ProjectAgentsTab } from '@/components/agent/ProjectAgentsTab';
 import { BriefTab } from '@/components/projects/BriefTab';
 import { useCustomProjectTabs } from '@/lib/extensions/hooks';
+import { DEFAULT_PROJECT_VIEW, projectTabLayout, resolveProjectView, type ProjectCoreView, type ProjectView } from '@/lib/project-tabs';
 
-// Custom tabs (src/custom) are keyed x-<key>, so a core tab added later never collides.
-type ProjectTabKey = 'overview' | 'tasks' | 'initiatives' | 'agents' | 'brief' | 'time' | 'communication' | 'portal' | 'billing' | 'files' | 'credentials' | `x-${string}`;
-const DEFAULT_TAB: ProjectTabKey = 'overview';
+/** What each core view is called in its tab's switch. */
+const VIEW_LABELS: Record<ProjectCoreView, string> = {
+  overview: 'Overview',
+  tasks: 'Tasks',
+  initiatives: INITIATIVE_LABEL.plural,
+  communication: 'Communication',
+  time: 'Time',
+  files: 'Files',
+  brief: 'Brief',
+  credentials: 'Credentials',
+  agents: 'Agents',
+  billing: 'Billing',
+  settings: 'General',
+  portal: 'Client portal',
+};
 
 export default function ProjectDetailPage() {
   const params = useParams();
@@ -56,10 +69,10 @@ export default function ProjectDetailPage() {
   const billingToday = useBillingToday();
   const { access, teamMemberId } = useAuth();
   const canManageProject = hasPermission(access, 'projects.manage');
-  // Membership has its own grant; either one opens the project form (members
-  // only mode when that is all the viewer holds).
+  // Membership has its own grant; either one opens the project's settings
+  // (members only when that is all the viewer holds).
   const canManageMembers = hasPermission(access, 'project_members.manage');
-  const canOpenProjectForm = canManageProject || canManageMembers;
+  const canEditProject = canManageProject || canManageMembers;
   const canReadContacts = hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all');
   const canReadFiles = hasPermission(access, 'files.read');
   const canReadPortal = hasPermission(access, 'portal.read') || hasPermission(access, 'portal.manage');
@@ -83,67 +96,83 @@ export default function ProjectDetailPage() {
 
   useEffect(() => { setFilters(defaultFilters); }, []);
 
-  const [isEditProjectOpen, setIsEditProjectOpen] = useState(false);
   const [isContactsPanelOpen, setIsContactsPanelOpen] = useState(false);
   const undoTrash = useUndoTrash();
   const trashTask = useTrashTask();
-  // Tabs mount on first visit and then stay mounted (hidden), so a half-typed
-  // timer note or an open email thread survives a trip to another tab.
-  const [visitedTabs, setVisitedTabs] = useState<Set<ProjectTabKey>>(() => new Set());
+  // Views mount on first visit and then stay mounted (hidden), so a half-typed
+  // timer note, an open email thread or unsaved settings survive a trip to another tab.
+  const [visitedViews, setVisitedViews] = useState<Set<ProjectView>>(() => new Set());
 
   const project = getProject(projectId);
 
   // The project's tasks with their subtasks, which open in the panel.
   const everyProjectTask = tasks.filter(t => t.project_id === projectId);
 
-  // Tabs the viewer can open. A tab with nothing they may read is left out,
-  // rather than shown empty.
   const timeTrackingOn = !!project && (project.time_tracking_enabled ?? project.hourly_tracking) && canReadTime;
   // Your own timer running here (not paused): the same rule as the sidebar's pulse.
   const clockedIn = !!teamMemberId && timeEntries.some(
     (entry) => entry.project_id === projectId && entry.member_id === teamMemberId && isRunning(entry),
   );
-  // Ordered by how a project is run: the work, the client, the money, then
-  // the project's assets.
   // The Tasks tab says how many of the project's tasks are new or changed for you.
   const unreadTaskCount = getTasksByProject(projectId).filter((task) => !!cardUnread(task)).length;
-  const allTabs: (ProjectTab<ProjectTabKey> & { visible: boolean })[] = [
-    { key: 'overview', label: 'Overview', visible: true },
-    { key: 'tasks', label: 'Tasks', visible: true,
-      badge: { count: unreadTaskCount, label: `${unreadTaskCount} unread task${unreadTaskCount === 1 ? '' : 's'}` } },
-    // Shown to anyone who can open the project; empty, it says what one is.
-    { key: 'initiatives', label: INITIATIVE_LABEL.plural, visible: true,
-      warm: () => void warmRead(projectInitiativesRead(projectId, isDemoMode)) },
-    { key: 'agents', label: 'Agents', visible: agentsOn,
-      warm: isDemoMode ? undefined : () => warmReads([projectAgentsRead(projectId), agentTemplatesRead(isDemoMode)]) },
-    { key: 'brief', label: 'Brief', visible: canReadBrief,
-      warm: isDemoMode ? undefined : () => void warmRead(projectBriefRead(projectId)) },
-    // Shown whenever the viewer may use time, on or off for this project.
-    { key: 'time', label: 'Time tracking', visible: !!project && canReadTime, live: clockedIn },
-    { key: 'communication', label: 'Communication', visible: canReadInbox || canReadCommunications,
-      warm: canReadInbox ? () => void warmRead(inboxLandingRead(projectId, isDemoMode)) : undefined },
-    { key: 'portal', label: 'Client portal', visible: canReadPortal },
-    { key: 'billing', label: 'Billing', visible: canReadInvoices,
-      warm: canReadInvoices && !isDemoMode
-        ? () => warmReads([
-          projectForecastRead(projectId, billingToday),
-          projectBillingRunsRead(projectId),
-          // Only read when an API payment is shown, as the tab does.
-          ...(getInvoicesByProject(projectId).some((invoice) => (invoice.payments ?? []).some((payment) => payment.recorded_via === 'api'))
-            ? [projectPaymentsRead(projectId)] : []),
-        ]) : undefined },
-    { key: 'files', label: 'Files', visible: canReadFiles },
-    { key: 'credentials', label: 'Credentials', visible: canReadCredentials,
-      warm: canReadCredentials ? () => void warmRead(encryptionStatusRead) : undefined },
-    // The install's own tabs, after the core ones.
-    ...customTabs.map((tab) => ({ key: `x-${tab.key}` as const, label: tab.label, visible: true })),
-  ];
-  const tabs: ProjectTab<ProjectTabKey>[] = allTabs.filter(t => t.visible);
 
-  // The open tab is the URL's ?tab=, so a tab can be linked to and survives a
-  // reload. An unknown or hidden tab falls back to the default.
-  const requestedTab = searchParams.get('tab');
-  const activeTab = tabs.find(t => t.key === requestedTab)?.key ?? DEFAULT_TAB;
+  // Who may open each view. A view with nothing they may read is left out,
+  // rather than shown empty, and a tab with no view left goes with it.
+  const canOpen: Record<ProjectCoreView, boolean> = {
+    overview: true,
+    tasks: true,
+    // Shown to anyone who can open the project; empty, it says what one is.
+    initiatives: true,
+    communication: canReadInbox || canReadCommunications,
+    // Shown whenever the viewer may use time, on or off for this project.
+    time: !!project && canReadTime,
+    files: canReadFiles,
+    brief: canReadBrief,
+    credentials: canReadCredentials,
+    agents: agentsOn,
+    billing: canReadInvoices,
+    settings: canEditProject,
+    portal: canReadPortal,
+  };
+  // The tabs by how often they are used, each with its views (lib/project-tabs);
+  // the install's own tabs after them or, with a group, inside one.
+  const layout = projectTabLayout((view) => canOpen[view], customTabs);
+  const viewLabel = (view: ProjectView) => (view.startsWith('x-')
+    ? customTabs.find((tab) => `x-${tab.key}` === view)?.label ?? view
+    : VIEW_LABELS[view as ProjectCoreView]);
+  // A tab is named for its first view, except Settings, whose first view is General.
+  const tabLabel = (key: ProjectView) => (key === 'settings' ? 'Settings' : viewLabel(key));
+
+  // Warms what a view reads when the pointer rests on its tab or its switch.
+  const viewWarm: Partial<Record<ProjectView, () => void>> = {
+    initiatives: () => void warmRead(projectInitiativesRead(projectId, isDemoMode)),
+    agents: isDemoMode ? undefined : () => warmReads([projectAgentsRead(projectId), agentTemplatesRead(isDemoMode)]),
+    brief: isDemoMode ? undefined : () => void warmRead(projectBriefRead(projectId)),
+    communication: canReadInbox ? () => void warmRead(inboxLandingRead(projectId, isDemoMode)) : undefined,
+    billing: canReadInvoices && !isDemoMode
+      ? () => warmReads([
+        projectForecastRead(projectId, billingToday),
+        projectBillingRunsRead(projectId),
+        // Only read when an API payment is shown, as the tab does.
+        ...(getInvoicesByProject(projectId).some((invoice) => (invoice.payments ?? []).some((payment) => payment.recorded_via === 'api'))
+          ? [projectPaymentsRead(projectId)] : []),
+      ]) : undefined,
+    credentials: canReadCredentials ? () => void warmRead(encryptionStatusRead) : undefined,
+  };
+
+  // A tab opens on its first view, so it warms what that view reads.
+  const tabs: ProjectTab<ProjectView>[] = layout.map(({ key, views }) => ({
+    key,
+    label: tabLabel(key),
+    warm: viewWarm[views[0]],
+    ...(key === 'tasks' && { badge: { count: unreadTaskCount, label: `${unreadTaskCount} unread task${unreadTaskCount === 1 ? '' : 's'}` } }),
+    ...(key === 'time' && { live: clockedIn }),
+  }));
+
+  // The URL's ?tab= names the open view, so it can be linked to and survives
+  // a reload; an old name (?tab=portal, ?tab=invoices) opens the view it meant,
+  // and an unknown or hidden one falls back (lib/project-tabs).
+  const { tab: activeTab, view: activeView } = resolveProjectView(searchParams.get('tab'), layout, customTabs);
 
   // Native pushState, which Next syncs into useSearchParams: a tab switch is
   // instant and adds a history entry, with no server round trip for the page.
@@ -151,40 +180,29 @@ export default function ProjectDetailPage() {
     const query = next.toString();
     window.history.pushState(null, '', query ? `${pathname}?${query}` : pathname);
   };
-  // `view` picks a view inside a tab (Communication's Inbox or Sent); it only
-  // means something to the tab it was set for, so a tab switch drops it.
-  const setActiveTab = (key: ProjectTabKey, view?: string) => {
+  // ?view= picks a view inside the open one (Communication's Inbox or Sent,
+  // the portal's Activity); it only means something to the view it was set
+  // for, so opening another view drops it.
+  const openView = (key: ProjectView, inner?: string) => {
     const next = new URLSearchParams(searchParams.toString());
-    if (key === DEFAULT_TAB) next.delete('tab');
+    if (key === DEFAULT_PROJECT_VIEW) next.delete('tab');
     else next.set('tab', key);
-    if (view) next.set('view', view);
+    if (inner) next.set('view', inner);
     else next.delete('view');
     pushQuery(next);
   };
-  const activeView = searchParams.get('view');
-  const setActiveView = (view: string) => {
+  // A tab opens on its first view.
+  const openTab = (key: ProjectView) => openView(layout.find((tab) => tab.key === key)?.views[0] ?? key);
+  const innerView = searchParams.get('view');
+  const setInnerView = (view: string) => {
     const next = new URLSearchParams(searchParams.toString());
     next.set('view', view);
     pushQuery(next);
   };
 
   // Recorded during render (React's "adjust state on change" pattern), so a
-  // tab reached by the back button is remembered too, not only clicked ones.
-  if (!visitedTabs.has(activeTab)) setVisitedTabs(new Set(visitedTabs).add(activeTab));
-
-  // Renders a tab's panel once it has been opened, hidden while another tab is.
-  const tabPanel = (key: ProjectTabKey, children: ReactNode) =>
-    (key === activeTab || visitedTabs.has(key)) && (
-      <div
-        role="tabpanel"
-        id={projectPanelId(key)}
-        aria-labelledby={projectTabId(key)}
-        hidden={key !== activeTab}
-        className="px-4 lg:px-6 pt-5 pb-4 lg:pb-6"
-      >
-        {children}
-      </div>
-    );
+  // view reached by the back button is remembered too, not only clicked ones.
+  if (!visitedViews.has(activeView)) setVisitedViews(new Set(visitedViews).add(activeView));
 
   // The open task is the URL's ?task=, so every task link opens the panel,
   // here or from anywhere else, and the address bar can be copied as a link.
@@ -194,6 +212,19 @@ export default function ProjectDetailPage() {
   const viewingTask = viewingTaskId
     ? everyProjectTask.find(t => t.id === viewingTaskId) || null
     : null;
+
+  // Each view of a tab has its own copy of the tab's view switch, so the one a
+  // keyboard user pressed hides with the view it left. Focus follows to the
+  // same option in the switch of the view that opened, never dropping to the page.
+  const viewSwitchFocus = useRef(false);
+  useEffect(() => {
+    if (!viewSwitchFocus.current) return;
+    viewSwitchFocus.current = false;
+    const options = document.getElementById(projectPanelId(activeTab))?.querySelectorAll<HTMLElement>(
+      ':is([data-tab-view-switch], [data-page-view-switch]) > [role="tablist"] > [aria-selected="true"]',
+    ) ?? [];
+    [...options].find((option) => option.checkVisibility())?.focus();
+  }, [activeTab, activeView]);
 
   useEffect(() => {
     if (!viewingTaskId || loading || everyProjectTask.some(t => t.id === viewingTaskId)) return;
@@ -236,6 +267,93 @@ export default function ProjectDetailPage() {
     });
   };
 
+  // What each view shows. Built only for views that are open or were opened.
+  const viewContent = (view: ProjectView): ReactNode => {
+    switch (view) {
+      case 'overview':
+        return (
+          <ProjectOverview
+            projectId={projectId}
+            onOpenTask={setViewingTaskId}
+            onOpenTab={openView}
+            onOpenContacts={() => setIsContactsPanelOpen(true)}
+            onEditProject={() => openView('settings')}
+            can={{
+              manageProject: canManageProject,
+              time: timeTrackingOn,
+              inbox: canReadInbox,
+              invoices: canReadInvoices,
+              portal: canReadPortal,
+              contacts: canReadContacts,
+            }}
+          />
+        );
+      case 'tasks':
+        return <ProjectTaskViews projectId={projectId} onOpenTask={setViewingTaskId} onDeleteTask={handleDeleteTask} />;
+      case 'initiatives':
+        return <InitiativesTab projectId={projectId} />;
+      case 'time':
+        return timeTrackingOn ? (
+          <TimeTrackingPanel projectId={projectId} projectColor={project.color} />
+        ) : (
+          // The tab stays while the Time module is on, so "add hours from a
+          // project's Time tab" is always true; here it says it is off.
+          <EmptyCard
+            icon={<Clock />}
+            title="Time tracking is off for this project"
+            description={canManageProject
+              ? 'Turn it on to start timers and log hours here.'
+              : 'Ask a project lead to turn it on to log hours here.'}
+            action={canManageProject ? (
+              <Button
+                icon={<Clock size={16} aria-hidden="true" />}
+                disabled={turningOnTime}
+                onClick={async () => {
+                  setTurningOnTime(true);
+                  // The same pair the Settings tab saves from its one switch.
+                  const saved = await updateProject(projectId, { time_tracking_enabled: true, hourly_tracking: true });
+                  setTurningOnTime(false);
+                  if (saved) toast('success', 'Time tracking on');
+                }}
+              >
+                Turn on time tracking
+              </Button>
+            ) : undefined}
+          />
+        );
+      case 'communication':
+        return (
+          <CommunicationTab
+            projectId={projectId}
+            view={activeView === 'communication' ? innerView : null}
+            onViewChange={setInnerView}
+            canReadInbox={canReadInbox}
+            canReadSent={canReadCommunications}
+            onOpenPortal={canReadPortal ? () => openView('portal') : undefined}
+            emailLink={{ thread: searchParams.get('thread'), message: searchParams.get('message'), task: searchParams.get('email_task') }}
+          />
+        );
+      case 'portal':
+        return <ClientPortalTab projectId={projectId} view={activeView === 'portal' ? innerView : null} onViewChange={setInnerView} />;
+      case 'agents':
+        return <ProjectAgentsTab projectId={projectId} />;
+      case 'brief':
+        return <BriefTab projectId={projectId} />;
+      case 'billing':
+        return <InvoicesPanel projectId={projectId} projectColor={project.color} />;
+      case 'files':
+        return <FileAttachments entityType="project" entityId={projectId} layout="grid" />;
+      case 'credentials':
+        return <CredentialsPanel projectId={projectId} />;
+      case 'settings':
+        return <ProjectSettings project={project} />;
+      default: {
+        const Custom = customTabs.find((tab) => `x-${tab.key}` === view)?.component;
+        return Custom ? <Custom project={project} /> : null;
+      }
+    }
+  };
+
   return (
     <div className="animate-fadeIn min-h-screen">
       {/* Header: the name and the actions that apply on every tab. Status,
@@ -250,10 +368,10 @@ export default function ProjectDetailPage() {
               <RowActionsMenu
                 label="Project actions"
                 triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
-                // Delete moves the project to Trash with everything in it,
-                // restorable from Settings, Trash.
+                // Edit project opens the Settings tab. Delete moves the project
+                // to Trash with everything in it, restorable from Settings, Trash.
                 actions={[
-                  { label: 'Edit project', icon: <Edit size={14} />, onClick: () => setIsEditProjectOpen(true) },
+                  { label: 'Edit project', icon: <Edit size={14} />, onClick: () => openView('settings') },
                   { label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger', divider: true, onClick: () => trashProject(project.id, project.name) },
                 ]}
               />
@@ -264,108 +382,47 @@ export default function ProjectDetailPage() {
 
 
       <div className="px-4 lg:px-6 pt-4">
-        <ProjectTabs tabs={tabs} active={activeTab} onChange={setActiveTab} />
+        <ProjectTabs tabs={tabs} active={activeTab} onChange={openTab} />
       </div>
 
-      {tabPanel('overview', (
-        <ProjectOverview
-          projectId={projectId}
-          onOpenTask={setViewingTaskId}
-          onOpenTab={setActiveTab}
-          onOpenContacts={() => setIsContactsPanelOpen(true)}
-          onEditProject={() => setIsEditProjectOpen(true)}
-          can={{
-            manageProject: canManageProject,
-            time: timeTrackingOn,
-            inbox: canReadInbox,
-            invoices: canReadInvoices,
-            portal: canReadPortal,
-            contacts: canReadContacts,
-          }}
-        />
+      {/* A tab's panel renders once one of its views has been opened, hidden while another tab is. */}
+      {layout.map(({ key, views }) => (key === activeTab || views.some((view) => visitedViews.has(view))) && (
+        <div
+          key={key}
+          role="tabpanel"
+          id={projectPanelId(key)}
+          aria-labelledby={projectTabId(key)}
+          hidden={key !== activeTab}
+          className="px-4 lg:px-6 pt-5 pb-4 lg:pb-6"
+        >
+          {views.map((view) => {
+            if (view !== activeView && !visitedViews.has(view)) return null;
+            // A tab holding more than one view switches between them. The
+            // view's own toolbar puts the switch first on its row (beside the
+            // view's own controls, never stacked over them); a view with no
+            // toolbar shows it here, on its own (hidden by CSS once a toolbar took it).
+            const viewSwitch = views.length > 1 && (
+              <SubNav
+                label={`${tabLabel(key)} views`}
+                items={views.map((v) => ({ key: v, label: viewLabel(v), warm: viewWarm[v] }))}
+                active={view}
+                onChange={(v) => {
+                  viewSwitchFocus.current = !!document.activeElement?.closest('[role="tablist"]');
+                  openView(v);
+                }}
+              />
+            );
+            return (
+              <div key={view} hidden={view !== activeView} className="group/view">
+                {viewSwitch && (
+                  <div data-page-view-switch="" className="mb-5 max-w-full overflow-x-auto scrollbar-none group-has-[[data-tab-view-switch]]/view:hidden">{viewSwitch}</div>
+                )}
+                <TabViewSwitchProvider value={viewSwitch || null}>{viewContent(view)}</TabViewSwitchProvider>
+              </div>
+            );
+          })}
+        </div>
       ))}
-
-      {tabPanel('tasks', (
-        <ProjectTaskViews
-          projectId={projectId}
-          onOpenTask={setViewingTaskId}
-          onDeleteTask={handleDeleteTask}
-        />
-      ))}
-
-      {tabPanel('initiatives', (
-        <InitiativesTab projectId={projectId} />
-      ))}
-
-      {tabPanel('time', timeTrackingOn ? (
-        <TimeTrackingPanel projectId={projectId} projectColor={project.color} />
-      ) : (
-        // The tab stays while the Time module is on, so "add hours from a
-        // project's Time tracking tab" is always true; here it says it is off.
-        <EmptyCard
-          icon={<Clock />}
-          title="Time tracking is off for this project"
-          description={canManageProject
-            ? 'Turn it on to start timers and log hours here.'
-            : 'Ask a project lead to turn it on to log hours here.'}
-          action={canManageProject ? (
-            <Button
-              icon={<Clock size={16} aria-hidden="true" />}
-              disabled={turningOnTime}
-              onClick={async () => {
-                setTurningOnTime(true);
-                // The same pair the project form saves from its one switch.
-                const saved = await updateProject(projectId, { time_tracking_enabled: true, hourly_tracking: true });
-                setTurningOnTime(false);
-                if (saved) toast('success', 'Time tracking on');
-              }}
-            >
-              Turn on time tracking
-            </Button>
-          ) : undefined}
-        />
-      ))}
-
-      {tabPanel('communication', (
-        <CommunicationTab
-          projectId={projectId}
-          view={activeTab === 'communication' ? activeView : null}
-          onViewChange={setActiveView}
-          canReadInbox={canReadInbox}
-          canReadSent={canReadCommunications}
-          onOpenPortal={canReadPortal ? () => setActiveTab('portal') : undefined}
-          emailLink={{ thread: searchParams.get('thread'), message: searchParams.get('message'), task: searchParams.get('email_task') }}
-        />
-      ))}
-
-      {tabPanel('portal', (
-        <ClientPortalTab
-          projectId={projectId}
-          view={activeTab === 'portal' ? activeView : null}
-          onViewChange={setActiveView}
-        />
-      ))}
-
-      {tabPanel('agents', <ProjectAgentsTab projectId={projectId} />)}
-
-      {tabPanel('brief', <BriefTab projectId={projectId} />)}
-
-      {tabPanel('billing', <InvoicesPanel projectId={projectId} projectColor={project.color} />)}
-
-      {tabPanel('files', <FileAttachments entityType="project" entityId={projectId} layout="grid" />)}
-
-      {tabPanel('credentials', <CredentialsPanel projectId={projectId} />)}
-
-      {customTabs.map(({ key, component: Tab }) => (
-        <Fragment key={key}>{tabPanel(`x-${key}`, <Tab project={project} />)}</Fragment>
-      ))}
-
-      {/* Editing the project, in the same side panel a task opens in. */}
-      {canOpenProjectForm && <ProjectForm
-        isOpen={isEditProjectOpen}
-        onClose={() => setIsEditProjectOpen(false)}
-        project={project}
-      />}
 
       {/* Contacts Panel Modal */}
       {canReadContacts && <ProjectContactsPanel

@@ -93,16 +93,20 @@ export function InitiativesTab({ projectId }: { projectId: string }) {
 
   if (read.loading) {
     return (
-      <Skeleton label={`Loading ${INITIATIVE_LABEL.lowerPlural}`} className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="glass-card rounded-xl p-5 space-y-3">
-            <Bone className="h-4 w-2/3" />
-            <Bone className="h-3 w-full" />
-            <Bone className="h-3 w-4/5" />
-            <Bone className="h-1.5 w-full mt-4" />
-          </div>
-        ))}
-      </Skeleton>
+      <>
+        {/* Only the tab's view switch, when there is one, so it is already in its place. */}
+        <TabToolbar />
+        <Skeleton label={`Loading ${INITIATIVE_LABEL.lowerPlural}`} className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="glass-card rounded-xl p-5 space-y-3">
+              <Bone className="h-4 w-2/3" />
+              <Bone className="h-3 w-full" />
+              <Bone className="h-3 w-4/5" />
+              <Bone className="h-1.5 w-full mt-4" />
+            </div>
+          ))}
+        </Skeleton>
+      </>
     );
   }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Trash2 } from 'lucide-react';
 import { Button } from './Button';
 
@@ -107,7 +108,11 @@ export function ConfirmDialog({
 
   if (!isOpen) return null;
 
-  return (
+  // Portaled to <body>, as Modal is: a dialog opened from a hidden view (a
+  // project's Settings tab while another tab is open) or inside a filtered or
+  // transformed ancestor still shows over the whole page. Rendered in place
+  // where there is no document (a server render).
+  const dialog = (
     <div
       ref={overlayRef}
       className="fixed inset-0 z-[60] flex items-center justify-center p-4"
@@ -172,4 +177,5 @@ export function ConfirmDialog({
       `}</style>
     </div>
   );
+  return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 }

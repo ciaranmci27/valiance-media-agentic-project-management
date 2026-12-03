@@ -38,10 +38,10 @@ interface ProjectOverviewProps {
   onOpenTask: (taskId: string) => void;
   onOpenTab: (tab: OverviewTarget, view?: string) => void;
   onOpenContacts: () => void;
-  /** Opens the project form (description, members and the rest). */
+  /** Opens the project's Settings tab (description, members and the rest). */
   onEditProject: () => void;
   can: {
-    /** Edits the project's dates in place and opens the project form. */
+    /** Edits the project's dates in place and opens its settings. */
     manageProject: boolean;
     time: boolean;
     inbox: boolean;

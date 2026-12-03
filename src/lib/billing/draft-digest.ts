@@ -104,7 +104,7 @@ export async function runDraftDigest(service: SupabaseClient, send: Send = sendT
     brand: await getBrand(),
     title,
     message,
-    link: projectIds.length === 1 ? `/projects/${projectIds[0]}?tab=invoices` : '/finances/billing',
+    link: projectIds.length === 1 ? `/projects/${projectIds[0]}?tab=billing` : '/finances/billing',
     details: live.slice(0, 8).map((notice) => ({
       label: `${notice.project_invoices?.invoice_number ?? 'Invoice'} · ${projectName.get(notice.project_id) ?? 'Project'}`,
       value: money(Number(notice.project_invoices?.amount ?? 0), notice.project_invoices?.currency),

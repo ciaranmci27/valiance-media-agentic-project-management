@@ -145,7 +145,7 @@ export default function BillingCalendarPage() {
                 items={visible}
                 showProject
                 emptyText="Nothing bills on its own in this range."
-                onOpenProject={(projectId) => router.push(`/projects/${projectId}?tab=invoices`)}
+                onOpenProject={(projectId) => router.push(`/projects/${projectId}?tab=billing`)}
               />
             )}
           </Card>
