@@ -13,8 +13,10 @@ import { BLOCKED_COMMENT_PREFIX, type BlockedCommentSignal } from '@/lib/autonom
  *    tools they connect (Claude, ChatGPT) and their chat accounts, plus what
  *    agents are waiting on them for.
  *  - Company AI (?tab=company): the company agents as an org chart, what they
- *    need from people (Needs you), their runs and analytics. People who
- *    manage agents.
+ *    need from people (Needs you), their runs and analytics, for people who
+ *    manage agents; and company knowledge (?view=knowledge), what every
+ *    person and agent here should know, which every member but a guest
+ *    reads (the only view for those who do not manage agents).
  *  - Setup (?tab=setup): assistants on or off and who gets one, the agent
  *    service, chat apps and a pointer to keys. Owners.
  *
@@ -29,18 +31,26 @@ export const HIRE_HREF = '/ai/agents/new';
 export const AI_TABS = ['assistant', 'company', 'setup'] as const;
 export type AiTab = (typeof AI_TABS)[number];
 
-export const COMPANY_VIEWS = ['agents', 'runs', 'analytics'] as const;
+export const COMPANY_VIEWS = ['agents', 'runs', 'analytics', 'knowledge'] as const;
 export type CompanyView = (typeof COMPANY_VIEWS)[number];
 export const DEFAULT_COMPANY_VIEW: CompanyView = 'agents';
 
-export const COMPANY_VIEW_LABELS: Record<CompanyView, string> = { agents: 'Agents', runs: 'Runs', analytics: 'Analytics' };
+export const COMPANY_VIEW_LABELS: Record<CompanyView, string> = { agents: 'Agents', runs: 'Runs', analytics: 'Analytics', knowledge: 'Knowledge' };
 
 /** The query params each Company AI view owns (Runs keeps its filters in the URL). */
 export const COMPANY_VIEW_PARAMS: Record<CompanyView, string[]> = {
   agents: [],
   runs: ['agent', 'status', 'project', 'from', 'to', 'page'],
   analytics: [],
+  knowledge: [],
 };
+
+/**
+ * Company knowledge's home while the AI agents module is on. While it is off
+ * the AI home is hidden, so it stays in Settings > Workspace (connected AI
+ * tools still read it): see useSettingsAccess.
+ */
+export const COMPANY_KNOWLEDGE_HREF = aiHomeHref('company', { view: 'knowledge' });
 
 /** A link into the AI home: a tab, its params, and an optional section anchor. */
 export function aiHomeHref(tab?: AiTab, params: Record<string, string | null | undefined> = {}, hash?: string): string {
@@ -75,7 +85,10 @@ export interface AiHomeAccess {
   assistant: boolean;
   /** The assistant itself inside it: only while assistants are on. */
   assistantContent: boolean;
+  /** Company AI: its knowledge, for every person but a guest. */
   company: boolean;
+  /** Company AI's agents, Needs you, runs and analytics: people who manage agents. */
+  companyAgents: boolean;
   setup: boolean;
 }
 
@@ -83,16 +96,18 @@ export interface AiHomeAccess {
  * Who sees which part. Agents never sign in. With assistants off, nobody sees
  * an assistant (Owners turn them back on from Setup); the part still holds
  * the AI tools a person connects and what agents wait on them for. Company
- * AI is for people who manage agents; Setup for Owners. Nothing shows while
- * the AI agents module is off.
+ * AI's agents are for people who manage agents; its knowledge for every
+ * person but a guest (as the server reads it). Setup is for Owners. Nothing
+ * shows while the AI agents module is off.
  */
 export function aiHomeAccess(viewer: AiHomeViewer): AiHomeAccess {
   const person = !!viewer.role && viewer.role !== 'agent';
-  if (!viewer.agentsOn || !person) return { entry: false, assistant: false, assistantContent: false, company: false, setup: false };
+  if (!viewer.agentsOn || !person) return { entry: false, assistant: false, assistantContent: false, company: false, companyAgents: false, setup: false };
   const assistant = true;
-  const company = viewer.manageAgents && viewer.role !== 'guest';
+  const company = viewer.role !== 'guest';
+  const companyAgents = company && viewer.manageAgents;
   const setup = viewer.role === 'owner';
-  return { entry: assistant || company || setup, assistant, assistantContent: viewer.assistantsOn, company, setup };
+  return { entry: assistant || company || setup, assistant, assistantContent: viewer.assistantsOn, company, companyAgents, setup };
 }
 
 /** The name of the first part: the workspace's word for an assistant while they are on, "Your AI" while they are off. */
@@ -109,8 +124,15 @@ export function aiTabFrom(value: string | null | undefined, access: AiHomeAccess
   return visible[0] ?? null;
 }
 
-export function companyViewFrom(value: string | null | undefined): CompanyView {
-  return (COMPANY_VIEWS as readonly string[]).includes(value ?? '') ? value as CompanyView : DEFAULT_COMPANY_VIEW;
+/** The Company AI views this person sees: all four for people who manage agents, Knowledge alone for everyone else. */
+export function companyViewsFor(access: Pick<AiHomeAccess, 'companyAgents'>): readonly CompanyView[] {
+  return access.companyAgents ? COMPANY_VIEWS : ['knowledge'];
+}
+
+/** The view a ?view= opens: the one asked for when this person sees it, else their first (Agents for managers). */
+export function companyViewFrom(value: string | null | undefined, access: Pick<AiHomeAccess, 'companyAgents'> = { companyAgents: true }): CompanyView {
+  const views = companyViewsFor(access);
+  return (views as readonly string[]).includes(value ?? '') ? value as CompanyView : views[0];
 }
 
 // ── Old addresses ───────────────────────────────────────────────────────

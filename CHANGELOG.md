@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.69 (2026-12-03)
+
+### Changed
+
+- **Company knowledge moved to AI Agents > Company AI > Knowledge,** next to the agents that read it. Every member but a guest reads it there; people who do not manage agents see only that view. While the AI agents module is off it stays in Settings > Workspace. Old links to it in Settings move on to the new place.
+
 ## 2.0.68 (2026-12-03)
 
 ### Changed

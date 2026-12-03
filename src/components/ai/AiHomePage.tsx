@@ -10,8 +10,8 @@ import { hasPermission } from '@/lib/access-control';
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import { useAiHub } from '@/lib/use-ai-hub';
 import {
-  AI_TABS, COMPANY_VIEW_LABELS, COMPANY_VIEW_PARAMS, COMPANY_VIEWS, DEFAULT_COMPANY_VIEW, HIRE_HREF,
-  aiTabFrom, assistantTabLabel, companyViewFrom, hubCountLabel, type AiTab, type CompanyView,
+  AI_TABS, COMPANY_VIEW_LABELS, COMPANY_VIEW_PARAMS, HIRE_HREF,
+  aiTabFrom, assistantTabLabel, companyViewFrom, companyViewsFor, hubCountLabel, type AiTab, type CompanyView,
 } from '@/lib/ai-home';
 import { NO_RUN_FILTERS, isDateKey, isRunFilterStatus, type RunFeedFilters } from '@/lib/agents-tab';
 import { Header } from '@/components/layout/Header';
@@ -25,8 +25,12 @@ import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { AgentAnalytics } from '@/components/agent/analytics/AgentAnalytics';
 import { AgentOrgChart } from './AgentOrgChart';
 import { AgentServerCard } from './AgentServerCard';
+import { CompanyKnowledge } from './CompanyKnowledge';
 import { SetupTab } from './SetupTab';
 import { YourAssistantTab } from './YourAssistantTab';
+
+/** Company AI for someone who does not manage agents: its knowledge alone. */
+const KNOWLEDGE_SUBTITLE = 'What everyone here, people and agents, should know.';
 
 const SUBTITLES: Record<AiTab, string> = {
   assistant: 'Your own AI: what it needs from you, and the tools you connect.',
@@ -51,8 +55,9 @@ function runFiltersFrom(params: URLSearchParams): RunFeedFilters {
 /**
  * AI: the one place for everything AI (lib/ai-home). Three parts as
  * underline tabs, each its own ?tab= so it can be linked to: Your
- * assistant, Company AI (Needs you on top, then Agents, Runs and Analytics
- * as views, ?view=) and Setup. A part someone cannot see falls back to their
+ * assistant, Company AI (Needs you on top, then Agents, Runs, Analytics and
+ * Knowledge as views, ?view=; Knowledge alone for people who do not manage
+ * agents) and Setup. A part someone cannot see falls back to their
  * first. Tab and view switches are instant (pushState, no server trip) and
  * each part stays mounted once opened. The open task is ?task=, everywhere.
  */
@@ -66,7 +71,9 @@ export function AiHomePage() {
   const searchParams = useSearchParams();
   const { taskId: viewingTaskId, openTask, closeTask } = useTaskUrlParam();
   const active = aiTabFrom(searchParams.get('tab'), hub.access);
-  const view = companyViewFrom(searchParams.get('view'));
+  const companyViews = companyViewsFor(hub.access);
+  const view = companyViewFrom(searchParams.get('view'), hub.access);
+  const manageCompany = hub.access.companyAgents;
   const canHire = access?.role === 'owner' && hasPermission(access, 'team.manage') && !isDemoMode;
   const assistantsOn = hub.access.assistantContent;
 
@@ -83,7 +90,7 @@ export function AiHomePage() {
   // Each view's own params as they were when it was left, so going back restores them (the Runs filters).
   const lastParams = useRef<Partial<Record<CompanyView, Record<string, string>>>>({});
   const setPlace = useCallback((tab: AiTab, nextView?: CompanyView, params: Record<string, string | null> = {}) => {
-    const current = companyViewFrom(searchParams.get('view'));
+    const current = companyViewFrom(searchParams.get('view'), hub.access);
     lastParams.current[current] = Object.fromEntries(COMPANY_VIEW_PARAMS[current].flatMap((key) => {
       const value = searchParams.get(key);
       return value ? [[key, value]] : [];
@@ -91,13 +98,13 @@ export function AiHomePage() {
     const next = new URLSearchParams(searchParams.toString());
     for (const key of ['view', ...new Set(Object.values(COMPANY_VIEW_PARAMS).flat())]) next.delete(key);
     next.set('tab', tab);
-    if (tab === 'company' && nextView && nextView !== DEFAULT_COMPANY_VIEW) next.set('view', nextView);
+    if (tab === 'company' && nextView && nextView !== companyViewsFor(hub.access)[0]) next.set('view', nextView);
     if (tab === 'company' && nextView) {
       const restored = Object.keys(params).length ? {} : lastParams.current[nextView] ?? {};
       for (const [key, value] of Object.entries({ ...restored, ...params })) if (value) next.set(key, value);
     }
     pushParams(next);
-  }, [searchParams, pushParams]);
+  }, [searchParams, pushParams, hub.access]);
 
   const runFilters = useMemo(
     () => (active === 'company' && view === 'runs' ? runFiltersFrom(searchParams) : NO_RUN_FILTERS),
@@ -154,8 +161,8 @@ export function AiHomePage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="AI Agents"
-        subtitle={<span className="hidden sm:inline">{SUBTITLES[active]}</span>}
-        actions={active === 'company' ? (
+        subtitle={<span className="hidden sm:inline">{active === 'company' && !manageCompany ? KNOWLEDGE_SUBTITLE : SUBTITLES[active]}</span>}
+        actions={active === 'company' && manageCompany ? (
           <div className="flex items-center gap-2">
             <PauseAllButton />
             {canHire && <Button icon={<Plus size={16} aria-hidden="true" />} href={HIRE_HREF}>Hire an agent</Button>}
@@ -171,10 +178,14 @@ export function AiHomePage() {
         ))}
         {panel('company', (
           <div className="space-y-6">
-            <AgentsPauseBanner />
-            <NeedsYouView scope="company" needs={hub.company.needs} items={hub.company.items} onOpenTask={openTask} />
-            <SubNav label="Company AI views" active={view} onChange={(next) => setPlace('company', next)}
-              items={COMPANY_VIEWS.map((key) => ({ key, label: COMPANY_VIEW_LABELS[key] }))} />
+            {manageCompany && (
+              <>
+                <AgentsPauseBanner />
+                <NeedsYouView scope="company" needs={hub.company.needs} items={hub.company.items} onOpenTask={openTask} />
+                <SubNav label="Company AI views" active={view} onChange={(next) => setPlace('company', next)}
+                  items={companyViews.map((key) => ({ key, label: COMPANY_VIEW_LABELS[key] }))} />
+              </>
+            )}
             {viewPanel('agents', (
               <div className="space-y-6">
                 <AgentOrgChart onHire={canHire ? () => router.push(HIRE_HREF) : undefined} />
@@ -184,6 +195,7 @@ export function AiHomePage() {
             ))}
             {viewPanel('runs', <RunFeed filters={runFilters} onChange={setRunFeed} onOpenTask={openTask} />)}
             {viewPanel('analytics', <AgentAnalytics />)}
+            {viewPanel('knowledge', <CompanyKnowledge />)}
           </div>
         ))}
         {panel('setup', <SetupTab />)}

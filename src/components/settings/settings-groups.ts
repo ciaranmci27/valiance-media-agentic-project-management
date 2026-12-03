@@ -1,5 +1,5 @@
 import { Bell, CircleArrowUp, Code2, Database, Globe, LayoutGrid, LayoutTemplate, Mail, Receipt, ShieldCheck, User, type LucideIcon } from 'lucide-react';
-import { AI_SECTION_HREFS } from '@/lib/ai-home';
+import { AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF } from '@/lib/ai-home';
 import { hourApprovalsExist } from '@/lib/finance/finance-views';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -48,6 +48,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   // New versions of the app and how to install them (Owners only).
   { key: 'updates', href: '/settings/updates', label: 'Updates', icon: CircleArrowUp, sectionIds: ['updates'] },
   // Workspace-wide: the modules, the home project, the sidebar, the brand, how people sign in and the region (Owners only).
+  // Company knowledge lives in AI Agents > Company AI > Knowledge; it shows here only while the AI agents module is off
+  // (useSettingsAccess), and an old #company-knowledge link moves on to the AI home while it is on (SettingsFrame).
   { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'projects-mode', 'sidebar', 'brand', 'sign-in-methods', 'region', 'company-knowledge', 'provider-plans', 'encryption'] },
   // Playbooks for repeat work: company-wide ones and every project's own. Anyone who uses or writes templates.
   { key: 'templates', href: '/settings/templates', label: 'Templates', icon: LayoutTemplate, sectionIds: ['templates'] },
@@ -86,6 +88,10 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 
 export const DEFAULT_SETTINGS_HREF = '/settings/account';
 
+/** Sections that left Settings while the AI agents module is on, by their old anchor. */
+const MOVED_TO_AI: Readonly<Record<string, string>> = { 'company-knowledge': COMPANY_KNOWLEDGE_HREF };
+const NONE_MOVED: Readonly<Record<string, string>> = {};
+
 /** The list of Settings pages on phones (on wider screens it opens Account, whose menu sits beside it). */
 export const SETTINGS_HOME_HREF = '/settings';
 
@@ -114,6 +120,7 @@ export function useSettingsAccess() {
   const canManageSettings = hasPermission(access, 'settings.manage');
   const canManageSmtp = hasPermission(access, 'smtp.manage');
   const canManageAgents = hasPermission(access, 'agents.manage');
+  const agentsOn = isModuleEnabled(access, 'agents');
   const canManageAllKeys = hasPermission(access, 'api_keys.manage_all');
   // Webhooks show while the module is off too, so they can be found and turned on.
   const webhooksState = webhooksSectionState({
@@ -151,7 +158,9 @@ export function useSettingsAccess() {
     providerPlans: isOwner && !isDemoMode && isModuleEnabled(access, 'agents'),
     // What every member and agent should know (workspace context): every member but a guest reads it,
     // as the server allows; Owners and settings managers write it. The demo shows sample entries.
-    companyKnowledge: !isGuest && access?.role !== 'agent',
+    // Its home is AI Agents > Company AI > Knowledge; only while the AI agents module is off (the AI home
+    // hidden, connected AI tools still reading it) does it show here.
+    companyKnowledge: !isGuest && access?.role !== 'agent' && !agentsOn,
     // Owners only. In demo mode the page says updates are off there.
     updates: isOwner,
     // Billing: invoice details only mean something with Client invoicing on;
@@ -214,7 +223,10 @@ export function useSettingsAccess() {
   };
 
   const customVisible = useCustomSettingsVisibility();
-  return { canManageAgents, canManageSettings, isOwner, show, webhooksState, visibleGroups: { ...visibleGroups, ...customVisible } };
+  // Sections that moved out of Settings for this person: an old #<id> link here goes on to their new place.
+  const movedSections: Readonly<Record<string, string>> = agentsOn && !isGuest && access?.role !== 'agent' ? MOVED_TO_AI : NONE_MOVED;
+
+  return { canManageAgents, canManageSettings, isOwner, show, webhooksState, movedSections, visibleGroups: { ...visibleGroups, ...customVisible } };
 }
 
 /** Held by role or override, whether or not its module is on (hasPermission says no while it is off). */

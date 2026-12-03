@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { computeNeedsYou } from '@/lib/autonomy';
 import { buildAgentNeedsYou } from '@/lib/agents-tab';
 import {
-  AI_SECTION_HREFS, agentPageHref, aiHomeAccess, aiTabFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, hubCount,
+  AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, agentPageHref, aiHomeAccess, aiTabFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
   hubOrder, legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
   myHubItems, orgChartRows, orgChartSplit, orgPresence, type AiHomeViewer, type HubItem,
 } from '@/lib/ai-home';
@@ -88,6 +88,7 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('chat apps moved to Setup', AI_SECTION_HREFS['chat-connections'] === '/ai?tab=setup#chat-connections');
   check('an agent page link names the Access tab', agentPageHref('abc', 'access') === '/ai/agents/abc?tab=access');
   check('an unknown Company AI view opens Agents', companyViewFrom('nope') === 'agents' && companyViewFrom('runs') === 'runs');
+  check('company knowledge has its own Company AI view', COMPANY_KNOWLEDGE_HREF === '/ai?tab=company&view=knowledge' && companyViewFrom('knowledge') === 'knowledge');
 
   // Each old route file sends people on with the helper above.
   const app = join(process.cwd(), 'src', 'app', '(protected)');
@@ -106,27 +107,34 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('the AI home and the agent pages exist', ['ai/page.tsx', 'ai/agents/[id]/page.tsx', 'ai/agents/new/page.tsx'].every((f) => existsSync(join(app, f))));
   const account = readFileSync(join(app, 'settings', '(sections)', 'account', 'page.tsx'), 'utf8');
   check('Settings > Account keeps no AI settings', !/ConnectAi|LinkedAccounts/.test(account));
+  const groups = readFileSync(join(process.cwd(), 'src', 'components', 'settings', 'settings-groups.ts'), 'utf8');
+  check('Settings > Workspace shows company knowledge only while AI agents is off', /companyKnowledge: [^\n]*&& !agentsOn/.test(groups));
 }
 
 // ── Who sees which part ─────────────────────────────────────────────────
 {
   const base: AiHomeViewer = { role: 'member', agentsOn: true, assistantsOn: true, manageAgents: false };
   const member = aiHomeAccess(base);
-  check('a member sees only Your assistant', member.entry && member.assistant && member.assistantContent && !member.company && !member.setup, member);
+  check('a member sees Your assistant and company knowledge, not the company agents or Setup',
+    member.entry && member.assistant && member.assistantContent && member.company && !member.companyAgents && !member.setup, member);
+  check('a member\'s Company AI is Knowledge alone, whatever ?view= asks',
+    companyViewsFor(member).join() === 'knowledge' && companyViewFrom('runs', member) === 'knowledge' && companyViewFrom(null, member) === 'knowledge');
   const memberOff = aiHomeAccess({ ...base, assistantsOn: false });
   check('assistants off: a member sees nothing about assistants', !memberOff.assistantContent, memberOff);
   check('assistants off: the first part is named for AI tools, not assistants', assistantTabLabel(false, 'Assistant') === 'Your AI');
   check('assistants on: the first part takes the workspace word', assistantTabLabel(true, 'Helper') === 'Your helper' && assistantTabLabel(true, null) === 'Your assistant');
   const manager = aiHomeAccess({ ...base, role: 'admin', manageAgents: true });
-  check('a manager sees Company AI, not Setup', manager.company && !manager.setup, manager);
+  check('a manager sees Company AI, not Setup', manager.company && manager.companyAgents && !manager.setup, manager);
+  check('a manager\'s Company AI has all four views, Agents first',
+    companyViewsFor(manager).join() === 'agents,runs,analytics,knowledge' && companyViewFrom(null, manager) === 'agents' && companyViewFrom('knowledge', manager) === 'knowledge');
   const owner = aiHomeAccess({ ...base, role: 'owner', manageAgents: true, assistantsOn: false });
   check('an Owner sees all three parts', owner.assistant && owner.company && owner.setup, owner);
   check('assistants off: an Owner sees no assistant either (Setup turns them on)', !owner.assistantContent);
   const guest = aiHomeAccess({ ...base, role: 'guest', manageAgents: true });
-  check('a guest never sees Company AI', !guest.company && !guest.setup);
+  check('a guest never sees Company AI, its knowledge included', !guest.company && !guest.companyAgents && !guest.setup);
   check('an agent sees nothing', !aiHomeAccess({ ...base, role: 'agent', manageAgents: true }).entry);
   check('with AI agents off nobody sees the AI home', !aiHomeAccess({ ...base, role: 'owner', manageAgents: true, agentsOn: false }).entry);
-  check('a part someone cannot see falls back to their first', aiTabFrom('setup', member) === 'assistant' && aiTabFrom('company', manager) === 'company' && aiTabFrom(null, owner) === 'assistant');
+  check('a part someone cannot see falls back to their first', aiTabFrom('setup', member) === 'assistant' && aiTabFrom(null, member) === 'assistant' && aiTabFrom('company', manager) === 'company' && aiTabFrom(null, owner) === 'assistant');
 }
 
 // ── Needs you: every source, each thing once, counts that agree ─────────

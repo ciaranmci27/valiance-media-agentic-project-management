@@ -8,15 +8,16 @@ import { SignInMethodsSection } from '@/components/settings/workspace/SignInMeth
 import { ProjectsModeSection } from '@/components/settings/workspace/ProjectsModeSection';
 import { SidebarSection } from '@/components/settings/workspace/SidebarSection';
 import { ProviderPlansSection } from '@/components/settings/workspace/ProviderPlansSection';
-import { CompanyKnowledgeSection } from '@/components/settings/workspace/CompanyKnowledgeSection';
+import { CompanyKnowledge } from '@/components/ai/CompanyKnowledge';
 import { useSettingsAccess } from '@/components/settings/settings-groups';
 
 /**
  * Workspace: the parts of the app the workspace uses, whether it has a home
  * project, what the sidebar shows, its brand (set once, so it sits below the
- * settings people come back to), how people sign in, its region, company
- * knowledge, AI provider plans and, while it needs attention, its encryption
- * key (Owners only).
+ * settings people come back to), how people sign in, its region, AI
+ * provider plans and, while it needs attention, its encryption key (Owners
+ * only). Company knowledge lives in AI Agents > Company AI > Knowledge and
+ * shows here only while the AI agents module is off.
  */
 export default function WorkspaceSettingsPage() {
   const { show } = useSettingsAccess();
@@ -54,7 +55,7 @@ export default function WorkspaceSettingsPage() {
       )}
       {show.companyKnowledge && (
         <div id="company-knowledge" className="scroll-mt-6">
-          <CompanyKnowledgeSection />
+          <CompanyKnowledge inSettings />
         </div>
       )}
       {show.providerPlans && (

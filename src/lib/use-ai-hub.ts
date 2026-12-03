@@ -58,7 +58,7 @@ export function useAiHub(): AiHub {
 
   return useMemo(() => {
     const me = teamMemberId || null;
-    const companyItems = homeAccess.company ? companyHubItems(needsYou.agents) : [];
+    const companyItems = homeAccess.companyAgents ? companyHubItems(needsYou.agents) : [];
     const mineItems = homeAccess.assistant ? myHubItems({ needs: needsYou.agents, drafts, me, myAssistantId }) : [];
     const byKey = new Map([...companyItems, ...mineItems].map((item) => [item.key, item]));
     return {

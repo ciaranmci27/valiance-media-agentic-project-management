@@ -26,7 +26,7 @@ import { UpdateIndicator } from '@/components/settings/updates/UpdateIndicator';
 export function SettingsFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { visibleGroups } = useSettingsAccess();
+  const { visibleGroups, movedSections } = useSettingsAccess();
   const groups = SETTINGS_GROUPS.filter((g) => visibleGroups[g.key]);
   const current = settingsGroupForPath(pathname);
   const hidden = !!current && !visibleGroups[current.key];
@@ -36,9 +36,13 @@ export function SettingsFrame({ children }: { children: ReactNode }) {
   // A group with nothing left to show for this person (a direct link, or demo
   // mode switched on) falls back to its own fallback (Developers: your own
   // keys) or Account, instead of an empty page.
+  // A link to a section that moved out of Settings (#company-knowledge, now in
+  // AI Agents) goes on to its new place first.
   useEffect(() => {
-    if (hidden) router.replace(current?.fallbackHref ?? DEFAULT_SETTINGS_HREF);
-  }, [hidden, current?.fallbackHref, router]);
+    const moved = movedSections[window.location.hash.slice(1)];
+    if (moved) router.replace(moved);
+    else if (hidden) router.replace(current?.fallbackHref ?? DEFAULT_SETTINGS_HREF);
+  }, [hidden, current?.fallbackHref, movedSections, router]);
 
   // A link to a section (/settings/email#email-inboxes) lands before the
   // sections above it finish loading. Keep the target in view while the page
