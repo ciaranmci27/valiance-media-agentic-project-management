@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.80 (2026-12-04)
+
+### Changed
+
+- Needs reply in the Inbox shows in the attention color, like Needs you, instead of grey.
+
 ## 2.0.79 (2026-12-04)
 
 ### Added

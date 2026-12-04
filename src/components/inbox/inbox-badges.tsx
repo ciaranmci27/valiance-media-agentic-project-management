@@ -15,7 +15,7 @@ export const OTHER_PROJECT = 'Another project';
 const STATE: Record<ThreadState, { label: string; variant: 'danger' | 'info' | 'warning' | 'success' | 'default'; hint: string; icon?: LucideIcon }> = {
   needs_you: { label: 'Needs you', variant: 'warning', hint: 'A decision only you can make', icon: CircleHelp },
   new: { label: 'New', variant: 'info', hint: 'Waiting for the agent to read it' },
-  needs_reply: { label: 'Needs reply', variant: 'default', hint: 'Someone is waiting on your reply', icon: Reply },
+  needs_reply: { label: 'Needs reply', variant: 'warning', hint: 'Someone is waiting on your reply', icon: Reply },
   handled: { label: 'Handled', variant: 'success', hint: 'Dealt with' },
   ignored: { label: 'Filtered', variant: 'default', hint: 'Nobody needs to read it: your mail rules, bulk mail, usage alerts, promotions, auto-replies' },
 };
@@ -47,7 +47,7 @@ export function projectSourceHint(project: ThreadProject, agentName: string): st
 const STATE_DOT: Record<ThreadState, string> = {
   needs_you: 'bg-amber-400',
   new: 'bg-sky-400',
-  needs_reply: 'bg-zinc-300',
+  needs_reply: 'bg-amber-300',
   handled: 'bg-emerald-400',
   ignored: 'bg-zinc-500',
 };
