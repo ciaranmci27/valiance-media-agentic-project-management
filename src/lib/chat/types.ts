@@ -303,7 +303,7 @@ export interface ChatConnectionView {
 }
 
 /** GET /api/v1/chat/messages?status= (and the deprecated /api/v1/assistant/messages). context: channel messages recorded for you, never to answer. */
-export const CHAT_MESSAGE_STATUSES = ['pending', 'notified', 'replied', 'handled', 'unrouted', 'context', 'all'] as const;
+export const CHAT_MESSAGE_STATUSES = ['pending', 'notified', 'replied', 'handled', 'unrouted', 'context', 'unanswered', 'all'] as const;
 
 /** POST /api/v1/chat/messages/{id}/reply (and the deprecated /api/v1/assistant/messages/{id}/reply). */
 export const chatReplySchema = z.object({

@@ -398,7 +398,7 @@ export function ProjectSetupFlow() {
               options={agentOptions}
               templates={templateList.map((t) => ({ key: t.key, label: t.label, schema: t.settings ?? [] }))}
               errors={errors}
-              canHire={isOwner && !isDemoMode}
+              canHire={hasPermission(access, 'agents.hire') && hasPermission(access, 'team.manage') && !isDemoMode}
             />
           )}
           <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextLabel={agents.length ? 'Next' : 'Skip for now'} error={serverError} />

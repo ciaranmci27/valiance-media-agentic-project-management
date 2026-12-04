@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  Activity, ArrowRight, Bot, ChevronDown, ExternalLink, FileText, Hammer, Inbox, KeyRound, Lock, Network, PartyPopper, Plug, Plus, Search, Sparkles, Webhook,
+  Activity, ArrowRight, Bot, ChevronDown, ExternalLink, FileText, Hammer, Inbox, KeyRound, Lock, Network, PartyPopper, Plug, Plus, Search, Server, Sparkles, Webhook,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { createClient } from '@/lib/supabase/client';
@@ -15,7 +15,7 @@ import { useDemo } from '@/lib/demo-context';
 import { apiScopesFor, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { buildConnectInfo } from '@/lib/agent-connect';
 import { invalidateTables, loadRead, useRead, type ReadState } from '@/lib/query-cache';
-import { agentContextRead, agentKeyLifetimeRead, agentNewScopesRead, agentRolesRead, agentTemplatesRead, allGroupsRead, assistantSettingsReadFor } from '@/lib/reads';
+import { aiServerRead, agentContextRead, agentKeyLifetimeRead, agentNewScopesRead, agentRolesRead, agentTemplatesRead, allGroupsRead, assistantSettingsReadFor } from '@/lib/reads';
 import {
   applyTemplate, emptyHireDraft, firstInvalidHireStep, hireLimitsRequest, hireRefusal, hireRequestFrom, hireTemplates, keyExpiryLine, limitsLine, listOf, normalizeRole,
   ownerPickerValue, projectFromLink, readsInbox, roleLabel, roleSuggestions, freeAgentName, sameNameMember, scopeLabel, scopesBeyondRole, setDraftProjects,
@@ -149,6 +149,9 @@ export function HireFlow() {
   const people = useMemo(() => team.filter((m) => m.role !== 'agent' && m.status !== 'suspended').sort((a, b) => a.name.localeCompare(b.name)), [team]);
   const openProjects = useMemo(() => visibleProjects.filter((p) => p.status !== 'archived').sort((a, b) => a.name.localeCompare(b.name)), [visibleProjects]);
   const done = hired !== null;
+  // Whether an AI server is connected, for the hosting choice and what follows the hire. Owners only read it.
+  const aiServer = useRead(!isDemoMode && access?.role === 'owner' ? aiServerRead : null).data;
+  const aiServerConnected = (aiServer?.keys.length ?? 0) > 0;
 
   // A ?project= link to an archived, trashed or unknown project is dropped once projects load, and the Projects step says so.
   const fromProject = searchParams.get('project');
@@ -561,7 +564,7 @@ export function HireFlow() {
                 <Toggle checked={draft.createKey} onChange={(createKey) => setDraft({ ...draft, createKey })} label="Give it access now (a key)" size="sm" />
               </div>
               <p className="mt-1 text-xs text-zinc-500">
-                {draft.createKey ? `${draft.scopes.length} ${draft.scopes.length === 1 ? 'power' : 'powers'} on. The key is shown once, after hiring.` : 'You can make its key on the next steps, or later from its profile.'}
+                {draft.createKey ? `${draft.scopes.length} ${draft.scopes.length === 1 ? 'power' : 'powers'} on. ${draft.runtimeHosted ? 'Your AI server gets the key, unless you choose to connect it yourself on the last step.' : 'The key is shown once, after hiring.'}` : 'You can make its key on the next steps, or later from its profile.'}
               </p>
               {draft.createKey && <div className="mt-3">{scopePicker}</div>}
               {inbox && <InboxNote className="mt-3" />}
@@ -621,6 +624,19 @@ export function HireFlow() {
                 teamDraft.exclude.length ? `except ${teamDraft.exclude.map((v) => audienceSubjects.find((o) => o.value === v)?.label ?? 'Someone').join(', ')}` : null].filter(Boolean).join(', ')
               : template?.audience === 'managers' ? 'Its owners only' : 'Everyone'}
           />
+          <section aria-labelledby="hire-host" className="mt-6">
+            <h3 id="hire-host" className="text-sm font-semibold text-white">Where does it run?</h3>
+            <ChoiceGroup label="Where it runs" className="mt-3 grid gap-3 sm:grid-cols-2">
+              <ChoiceCard id="host-ai-server" selected={draft.runtimeHosted} focusable={draft.runtimeHosted} onSelect={() => setDraft({ ...draft, runtimeHosted: true })}
+                icon={<Server size={18} />} title="Run it on the AI server (recommended)"
+                description="Your AI server picks it up within a minute and gets its key itself. Nothing to copy."
+                meta={aiServerConnected ? 'Your AI server is connected' : 'Set up your AI server in AI > Setup first, or right after'} />
+              <ChoiceCard id="host-self" selected={!draft.runtimeHosted} focusable={!draft.runtimeHosted} onSelect={() => setDraft({ ...draft, runtimeHosted: false })}
+                icon={<Plug size={18} />} title="I'll connect its host myself"
+                description="You get its key once, after hiring, and point your own program at this workspace."
+                meta="For an agent that runs somewhere else" />
+            </ChoiceGroup>
+          </section>
           {incomplete && (
             <div role="alert" className="mt-6 rounded-xl bg-amber-500/[0.10] px-4 py-3 text-sm text-amber-300">
               <p>{incomplete.remains[0] ?? 'The agent stays in Team, suspended.'} Hiring again makes a new agent.</p>
@@ -633,7 +649,24 @@ export function HireFlow() {
         </StepPanel>
       )}
 
-      {step === 'connect' && hired && (
+      {step === 'connect' && hired && hired.runtime_hosted && (
+        <StepPanel key="connect" stepKey="connect" title={`${hired.agent.name} runs on your AI server`}
+          description={aiServerConnected
+            ? 'Your AI server picks it up within a minute: it gets its key and starts listening for its work. Nothing to copy.'
+            : 'Set up your AI server once, and it runs this agent and every other one on it. Until then it waits.'}>
+          <div className="flex flex-col items-start gap-4 rounded-2xl bg-white/[0.025] p-5 ring-1 ring-inset ring-white/[0.06] sm:flex-row sm:items-center">
+            <Server size={18} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />
+            <p className="min-w-0 flex-1 text-sm text-zinc-300">
+              {aiServerConnected ? 'It shows as Idle once the AI server has it. Its questions land in Needs you.' : 'The AI server setup takes about ten minutes, with one file to download.'}
+            </p>
+            {!aiServerConnected && <Button variant="secondary" size="sm" href="/ai?tab=setup#ai-server">Set up AI server</Button>}
+          </div>
+          {inbox && <InboxNote className="mt-4" />}
+          <StepFooter onNext={() => go(STEP_INDEX.done)} nextLabel="Next" />
+        </StepPanel>
+      )}
+
+      {step === 'connect' && hired && !hired.runtime_hosted && (
         <StepPanel key="connect" stepKey="connect" title={`Connect ${hired.agent.name}`} description="Point the agent's host at this workspace. While the key shows, the snippets carry it, so they paste and work.">
           <div className="space-y-5">
             {secret ? (
@@ -704,7 +737,8 @@ function demoHire(draft: HireDraft): HireResponse {
   return {
     agent: { id: `demo-agent-${randomHex(4)}`, name: draft.name.trim() },
     assignments: draft.projectIds.map((id) => ({ project_id: id }) as unknown as ProjectAgentAssignment),
-    ...(draft.createKey ? { key: demoKey(draft.scopes, draft.name, draft.keyDays) } : {}),
+    runtime_hosted: draft.runtimeHosted,
+    ...(draft.createKey && !draft.runtimeHosted ? { key: demoKey(draft.scopes, draft.name, draft.keyDays) } : {}),
     connect: buildConnectInfo(window.location.origin),
   };
 }
@@ -1038,7 +1072,7 @@ function ReviewStep({ draft, template, pictureUrl, ownerNames, groupNames, proje
         {audienceWordsText && <ReviewRow label="Who can use it" onEdit={() => onEdit('audience')}>{audienceWordsText}</ReviewRow>}
         <ReviewRow label="Projects" onEdit={() => onEdit('projects')}>{projectNames.length ? listOf(projectNames) : outside ? 'None: it works in another system' : 'None yet'}</ReviewRow>
         <ReviewRow label="Access" onEdit={() => onEdit('powers')}>
-          {draft.createKey ? (
+          {draft.runtimeHosted && !draft.createKey ? 'Its template\'s powers. Your AI server gets its key.' : draft.createKey ? (
             <>
               <span>A key with {draft.scopes.length} {draft.scopes.length === 1 ? 'power' : 'powers'}: {listOf(draft.scopes.map(scopeLabel))}.</span>
               {beyondRole.length > 0 && (

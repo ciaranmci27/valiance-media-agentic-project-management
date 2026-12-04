@@ -27,7 +27,8 @@ export async function inboxArea(h: Harness) {
   await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [P, members.member]);
   const T = (await one("INSERT INTO pm.tasks (project_id, title) VALUES ($1, 'Reply to the parity brief') RETURNING id", [P])).id;
   const inbox = (await one("INSERT INTO pm.inboxes (name, address, triage_mode) VALUES ('Parity desk', 'parity-desk@agency.example', 'plans') RETURNING id")).id;
-  await q('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2), ($1, $3) ON CONFLICT DO NOTHING', [inbox, members.member, members.agent]);
+  // A shared inbox is read by its members (20261205200000_email_groups.sql): the Owner is one, as the migration made every Owner.
+  await q('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2), ($1, $3), ($1, $4) ON CONFLICT DO NOTHING', [inbox, members.member, members.agent, members.owner]);
   const conversation = async (subject: string) => {
     const c = (await one(`INSERT INTO pm.conversations (inbox_id, subject_normalized, channel, last_message_at)
       VALUES ($1, $2, 'email', now() - interval '1 hour') RETURNING id`, [inbox, subject.toLowerCase()])).id;
@@ -53,7 +54,8 @@ export async function inboxArea(h: Harness) {
   await q('UPDATE pm.business_settings SET assistants_enabled = true');
   try {
     // Sender rules apply to every inbox: a person edits one with inbound_email.manage on the key (20261204700000).
-    const ownerKey = await key(members.owner, [...allows, 'inbound_email.manage', 'projects.read', 'tasks.read']);
+    // Rules for every inbox are receiving setup's (inbound_email.setup, 20261205200000_email_groups.sql).
+    const ownerKey = await key(members.owner, [...allows, 'inbound_email.manage', 'inbound_email.setup', 'projects.read', 'tasks.read']);
     const memberKey = await key(members.member, [...allows, 'projects.read', 'tasks.read']);
     const memberReadKey = await key(members.member, ['inbound_email.read']);
     const adminKey = await key(members.admin, ['inbound_email.read']);

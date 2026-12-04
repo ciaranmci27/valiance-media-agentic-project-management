@@ -1,4 +1,6 @@
 import { withApi } from '@/lib/api/middleware';
+import { apiKeyAllows } from '@/lib/api/access';
+import { forbidden } from '@/lib/api/errors';
 import { created, paginated } from '@/lib/api/response';
 import { createAgentSchema, type CreateAgent } from '@/lib/schemas';
 import { requireAgentsEnabled } from '@/lib/api/agents';
@@ -20,10 +22,15 @@ import { applyNewAgentLimits } from '@/lib/api/agent-limits';
  * defaults (writes and messages a minute, no spend budget; see
  * src/lib/agent-defaults.ts), which an Owner changes with update_agent.
  *
- * Permission: team.manage, with the AI agents module on.
+ * Permission: team.manage and agents.hire (Owners by default; an Owner's keys
+ * that carried team.manage gained it), with the AI agents module on.
  */
-export const POST = withApi<CreateAgent>(async ({ supabase, body, access, apiKeyId, teamMemberId }) => {
+export const POST = withApi<CreateAgent>(async ({ supabase, body, access, scopes, apiKeyId, teamMemberId }) => {
   requireAgentsEnabled(access);
+  // Adding an agent is hiring it: agents.hire on the key and its member (Owners by default, grantable).
+  if (!apiKeyAllows(access, scopes, 'agents.hire')) {
+    throw forbidden('Adding an agent needs permission to hire agents', { reason: 'owner_only', needs: 'agents.hire' });
+  }
   const { owner_ids: ownerIds, ...fields } = body;
   // Checked before the agent exists, so a bad owner adds nothing.
   const owners = await checkOwnerIds(supabase, null, [...(access.role === 'agent' ? [] : [teamMemberId]), ...(ownerIds ?? [])]);

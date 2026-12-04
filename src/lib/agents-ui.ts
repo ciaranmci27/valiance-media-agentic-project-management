@@ -97,6 +97,8 @@ export interface HireDraft {
   projectIds: string[];
   projects: Record<string, ProjectAgentDraft>;
   createKey: boolean;
+  /** Run it on the AI server (it collects the key), or its Owner connects its host. */
+  runtimeHosted: boolean;
   scopes: string[];
   rules: AgentRulesDraft;
   /** Its limits, pre-filled with the safe defaults (and the template's own); '' is no limit. */
@@ -157,6 +159,7 @@ export function emptyHireDraft(ownerId: string | null): HireDraft {
     projectIds: [],
     projects: {},
     createKey: true,
+    runtimeHosted: true,
     scopes: [],
     rules: { ...BLANK_HIRE_RULES },
     limits: hireLimitsFor(null),
@@ -272,8 +275,13 @@ export function hireRequestFrom(draft: HireDraft, requestId?: string) {
       const entry = draft.projects[id];
       return [id, { settings: cleanSettings(entry?.settings ?? {}), instructions: entry?.instructions.trim() ?? '' }];
     })),
-    create_key: draft.createKey,
-    ...(draft.createKey ? { scopes: draft.scopes, key_name: `${draft.name.trim()} key`, key_expires_in_days: draft.keyDays === '' ? null : draft.keyDays } : {}),
+    // On the AI server, it collects the key with these powers; no key is made here.
+    ...(draft.runtimeHosted
+      ? { runtime_hosted: true, create_key: false, ...(draft.createKey && draft.scopes.length ? { scopes: draft.scopes } : {}) }
+      : {
+        create_key: draft.createKey,
+        ...(draft.createKey ? { scopes: draft.scopes, key_name: `${draft.name.trim()} key`, key_expires_in_days: draft.keyDays === '' ? null : draft.keyDays } : {}),
+      }),
     // The limits as left on the Access step (pre-filled with the safe defaults; a cleared one is no limit).
     limits: hireLimitsRequest(draft.limits),
     // The rules as chosen on the Powers step (the template's are only where they start).

@@ -8,7 +8,7 @@ import { appChatSettingsRead, appChatThreadRead, appChatsRead } from '@/lib/read
 import { workspaceApi } from '@/lib/agent-workspace';
 import { formatAgo } from '@/lib/time-format';
 import { chatProviderLabel } from '@/lib/chat/types';
-import type { AppChatSearchHit, AppChatSettingsView, AppChatSummary } from '@/lib/chat/app-chat';
+import { plainPreview, type AppChatSearchHit, type AppChatSettingsView, type AppChatSummary } from '@/lib/chat/app-chat';
 import { Header } from '@/components/layout/Header';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -21,7 +21,8 @@ import { Toggle } from '@/components/ui/Toggle';
 import { toast } from '@/components/ui/Toast';
 import { ICONS } from '@/lib/icons';
 import { ChatThread } from './ChatThread';
-import { agentLine, presenceOfChat } from './chat-ui';
+import { ChatPreview } from './AgentChooser';
+import { agentLine, chatPresence } from './chat-ui';
 import { readLast } from './AskPanel';
 
 /**
@@ -89,7 +90,7 @@ export function ChatsPage() {
         <div className="glass-card flex min-h-0 flex-1 overflow-hidden rounded-xl">
           {/* The list */}
           <section aria-label="Chats" className={`${open && !wide ? 'hidden' : 'flex'} w-full min-w-0 flex-col border-white/[0.06] lg:flex lg:w-[340px] lg:flex-shrink-0 lg:border-r`}>
-            <div className="flex items-center gap-2 border-b border-white/[0.06] p-3">
+            <div className="flex h-16 flex-shrink-0 items-center gap-2 border-b border-white/[0.06] px-3">
               <TextInput
                 aria-label="Search your chats"
                 placeholder="Search your chats"
@@ -123,11 +124,11 @@ export function ChatsPage() {
           <section aria-label="Conversation" className={`${open ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col lg:flex`}>
             {open ? (
               <>
-                <div className="flex flex-shrink-0 items-center gap-3 border-b border-white/[0.06] px-4 py-3 sm:px-5">
+                <div className="flex h-16 flex-shrink-0 items-center gap-3 border-b border-white/[0.06] px-4 sm:px-5">
                   {!wide && <IconButton icon={<ArrowLeft />} label="All chats" onClick={() => pick(null)} />}
                   {openAgent ? (
                     <>
-                      <AgentAvatar id={openAgent.id} name={openAgent.name} src={openAgent.avatar} tone={openAgent.avatar_tone} size="sm" presence={presenceOfChat(openAgent)} label={openAgent.state_words ?? 'Ready'} />
+                      <span className="flex flex-shrink-0">{/* The avatar aligns itself to the top; this box keeps it centred in the header. */}<AgentAvatar id={openAgent.id} name={openAgent.name} src={openAgent.avatar} tone={openAgent.avatar_tone} size="sm" {...chatPresence(openAgent)} /></span>
                       <div className="min-w-0 flex-1">
                         <h2 className="truncate text-base font-semibold leading-snug text-white">{openAgent.name}</h2>
                         <p className="truncate text-xs text-zinc-400">{agentLine(openAgent)}</p>
@@ -164,7 +165,7 @@ function ChatRow({ chat, active, onOpen }: { chat: AppChatSummary; active: boole
         aria-current={active ? 'true' : undefined}
         className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors focus:outline-none focus-visible:bg-white/[0.06] ${active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'}`}
       >
-        <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="md" presence={presenceOfChat(agent)} label={agent.state_words ?? 'Ready'} />
+        <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="md" {...chatPresence(agent)} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
             <span className={`truncate text-sm ${unread ? 'font-semibold text-white' : 'font-medium text-zinc-100'}`}>{agent.name}</span>
@@ -172,9 +173,9 @@ function ChatRow({ chat, active, onOpen }: { chat: AppChatSummary; active: boole
           </span>
           <span className="mt-0.5 flex items-center gap-1.5">
             {last && last.provider !== 'app' && <ProviderLogo provider={last.provider} size="xs" label={`Via ${chatProviderLabel(last.provider)}`} />}
-            <span className={`min-w-0 flex-1 truncate text-xs ${unread ? 'text-zinc-200' : 'text-zinc-400'}`}>
-              {last ? `${last.from === 'me' ? 'You: ' : ''}${last.text.replace(/\s+/g, ' ')}` : agentLine(agent)}
-            </span>
+            {last || agent.state === 'working'
+              ? <ChatPreview chat={chat} className={`min-w-0 flex-1 truncate text-xs ${unread ? 'text-zinc-200' : 'text-zinc-400'}`} />
+              : <span className="min-w-0 flex-1 truncate text-xs text-zinc-400">{agentLine(agent)}</span>}
             {unread > 0 && <span className="h-2 w-2 flex-shrink-0 rounded-full bg-brand-400" aria-label={`${unread} unread`} />}
           </span>
         </span>
@@ -200,7 +201,7 @@ function SearchResults({ hits, searching, onOpen, onClear }: { hits: AppChatSear
                   <span className="truncate text-sm font-medium text-zinc-100">{agent.name}</span>
                   <time dateTime={message.at} className="ml-auto flex-shrink-0 text-[11px] tabular-nums text-zinc-500">{formatAgo(message.at)}</time>
                 </span>
-                <span className="mt-0.5 line-clamp-2 text-xs text-zinc-400">{message.from === 'me' ? 'You: ' : ''}{message.text}</span>
+                <span className="mt-0.5 line-clamp-2 text-xs text-zinc-400">{message.from === 'me' ? 'You: ' : ''}{plainPreview(message.text)}</span>
               </span>
             </button>
           </li>

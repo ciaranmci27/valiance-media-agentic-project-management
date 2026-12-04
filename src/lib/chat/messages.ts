@@ -107,14 +107,24 @@ interface Lookups {
 }
 
 async function lookups(service: SupabaseClient, rows: Row[]): Promise<Lookups> {
+  return (await lookupsWithThreads(service, rows, false)).found;
+}
+
+/**
+ * The lookups, and with threads, each row's thread so far read beside them
+ * (a thread needs only the connection's kind), so a read costs one round
+ * trip fewer in a row.
+ */
+async function lookupsWithThreads(service: SupabaseClient, rows: Row[], threads: boolean): Promise<{ found: Lookups; threads: ThreadItem[][] }> {
   const connections = await connectionsOf(service, [...new Set(rows.map((row) => row.connection_id as string))]);
   const actFor = rows.filter((row) => connections.get(row.connection_id)?.kind === 'company' && row.identity_id && row.member_id && row.is_request !== false);
-  const [people, channels, identities] = await Promise.all([
+  const [people, channels, identities, threadList] = await Promise.all([
     peopleOf(service, [...new Set(rows.map((row) => row.member_id).filter(Boolean) as string[])]),
     channelsOf(service, rows, connections),
     identitiesOf(service, [...new Set(actFor.map((row) => row.identity_id as string))]),
+    threads ? Promise.all(rows.map((row) => threadBefore(service, row, connections.get(row.connection_id)?.kind ?? 'personal'))) : Promise.resolve([]),
   ]);
-  return { connections, people, channels, identities };
+  return { found: { connections, people, channels, identities }, threads: threadList };
 }
 
 function channelInfo(row: Row, kind: ChatConnectionKind, channels: Map<string, Row>): ChatChannelInfo {
@@ -325,14 +335,15 @@ export async function listAssistantMessages(
   }
   const rows = await selectMessages((columns) => {
     let query = service.from('chat_messages').select(columns).eq('agent_id', caller.memberId).eq('direction', 'inbound');
-    if (filters.status !== 'all') query = query.eq('status', filters.status);
+    // The default list keeps a request marked unanswered in the last day: a busy agent that gets to it late still sees it.
+    if (filters.status === 'pending') query = query.or(`status.eq.pending,and(status.eq.unanswered,created_at.gt.${new Date(Date.now() - 24 * 3600_000).toISOString()})`);
+    else if (filters.status !== 'all') query = query.eq('status', filters.status);
     return query.order('created_at').order('id').limit(filters.limit);
   });
   if (rows.length === 0) return { messages: [] };
   await withConversations(service, rows);
-  const found = await lookups(service, rows);
+  const { found, threads } = await lookupsWithThreads(service, rows, true);
   const presented = rows.map((row) => present(row, found));
-  const threads = await Promise.all(rows.map((row, index) => threadBefore(service, row, presented[index].connection_kind)));
   return { messages: presented.map((message, index) => ({ ...message, thread: threads[index] })) };
 }
 
@@ -345,9 +356,8 @@ export async function getAssistantMessage(
   await requireCaller(service, caller);
   const row = await loadOwn(service, caller.memberId, messageId);
   await withConversations(service, [row]);
-  const found = await lookups(service, [row]);
-  const message = present(row, found);
-  return { ...message, thread: await threadBefore(service, row, message.connection_kind) };
+  const { found, threads } = await lookupsWithThreads(service, [row], true);
+  return { ...present(row, found), thread: threads[0] };
 }
 
 export async function loadOwn(service: SupabaseClient, agentId: string, messageId: string): Promise<Row> {
@@ -382,8 +392,16 @@ export async function replyToMessage(
   const message = await loadOwn(service, caller.memberId, messageId);
   if (message.is_request === false) throw notARequest();
   // Leased by someone else (another agent, or another worker of this one): theirs to answer.
-  await assertChatLease(service, message, caller.memberId, input.instance_id ?? null);
-  const connection = await loadConnection(service, message.connection_id);
+  // The lease, the connection and the agent's name are read together; the lease answers first.
+  const [lease, loaded, named] = await Promise.allSettled([
+    assertChatLease(service, message, caller.memberId, input.instance_id ?? null),
+    loadConnection(service, message.connection_id),
+    service.from('team_members').select('name, avatar').eq('id', caller.memberId).maybeSingle(),
+  ]);
+  if (lease.status === 'rejected') throw lease.reason;
+  if (loaded.status === 'rejected') throw loaded.reason;
+  const connection = loaded.value;
+  const me = named.status === 'fulfilled' ? named.value.data as Row | null : null;
   if (!connection || connection.enabled === false) throw new ApiError(409, 'CONFLICT', 'This chat connection is switched off or was removed', { reason: 'connection_off' });
   const kind = connectionKind(connection);
   if (kind === 'company' && message.member_id) {
@@ -398,14 +416,13 @@ export async function replyToMessage(
     }
   }
   // In-app chat: the answer is the record; the person's screen shows it live (lib/chat/app.ts).
-  if (connection.provider === APP_CHAT_PROVIDER) return replyInApp(service, caller.memberId, message, input.text);
+  if (connection.provider === APP_CHAT_PROVIDER) return replyInApp(service, caller.memberId, message, input.text, me);
   const adapter = chatAdapter(connection.provider);
   if (!adapter) throw new ApiError(501, 'NOT_IMPLEMENTED', `${connection.provider} has no adapter yet`, { reason: 'no_adapter' });
   const credentials = openCredentials(connection as { id: string; credentials: string });
   const direct = kind === 'personal' || message.is_direct === true;
   const goesPrivate = input.private === true && !direct;
   if (goesPrivate && !message.external_user_id) throw new ApiError(409, 'CONFLICT', 'This message has no sender to answer privately', { reason: 'no_sender' });
-  const { data: me } = await service.from('team_members').select('name, avatar').eq('id', caller.memberId).maybeSingle();
   const as = me ? { username: String((me as Row).name ?? 'Agent'), iconUrl: iconUrl((me as Row).avatar) } : null;
 
   let conversationId = message.conversation_id as string;
@@ -455,17 +472,19 @@ export async function replyToMessage(
  * stopped. When the person asked for it and is away from the app, the
  * answer also goes to their linked chat (forwardAnswerIfAway).
  */
-async function replyInApp(service: SupabaseClient, agentId: string, message: Row, text: string) {
+async function replyInApp(service: SupabaseClient, agentId: string, message: Row, text: string, me: Row | null) {
   const { data, error } = await service.from('chat_messages').insert({
     connection_id: message.connection_id, direction: 'outbound', status: 'sent', conversation_id: message.conversation_id, thread_id: null, is_direct: true,
     member_id: message.member_id, agent_id: agentId, reply_to_id: message.id, text,
   }).select('id').single();
   if (error) fail(error);
-  await service.from('chat_messages').update({ status: 'replied', handled_at: new Date().toISOString() }).eq('id', message.id);
   const { appTypingDone, forwardAnswerIfAway } = await import('./app');
+  // The request reads replied and the typing stops together.
+  await Promise.all([
+    service.from('chat_messages').update({ status: 'replied', handled_at: new Date().toISOString() }).eq('id', message.id),
+    message.member_id ? appTypingDone(service, message.member_id, agentId) : null,
+  ]);
   if (message.member_id) {
-    await appTypingDone(service, message.member_id, agentId);
-    const { data: me } = await service.from('team_members').select('name, avatar').eq('id', agentId).maybeSingle();
     forwardAnswerIfAway(service, { personId: message.member_id, agentId, agentName: String((me as Row | null)?.name ?? 'Agent'), agentAvatar: (me as Row | null)?.avatar ?? null, text });
   }
   return { id: (data as Row).id as string, status: 'sent' as const, external_message_id: null, reply_to: message.id as string, conversation_id: message.conversation_id as string, private: false };

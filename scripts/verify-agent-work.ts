@@ -45,6 +45,8 @@ async function main() {
       ('${ids.planner}', 'Planner P.', 'planner-bot@agency.example', 'agent');
     INSERT INTO pm.projects (id, name, status) VALUES ('${ids.acme}', 'Acme', 'active');
     INSERT INTO pm.inboxes (id, name, address, handler_member_id) VALUES ('${ids.inbox}', 'Planner', 'planner@agency.example', '${ids.planner}');
+    -- Shared inboxes are read by their members (20261205200000_email_groups.sql, which made every Owner one).
+    INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ('${ids.inbox}', '${ids.owner}') ON CONFLICT DO NOTHING;
   `);
   for (const [conversation, message, subject] of [[ids.legacy, ids.legacyMessage, 'Logo files'], [ids.planned, ids.plannedMessage, 'Hero image'], [ids.other, ids.otherMessage, 'Other']]) {
     await db.query(`INSERT INTO pm.conversations (id, inbox_id, subject_normalized, channel, project_id, project_source, last_message_at)

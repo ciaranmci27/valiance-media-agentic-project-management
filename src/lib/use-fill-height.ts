@@ -35,7 +35,10 @@ export function useFillHeight<T extends HTMLElement>(
       // A hidden tab has no layout; it is measured again once it shows.
       if (el.offsetParent === null) return;
       const top = el.getBoundingClientRect().top + window.scrollY;
-      setHeight(Math.max(min, Math.floor(window.innerHeight - top - gap)));
+      // The page's own bottom inset (the band the floating Ask AI button sits in) is kept free too.
+      const main = el.closest<HTMLElement>('.app-main');
+      const inset = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
+      setHeight(Math.max(min, Math.floor(window.innerHeight - top - gap - inset)));
     };
     measure();
     // The element itself resizes when its tab is shown; an ancestor resizes
@@ -45,7 +48,11 @@ export function useFillHeight<T extends HTMLElement>(
     const observer = new ResizeObserver(measure);
     for (let node: HTMLElement | null = el; node; node = node.parentElement) observer.observe(node);
     window.addEventListener('resize', measure);
+    // The button comes and goes (data-ask-fab on the root): measure again when it does.
+    const rootWatch = new MutationObserver(measure);
+    rootWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-ask-fab'] });
     return () => {
+      rootWatch.disconnect();
       observer.disconnect();
       window.removeEventListener('resize', measure);
     };

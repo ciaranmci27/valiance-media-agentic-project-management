@@ -5,7 +5,7 @@ import { MailRulesSection } from '@/components/settings/email/MailRulesSection';
 
 export default function MailRulesPage() {
   return (
-    <EmailSubpage title="Mail rules" need="inbox">
+    <EmailSubpage title="Mail rules" need="rules">
       <MailRulesSection />
     </EmailSubpage>
   );

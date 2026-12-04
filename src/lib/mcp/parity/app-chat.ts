@@ -13,7 +13,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_app_chats',
     lead: 'List your chats with AI agents in the app.',
-    detail: `Every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline), the last message with it on any channel, and how many of its answers in the app you have not read. ${PEOPLE}`,
+    detail: `Every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline, not_responding), the last message with it on any channel, and how many of its answers in the app you have not read. ${PEOPLE}`,
     input: z.object({}).strict(),
     permission: 'notifications.manage_own',
     peopleOnly: true,

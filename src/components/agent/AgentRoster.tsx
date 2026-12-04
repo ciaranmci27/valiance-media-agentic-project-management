@@ -174,7 +174,7 @@ export function AgentRoster({ onHire }: { onHire?: () => void }) {
   const roles = useRead(agentRolesRead(isDemoMode));
   const templates = useRead(agentTemplatesRead(isDemoMode));
   const warmAgent = useAgentWarmer();
-  const canHire = !!onHire && access?.role === 'owner' && hasPermission(access, 'team.manage');
+  const canHire = !!onHire && hasPermission(access, 'agents.hire') && hasPermission(access, 'team.manage');
 
   // This browser remembers the view; until it is changed, the default is
   // "My agents" when the viewer owns any (decided once the owners are known).
@@ -237,7 +237,7 @@ export function AgentRoster({ onHire }: { onHire?: () => void }) {
         <h2 className="mt-5 text-lg font-semibold tracking-tight text-white">{canHire ? 'Hire your first agent' : 'No agents yet'}</h2>
         <p className="mt-2 max-w-md text-sm leading-relaxed text-zinc-400">
           An agent is a teammate that works through the API and MCP: it picks up tasks, asks you when it is stuck, and reports what it did.
-          {canHire ? ' Pick a template, give it projects, connect it in a few minutes.' : ' Only the Owner hires agents: ask them to hire one, and it shows here.'}
+          {canHire ? ' Pick a template, give it projects, connect it in a few minutes.' : ' Ask an Owner to hire one, and it shows here.'}
         </p>
         {canHire && <Button className="mt-6" icon={<Plus size={16} aria-hidden="true" />} onClick={onHire}>Hire an agent</Button>}
       </div>

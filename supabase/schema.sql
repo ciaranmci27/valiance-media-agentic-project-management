@@ -40178,3 +40178,561 @@ BEGIN
   END IF;
 END;
 $do$;
+
+-- ============================================================
+-- AI SERVER RUNTIME (20261205100000_ai_server_runtime.sql)
+-- ============================================================
+-- The AI server: one key, runtime-hosted company agents, and the runtime's status.
+--
+-- - api_keys.ai_server marks the AI server key (made by an Owner in AI >
+--   Setup > AI server, lib/api/ai-server.ts). It carries agents.host and
+--   assistants.provision together, which an ordinary key never may: withApi
+--   lets it through only the routes those two open (the host feed and
+--   leases, listing agents and collecting their keys, its heartbeat). It
+--   never acts as a person.
+-- - api_keys.host_all_runtime_agents: a host key that also serves every
+--   active company agent set to run on the AI server, including ones hired
+--   later, as host_all_assistants does for assistants.
+-- - team_members.runtime_hosted: a company agent the AI server runs (the
+--   hire's "Run it on the AI server"); runtime_key_scopes, the scopes its
+--   key gets when the AI server collects it (null: its template's). Only a
+--   company agent is runtime hosted, and a signed-in person other than an
+--   Owner never changes either column.
+-- - pm.ai_server_heartbeats: the last heartbeat each AI server key sent
+--   (version, provider, whether the provider and the feed are ready, how
+--   many agents and chat workers it runs, its errors), and the one runtime
+--   instance accepted on the key (a second one is refused while it is
+--   live). Server only.
+-- - pm.ai_server_collects: one key collect per agent at a time.
+-- - ai_setup_confirms: powers waiting on the Owner may name an agent with
+--   no key yet (one hired to run on the AI server).
+--
+-- Additive and safe to run twice. Every flag is off by default, so every
+-- key and agent works as before; the previous release's code ignores them.
+
+ALTER TABLE pm.api_keys
+  ADD COLUMN IF NOT EXISTS ai_server boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS host_all_runtime_agents boolean NOT NULL DEFAULT false;
+
+COMMENT ON COLUMN pm.api_keys.ai_server IS
+  'The AI server key: agents.host and assistants.provision on one Owner''s key, let through only the routes those open (lib/api/ai-server.ts). Never acts as a person.';
+COMMENT ON COLUMN pm.api_keys.host_all_runtime_agents IS
+  'A host key (scope agents.host, an Owner''s): true also serves every active company agent with team_members.runtime_hosted, including ones hired later.';
+
+ALTER TABLE pm.team_members
+  ADD COLUMN IF NOT EXISTS runtime_hosted boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS runtime_key_scopes text[];
+
+COMMENT ON COLUMN pm.team_members.runtime_hosted IS
+  'A company agent the AI server runs: the AI server key lists it and collects its key once.';
+COMMENT ON COLUMN pm.team_members.runtime_key_scopes IS
+  'The scopes the key the AI server collects for this agent carries (null: its template''s), narrowed to what the agent holds and the AI server key carries.';
+
+CREATE INDEX IF NOT EXISTS idx_team_members_runtime_hosted ON pm.team_members (id) WHERE runtime_hosted;
+
+-- Only a company agent runs on the AI server, and only an Owner (or the
+-- server) changes whether it does or what its key carries.
+CREATE OR REPLACE FUNCTION pm.team_members_runtime_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  IF NEW.runtime_hosted AND (NEW.role IS DISTINCT FROM 'agent' OR NEW.delegate_of IS NOT NULL) THEN
+    RAISE EXCEPTION 'runtime_hosted_company_only: only a company agent runs on the AI server' USING ERRCODE = '23514';
+  END IF;
+  IF TG_OP = 'UPDATE'
+    AND (NEW.runtime_hosted IS DISTINCT FROM OLD.runtime_hosted OR NEW.runtime_key_scopes IS DISTINCT FROM OLD.runtime_key_scopes)
+    AND auth.uid() IS NOT NULL
+    AND NOT coalesce(pm.current_team_member_role() = 'owner', false) THEN
+    RAISE EXCEPTION 'Only an Owner changes where agent % runs', OLD.id USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION pm.team_members_runtime_guard() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS team_members_runtime_guard ON pm.team_members;
+CREATE TRIGGER team_members_runtime_guard
+  BEFORE INSERT OR UPDATE ON pm.team_members
+  FOR EACH ROW EXECUTE FUNCTION pm.team_members_runtime_guard();
+
+CREATE TABLE IF NOT EXISTS pm.ai_server_heartbeats (
+  api_key_id uuid PRIMARY KEY REFERENCES pm.api_keys(id) ON DELETE CASCADE,
+  version text,
+  provider text,
+  provider_ready boolean NOT NULL DEFAULT false,
+  feed_connected boolean NOT NULL DEFAULT false,
+  agents_hosted integer NOT NULL DEFAULT 0,
+  chat_workers integer NOT NULL DEFAULT 0,
+  errors jsonb NOT NULL DEFAULT '[]'::jsonb,
+  reported_at timestamptz NOT NULL DEFAULT now(),
+  -- One live runtime per key: the instance accepted, and since when.
+  instance_id text,
+  accepted_at timestamptz,
+  -- Another instance refused while this one was live, for the card's warning.
+  rival_instance_id text,
+  rival_seen_at timestamptz
+);
+
+COMMENT ON TABLE pm.ai_server_heartbeats IS
+  'The last heartbeat each AI server key sent (POST /api/v1/ai-server/heartbeat). Read by the AI server card. Server only.';
+
+ALTER TABLE pm.ai_server_heartbeats ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON pm.ai_server_heartbeats FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON pm.ai_server_heartbeats TO service_role;
+
+-- One collect per agent at a time: the AI server's key collect claims the
+-- agent here first, so two at once never make two live keys
+-- (lib/api/ai-server.ts; a claim older than two minutes is taken over).
+CREATE TABLE IF NOT EXISTS pm.ai_server_collects (
+  agent_id uuid PRIMARY KEY REFERENCES pm.team_members(id) ON DELETE CASCADE,
+  started_at timestamptz NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE pm.ai_server_collects IS
+  'A key collect in progress for an agent (POST /api/v1/ai-server/agents/{id}/key). Server only.';
+
+ALTER TABLE pm.ai_server_collects ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON pm.ai_server_collects FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON pm.ai_server_collects TO service_role;
+
+-- An AI setup session hiring an agent to run on the AI server has no key
+-- yet: powers that wait on the Owner are recorded against the agent, and
+-- allowing them adds them to its runtime_key_scopes.
+ALTER TABLE pm.ai_setup_confirms DROP CONSTRAINT IF EXISTS ai_setup_confirms_shape_check;
+ALTER TABLE pm.ai_setup_confirms ADD CONSTRAINT ai_setup_confirms_shape_check CHECK (
+  (kind = 'key_scopes' AND (api_key_id IS NOT NULL OR agent_id IS NOT NULL) AND cardinality(scopes) > 0)
+  OR (kind = 'webhook' AND webhook_endpoint_id IS NOT NULL)
+);
+
+-- ============================================================
+-- EMAIL GROUPS (20261205200000_email_groups.sql)
+-- ============================================================
+-- Email groups: shared inboxes work like groups, and Settings > Email is by role.
+--
+-- 1. A shared inbox is read by its members only. Members are people
+--    (pm.inbox_access, as before) and groups (pm.inbox_group_access, new: the
+--    people in a live group read it for as long as they are in it). Managing
+--    inboxes (inbound_email.manage) creates them, changes their settings and
+--    chooses their members, but no longer reads every one; an Owner adds
+--    themselves in one click. A member's role is Handler when they (or their
+--    group) are one of its handlers (pm.inbox_handlers), Member otherwise.
+-- 2. Nobody loses access: everyone who read a shared inbox only through
+--    inbound_email.manage (on the app or the API) becomes a member of each
+--    shared inbox, marked added_by_migration so Settings can tell Owners who
+--    was added.
+-- 3. Role defaults: Members read the shared inboxes they are in
+--    (inbound_email.read) and still never see sending or setup. Admins get
+--    inbound_email.manage only in the next release's
+--    20261205250000_email_groups_admin_default.sql: on this release's
+--    predecessor, managing still reads every shared inbox, so granting it here
+--    would open their mail before the new code is live.
+-- 4. Two new permissions, Owners by role and grantable:
+--    inbound_email.setup (Settings > Email > Mail server: the relay domain and
+--    workspace mail rules; module inbox) and agents.hire (hiring an agent;
+--    module agents). A person granted inbound_email.manage by name also gets
+--    inbound_email.setup, so the relay domain stays theirs. Live keys keep
+--    what they could do: a person's key with inbound_email.manage gains
+--    inbound_email.setup, and an Owner's key with team.manage gains
+--    agents.hire. Agents never get inbound_email.setup.
+--    Steps 2 to 4 run once, the first time the column is added, so a re-run
+--    never grants again what a workspace took away.
+-- 5. Settings shows someone's personal inbox (that it exists, switching it
+--    off) to Owners only, and the workspace's addresses, domains and sender
+--    rules to whoever manages inboxes or sets up receiving, never to a
+--    reader alone.
+--
+-- Additive and safe to run twice. The previous release's code ignores the
+-- new table, column and permissions; it reads shared inboxes as before for
+-- every member added here.
+
+-- ---------------------------------------------------------------------------
+-- 1. Group members of a shared inbox
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS pm.inbox_group_access (
+  inbox_id uuid NOT NULL REFERENCES pm.inboxes(id) ON DELETE CASCADE,
+  group_id uuid NOT NULL REFERENCES pm.groups(id) ON DELETE CASCADE,
+  created_by uuid REFERENCES pm.team_members(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (inbox_id, group_id)
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_group_access_group ON pm.inbox_group_access (group_id);
+
+COMMENT ON TABLE pm.inbox_group_access IS
+  'Groups that are members of a shared inbox: the people in a live group read it while they are in it. Written by the server only.';
+
+ALTER TABLE pm.inbox_group_access ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS inbox_group_access_select ON pm.inbox_group_access;
+CREATE POLICY inbox_group_access_select ON pm.inbox_group_access FOR SELECT TO authenticated
+  USING (pm.can_read_inbox(inbox_group_access.inbox_id) OR pm.can_manage_inbox(inbox_group_access.inbox_id));
+
+DROP POLICY IF EXISTS inbox_group_access_module_on ON pm.inbox_group_access;
+CREATE POLICY inbox_group_access_module_on ON pm.inbox_group_access AS RESTRICTIVE FOR ALL TO authenticated
+  USING ((select pm.module_enabled('inbox')));
+
+REVOKE ALL ON pm.inbox_group_access FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON pm.inbox_group_access TO authenticated;
+GRANT ALL ON pm.inbox_group_access TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- 2. Nobody loses access: managers who read shared inboxes become members
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'pm' AND table_name = 'inbox_access' AND column_name = 'added_by_migration'
+  ) THEN
+    ALTER TABLE pm.inbox_access ADD COLUMN added_by_migration boolean NOT NULL DEFAULT false;
+
+    -- Who held inbound_email.manage before this release, on either channel:
+    -- an Owner, a per-member allow, or a role default with no per-member deny.
+    INSERT INTO pm.inbox_access (inbox_id, member_id, added_by_migration)
+    SELECT i.id, m.id, true
+    FROM pm.inboxes i
+    CROSS JOIN pm.team_members m
+    WHERE i.owner_member_id IS NULL
+      AND (
+        m.role = 'owner'
+        OR EXISTS (
+          SELECT 1 FROM (VALUES ('app'), ('api')) AS ch(channel)
+          WHERE COALESCE(
+            (SELECT o.effect = 'allow' FROM pm.team_member_permissions o
+             WHERE o.member_id = m.id AND o.permission_key = 'inbound_email.manage' AND o.access_channel = ch.channel),
+            EXISTS (SELECT 1 FROM pm.role_permissions r
+                    WHERE r.role = m.role AND r.permission_key = 'inbound_email.manage' AND r.access_channel = ch.channel)
+          )
+        )
+      )
+      -- Already reading it through a group that handles it: nothing to add.
+      AND NOT EXISTS (
+        SELECT 1 FROM pm.inbox_handlers h
+        JOIN pm.group_members gm ON gm.group_id = h.handler_group_id
+        JOIN pm.groups g ON g.id = h.handler_group_id AND g.deleted_at IS NULL
+        WHERE h.inbox_id = i.id AND gm.member_id = m.id
+      )
+    ON CONFLICT (inbox_id, member_id) DO NOTHING;
+
+    -- Members read the shared inboxes they are in (inbound_email.read only
+    -- ever opens inboxes someone added them to).
+    INSERT INTO pm.role_permissions (role, permission_key, access_channel) VALUES
+      ('member', 'inbound_email.read', 'app')
+    ON CONFLICT DO NOTHING;
+
+    -- A person given inbound_email.manage by name keeps the relay domain; never an agent.
+    INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect, created_by)
+    SELECT grant_row.member_id, 'inbound_email.setup', grant_row.access_channel, grant_row.effect, grant_row.created_by
+    FROM pm.team_member_permissions grant_row
+    JOIN pm.team_members member ON member.id = grant_row.member_id
+    WHERE grant_row.permission_key = 'inbound_email.manage' AND grant_row.effect = 'allow' AND member.role <> 'agent'
+    ON CONFLICT DO NOTHING;
+
+    -- A connected app's key never changes its access (api_keys_guard); here it
+    -- keeps the same reach under the new names, so the guard is set aside for
+    -- these updates alone. Each scope is still checked against the key's member.
+    ALTER TABLE pm.api_keys DISABLE TRIGGER api_keys_guard;
+
+    UPDATE pm.api_keys key
+    SET scopes = key.scopes || ARRAY['inbound_email.setup']
+    WHERE key.revoked_at IS NULL
+      AND key.scopes @> ARRAY['inbound_email.manage']
+      AND NOT key.scopes @> ARRAY['inbound_email.setup']
+      AND EXISTS (SELECT 1 FROM pm.team_members member WHERE member.id = key.team_member_id AND member.role <> 'agent');
+
+    UPDATE pm.api_keys key
+    SET scopes = key.scopes || ARRAY['agents.hire']
+    WHERE key.revoked_at IS NULL
+      AND key.scopes @> ARRAY['team.manage']
+      AND NOT key.scopes @> ARRAY['agents.hire']
+      AND EXISTS (SELECT 1 FROM pm.team_members member WHERE member.id = key.team_member_id AND member.role = 'owner');
+
+    ALTER TABLE pm.api_keys ENABLE TRIGGER api_keys_guard;
+  END IF;
+END;
+$$;
+
+COMMENT ON COLUMN pm.inbox_access.added_by_migration IS
+  'Added by 20261205200000_email_groups.sql so nobody who read the inbox by managing inboxes lost it. Cleared when its members are next changed.';
+
+-- ---------------------------------------------------------------------------
+-- 3. Who reads an inbox: a shared one, its members only
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION pm.can_read_inbox(p_inbox_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pm
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM pm.inboxes i
+    WHERE i.id = p_inbox_id
+      AND CASE
+        -- Shared: its members (people, the people in a member group, and
+        -- those in a group that handles it), with inbound_email.read or
+        -- inbound_email.manage. Managing alone no longer reads it.
+        WHEN i.owner_member_id IS NULL THEN
+          (pm.has_permission('inbound_email.read', 'app') OR pm.has_permission('inbound_email.manage', 'app'))
+          AND (
+            EXISTS (
+              SELECT 1 FROM pm.inbox_access a
+              WHERE a.inbox_id = i.id AND a.member_id = pm.current_team_member_id()
+            )
+            OR EXISTS (
+              SELECT 1 FROM pm.inbox_group_access ga
+              JOIN pm.group_members gm ON gm.group_id = ga.group_id
+              JOIN pm.groups g ON g.id = ga.group_id AND g.deleted_at IS NULL
+              WHERE ga.inbox_id = i.id AND gm.member_id = pm.current_team_member_id()
+            )
+            OR EXISTS (
+              SELECT 1 FROM pm.inbox_handlers h
+              JOIN pm.group_members gm ON gm.group_id = h.handler_group_id
+              JOIN pm.groups g ON g.id = h.handler_group_id AND g.deleted_at IS NULL
+              WHERE h.inbox_id = i.id AND gm.member_id = pm.current_team_member_id()
+            )
+          )
+        -- Personal: its owner and the people it was shared with, while the
+        -- Inbox is on; an Owner who manages inboxes only while the workspace
+        -- allows Owners to (Admins manage shared inboxes now, never this).
+        ELSE
+          (
+            pm.module_enabled('inbox')
+            AND (
+              i.owner_member_id = pm.current_team_member_id()
+              OR EXISTS (
+                SELECT 1 FROM pm.inbox_access a
+                WHERE a.inbox_id = i.id AND a.member_id = pm.current_team_member_id()
+              )
+              OR EXISTS (
+                SELECT 1 FROM pm.inbox_handlers h
+                JOIN pm.group_members gm ON gm.group_id = h.handler_group_id
+                JOIN pm.groups g ON g.id = h.handler_group_id AND g.deleted_at IS NULL
+                WHERE h.inbox_id = i.id AND gm.member_id = pm.current_team_member_id()
+              )
+            )
+          )
+          OR (
+            pm.has_permission('inbound_email.manage', 'app')
+            AND COALESCE(pm.current_team_member_role(), '') = 'owner'
+            AND COALESCE((SELECT s.owners_read_personal_inboxes FROM pm.business_settings s LIMIT 1), false)
+          )
+      END
+  )
+$$;
+
+REVOKE ALL ON FUNCTION pm.can_read_inbox(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION pm.can_read_inbox(uuid) TO authenticated, service_role;
+
+-- Managing is not reading: someone who manages inboxes adds others, and only
+-- an Owner adds themselves to a shared inbox. A personal inbox's owner shares
+-- it with others, never needs a row for themselves.
+DROP POLICY IF EXISTS email_inbox_access_not_self ON pm.inbox_access;
+CREATE POLICY email_inbox_access_not_self ON pm.inbox_access AS RESTRICTIVE FOR INSERT TO authenticated
+  WITH CHECK (member_id <> pm.current_team_member_id() OR COALESCE(pm.current_team_member_role(), '') = 'owner');
+-- Nor by changing a row into their own.
+DROP POLICY IF EXISTS email_inbox_access_not_self_update ON pm.inbox_access;
+CREATE POLICY email_inbox_access_not_self_update ON pm.inbox_access AS RESTRICTIVE FOR UPDATE TO authenticated
+  USING (true)
+  WITH CHECK (member_id <> pm.current_team_member_id() OR COALESCE(pm.current_team_member_role(), '') = 'owner');
+
+-- Someone's personal inbox (that it exists, its health, switching it off) is
+-- an Owner's to see in Settings, never an Admin's who manages shared inboxes.
+DROP POLICY IF EXISTS email_inboxes_select ON pm.inboxes;
+CREATE POLICY email_inboxes_select ON pm.inboxes FOR SELECT TO authenticated
+  USING (
+    pm.can_read_inbox(id)
+    OR (pm.has_permission('inbound_email.manage') AND (owner_member_id IS NULL OR COALESCE(pm.current_team_member_role(), '') = 'owner'))
+  );
+DROP POLICY IF EXISTS email_inboxes_switch_personal ON pm.inboxes;
+CREATE POLICY email_inboxes_switch_personal ON pm.inboxes FOR UPDATE TO authenticated
+  USING (owner_member_id IS NOT NULL AND pm.has_permission('inbound_email.manage') AND COALESCE(pm.current_team_member_role(), '') = 'owner')
+  WITH CHECK (owner_member_id IS NOT NULL AND pm.has_permission('inbound_email.manage') AND COALESCE(pm.current_team_member_role(), '') = 'owner');
+
+-- The workspace's own domains, sender rules and project-less addresses are
+-- setup, not mail: whoever manages inboxes or sets up receiving, never a
+-- reader alone (Members read shared inboxes now).
+DROP POLICY IF EXISTS own_domains_select ON pm.own_domains;
+CREATE POLICY own_domains_select ON pm.own_domains FOR SELECT TO authenticated
+  USING (pm.has_permission('inbound_email.manage') OR pm.has_permission('inbound_email.setup'));
+DROP POLICY IF EXISTS email_sender_rules_select ON pm.sender_rules;
+CREATE POLICY email_sender_rules_select ON pm.sender_rules FOR SELECT TO authenticated
+  USING (pm.has_permission('inbound_email.manage') OR pm.has_permission('inbound_email.setup'));
+DROP POLICY IF EXISTS email_project_addresses_select ON pm.endpoints;
+CREATE POLICY email_project_addresses_select ON pm.endpoints FOR SELECT TO authenticated
+  USING (
+    (project_id IS NULL AND (pm.has_permission('inbound_email.manage') OR pm.has_permission('inbound_email.setup')))
+    OR (pm.can_access_project(project_id) AND (pm.has_permission('contacts.read') OR pm.has_permission('inbound_email.read')))
+  );
+
+-- ---------------------------------------------------------------------------
+-- 4. The new permissions' modules (their defaults, grants and keys are above, once)
+-- ---------------------------------------------------------------------------
+INSERT INTO pm.permission_modules (permission_key, module_id) VALUES
+  ('inbound_email.setup', 'inbox'),
+  ('agents.hire', 'agents')
+ON CONFLICT (permission_key) DO UPDATE SET module_id = EXCLUDED.module_id;
+
+-- ============================================================
+-- CHAT UNANSWERED (20261205300000_chat_unanswered.sql)
+-- ============================================================
+-- Unanswered chat: a person's message no agent answered is said so, on every
+-- channel, instead of leaving them waiting.
+--
+-- 1. chat_messages.status gains 'unanswered' for a request: no agent claimed
+--    it within two minutes of arriving, or its claim ran out without a reply
+--    or a handled mark. A late reply still works (it becomes replied).
+-- 2. pm.chat_unanswered_kick(), every minute from pg_cron: while a request
+--    is overdue, asks the app to sweep (POST /api/internal/chat/unanswered,
+--    the app's scheduler secret, as notification deliveries). The app marks
+--    each one once and tells the person (in the app; in their chat app), and
+--    the agent's owners once an hour per agent. Idle minutes make no request.
+-- 3. An index for that check: open requests by when they arrived.
+-- 4. pm.mark_unanswered_chat(): the marking itself, one statement that
+--    re-tests each request as it marks it (a claim that lands meanwhile is
+--    never marked) and returns the ones it marked. Two minutes when the
+--    agent shows no sign of working; ten while it does (a live lease on any
+--    open conversation or request; never a heartbeat, which host scripts
+--    publish even while an agent is hung), so a busy agent does not lose
+--    requests. chat_messages.missed records which:
+--    true for a request marked while the agent showed no sign of working,
+--    the only kind that counts toward Not responding.
+-- 5. pm.chat_timelines is read only while AI agents is on, as every other
+--    chat table (a restrictive module policy, as its realtime feed).
+--
+-- Additive and safe to run twice. The previous release's code never writes
+-- 'unanswered' and lists requests by the statuses it knows.
+
+-- ---------------------------------------------------------------------------
+-- 1. The status
+-- ---------------------------------------------------------------------------
+ALTER TABLE pm.chat_messages DROP CONSTRAINT IF EXISTS chat_messages_direction_status;
+ALTER TABLE pm.chat_messages
+  ADD CONSTRAINT chat_messages_direction_status CHECK (
+    (direction = 'inbound' AND status IN ('pending', 'notified', 'replied', 'handled', 'unrouted', 'context', 'unanswered'))
+    OR (direction = 'outbound' AND status IN ('sent', 'failed'))
+  );
+
+ALTER TABLE pm.chat_messages ADD COLUMN IF NOT EXISTS missed boolean;
+COMMENT ON COLUMN pm.chat_messages.missed IS
+  'For a request marked unanswered: true when its agent showed no sign of working then (a true miss, counted toward Not responding), false when it was busy past the longer wait. Null otherwise.';
+
+-- ---------------------------------------------------------------------------
+-- 3. Open requests by arrival (the sweep and its kick read only these)
+-- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_chat_messages_open_requests
+  ON pm.chat_messages (created_at)
+  WHERE direction = 'inbound' AND status IN ('pending', 'notified') AND agent_id IS NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- 4. The marking
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION pm.mark_unanswered_chat(p_limit integer DEFAULT 200)
+RETURNS TABLE (id uuid, connection_id uuid, agent_id uuid, member_id uuid, claimed_at timestamptz, created_at timestamptz, missed boolean)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pm
+AS $$
+BEGIN
+  RETURN QUERY
+  WITH open AS (
+    SELECT m.id, m.agent_id, m.chat_conversation_id, m.claimed_at, m.claim_expires_at, m.created_at
+    FROM pm.chat_messages m
+    WHERE m.direction = 'inbound' AND m.status IN ('pending', 'notified') AND m.agent_id IS NOT NULL
+      AND m.is_request AND m.created_at > now() - interval '1 day'
+  ), busy AS (
+    SELECT DISTINCT o.agent_id FROM open o
+    WHERE EXISTS (SELECT 1 FROM pm.chat_conversations c WHERE c.holder_agent_id = o.agent_id AND c.claim_expires_at > now())
+       OR EXISTS (SELECT 1 FROM pm.chat_messages x WHERE x.agent_id = o.agent_id AND x.direction = 'inbound' AND x.status IN ('pending', 'notified') AND x.claim_expires_at > now())
+  ), due AS (
+    SELECT o.id, (o.agent_id NOT IN (SELECT b.agent_id FROM busy b)) AS miss
+    FROM open o
+    WHERE (o.claimed_at IS NOT NULL AND o.claim_expires_at <= now())
+       OR (o.claimed_at IS NULL
+           AND o.created_at <= now() - CASE WHEN o.agent_id IN (SELECT b.agent_id FROM busy b) THEN interval '10 minutes' ELSE interval '2 minutes' END
+           AND NOT EXISTS (SELECT 1 FROM pm.chat_conversations c
+                           WHERE c.id = o.chat_conversation_id AND c.holder_agent_id = o.agent_id AND c.claim_expires_at > now()))
+    ORDER BY o.created_at
+    LIMIT greatest(1, least(coalesce(p_limit, 200), 500))
+  )
+  UPDATE pm.chat_messages m
+  SET status = 'unanswered', missed = due.miss
+  FROM due
+  WHERE m.id = due.id
+    -- Re-tested as it is marked: a reply, a handled mark or a claim that landed meanwhile wins.
+    AND m.status IN ('pending', 'notified')
+    AND (m.claimed_at IS NULL OR m.claim_expires_at <= now())
+  RETURNING m.id, m.connection_id, m.agent_id, m.member_id, m.claimed_at, m.created_at, m.missed;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION pm.mark_unanswered_chat(integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION pm.mark_unanswered_chat(integer) TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- 2. The kick
+-- ---------------------------------------------------------------------------
+-- Whether any request is overdue: unclaimed two minutes after it arrived, or
+-- claimed and its lease ran out. Only the last day counts (older ones were
+-- swept, or arrived before this update). Returns the pg_net request id, or null.
+CREATE OR REPLACE FUNCTION pm.chat_unanswered_kick()
+RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pm
+AS $$
+DECLARE
+  app_url text;
+  secret text;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pm.chat_messages m
+    WHERE m.direction = 'inbound' AND m.status IN ('pending', 'notified') AND m.agent_id IS NOT NULL
+      AND m.is_request AND m.created_at > now() - interval '1 day'
+      AND ((m.claimed_at IS NULL AND m.created_at <= now() - interval '2 minutes')
+        OR (m.claimed_at IS NOT NULL AND m.claim_expires_at <= now()))
+  ) THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT decrypted_secret INTO app_url FROM vault.decrypted_secrets WHERE name = 'pm_webhook_scheduler_url';
+  SELECT decrypted_secret INTO secret FROM vault.decrypted_secrets WHERE name = 'pm_webhook_scheduler_secret';
+  IF app_url IS NULL OR secret IS NULL THEN
+    RAISE NOTICE 'webhook_scheduler_url or webhook_scheduler_secret is missing from Vault; unanswered chat waits for the app';
+    RETURN NULL;
+  END IF;
+
+  RETURN net.http_post(
+    url := rtrim(app_url, '/') || '/api/internal/chat/unanswered',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || secret),
+    body := '{"source":"pg_cron"}'::jsonb,
+    timeout_milliseconds := 60000
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION pm.chat_unanswered_kick() FROM PUBLIC, anon, authenticated, service_role;
+
+-- Supabase only: skipped where pg_cron or pg_net is unavailable (PGlite).
+-- Re-running cron.schedule updates the job in place.
+DO $do$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_cron')
+     AND EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_net') THEN
+    CREATE EXTENSION IF NOT EXISTS pg_cron;
+    CREATE EXTENSION IF NOT EXISTS pg_net;
+    PERFORM cron.schedule('pm-chat-unanswered', '* * * * *', $job$SELECT pm.chat_unanswered_kick();$job$);
+  ELSE
+    RAISE NOTICE 'pg_cron or pg_net is unavailable here; unanswered chat will not be kicked';
+  END IF;
+END;
+$do$;
+
+-- ---------------------------------------------------------------------------
+-- 5. Chat timelines follow the AI agents module
+-- ---------------------------------------------------------------------------
+DROP POLICY IF EXISTS chat_timelines_module_on ON pm.chat_timelines;
+CREATE POLICY chat_timelines_module_on ON pm.chat_timelines AS RESTRICTIVE FOR ALL TO authenticated
+  USING ((select pm.module_enabled('agents')));

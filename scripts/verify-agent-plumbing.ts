@@ -106,7 +106,7 @@ type Answer = { status: number; body: Body; headers: Headers };
 async function migrationChecks() {
   const at = SCHEMA_SQL.indexOf(SECTION);
   const banner = SCHEMA_SQL.lastIndexOf('\n-- ====', at);
-  check('schema.sql: the agent plumbing section is there, last', at > 0 && banner > 0 && !SCHEMA_SQL.slice(at).includes('\n-- AGENT ', 1));
+  check('schema.sql: the agent plumbing section is there, once', at > 0 && banner > 0 && !SCHEMA_SQL.includes(SECTION, at + 1));
   const before = SCHEMA_SQL.slice(0, banner);
   check('schema.sql: the section mirrors the migration body', SCHEMA_SQL.slice(at).includes(MIGRATION_SQL.slice(MIGRATION_SQL.indexOf('ALTER TABLE pm.agent_health ALTER COLUMN')).replace(/\r\n/g, '\n').trim()));
   const old = await createFullSchemaDatabase({ schemaSql: before });

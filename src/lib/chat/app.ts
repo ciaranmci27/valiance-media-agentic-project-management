@@ -9,11 +9,12 @@ import { enabledModuleSet } from '@/lib/modules/server';
 import { assertPersonCaller } from '@/lib/api/people-only';
 import { companyQuietWords, deliver, deliverHeldChat, quietWords } from './inbound';
 import { chatAdapter } from './providers';
+import { notRespondingAgents } from './unanswered';
 import { chatProviderLabel, type ChatConnectionKind } from './types';
 import {
   APP_CHAT_AWAY_HOURLY_LIMIT, APP_CHAT_AWAY_MS, APP_CHAT_DEFAULT_EXAMPLES, APP_CHAT_PAGE, APP_CHAT_PROVIDER, APP_CHAT_WORDS, APP_TYPING_LASTS_SECONDS,
   type AppChatAgent, type AppChatContext, type AppChatMessageView, type AppChatSearchHit, type AppChatSendInput, type AppChatSettingsView,
-  type AppChatSummary, type AppChatThread,
+  type AppChatSummary, type AppChatThread, noticeParts,
 } from './app-chat';
 
 /**
@@ -79,6 +80,8 @@ export const appConversationId = (kind: ChatConnectionKind, personId: string, ag
 
 /** The marker on a line the app itself says in a conversation (a refusal, a quiet notice): never an agent's answer. */
 const APP_NOTICE_PREFIX = 'app:notice:';
+/** The ask-first line's marker: its message waits on the agent's managers. */
+const ASK_NOTICE = `${APP_NOTICE_PREFIX}ask:`;
 
 // ── The app's connections ────────────────────────────────────────────────
 
@@ -219,7 +222,9 @@ function appState(status: { state: string; reason?: string | null; hostDown?: bo
 }
 
 async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'assistant' | 'company' }[], working: Map<string, string | null>): Promise<AppChatAgent[]> {
-  const states = rows.length ? await statesOf(service, rows.map((entry) => entry.row)) : new Map();
+  const [states, quiet] = rows.length
+    ? await Promise.all([statesOf(service, rows.map((entry) => entry.row)), notRespondingAgents(service, rows.map((entry) => entry.row.id as string))])
+    : [new Map(), new Set<string>()];
   const tones = new Map<string, number | null>();
   for (const entry of rows.filter((item) => item.kind === 'assistant')) {
     tones.set(entry.row.id, (await readPreferences(service, entry.row.id).catch(() => null))?.avatar_tone ?? null);
@@ -235,7 +240,9 @@ async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'a
       avatar_tone: tones.get(row.id) ?? null,
       kind,
       role: kind === 'assistant' ? 'Your assistant' : roleWords(row.agent_role),
-      ...(busy ? { state: 'working' as const, state_words: 'Working' } : state),
+      ...(busy ? { state: 'working' as const, state_words: 'Working' }
+        : state.state === 'ready' && quiet.has(row.id) ? { state: 'not_responding' as const, state_words: 'Not responding' }
+          : state),
     };
   });
 }
@@ -347,23 +354,30 @@ function readContext(value: unknown): AppChatContext | null {
   return { kind: v.kind, id: v.id, name: typeof v.name === 'string' ? v.name : '', path: typeof v.path === 'string' ? v.path : '' };
 }
 
-function presentMessage(row: Row, connections: Map<string, { provider: string; kind: ChatConnectionKind }>): AppChatMessageView {
+/** The messages among these rows whose managers were asked first: the app's ask-first line answers them. */
+const askedIn = (rows: Row[]) => new Set(rows.map((row) => (typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith(ASK_NOTICE) ? row.reply_to_id : null)).filter(Boolean) as string[]);
+
+function presentMessage(row: Row, connections: Map<string, { provider: string; kind: ChatConnectionKind }>, asked: Set<string> = new Set()): AppChatMessageView {
   const notice = typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith(APP_NOTICE_PREFIX);
   const mine = row.direction === 'inbound';
   const status: AppChatMessageView['status'] = !mine ? null
     : row.status === 'replied' ? 'answered'
       : row.status === 'handled' ? 'handled'
         : row.status === 'unrouted' && row.handled_at ? 'not_sent'
-          : 'waiting';
+          : row.status === 'unanswered' ? 'unanswered'
+            : 'waiting';
   const clientId = mine && typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith('app:c:') ? row.dedupe_key.split(':').slice(3).join(':') : null;
   const stored = Array.isArray(row.attachments) ? row.attachments as Row[] : [];
   return {
     id: row.id,
     from: notice ? 'app' : mine ? 'me' : 'agent',
+    // The text as stored (the contract); a line the app said also carries where it points as link, which the app shows instead of the path.
     text: row.text ?? '',
+    ...(notice ? { link: noticeParts(row.text ?? '').link } : {}),
     at: row.created_at,
     provider: connections.get(row.connection_id)?.provider ?? 'unknown',
     status,
+    hold: !mine || row.status !== 'unrouted' ? null : !row.handled_at ? 'held' : asked.has(row.id) ? 'approval' : null,
     context: readContext(row.app_context),
     reply_to: !mine ? row.reply_to_id ?? null : null,
     client_id: clientId,
@@ -403,7 +417,7 @@ export async function listAppChats(service: SupabaseClient, person: AppChatPerso
     const message = last.get(agent.id);
     return {
       agent,
-      last_message: message ? { text: message.text.slice(0, 200), from: message.from === 'me' ? 'me' : 'agent', at: message.at, provider: message.provider } : null,
+      last_message: message ? { text: message.text.slice(0, 200), from: message.from === 'me' ? 'me' : 'agent', at: message.at, provider: message.provider, status: message.status } : null,
       unread: unread.get(agent.id) ?? 0,
       read_at: timelines.get(agent.id)?.read_at ?? null,
     };
@@ -435,13 +449,16 @@ async function unreadCounts(service: SupabaseClient, personId: string, agentIds:
 }
 
 /** How many answers wait unread in the app, over every agent: the dot on the Ask button. */
-export async function appChatUnread(service: SupabaseClient, person: AppChatPerson): Promise<{ unread: number; agents: string[]; available: boolean }> {
+export async function appChatUnread(service: SupabaseClient, person: AppChatPerson): Promise<{ unread: number; agents: string[]; working: string[]; working_until: string | null; available: boolean }> {
   assertAppPerson(person);
   const [timelines, appIds] = await Promise.all([timelinesOf(service, person.id), appConnectionIds(service)]);
   const ids = [...timelines.keys()];
-  const counts = await unreadCounts(service, person.id, ids, appIds, timelines);
+  const [counts, busy] = await Promise.all([unreadCounts(service, person.id, ids, appIds, timelines), workingUntil(service, person.id, ids, appIds, timelines)]);
   const agents = [...counts.entries()].filter(([, n]) => n > 0).map(([id]) => id);
-  return { unread: [...counts.values()].reduce((sum, n) => sum + n, 0), agents, available: ids.length > 0 || await anyAgentToAsk(service, person.id) };
+  // Who is working on one of yours right now (a lease or typing): the Ask button shows the typing dots.
+  const working = [...busy.entries()].filter(([, until]) => !!until).map(([id]) => id);
+  const workingUntilAt = [...busy.values()].filter((until): until is string => !!until).sort().pop() ?? null;
+  return { unread: [...counts.values()].reduce((sum, n) => sum + n, 0), agents, working, working_until: workingUntilAt, available: ids.length > 0 || await anyAgentToAsk(service, person.id) };
 }
 
 /** Whether this person has anyone to write to: their own assistant, or the first company agent they may reach. */
@@ -498,11 +515,12 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   const direct = await directRequestsOf(service, (data ?? []) as Row[], connections);
   const rows = ((data ?? []) as Row[]).filter((row) => inTimeline(row, connections, direct));
   const page = rows.slice(0, limit);
+  const asked = askedIn(rows);
   const working = await workingUntil(service, person.id, [agentId], appIds, timelines);
   const [agent] = await presentAgents(service, [target], working);
   return {
     agent,
-    messages: page.reverse().map((row) => presentMessage(row, connections)),
+    messages: page.reverse().map((row) => presentMessage(row, connections, asked)),
     has_more: rows.length > limit || (data ?? []).length > limit * 2,
     read_at: timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
@@ -570,14 +588,14 @@ async function resolveContext(service: SupabaseClient, person: AppChatPerson, in
   if ('task_id' in input) {
     const ok = await accessAllowsEntity(service, person.access, person.id, 'task', input.task_id, person.channel);
     if (!ok) throw notFound('Task');
-    const { data } = await service.from('tasks').select('id, title, project_id').eq('id', input.task_id).maybeSingle();
+    const { data } = await service.from('tasks').select('id, title, project_id').eq('id', input.task_id).is('deleted_at', null).maybeSingle();
     const task = data as Row | null;
     if (!task) throw notFound('Task');
     return { kind: 'task', id: task.id, name: String(task.title ?? '').slice(0, 200), path: `/projects/${task.project_id}/tasks/${task.id}` };
   }
   const ok = await accessAllowsEntity(service, person.access, person.id, 'project', input.project_id, person.channel);
   if (!ok) throw notFound('Project');
-  const { data } = await service.from('projects').select('id, name').eq('id', input.project_id).maybeSingle();
+  const { data } = await service.from('projects').select('id, name').eq('id', input.project_id).is('deleted_at', null).maybeSingle();
   const project = data as Row | null;
   if (!project) throw notFound('Project');
   return { kind: 'project', id: project.id, name: String(project.name ?? '').slice(0, 200), path: `/projects/${project.id}` };
@@ -622,7 +640,14 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
 
   if (dedupe) {
     const { data: seen } = await service.from('chat_messages').select(ROW_COLUMNS).eq('connection_id', connection.id).eq('dedupe_key', dedupe).maybeSingle();
-    if (seen) return { message: presentMessage(seen as Row, connections), delivery: (seen as Row).status === 'unrouted' ? ((seen as Row).handled_at ? 'not_sent' : 'held') : 'sent', notice: null };
+    if (seen) {
+      const again = seen as Row;
+      const { data: notice } = again.status === 'unrouted' && again.handled_at
+        ? await service.from('chat_messages').select('id').eq('connection_id', connection.id).eq('dedupe_key', `${ASK_NOTICE}${again.id}`).maybeSingle()
+        : { data: null };
+      const asked = notice ? new Set([again.id as string]) : new Set<string>();
+      return { message: presentMessage(again, connections, asked), delivery: asked.size ? 'awaiting_approval' : again.status === 'unrouted' ? (again.handled_at ? 'not_sent' : 'held') : 'sent', notice: null };
+    }
   }
 
   const base: Row = {
@@ -652,7 +677,7 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
       const row = await record({ status: 'unrouted', handled_at: new Date().toISOString() });
       const words = APP_CHAT_WORDS.askFirst(target.row.name);
       await appNotice(service, at(row), words, `ask:${row.id}`);
-      return { message: presentMessage(row, connections), delivery: 'awaiting_approval', notice: words };
+      return { message: presentMessage(row, connections, new Set([row.id as string])), delivery: 'awaiting_approval', notice: words };
     }
   }
 

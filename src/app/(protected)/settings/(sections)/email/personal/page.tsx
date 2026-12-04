@@ -5,7 +5,7 @@ import { PersonalInboxesSection } from '@/components/settings/email/PersonalInbo
 
 export default function PersonalInboxesPage() {
   return (
-    <EmailSubpage title="Personal inboxes" need="inbox">
+    <EmailSubpage title="Personal inboxes" need="personal">
       <PersonalInboxesSection />
     </EmailSubpage>
   );

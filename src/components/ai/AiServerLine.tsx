@@ -3,12 +3,13 @@
 import type { ReactNode } from 'react';
 import { Pill, type PillTone } from '@/components/ui/Pill';
 
-/** A connection's state on the AI server card: Connected, Waiting for your AI server, Not connected, Off. */
-export type AiServerStatus = 'connected' | 'waiting' | 'none' | 'off';
+/** A connection's state on the AI server card: Connected, Waiting for your AI server, Needs a fix, Not connected, Off. */
+export type AiServerStatus = 'connected' | 'waiting' | 'problem' | 'none' | 'off';
 
 const STATUS: Record<AiServerStatus, { label: string; tone: PillTone }> = {
   connected: { label: 'Connected', tone: 'good' },
   waiting: { label: 'Waiting for your AI server', tone: 'waiting' },
+  problem: { label: 'Needs a fix', tone: 'problem' },
   none: { label: 'Not connected', tone: 'neutral' },
   off: { label: 'Off', tone: 'neutral' },
 };

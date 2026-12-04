@@ -55,7 +55,8 @@ function check(label: string, ok: boolean, detail?: unknown) {
 type Loose = any;
 type Answer = { status: number; body: Loose; headers: Headers };
 
-const SETUP_SCOPES = ['team.manage', 'project_members.manage', 'api_keys.manage_all', 'webhooks.manage', 'tasks.read', 'tasks.create', 'projects.read', 'projects.manage'];
+// agents.hire: an Owner's key with team.manage gains it (20261205200000_email_groups.sql).
+const SETUP_SCOPES = ['team.manage', 'agents.hire', 'project_members.manage', 'api_keys.manage_all', 'webhooks.manage', 'tasks.read', 'tasks.create', 'projects.read', 'projects.manage'];
 
 /** Supabase Auth's admin API, as much of it as creating a login needs. */
 function authStandIn(db: PGlite) {
@@ -184,7 +185,7 @@ async function seed(db: PGlite) {
   };
   const keys = {
     owner: await key(owner, SETUP_SCOPES),
-    ownerNarrow: await key(owner, ['team.manage', 'api_keys.manage_all', 'tasks.read']),
+    ownerNarrow: await key(owner, ['team.manage', 'agents.hire', 'api_keys.manage_all', 'tasks.read']),
     ownerReadOnly: await key(owner, SETUP_SCOPES, 'read_only'),
     ownerNoPermission: await key(owner, ['tasks.read']),
     ada: await key(ada, ['team.manage', 'api_keys.manage_all', 'project_members.manage', 'tasks.read', 'projects.read']),

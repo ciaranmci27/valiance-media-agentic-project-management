@@ -1,5 +1,6 @@
 'use client';
 
+import type { AiServerView } from '@/lib/ai-server';
 import { auditQuery, type AgentsPauseState, type AuditEntry, type AuditFilters, type AuditSettings } from '@/lib/audit-log';
 import { DATA_RETENTION_DEFAULTS, type DataRetentionSettings } from '@/lib/data-retention';
 import { useCallback, useEffect, useRef } from 'react';
@@ -1584,6 +1585,14 @@ export const chatConnectionsReadFor = (isDemo: boolean) => (isDemo ? demoRead('c
 export const assistantSetupsReadFor = (isDemo: boolean) => (isDemo ? demoRead('assistant-setups', ['assistant_setups'], DEMO_ASSISTANT_SETUPS) : assistantSetupsRead);
 export const assistantServiceReadFor = (isDemo: boolean) => (isDemo ? demoRead('assistant-service', ['api_keys'], DEMO_ASSISTANT_SERVICE) : assistantServiceRead);
 
+/** The AI server (Owners): its keys with their last heartbeat, and the agents it runs. Polled by the setup wizard's live check. */
+export const aiServerRead: Read<AiServerView> = {
+  key: 'ai-server',
+  tables: ['api_keys'],
+  ttlMs: 30_000,
+  load: () => workspaceApi<AiServerView>('/api/workspace/ai-server'),
+};
+
 /** The kill switch for every agent: whether every agent is paused, since when and by whom. */
 export const agentsPauseRead: Read<AgentsPauseState> = {
   key: 'agents-pause',
@@ -1900,12 +1909,12 @@ export function appChatThreadRead(agentId: string): Read<AppChatThread> {
 }
 
 /** Unread answers in the app, and whether there is anyone to ask: the Ask button. */
-export function appChatUnreadRead(isDemo: boolean): Read<{ unread: number; agents: string[]; available: boolean }> {
+export function appChatUnreadRead(isDemo: boolean): Read<{ unread: number; agents: string[]; working?: string[]; working_until?: string | null; available: boolean }> {
   return {
     key: `app-chat-unread${isDemo ? ':demo' : ''}`,
     tables: [...APP_CHAT_TABLES, 'team_members'],
     ttlMs: 5 * 60_000,
-    load: async () => (isDemo ? { unread: 0, agents: [], available: false } : workspaceApi('/api/workspace/app-chat/unread')),
+    load: async () => (isDemo ? { unread: 0, agents: [], working: [], working_until: null, available: false } : workspaceApi('/api/workspace/app-chat/unread')),
   };
 }
 

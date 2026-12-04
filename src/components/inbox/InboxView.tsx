@@ -80,7 +80,8 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   const { projects, visibleProjects, tasks } = useApp();
   const { access } = useAuth();
   // Sender rules apply to every inbox: only inbox managers see and change them.
-  const canManageRules = hasPermission(access, 'inbound_email.manage');
+  // Rules for one inbox: managing inboxes. Rules for every inbox: receiving setup. The list shows each person their own kind.
+  const canManageRules = hasPermission(access, 'inbound_email.manage') || hasPermission(access, 'inbound_email.setup');
   const client = useMemo(() => inboxClient(isDemoMode), [isDemoMode]);
   const [rulesOpen, setRulesOpen] = useState(false);
   // Pointing at a thread warms it, so it opens with its messages.

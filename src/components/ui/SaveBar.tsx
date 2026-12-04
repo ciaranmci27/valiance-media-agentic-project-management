@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 
@@ -43,8 +44,20 @@ export function SaveBar({
   /** Placement tweaks only: a Settings card pulls the bar out to its own edges (`SettingsSaveBar`). */
   className?: string;
 }) {
+  const shown = dirty || saving;
+  // Pinned to the screen, it tells the page (data-save-bar) so the floating Ask button rises above Save.
+  useEffect(() => {
+    if (!shown || placement !== 'screen') return;
+    const root = document.documentElement;
+    root.dataset.saveBar = String(Number(root.dataset.saveBar ?? 0) + 1);
+    return () => {
+      const left = Number(root.dataset.saveBar ?? 1) - 1;
+      if (left > 0) root.dataset.saveBar = String(left);
+      else delete root.dataset.saveBar;
+    };
+  }, [shown, placement]);
   // Kept mounted while saving, so the bar does not vanish under the busy Save.
-  if (!dirty && !saving) return null;
+  if (!shown) return null;
   return (
     <div
       role="region"

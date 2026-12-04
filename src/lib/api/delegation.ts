@@ -112,9 +112,12 @@ export async function mintForIdentity(
     });
   }
   if (identity.member_id === agent.memberId) throw forbidden('An agent cannot act for itself', { reason: 'principal_is_agent' });
-  const principal = await principalFor(service, identity.member_id);
-  // Proof the person is asking now: a chat message from this account reached this agent lately.
-  if (!(await wroteLately(service, agent.memberId, identity.id as string))) {
+  // Proof the person is asking now: a chat message from this account reached this agent lately (read beside the person; the person answers first).
+  const [person, proof] = await Promise.allSettled([principalFor(service, identity.member_id), wroteLately(service, agent.memberId, identity.id as string)]);
+  if (person.status === 'rejected') throw person.reason;
+  if (proof.status === 'rejected') throw proof.reason;
+  const principal = person.value;
+  if (!proof.value) {
     throw forbidden(`This person has not written to you in chat in the last ${ACT_FOR_PROOF_MINUTES} minutes, so you cannot act for them`, {
       reason: 'act_for_no_recent_message',
       within_minutes: ACT_FOR_PROOF_MINUTES,
@@ -136,10 +139,14 @@ async function mintForAppPerson(service: SupabaseClient, agent: { memberId: stri
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!UUID.test(personId)) throw forbidden('This account is not verified for any member', { reason: 'identity_not_verified' });
   if (personId === agent.memberId) throw forbidden('An agent cannot act for itself', { reason: 'principal_is_agent' });
-  const principal = await principalFor(service, personId);
   const { appWroteLately } = await import('@/lib/chat/app');
   const since = new Date(Date.now() - ACT_FOR_PROOF_MINUTES * 60_000).toISOString();
-  if (!(await appWroteLately(service, agent.memberId, personId, since))) {
+  // The person and the proof are read together; the person answers first.
+  const [person, proof] = await Promise.allSettled([principalFor(service, personId), appWroteLately(service, agent.memberId, personId, since)]);
+  if (person.status === 'rejected') throw person.reason;
+  if (proof.status === 'rejected') throw proof.reason;
+  const principal = person.value;
+  if (!proof.value) {
     throw forbidden(`This person has not written to you in the app in the last ${ACT_FOR_PROOF_MINUTES} minutes, so you cannot act for them`, {
       reason: 'act_for_no_recent_message',
       within_minutes: ACT_FOR_PROOF_MINUTES,
@@ -189,16 +196,45 @@ export interface ActingFor {
  * acts for and the access the request then has (the agent's and the
  * person's together).
  */
+/** The token's row (or why it cannot be read), and the access of the person it names, read together. */
+export interface ActForLookup {
+  data: Row | null;
+  error: { code?: string; message?: string } | null;
+  /** Resolved alongside: the named person's access (null when the row names nobody or it fails). */
+  principalAccess: Promise<AccessContext | null>;
+}
+
+/**
+ * Starts reading an X-Act-For token before the agent's own access is known
+ * (withApi runs it beside resolveMemberAccess), so acting for someone costs
+ * no extra round trips in a row. verifyActFor still decides everything, in
+ * the same order; a malformed token reads nothing.
+ */
+export function lookupActFor(service: SupabaseClient, token: string): Promise<ActForLookup> | null {
+  const value = token.trim();
+  if (!value.startsWith(DELEGATION_TOKEN_PREFIX) || value.length > 200) return null;
+  return (async () => {
+    const { data, error } = await service.from('delegation_tokens').select('id, agent_id, principal_id, expires_at, revoked_at')
+      .eq('token_hash', await hashApiKey(value)).maybeSingle();
+    const row = (error ? null : data) as Row | null;
+    const principalAccess = row?.principal_id ? resolveMemberAccess(service, row.principal_id) : Promise.resolve(null);
+    // Never an unhandled rejection when verifyActFor stops before it.
+    principalAccess.catch(() => undefined);
+    return { data: row, error, principalAccess };
+  })();
+}
+
 export async function verifyActFor(
   service: SupabaseClient,
   token: string,
   key: { id: string; team_member_id: string; scopes: string[] | null },
   agentAccess: AccessContext,
+  prefetched?: Promise<ActForLookup> | null,
 ): Promise<ActingFor> {
   const value = token.trim();
   if (!value.startsWith(DELEGATION_TOKEN_PREFIX) || value.length > 200) throw actForInvalid('X-Act-For is not a delegation token');
-  const { data, error } = await service.from('delegation_tokens').select('id, agent_id, principal_id, expires_at, revoked_at')
-    .eq('token_hash', await hashApiKey(value)).maybeSingle();
+  const lookup = await (prefetched ?? lookupActFor(service, value))!;
+  const { data, error } = lookup;
   if (missingGroupsSchema(error)) throw groupsMigrationPending();
   if (error) throw error;
   const row = data as Row | null;
@@ -221,7 +257,7 @@ export async function verifyActFor(
       reason: 'missing_key_scope', required: ['agents.act_for'], grant_on: 'api_key_and_member_role',
     });
   }
-  const principalAccess = await resolveMemberAccess(service, row.principal_id);
+  const principalAccess = await lookup.principalAccess;
   if (!principalAccess || principalAccess.status !== 'active') {
     throw forbidden('The person this token acts for is suspended', { reason: 'principal_suspended' });
   }

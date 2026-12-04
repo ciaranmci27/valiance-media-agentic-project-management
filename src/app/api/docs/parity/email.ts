@@ -2,8 +2,8 @@ import type { EndpointDoc } from '../docs-data';
 
 const GROUP = 'Inbound Email';
 // Since 20261204700000 the key carries the scope itself (keys that reached these before gained it).
-const MANAGE_WRITE = ['inbound_email.manage (on the key, and held on the API: Owners by default)'];
-const MANAGE_READ = ['inbound_email.manage or inbound_email.read on the key', 'the member manages email inboxes (inbound_email.manage on the API: Owners by default)'];
+const MANAGE_WRITE = ['inbound_email.manage (on the key, and held on the API: Owners and Admins by default)'];
+const MANAGE_READ = ['inbound_email.manage or inbound_email.read on the key', 'the member manages email inboxes (inbound_email.manage on the API: Owners and Admins by default)'];
 const MINE = ['inbound_email.personal (on the key, and held: Admins and Members by default)', "a person's own key or connected AI tool, never an agent (403 people_only)"];
 const PROJECT_READ = ['contacts.read or inbound_email.read', 'the member reaches the project'];
 const PROJECT_WRITE = ['contacts.manage or inbound_email.triage', 'a person who manages contacts or email inboxes (never an agent, 403 people_only)', 'the member reaches the project'];
@@ -44,7 +44,7 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
   // ─── Shared inboxes ─────────────────────────────────────────────────
   {
     method: 'GET', path: '/api/v1/inbox/inboxes', group: GROUP, scopes: MANAGE_READ,
-    description: `${SETUP} Answers the shared inboxes in full (address, routing address, handler, who reads it, defaults, verified_at), personal inboxes by health only (owner, on or off, counts, never their mail), relay_domain and owners_read_personal. MCP: list_email_inboxes.`,
+    description: `${SETUP} Answers the shared inboxes in full (address, routing address, handler, who reads it, defaults, verified_at), personal inboxes by health only (Owners only: owner, on or off, counts, never their mail), relay_domain and owners_read_personal. MCP: list_email_inboxes.`,
   },
   {
     method: 'POST', path: '/api/v1/inbox/inboxes', group: GROUP, scopes: MANAGE_WRITE,
@@ -59,9 +59,41 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'PATCH', path: '/api/v1/inbox/inboxes/:id', group: GROUP, scopes: MANAGE_WRITE,
-    description: "Turns someone's personal inbox off or on (when they leave, say). Nothing else about it changes and its mail is never read. A shared inbox is 409: change it with PUT. Answers its health. MCP: set_personal_inbox_on.",
+    description: "Turns someone's personal inbox off or on (when they leave, say); an Owner's key only (403 owner_only). Nothing else about it changes and its mail is never read. A shared inbox is 409: change it with PUT. Answers its health. MCP: set_personal_inbox_on.",
     params: [{ name: 'id', type: 'uuid', required: true, description: 'The personal inbox' }],
     body: [{ name: 'enabled', type: 'boolean', required: true, description: 'true on, false off' }],
+  },
+  {
+    method: 'GET', path: '/api/v1/inbox/inboxes/:id/members', group: GROUP, scopes: ['inbound_email.manage or inbound_email.read on the key', 'the member manages shared inboxes, or is in this one'],
+    description: "A shared inbox's members: people (and agents) and groups, each role member (reads it) or handler (also acts on its mail); is_primary marks the main handler, added_by_update someone added so nobody lost access when shared inboxes became groups. A personal inbox is 409. Answers { inbox_id, members }. MCP: list_email_inbox_members.",
+    params: [{ name: 'id', type: 'uuid', required: true, description: 'The shared inbox' }],
+  },
+  {
+    method: 'POST', path: '/api/v1/inbox/inboxes/:id/members', group: GROUP, scopes: MANAGE_WRITE,
+    description: 'Adds a person (or agent) or a group to a shared inbox, or changes their role. Managing shared inboxes is not reading them: only an Owner adds themselves (403 self_add). A personal inbox is 409. A group passes the inbox on to whoever is in it: editing who is in the group (Team > Groups) changes who reads the inbox, and someone who is no Owner never adds a group they are in (403 self_add). Answers { inbox_id, members }. MCP: set_email_inbox_member.',
+    params: [{ name: 'id', type: 'uuid', required: true, description: 'The shared inbox' }],
+    body: [
+      { name: 'member_id', type: 'uuid', required: false, description: 'A person or agent (send this or group_id)' },
+      { name: 'group_id', type: 'uuid', required: false, description: 'A group (send this or member_id)' },
+      { name: 'role', type: 'member|handler', required: false, description: 'member (default) reads it; handler also triages and acts on its mail' },
+    ],
+  },
+  {
+    method: 'DELETE', path: '/api/v1/inbox/inboxes/:id/members/:memberId', group: GROUP, scopes: MANAGE_WRITE,
+    description: 'Takes a person (or agent) or a group out of a shared inbox, by their id: they stop reading and handling it. Answers { inbox_id, members }. MCP: remove_email_inbox_member.',
+    params: [
+      { name: 'id', type: 'uuid', required: true, description: 'The shared inbox' },
+      { name: 'memberId', type: 'uuid', required: true, description: 'The person, agent or group' },
+    ],
+  },
+  {
+    method: 'POST', path: '/api/v1/inbox/inboxes/:id/members/me', group: GROUP, scopes: [...MANAGE_WRITE, "an Owner's own key (anyone else: 403 self_add)"],
+    description: 'Add me: an Owner joins a shared inbox as a member in one click (a handler stays one). Answers { inbox_id, members }. MCP: add_me_to_email_inbox.',
+    params: [{ name: 'id', type: 'uuid', required: true, description: 'The shared inbox' }],
+  },
+  {
+    method: 'GET', path: '/api/v1/inbox/memberships', group: GROUP, scopes: ['inbound_email.read, inbound_email.manage or inbound_email.personal on the key'],
+    description: "The shared inboxes the key's member is in (themselves, through a group, or as a handler): name, address, enabled, their role, members and who handles it, last_received_at. Read only. Answers { inboxes }. MCP: list_my_shared_inboxes.",
   },
   {
     method: 'GET', path: '/api/v1/inbox/mx-check', group: GROUP, scopes: MANAGE_READ,
@@ -69,7 +101,7 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
     queryParams: [{ name: 'domain', type: 'string', description: 'Like relay.yourdomain.com' }],
   },
   {
-    method: 'PUT', path: '/api/v1/inbox/relay-domain', group: GROUP, scopes: MANAGE_WRITE,
+    method: 'PUT', path: '/api/v1/inbox/relay-domain', group: GROUP, scopes: ['inbound_email.setup (on the key, and held on the API: Owners by default; keys that carried inbound_email.manage gained it)'],
     description: 'The default routing domain new inboxes and addresses take; existing inboxes keep theirs. Answers { relay_domain }. MCP: set_email_relay_domain.',
     body: [{ name: 'domain', type: 'string', required: true, description: 'Like relay.yourdomain.com' }],
   },

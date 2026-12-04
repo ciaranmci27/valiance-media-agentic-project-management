@@ -224,8 +224,9 @@ async function main() {
       isDeepStrictEqual([...deprecatedInbox].sort(), ['list_unsummarized_triage', 'mark_triage_summarized', 'record_email_triage']), deprecatedInbox);
     // A person's own decisions (people only) are never an agent's.
     const peopleOnlyInbox = INBOX_TOOLS.filter((name) => PM_TOOLS.find((t) => t.name === name)?.peopleOnly);
-    // Settings > Email gates on inbound_email.manage itself (20261204700000), a scope a triage key does not carry.
-    const managesInboxes = (name: string) => PM_TOOLS.find((t) => t.name === name)?.permission === 'inbound_email.manage';
+    // Settings > Email gates on inbound_email.manage itself (20261204700000), and the relay domain on
+    // inbound_email.setup (20261205200000): scopes a triage key does not carry.
+    const managesInboxes = (name: string) => ['inbound_email.manage', 'inbound_email.setup'].includes(String(PM_TOOLS.find((t) => t.name === name)?.permission));
     const agentInbox = INBOX_TOOLS.filter((name) => !peopleOnlyInbox.includes(name) && !managesInboxes(name));
     check('hidden: a triage key is not offered Settings > Email (inbound_email.manage)', INBOX_TOOLS.filter(managesInboxes).length >= 10
       && !INBOX_TOOLS.filter(managesInboxes).some((name) => scoutTools.includes(name)), INBOX_TOOLS.filter(managesInboxes).filter((name) => scoutTools.includes(name)));

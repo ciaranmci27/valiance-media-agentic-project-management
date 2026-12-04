@@ -567,7 +567,7 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
   const taskProject = new Map<string, string>();
   const liveIds = live.map((t) => outcome.get(t.gid)!.entity_id!).filter(Boolean);
   if (liveIds.length) {
-    const { data, error } = await worker.service.from('tasks').select('id, project_id').in('id', liveIds);
+    const { data, error } = await worker.service.from('tasks').select('id, project_id').in('id', liveIds).is('deleted_at', null);
     if (error) throw error;
     for (const row of (data ?? []) as { id: string; project_id: string }[]) taskProject.set(row.id, row.project_id);
   }

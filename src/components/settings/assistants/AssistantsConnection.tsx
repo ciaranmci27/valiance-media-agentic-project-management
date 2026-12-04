@@ -68,7 +68,11 @@ export function AssistantsConnection({ assistantsOn }: { assistantsOn: boolean }
   const headingId = 'ai-server-assistants';
 
   if (!assistantsOn) {
-    return <AiServerLine headingId={headingId} title="Assistants" status="off" line="Assistants are off. Turn them on in Setup, and your AI server runs them too." />;
+    return (
+      <AiServerLine headingId={headingId} title="Assistants" status="off"
+        line={<>Assistants are off, so your AI server runs none and leaves them out of its counts. <a href="/ai?tab=setup#assistants-switch"
+          className="rounded font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Turn them on</a></>} />
+    );
   }
   if (read.loading && !view) {
     return (

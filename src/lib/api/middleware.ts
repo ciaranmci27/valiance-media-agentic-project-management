@@ -1,4 +1,6 @@
 import { NextRequest } from 'next/server';
+import { aiServerRoute, isAiServerKey } from './ai-server';
+import { AI_SERVER_ROUTE_PERMISSIONS } from '@/lib/ai-server';
 import { ZodSchema, ZodError } from 'zod';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, PERMISSION_IMPLIED_BY, type AccessContext, type PermissionKey } from '@/lib/access-control';
@@ -13,7 +15,7 @@ import { errorResponse } from './response';
 import { JSON_BODY_LIMIT, assertDeclaredBodySize, readBodyText } from './body-limit';
 import { accessAllows, accessAllowsProject, moduleOffFor, resolveMemberAccess } from './access';
 import { apiRequestContext } from './request-context';
-import { verifyActFor } from './delegation';
+import { lookupActFor, verifyActFor } from './delegation';
 import { resolveConnection, type ConnectionContext } from './connect-ai';
 import { isConnectAccessToken } from '@/lib/connect-ai';
 import { aiSetupRoute, isAiSetupKey } from '@/lib/ai-setup';
@@ -77,6 +79,8 @@ export interface ApiContext<TBody = unknown, TParams = Record<string, string>> {
   origin: string;
   /** Aborted when the caller goes away: a long-poll wait (lib/api/long-poll.ts) ends early on it. */
   signal: AbortSignal;
+  /** The request's headers, for a route that reads one of its own (X-Runtime-Instance). */
+  headers: Headers;
 }
 
 /** The one answer for a task that is missing, in Trash, or in a project out of reach. */
@@ -253,6 +257,9 @@ export async function resolveApiKey(apiKey: string | null, actFor: string | null
   }
   if (!keyRow.team_member_id) throw unauthorized('API key is not linked to a team member', { reason: 'api_key_not_linked' });
 
+  // An X-Act-For token is read beside the agent's own access (verifyActFor still decides, in order below).
+  const actForLookup = actFor !== null && !isAiSetupKey(apiKey) ? lookupActFor(supabase, actFor) : null;
+  actForLookup?.catch(() => undefined);
   const [{ data: businessSettings }, access] = await Promise.all([
     supabase.from('business_settings').select('api_enabled').limit(1).maybeSingle(),
     resolveMemberAccess(supabase, keyRow.team_member_id),
@@ -269,7 +276,7 @@ export async function resolveApiKey(apiKey: string | null, actFor: string | null
     return { supabase, keyRow: keyRow as ApiKeyRow, access, principal: null, aiSetup };
   }
   if (actFor !== null) {
-    const acting = await verifyActFor(supabase, actFor, keyRow as ApiKeyRow, access);
+    const acting = await verifyActFor(supabase, actFor, keyRow as ApiKeyRow, access, actForLookup);
     return { supabase, keyRow: keyRow as ApiKeyRow, access: acting.access, principal: { id: acting.principalId, tokenId: acting.tokenId, personal: !!access.principal_id } };
   }
   return { supabase, keyRow: keyRow as ApiKeyRow, access, principal: access.principal_id ? { id: access.principal_id, tokenId: null, personal: true } : null };
@@ -370,14 +377,26 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
       // never replies, marks anything handled, reads content or acts for
       // anyone, and only an Owner's key is one.
       const hostKey = keyScopes.includes('agents.host');
-      if (hostKey && !requiredPermissions.includes('agents.host')) {
+      const hostRoute = requiredPermissions.includes('agents.host');
+      // The AI server key (api_keys.ai_server, lib/api/ai-server.ts) is the
+      // one host key that also passes its own routes under /api/v1/ai-server/
+      // (listing the agents it runs, collecting and rotating their keys).
+      // Never the other assistants.provision routes (provisioning, setups,
+      // collecting on /assistants, rotating any key), still an Owner's, still
+      // never acting for anyone. Only a host key off a host route, on one of
+      // those paths, pays the read.
+      const aiServer = hostKey && !hostRoute && request.nextUrl.pathname.startsWith('/api/v1/ai-server/')
+        && aiServerRoute(requiredPermissions) && await isAiServerKey(supabase, keyRow.id);
+      if (hostKey && !hostRoute && !aiServer) {
         throw forbidden('A host key only reads its agents\' events and holds leases for them', {
           reason: 'host_key_only',
           hint: 'Use the agent\'s own key for anything else: replying, reading messages, changing tasks.',
         });
       }
       const grantedPermission = hostKey
-        ? (accessAllows(access, 'agents.host', 'api') ? 'agents.host' as PermissionKey : undefined)
+        ? (hostRoute
+          ? (accessAllows(access, 'agents.host', 'api') ? 'agents.host' as PermissionKey : undefined)
+          : requiredPermissions.find((permission) => (AI_SERVER_ROUTE_PERMISSIONS as readonly string[]).includes(permission) && scopes.includes(permission) && accessAllows(access, permission, 'api')))
         : requiredPermissions.find((permission) => scopes.includes(permission) && accessAllows(access, permission, 'api'));
       if (!grantedPermission) {
         // A switched-off module is not a grant problem: no scope or role fixes
@@ -659,6 +678,7 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         scopes,
         principalId,
         origin: request.nextUrl.origin,
+        headers: request.headers,
         signal: request.signal,
       }));
       if (idempotency) {

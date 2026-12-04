@@ -141,8 +141,10 @@ export function aiHomeAccess(viewer: AiHomeViewer): AiHomeAccess {
 
 /** What aiHomeState reads; each fact null while unknown (not loaded, or not this person's to read). */
 export interface AiHomeStateInput extends AiHomeViewer {
-  /** team.manage: an Owner who also manages the team hires. */
+  /** team.manage: whoever hires also manages the team. */
   manageTeam: boolean;
+  /** agents.hire (Owners by default, grantable). Left out, an Owner holds it, as before. */
+  hireAgents?: boolean;
   /** The demo workspace: nothing is hired for real. */
   isDemo?: boolean;
   /** The person's own assistant, from their assistant read. */
@@ -241,7 +243,7 @@ export function aiHomeState(input: AiHomeStateInput): AiHomeState {
     agentsOn: input.agentsOn,
     assistantsOn,
     manageAgents: input.manageAgents && !isGuest,
-    canHire: input.agentsOn && role === 'owner' && input.manageTeam && !input.isDemo,
+    canHire: input.agentsOn && (input.hireAgents ?? role === 'owner') && input.manageTeam && !input.isDemo,
     hasAssistant,
     assistantSetup,
     chatAppsConnected,

@@ -1,0 +1,227 @@
+import { ASSISTANTS_DOCS_URL } from '@/lib/assistant';
+
+/**
+ * The AI server (the agent runtime): what it is, the key it runs on, the two
+ * files the setup wizard writes for the standard runtime, and the live
+ * check that says it works. Client-safe; the server side is
+ * lib/api/ai-server.ts and the contract is docs/agents/runtime.md.
+ */
+
+/** The standard runtime's image, without a tag: the release repo's GitHub Container Registry. */
+export const AGENT_RUNTIME_IMAGE_DEFAULT = 'ghcr.io/ciaranmci27/agent-runtime';
+
+/** The image the wizard writes: NEXT_PUBLIC_AGENT_RUNTIME_IMAGE when an install sets one, else the default. */
+export function agentRuntimeImage(configured: string | undefined = process.env.NEXT_PUBLIC_AGENT_RUNTIME_IMAGE): string {
+  const image = configured?.trim();
+  return image ? image : AGENT_RUNTIME_IMAGE_DEFAULT;
+}
+
+/** The runtime contract, published with each release. */
+export const AI_SERVER_DOCS_URL = ASSISTANTS_DOCS_URL.replace(/assistants\.md$/, 'runtime.md');
+
+/**
+ * The only routes an AI server key passes (withApi): the ones these open.
+ * agents.host: the host feed and leases for the agents it runs, and its
+ * heartbeat. assistants.provision: listing the agents it runs and collecting
+ * each one's key. Everything else answers 403 host_key_only.
+ */
+export const AI_SERVER_ROUTE_PERMISSIONS = ['agents.host', 'assistants.provision'] as const;
+
+/**
+ * Admin powers an AI server key never carries, even when an agent template
+ * asks for them: the keys it collects for agents never get them from it.
+ * agents.act_for may ride on it for company chat agents' keys: the AI
+ * server key itself never acts for anyone (withApi refuses X-Act-For on a
+ * host key, and a pass is bound to the agent it was minted for).
+ */
+export const AI_SERVER_KEY_NEVER = ['api_keys.manage_all', 'access.manage', 'team.manage', 'settings.manage'] as const;
+
+/** What the AI server key can do, in plain words, for the card. */
+export const AI_SERVER_KEY_CAN: readonly string[] = [
+  'Hear new work for the agents and assistants it runs, and hold that work while one of them is on it.',
+  'Collect each of those agents\' own key once, and replace it later. Every reply and change is made with the agent\'s own key.',
+  'Report whether the server is healthy.',
+];
+export const AI_SERVER_KEY_CANNOT: readonly string[] = [
+  'It never replies, reads messages or changes tasks itself, and never acts as you or anyone else. It reaches only the AI server\'s own routes and the event feed and leases for its agents.',
+  'It never makes keys with admin powers, never provisions assistants or changes their setups, and is never rotated: you replace it here. Revoking or replacing it stops the server and revokes every key it collected.',
+];
+
+export type RuntimeProvider = 'codex' | 'openai' | 'anthropic';
+
+export const RUNTIME_PROVIDERS: Record<RuntimeProvider, { title: string; line: string; logo: string; envKey: string | null; placeholder: string | null }> = {
+  codex: { title: 'ChatGPT login', line: 'Sign in once on the server with a ChatGPT account. No API key.', logo: 'chatgpt', envKey: null, placeholder: null },
+  openai: { title: 'OpenAI API key', line: 'Pay per use with an OpenAI API key.', logo: 'openai', envKey: 'OPENAI_API_KEY', placeholder: 'paste-your-openai-api-key-here' },
+  anthropic: { title: 'Anthropic API key', line: 'Pay per use with an Anthropic API key for Claude.', logo: 'anthropic', envKey: 'ANTHROPIC_API_KEY', placeholder: 'paste-your-anthropic-api-key-here' },
+};
+
+/** The app's base URL as the runtime reaches it: an origin, no trailing slash. */
+export function pmUrlFrom(origin: string): string {
+  return origin.replace(/\/+$/, '');
+}
+
+/** compose.yml for the standard runtime (deploy contract v1). */
+export function runtimeComposeFile(input: { image: string; version: string }): string {
+  return [
+    'services:',
+    '  runtime:',
+    `    image: ${input.image}:${input.version}`,
+    '    env_file: .env',
+    '    volumes:',
+    '      - runtime-data:/data',
+    '    restart: unless-stopped',
+    '    healthcheck:',
+    '      test: ["CMD", "runtime", "health"]',
+    '      interval: 30s',
+    '      timeout: 10s',
+    '      retries: 3',
+    '    # Optional: GET /healthz on port 8080 for an outside monitor.',
+    '    # ports:',
+    '    #   - "8080:8080"',
+    '',
+    'volumes:',
+    '  runtime-data:',
+    '',
+  ].join('\n');
+}
+
+/**
+ * .env for the standard runtime. The AI server key and the app's address
+ * are filled in; a model API key is never sent to the app: it is a
+ * placeholder the person fills on their server, or, when they typed it into
+ * this browser, filled here and never stored or sent.
+ */
+export function runtimeEnvFile(input: { pmUrl: string; key: string; provider: RuntimeProvider; providerKey?: string; timeZone?: string }): string {
+  const provider = RUNTIME_PROVIDERS[input.provider];
+  const lines = [
+    '# The app this runtime works for.',
+    `PM_URL=${input.pmUrl}`,
+    '# The AI server key. Keep this file private.',
+    `AI_SERVER_KEY=${input.key}`,
+    '# codex (ChatGPT login), openai or anthropic.',
+    `MODEL_PROVIDER=${input.provider}`,
+  ];
+  if (provider.envKey) {
+    const value = input.providerKey?.trim() || provider.placeholder;
+    lines.push(`# Your ${provider.title}. It stays on this server.`, `${provider.envKey}=${value}`);
+  }
+  lines.push(
+    '# Optional: a model name; left empty, the provider\'s default.',
+    'MODEL=',
+    'REASONING_EFFORT=medium',
+    'CHAT_WORKERS=3',
+    'CONTEXT_REFRESH_MINUTES=15',
+    `TZ=${input.timeZone || 'UTC'}`,
+    'LOG_LEVEL=info',
+    '',
+  );
+  return lines.join('\n');
+}
+
+/** The commands to run on the server, in order. */
+export function runtimeCommands(provider: RuntimeProvider): string[] {
+  return provider === 'codex'
+    ? ['docker compose up -d', 'docker compose exec runtime runtime login']
+    : ['docker compose up -d'];
+}
+
+/** The last heartbeat an AI server key sent (POST /api/v1/ai-server/heartbeat). */
+export interface AiServerHeartbeat {
+  version: string | null;
+  provider: string | null;
+  provider_ready: boolean;
+  feed_connected: boolean;
+  agents_hosted: number;
+  chat_workers: number;
+  errors: string[];
+  reported_at: string;
+  /** The runtime accepted on this key (one live runtime per key). */
+  instance_id?: string | null;
+  /** Another runtime refused on this key in the last few minutes: the card offers Move to this server. */
+  rival?: { instance_id: string; seen_at: string } | null;
+}
+
+/** GET /api/workspace/ai-server and GET /api/v1/ai-server/status. */
+export interface AiServerView {
+  /** The app's version: the standard runtime image's tag. */
+  app_version: string;
+  /** Whether assistants are on: while off, the AI server runs no assistant and the counts leave them out. */
+  assistants_on: boolean;
+  keys: {
+    id: string;
+    name: string;
+    prefix: string;
+    created_at: string;
+    last_used_at: string | null;
+    expires_at: string | null;
+    paused_at: string | null;
+    heartbeat: AiServerHeartbeat | null;
+  }[];
+  /** The newest heartbeat from any of them. */
+  heartbeat: AiServerHeartbeat | null;
+  agents: { total: number; assistants: number; company: number; needs_key: number };
+  /** Agents holding a live key an AI server key collected. */
+  collected: number;
+}
+
+/** A heartbeat older than this reads as the runtime not reaching the app. */
+export const HEARTBEAT_STALE_SECONDS = 180;
+
+export function heartbeatFresh(heartbeat: AiServerHeartbeat | null, now: Date = new Date()): boolean {
+  return !!heartbeat && now.getTime() - new Date(heartbeat.reported_at).getTime() <= HEARTBEAT_STALE_SECONDS * 1000;
+}
+
+export type LiveCheckState = 'done' | 'waiting' | 'problem';
+
+export interface LiveCheck {
+  key: 'reached' | 'provider' | 'listening' | 'keys' | 'typing';
+  title: string;
+  state: LiveCheckState;
+  /** What it means now, or the fix in plain words. */
+  line: string;
+  optional?: boolean;
+}
+
+/**
+ * The wizard's live check, from the heartbeat and the agents' keys. Waiting
+ * is the next step, never a problem; a problem says what to fix.
+ */
+export function liveChecks(view: AiServerView | null, provider: RuntimeProvider | null, now: Date = new Date()): LiveCheck[] {
+  const beat = view?.heartbeat ?? null;
+  const fresh = heartbeatFresh(beat, now);
+  const reached: LiveCheck = !beat
+    ? { key: 'reached', title: 'Runtime reached the app', state: 'waiting', line: 'Waiting for the first heartbeat. Run docker compose up -d on your server.' }
+    : fresh
+      ? { key: 'reached', title: 'Runtime reached the app', state: 'done', line: `Version ${beat.version ?? 'unknown'}, ${beat.agents_hosted} ${beat.agents_hosted === 1 ? 'agent' : 'agents'} running.` }
+      : { key: 'reached', title: 'Runtime reached the app', state: 'problem', line: 'It stopped reporting. Check the server is on and run docker compose logs runtime.' };
+  const loginFix = (provider ?? beat?.provider) === 'codex'
+    ? 'Run docker compose exec runtime runtime login and finish the sign-in.'
+    : 'Check the API key in .env, then run docker compose up -d again.';
+  const providerCheck: LiveCheck = !fresh || !beat
+    ? { key: 'provider', title: 'AI provider ready', state: 'waiting', line: 'Checked once the runtime reaches the app.' }
+    : beat.provider_ready
+      ? { key: 'provider', title: 'AI provider ready', state: 'done', line: `Ready with ${RUNTIME_PROVIDERS[beat.provider as RuntimeProvider]?.title ?? beat.provider ?? 'the provider'}.` }
+      : { key: 'provider', title: 'AI provider ready', state: 'problem', line: loginFix };
+  const listening: LiveCheck = !fresh || !beat
+    ? { key: 'listening', title: 'Listening for messages', state: 'waiting', line: 'Checked once the runtime reaches the app.' }
+    : beat.feed_connected
+      ? { key: 'listening', title: 'Listening for messages', state: 'done', line: `${beat.chat_workers} chat ${beat.chat_workers === 1 ? 'worker' : 'workers'} ready.` }
+      : { key: 'listening', title: 'Listening for messages', state: 'problem', line: 'It cannot hear new work. Check PM_URL in .env points at this app.' };
+  const agents = view?.agents;
+  const keys: LiveCheck = !agents || agents.total === 0
+    ? { key: 'keys', title: 'Collected agent keys', state: fresh ? 'done' : 'waiting', line: 'No agents to run yet. New assistants and agents set to run on the AI server are picked up on their own.' }
+    : agents.needs_key === 0
+      ? { key: 'keys', title: 'Collected agent keys', state: 'done', line: `All ${agents.total} ${agents.total === 1 ? 'agent has its' : 'agents have their'} key.` }
+      : { key: 'keys', title: 'Collected agent keys', state: fresh ? 'problem' : 'waiting', line: fresh
+        ? `${agents.needs_key} of ${agents.total} still without a key. They are collected within a minute; if not, check docker compose logs runtime.`
+        : `${agents.needs_key} of ${agents.total} waiting for their key.` };
+  const typing: LiveCheck = fresh && beat?.feed_connected && beat.provider_ready
+    ? { key: 'typing', title: 'Typing works', state: 'done', line: 'Message an assistant or agent: it shows typing, then answers.', optional: true }
+    : { key: 'typing', title: 'Typing works', state: 'waiting', line: 'Try it once the checks above are done.', optional: true };
+  return [reached, providerCheck, listening, keys, typing];
+}
+
+/** Whether the AI server is fully working: every required check done. */
+export function aiServerWorking(checks: readonly LiveCheck[]): boolean {
+  return checks.every((check) => check.optional || check.state === 'done');
+}

@@ -43,7 +43,8 @@ function check(label: string, ok: boolean, detail?: unknown) {
 type Loose = any;
 type Answer = { status: number; body: Loose; text: string; headers: Headers };
 
-const OWNER_SCOPES = ['team.manage', 'project_members.manage', 'api_keys.manage_all', 'webhooks.manage', 'tasks.read', 'tasks.create',
+// agents.hire: an Owner's key with team.manage gains it (20261205200000_email_groups.sql).
+const OWNER_SCOPES = ['team.manage', 'agents.hire', 'project_members.manage', 'api_keys.manage_all', 'webhooks.manage', 'tasks.read', 'tasks.create',
   'tasks.manage_assigned', 'projects.read', 'project_context.read', 'notifications.send', 'agent_activity.write', 'files.read',
   'time.manage_own', 'goals.read', 'inbound_email.read', 'inbound_email.triage', 'reminders.manage_own', 'notifications.manage_own',
   // The External agent template's (20261125001400_external_agents.sql).
@@ -116,7 +117,7 @@ async function seed(db: PGlite) {
   };
   const keys = {
     owner: await key(owner, OWNER_SCOPES),
-    ownerNarrow: await key(owner, ['team.manage', 'api_keys.manage_all', 'tasks.read']),
+    ownerNarrow: await key(owner, ['team.manage', 'agents.hire', 'api_keys.manage_all', 'tasks.read']),
     ada: await key(ada, ['team.manage', 'team.read', 'api_keys.manage_all', 'project_members.manage', 'tasks.read', 'projects.read']),
     // Ada reading an agent's setup with webhooks.manage but no api_keys.manage_all.
     adaHooks: await key(ada, ['team.read', 'webhooks.manage', 'projects.read']),

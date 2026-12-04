@@ -55,6 +55,8 @@ async function seed(db: PGlite) {
     INSERT INTO pm.tasks (id, project_id, title, created_by) VALUES ('${ids.existingTask}', '${ids.acme}', 'Homepage refresh', '${ids.owner}');
     INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode)
       VALUES ('${ids.inbox}', 'Planner', 'planner@agency.example', '${ids.planner}', 'plans');
+    -- Shared inboxes are read by their members (20261205200000_email_groups.sql, which made every Owner one).
+    INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ('${ids.inbox}', '${ids.owner}') ON CONFLICT DO NOTHING;
   `);
   const conversation = async (conversationId: string, channel: 'email' | 'meeting', title: string, minutesAgo: number) => {
     await db.query(`INSERT INTO pm.conversations (id, inbox_id, subject_normalized, channel, project_id, project_source, last_message_at)

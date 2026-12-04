@@ -45,6 +45,8 @@ async function main() {
   await db.query(`INSERT INTO team_members(id, name, email, role) VALUES ($1,'Sam','sam@agency.example','owner'),($2,'Planner','planner@agency.example','agent')`, [ids.owner, ids.agent]);
   await db.query(`INSERT INTO projects(id, name) VALUES ($1,'Acme')`, [ids.acme]);
   await db.query(`INSERT INTO pm.inboxes(id, name, address, max_attachment_mb) VALUES ($1,'Planner','planner@relay.example',1)`, [ids.inbox]);
+  // Shared inboxes are read by their members (20261205200000_email_groups.sql, which made every Owner one).
+  await db.query('INSERT INTO pm.inbox_access(inbox_id, member_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ids.inbox, ids.owner]);
   await db.query(`INSERT INTO pm.client_domains(domain, project_id) VALUES ('acme.example',$1)`, [ids.acme]);
   await db.query(`INSERT INTO pm.own_domains(domain) VALUES ('agency.example')`);
 

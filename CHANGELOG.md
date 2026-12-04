@@ -9,6 +9,29 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.82 (2026-12-04)
+
+### Added
+
+- The AI server: one place to run your agents and assistants. An Owner makes one AI server key in one click and follows a guided setup that writes the runtime's compose file and settings (key and app address filled in; ChatGPT, OpenAI or Anthropic), then watches a live checklist turn green. The standard agent runtime is published with each release. `docs/agents/runtime.md` defines how any runtime connects.
+- Hired agents run on the AI server by default, which collects and rotates their keys; an Owner can move an agent onto or off it. One runtime per key, with Move to this server. The key works only on the AI server's own routes and can be replaced from the card.
+- Chat: a floating Chat with AI button (Cmd+J on a Mac, Alt+J elsewhere) opens a chooser of the agents you can message, with Switch inside each chat. Ask AI is on every task menu. A typing bubble appears the moment you send. Status dots read green available, grey paused, red offline.
+- Messages nobody answers say so: in the app with Try again, in Telegram, Slack or Discord with one short note, and the agent's owners get one update an hour. An agent that misses three in a row reads Not responding.
+- Email: Settings > Email starts at My inbox and the shared inboxes you are in. Shared inboxes work like groups with members, and managing an inbox no longer means reading it (everyone who could read one before was added as a member). Guided setups for receiving mail, a new shared inbox (with Google Workspace and Microsoft 365 forwarding steps and a live check) and My inbox.
+- New permissions: Hire agents (`agents.hire`) and Set up mail (`inbound_email.setup`), Owners by default.
+
+### Changed
+
+- Only Owners see or switch other people's personal inboxes.
+- Rules for every inbox need Set up mail; rules for one inbox need Manage inboxes.
+- Agent chat routes answer faster, and a new message reaches an agent's event feed at once.
+
+### Database
+
+- `supabase/migrations/20261205100000_ai_server_runtime.sql`
+- `supabase/migrations/20261205200000_email_groups.sql`
+- `supabase/migrations/20261205300000_chat_unanswered.sql`
+
 ## 2.0.81 (2026-12-04)
 
 ### Added

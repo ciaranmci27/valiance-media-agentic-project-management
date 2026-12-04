@@ -275,6 +275,8 @@ async function seed(db: PGlite) {
   // Ana and Ben read the inbox (granted); Cara does not.
   for (const m of [ana, ben, cara]) await allow(m, ['inbound_email.read', 'inbound_email.triage', 'suggestions.manage'], 'app');
   await q('INSERT INTO pm.inbox_access (inbox_id, member_id, created_by) VALUES ($1, $2, $4), ($1, $3, $4)', [inbox, ana, ben, owner]);
+  // The Owner is a member too, as 20261205200000_email_groups.sql's backfill makes every Owner who read it.
+  await q('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2)', [inbox, owner]);
   const AGENT = ['inbound_email.read', 'inbound_email.triage', 'inbound_email.signal', 'tasks.read', 'tasks.create', 'projects.read', 'suggestions.create', 'suggestions.manage'];
   await allow(planner, AGENT, 'api');
   await allow(scout, [...AGENT, 'api_keys.manage_all'], 'api');

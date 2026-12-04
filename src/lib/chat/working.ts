@@ -168,8 +168,11 @@ export async function sendChatTyping(service: SupabaseClient, agentId: string, c
     throw new ApiError(409, 'CONFLICT', 'Every request routed to you in this conversation is already replied or handled: there is nothing to show typing for.', { reason: 'message_done', status: routed[0].status });
   }
   // Leased by someone else (another agent, or another worker of this one): theirs to show.
-  await assertChatLease(service, row, agentId, instanceId);
-  const provider = await providerOf(service, row.connection_id);
+  // The lease and the connection are read together; the lease answers first.
+  const [lease, connection] = await Promise.allSettled([assertChatLease(service, row, agentId, instanceId), providerOf(service, row.connection_id)]);
+  if (lease.status === 'rejected') throw lease.reason;
+  if (connection.status === 'rejected') throw connection.reason;
+  const provider = connection.value;
   if (!provider) throw new ApiError(409, 'CONFLICT', 'This chat connection is switched off or was removed', { reason: 'connection_off' });
   if (provider.connection.provider === APP_CHAT_PROVIDER) {
     const { appTyping } = await import('./app');

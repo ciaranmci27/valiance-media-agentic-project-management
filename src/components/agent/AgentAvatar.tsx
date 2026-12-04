@@ -34,12 +34,14 @@ export const PRESENCE_TEXT: Record<Presence, string> = {
 
 const LIVE: ReadonlySet<Presence> = new Set(['working', 'reviewing']);
 
-export function AgentAvatar({ id, name, src, presence, size = 'md', label, tone, className = '' }: {
+export function AgentAvatar({ id, name, src, presence, presenceColor, size = 'md', label, tone, className = '' }: {
   id: string;
   name: string;
   src?: string | null;
   /** Leave out for an avatar without a status (a picker row). */
   presence?: Presence | null;
+  /** A surface's own colour for the dot (chat: green available, grey paused, red offline); left out, the agent vocabulary's. */
+  presenceColor?: string;
   size?: keyof typeof SIZES;
   /** The status in words for screen readers; defaults to the presence label. */
   label?: string;
@@ -52,10 +54,11 @@ export function AgentAvatar({ id, name, src, presence, size = 'md', label, tone,
   const face = avatarFace(name, id, tone);
   const live = !!presence && LIVE.has(presence);
   const off = presence === 'suspended' || presence === 'paused';
+  const color = presence ? presenceColor ?? PRESENCE_TEXT[presence] : '';
   return (
     <span className={`relative inline-flex h-fit w-fit flex-none self-start ${className}`}>
       <span
-        className={`${s.box} ${presence ? PRESENCE_TEXT[presence] : ''} ${live ? 'presence-breathe' : ''} inline-flex items-center justify-center overflow-hidden rounded-full font-semibold tracking-tight select-none ${off ? 'opacity-60 grayscale' : ''}`}
+        className={`${s.box} ${color} ${live ? 'presence-breathe' : ''} inline-flex items-center justify-center overflow-hidden rounded-full font-semibold tracking-tight select-none ${off ? 'opacity-60 grayscale' : ''}`}
         aria-hidden="true"
       >
         {picture ? (
@@ -69,7 +72,7 @@ export function AgentAvatar({ id, name, src, presence, size = 'md', label, tone,
         <span
           role="img"
           aria-label={label ?? PRESENCE_LABELS[presence]}
-          className={`absolute -bottom-0.5 -right-0.5 ${s.dot} rounded-full bg-current ring-surface-raised ${PRESENCE_TEXT[presence]}`}
+          className={`absolute -bottom-0.5 -right-0.5 ${s.dot} rounded-full bg-current ring-surface-raised ${color}`}
         />
       )}
     </span>

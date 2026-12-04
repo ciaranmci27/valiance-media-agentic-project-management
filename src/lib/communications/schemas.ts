@@ -175,6 +175,21 @@ export type MyInboxRequest = z.infer<typeof myInboxSchema>;
 /** Turning someone's personal inbox off or on. */
 export const inboxSwitchSchema = z.object({ enabled: z.boolean() }).strict();
 
+/** Add a member to a shared inbox, or change their role: one person (or agent) or one group. */
+export const inboxMemberSchema = z.object({
+  member_id: z.uuid('member_id must be a UUID').optional(),
+  group_id: z.uuid('group_id must be a UUID').optional(),
+  role: z.enum(['member', 'handler']).default('member'),
+}).strict().refine((value) => !!value.member_id !== !!value.group_id, { message: 'Send member_id or group_id, one of them' });
+export type InboxMemberRequest = z.infer<typeof inboxMemberSchema>;
+
+/** Remove a member from a shared inbox. */
+export const inboxMemberRemoveSchema = z.object({
+  member_id: z.uuid('member_id must be a UUID').optional(),
+  group_id: z.uuid('group_id must be a UUID').optional(),
+}).strict().refine((value) => !!value.member_id !== !!value.group_id, { message: 'Send member_id or group_id, one of them' });
+export type InboxMemberRemoveRequest = z.infer<typeof inboxMemberRemoveSchema>;
+
 /** Whether Owners may read personal inboxes. */
 export const personalInboxPolicySchema = z.object({ owners_read_personal: z.boolean() }).strict();
 

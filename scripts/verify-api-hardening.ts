@@ -33,7 +33,7 @@ function check(label: string, ok: boolean, detail?: unknown) {
 
 const OWNER_SCOPES = [
   'tasks.read', 'tasks.create', 'tasks.manage_all', 'tasks.manage_assigned', 'projects.read', 'projects.read_all', 'questions.ask',
-  'templates.manage', 'team.read', 'team.manage', 'reminders.manage_own', 'notifications.manage_own', 'audit.read',
+  'templates.manage', 'initiatives.read', 'initiatives.manage', 'team.read', 'team.manage', 'reminders.manage_own', 'notifications.manage_own', 'audit.read',
 ];
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
 const DUE_DATES = ['2026-12-01', '2026-12-02', '2026-12-03', null];

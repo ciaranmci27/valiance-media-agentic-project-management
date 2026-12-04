@@ -17,11 +17,11 @@ export const APP_CHAT_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/chat/app/conversations', group: 'Chat', scopes: OWN,
-    description: 'Your chats in the app: every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline) and state_words, the last message with it on any channel (text, from me or agent, at, provider), unread (its answers in the app after read_at) and read_at. Answers { chats }. Never cached. MCP: list_app_chats.',
+    description: 'Your chats in the app: every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline, not_responding: its last 3 requests went unanswered) and state_words, the last message with it on any channel (text, from me or agent, at, provider, status: yours waiting, answered, handled or not_sent; null for an answer), unread (its answers in the app after read_at) and read_at. Answers { chats }. Never cached. MCP: list_app_chats.',
   },
   {
     method: 'GET', path: '/api/v1/chat/app/conversations/:id', group: 'Chat', scopes: OWN,
-    description: "Your timeline with one agent: your messages with it across every channel (the app, and your DMs with it on Telegram, Slack and Discord; never a channel conversation, which others read), oldest first. Each message: id, from (me, agent, or app for a line the app itself said), text, at, provider, status (your own: waiting, answered, handled, not_sent), context, reply_to, client_id, attachments. Also agent, has_more, read_at, working_until (while the agent holds one of your messages or shows typing) and examples (prompts to start with). Someone else's assistant reads as missing (404). Never cached. MCP: get_app_chat.",
+    description: "Your timeline with one agent: your messages with it across every channel (the app, and your DMs with it on Telegram, Slack and Discord; never a channel conversation, which others read), oldest first. Each message: id, from (me, agent, or app for a line the app itself said), text, at, provider, status (your own: waiting, answered, handled, not_sent, unanswered: no agent answered it in time), hold (your own the agent does not have yet: held, kept for your paused assistant until it is back; approval, its managers were asked first, so write again once one approves; else null), link (on a line the app said: { label, path }, the page its last line points at, to show as a link), context, reply_to, client_id, attachments. Also agent, has_more, read_at, working_until (while the agent holds one of your messages or shows typing) and examples (prompts to start with). Someone else's assistant reads as missing (404). Never cached. MCP: get_app_chat.",
     params: [AGENT_ID],
     queryParams: [
       { name: 'before', type: 'uuid', description: 'A message id: the page before it' },
@@ -36,7 +36,7 @@ export const APP_CHAT_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/chat/app/unread', group: 'Chat', scopes: OWN,
-    description: 'How many answers in the app you have not read, over every agent, and which agents they are from: { unread, agents }. The dot on the Ask button. Never cached. MCP: count_unread_app_chat.',
+    description: 'How many answers in the app you have not read, over every agent, and which agents they are from, and which agents are working on one of your messages right now: { unread, agents, working, working_until (until when, the latest) }. The dot on the Ask button. Never cached. MCP: count_unread_app_chat.',
   },
   {
     method: 'GET', path: '/api/v1/chat/app/search', group: 'Chat', scopes: OWN,

@@ -108,6 +108,8 @@ Groups (Team > Groups, `/api/v1/groups`) stand wherever one member could:
 
 `groups.manage` is Owner-only by default. It is a power permission: its holder can join groups that own agents or decide approvals. Groups take an `external_id` for a directory sync. MCP: `list_groups`, `create_group`, `add_group_members` and the rest.
 
+A group can be a member or a handler of a shared inbox (Settings > Email, an inbox's Members). Everyone in it reads that inbox, and for a handler group acts on its mail, for as long as they are in the group: adding someone to the group, or taking them out, changes who reads the inbox. Managing shared inboxes is not reading them, so someone who is no Owner never adds a group they are in to an inbox they are not already in (403 `self_add`).
+
 ## Linked chat accounts
 
 A linked identity ties a chat account (Slack, Teams, Telegram, Discord, GitHub, email, or `custom.<name>`) to a team member. Only verified accounts resolve.

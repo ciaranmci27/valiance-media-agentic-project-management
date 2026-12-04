@@ -237,8 +237,9 @@ async function seed(db: PGlite) {
       VALUES ($1, 'pk_live', $2, $3, $4, 'scoped')`, [name, sha(secret), member, PERMISSIONS]);
     keys[name] = secret;
   }
-  // Atlas also reads Scout's inbox; Gale reads both (the Bots group handles none yet).
-  await db.query('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2), ($3, $4), ($5, $4) ON CONFLICT DO NOTHING', [ids.inboxA, ids.atlas, ids.inboxA, ids.gale, ids.inboxB]);
+  // Atlas also reads Scout's inbox; Gale reads both (the Bots group handles none yet). The Owner is in
+  // Scout's inbox: shared inboxes are read by their members only (20261205200000_email_groups.sql).
+  await db.query('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2), ($3, $4), ($5, $4), ($1, $6) ON CONFLICT DO NOTHING', [ids.inboxA, ids.atlas, ids.inboxA, ids.gale, ids.inboxB, ids.owner]);
   return keys;
 }
 
@@ -539,7 +540,7 @@ async function main() {
     await q('UPDATE pm.inboxes SET decision_member_id = NULL WHERE id = $1', [ids.inboxA]);
     const askOwners = await askPlan();
     const actors = (await inboxPeopleIds(service, ids.inboxA)).sort();
-    check('needs you: no decision recipient: everyone who can act on the inbox (the Owner among them), as before', askOwners.answer.status === 201
+    check('needs you: no decision recipient: everyone in the inbox who can act on it (its Owner member among them)', askOwners.answer.status === 201
       && askOwners.bells.includes(ids.owner) && JSON.stringify(askOwners.bells) === JSON.stringify(actors), [askOwners.bells, actors]);
 
     // ── Sender rules ───────────────────────────────────────────────────────

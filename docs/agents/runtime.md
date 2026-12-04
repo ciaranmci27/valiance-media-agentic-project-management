@@ -1,0 +1,240 @@
+# The agent runtime contract
+
+For admins and harness builders. How an AI server connects to this app, what it may do, and how to run the standard one.
+
+## What an AI server is
+
+The app keeps your agents' work, settings and chat. It does not run a model. The **AI server** (an agent runtime) runs the AI: it hears each agent's messages and work, calls your model, and answers with that agent's own key.
+
+One AI server runs every assistant (personal agent) and every company agent set to **Run it on the AI server** when it was hired. A company agent set to **I'll connect its host myself** runs on a host you connect by hand ([Bring your own agent](README.md)), and the AI server never sees it.
+
+## The AI server key
+
+An Owner makes it in AI > Setup > **AI server**, with one click. The secret is shown once: put it straight into the server's `.env`.
+
+What it can do:
+
+- **Run agents** (`agents.host`): read the event feed for the agents it runs, and claim, extend and release their tasks, chat messages and conversations.
+- **Collect keys** (`assistants.provision`, on its own routes under `/api/v1/ai-server/` only): list the agents it runs, collect each one's own key once, then rotate it.
+- **Report its health**: send a heartbeat.
+
+Its other scopes are only the ceiling for the keys it collects: the union of the workspace's agent template scopes, minus the admin powers it never carries (`api_keys.manage_all`, `access.manage`, `team.manage`, `settings.manage`). It may carry `agents.act_for` so company chat agents' keys can get it, but it never uses it: a host key's `X-Act-For` is refused, and a pass is bound to the agent it was minted for.
+
+What it never does:
+
+- It never acts as a person. It reaches only the routes under `/api/v1/ai-server/` and the host feed and leases; every other route answers `403 host_key_only`, including the other `assistants.provision` routes (`/api/v1/assistants`, `/api/v1/assistants/{id}/key`, `/api/v1/assistants/provision`, `/api/v1/assistants/for-person`, `/api/v1/assistant-setups`) and `POST /api/v1/api-keys/{id}/rotate`. `X-Act-For` is refused.
+- It is never rotated: rotating it answers `409 ai_server_key_rotate`. An Owner replaces it on the AI server card (Replace key): a new key, shown once, and the old one revoked with every key it collected.
+- It never replies in chat or does an agent's work. Each agent does that with its own key.
+- It must be an Owner's key.
+
+Revoking it revokes every key it collected. Making it is app only: the key is a secret that never passes through an agent, so there is no MCP tool for it.
+
+## What a runtime does, step by step
+
+### 1. List its agents
+
+`GET /api/v1/ai-server/agents`. Add `?needs_key=true` for the ones still without a key.
+
+Each item:
+
+| Field | Means |
+|---|---|
+| `id` | The agent's member id |
+| `kind` | `personal` (an assistant) or `company` |
+| `name` | Its name |
+| `person` | `{ id, name }` of the person an assistant serves, or `null` |
+| `template_key` | The template it was made from |
+| `status` | Its current status |
+| `paused` | `true` while it is paused |
+| `retired` | `true` once it is retired |
+| `needs_key` | `true` while it is active and has no live key; any live key, one made by hand included, makes it `false` |
+| `expires_at` | When its current key stops working: the newest live key no newer key replaced (a key in its rotation overlap is ignored). `null`: it never ends, or it has no key. Rotate before then |
+| `keys` | Its live keys (ids and dates, never a secret) |
+
+A hand-hosted company agent is never listed, and its routes here answer `404`. While assistants are off, no assistant is listed or counted, and collecting an assistant's key answers `423 assistants_off`.
+
+An Owner moves an existing company agent onto or off the AI server on its Access tab ("Where it runs"), or with `PATCH /api/v1/agents/{id}` `{ "runtime_hosted": true }` (MCP `update_agent`). Moved on, it is listed. While a key made by hand is live it is listed with `needs_key: false`, so the runtime recovers as below (collect answers `409 key_exists`, then it rotates with `overlap_hours: 0`): the agent's newest key made by hand stops working within a minute, replaced by the runtime's own. Other keys made by hand keep working until the Owner revokes them. The Access tab says so and asks first. Moved off, the keys the AI server collected for it are revoked at once, it is no longer listed, and its key routes here answer `404`.
+
+### 2. Collect keys
+
+`POST /api/v1/ai-server/agents/{id}/key`, once per agent. It answers `201`:
+
+```json
+{ "key": { "id": "k1...", "expires_at": null }, "secret": "pm_...", "left_out": [] }
+```
+
+`left_out` names scopes the agent is set to run with that this key could not grant. A company agent's key carries exactly the scopes it was set to run with (chosen when hired, else its template's), bounded by what it holds and the AI server key carries: the body takes no `scopes`, `name` or `read_only` for it (`422 company_key_fixed`). A second collect while the agent has a live key is `409 key_exists`; two at once for the same agent: the second is `409 collect_in_progress`, retry in a moment.
+
+Recovery: when collect answers `409 key_exists` (a key made by hand, or one the runtime lost), rotate instead with `overlap_hours: 0`. The runtime gets a key of its own and the old one stops at once.
+
+To rotate, any time before the key expires: `POST /api/v1/ai-server/agents/{id}/key/rotate` (or the same `key` route with `{ "rotate": true }`), optionally with `overlap_hours`. It makes a new key with the same scopes and answers `201` with `{ key, secret, left_out: [], replaced_key_id, old_key_expires_at }`. The old key keeps working for `overlap_hours` (default 24, at most 168); `0` revokes it at once. Rotating with no live key is `409 no_key`.
+
+Store each agent's key on the runtime's own disk. Never log it.
+
+### 3. Read the host feed
+
+`GET /api/v1/events` with the AI server key: one long-poll (`wait=25`) that sees events for every agent it runs, `chat.message` included. Store `meta.next_cursor` and pass it back as `since`. `agents=<ids>` narrows it to some of them. Details: [Long-poll](events-and-webhooks.md#long-poll-no-public-address).
+
+### 4. Claim, extend, release
+
+Before working on something, lease it for the agent with the AI server key and `agent_id`:
+
+| Lease | Claim | Extend | Release |
+|---|---|---|---|
+| Chat message | `POST /api/v1/chat/messages/{id}/claim` | `POST /api/v1/chat/messages/{id}/extend` | `POST /api/v1/chat/messages/{id}/release` |
+| Conversation | `POST /api/v1/chat/conversations/{id}/claim` | `POST /api/v1/chat/conversations/{id}/extend` | `POST /api/v1/chat/conversations/{id}/release` |
+| Task | `POST /api/v1/tasks/{id}/claim` | `POST /api/v1/tasks/{id}/claim/extend` | `DELETE /api/v1/tasks/{id}/claim` |
+
+Extend while it works. Release if it gives up. Each lease is checked as the agent itself: its reach, its rules, its pause. See [Pools of workers and host keys](events-and-webhooks.md#pools-of-workers-and-host-keys).
+
+### 5. Show typing
+
+While the agent works, `POST /api/v1/chat/conversations/{id}/typing` with the agent's own key, every `repeat_after_seconds` from the answer, until it replies. Claiming already sends the first one.
+
+### 6. Reply and do the work
+
+Everything else uses the agent's own key: reading the message, `POST /api/v1/chat/messages/{id}/reply`, and the [work loop](work-loop.md). The AI server key never replies.
+
+A company chat request from a person needs a pass to act for them (`act_for_required`): mint one with the message's `act_for` body (`POST /api/v1/delegations`, with the agent's own key, within 30 minutes of the person's message; the pass lasts 15 minutes) and send it as `X-Act-For` with the agent's key. Over MCP, put `X-Act-For` on the MCP HTTP request: every tool in that call runs for the person, verified exactly as on REST. A forged, expired or another agent's pass is refused (`401 act_for_invalid`) before any tool runs; without one, the call stays the agent's own.
+
+### 7. Load the context pack
+
+`GET /api/v1/agents/me/context` with the agent's key. It holds who the agent is, its rules, projects and tools, and its instructions. Refresh it every `CONTEXT_REFRESH_MINUTES`.
+
+### 8. Send a heartbeat
+
+`POST /api/v1/ai-server/heartbeat` with the AI server key, every 60 seconds:
+
+```json
+{
+  "version": "2.0.77",
+  "provider": "codex",
+  "provider_ready": true,
+  "feed_connected": true,
+  "agents_hosted": 12,
+  "chat_workers": 3,
+  "errors": [],
+  "instance_id": "runtime-7f3a"
+}
+```
+
+`errors` is optional: up to 20 short strings. The AI server card in the app turns green from these beats. Each agent's own status stays on its own beat: `POST /api/v1/agents/heartbeat` with that agent's key ([Heartbeat](work-loop.md#heartbeat)).
+
+### One runtime per key
+
+`instance_id` (optional, additive) names this runtime, the same on every beat. One live runtime runs on a key: while the accepted one has beaten in the last 3 minutes, a beat from another instance answers `409 runtime_already_connected` with `last_seen_at`, and the AI server card warns "Another server is using this key". Send the same id as the `X-Runtime-Instance` header on collect and rotate: from another instance they get the same `409`. The other instance takes over on its own once the accepted one has been quiet for 3 minutes, or at once when an Owner chooses **Move to this server** on the card (`POST /api/v1/ai-server/keys/{id}/move-runtime`, MCP `move_ai_server_runtime`). Two runtimes on one key would otherwise take each other's agent keys in turn.
+
+### 9. Pause and retire
+
+- **Paused** (`paused: true`): nothing is handed to it, and its leases answer `423 AGENT_PAUSED`. Keep its key and wait.
+- **Retired** (`retired: true`): its keys are revoked. Stop running it and delete its stored key.
+
+## Status for people
+
+`GET /api/v1/ai-server/status` (an Owner's key with `api_keys.manage_all`; MCP `get_ai_server_status`) lists the AI server keys, each with its last heartbeat, how many agents it runs and how many still need a key.
+
+## The standard runtime
+
+A ready-made runtime ships as a Docker image: `<registry>/agent-runtime:<app version>`. The default is `ghcr.io/ciaranmci27/agent-runtime`, on the release repo's GitHub Container Registry. Use the tag that matches your app's version. An install can point the app at its own image with `NEXT_PUBLIC_AGENT_RUNTIME_IMAGE`.
+
+The setup wizard on the AI server card makes the key and both files below in your browser.
+
+`compose.yml`:
+
+```yaml
+services:
+  runtime:
+    image: ghcr.io/ciaranmci27/agent-runtime:2.0.77
+    env_file: .env
+    volumes:
+      - runtime-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "runtime", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    # Optional: GET /healthz for an outside monitor.
+    # ports:
+    #   - "8080:8080"
+
+volumes:
+  runtime-data:
+```
+
+`.env`:
+
+```bash
+PM_URL=https://pm.example.com
+AI_SERVER_KEY=pm_...
+MODEL_PROVIDER=codex
+REASONING_EFFORT=medium
+CHAT_WORKERS=3
+CONTEXT_REFRESH_MINUTES=15
+TZ=UTC
+```
+
+| Variable | Needed | What it is |
+|---|---|---|
+| `PM_URL` | Yes | The app's base URL |
+| `AI_SERVER_KEY` | Yes | The AI server key |
+| `MODEL_PROVIDER` | Yes | `codex` (a ChatGPT login), `openai` or `anthropic` |
+| `MODEL` | No | The model to use; left out, the provider's default |
+| `OPENAI_API_KEY` | Only for `openai` | Your OpenAI API key |
+| `ANTHROPIC_API_KEY` | Only for `anthropic` | Your Anthropic API key |
+| `REASONING_EFFORT` | No | Default `medium` |
+| `CHAT_WORKERS` | No | Chat messages worked on at once. Default 3 |
+| `CONTEXT_REFRESH_MINUTES` | No | How often each context pack is reloaded. Default 15 |
+| `TZ` | No | The server's time zone |
+| `LOG_LEVEL` | No | How much it logs |
+
+Model API keys are never sent to or stored by the app. They live only in the server's `.env`.
+
+### Deploy
+
+1. On a server with Docker, put `compose.yml` and `.env` in one folder.
+2. Run `docker compose up -d`.
+3. With `codex`, run `docker compose exec runtime runtime login` once and follow the device code.
+4. Watch the AI server card: its checks turn green as the runtime connects.
+
+## Custom agents on the standard runtime
+
+Each agent has a slot on the data volume, `/data/agents/<agent_id>/`:
+
+| Path | What goes there |
+|---|---|
+| `agent.yaml` | Extra MCP servers and toolsets for this agent |
+| `plugins/` | Its own plugins |
+| `skills/` | Its own skills |
+| `instructions.md` | Added to the context pack's instructions |
+
+A secret in `agent.yaml` is an environment reference, such as `${GITHUB_TOKEN}`, set in the server's `.env`. Never write the value itself.
+
+```yaml
+mcp_servers:
+  github:
+    url: https://api.githubcopilot.com/mcp/
+    headers:
+      Authorization: "Bearer ${GITHUB_TOKEN}"
+toolsets:
+  - web
+  - files
+```
+
+## Building your own runtime
+
+Follow the steps above. The minimum is: collect keys, read the host feed, claim, reply and send a heartbeat. The rest makes it better for people.
+
+The contract is additive: v1 routes only ever gain fields. Ignore fields you do not know. See [Compatibility](README.md#compatibility).
+
+## Troubleshooting
+
+The AI server card runs a live check. Each item:
+
+| Check | Means | Fix |
+|---|---|---|
+| Runtime reached the app | A heartbeat arrived in the last few minutes. | Check the container runs (`docker compose ps`), `PM_URL` is right and `AI_SERVER_KEY` is the live key. |
+| AI provider ready | The runtime can call your model. | With `codex`, run `docker compose exec runtime runtime login`. Otherwise check the API key for `MODEL_PROVIDER` in `.env`. |
+| Listening for messages | The runtime holds the event feed open. | Check the server can reach the app, then restart the container. |
+| Collected agent keys | Every agent it runs has its own key. | Check the logs for errors on collect. A revoked AI server key revokes every collected key: make a new one and restart. |
+| Typing works (optional) | "typing..." reached a chat. | Optional. On Slack an :eyes: reaction shows instead, and needs the `reactions:write` bot scope. |

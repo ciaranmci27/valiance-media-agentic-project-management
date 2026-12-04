@@ -408,6 +408,8 @@ function agentView(row: Row) {
     max_copies: Number(row.agent_max_copies ?? 1) || 1,
     /** When it was retired (it is suspended too); null while it is not, or on a database before retiring. */
     retired_at: (row.retired_at as string | null | undefined) ?? null,
+    /** Runs on the AI server, which collects its key (false on a database before it). */
+    runtime_hosted: row.runtime_hosted === true,
   };
 }
 
@@ -471,6 +473,8 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     loadAgentAccess(service, [agentId]).then((map) => map.get(agentId) ?? null),
     audienceSummaries(service, [agentId]),
   ]);
+  // Which of its keys the AI server collected (the rest were made by hand); none before 20261205100000.
+  const collectedByServer = keys?.length ? await aiServerCollectedIds(service, agentId) : new Set<string>();
   // Its workers (a pool on one key): distinct live instances, and how many work now.
   // What it did, for a workspace Owner deciding whether it can be deleted for good (a personal agent never is).
   const [pool, copies, history] = await Promise.all([
@@ -513,6 +517,8 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
         expires_at: key.expires_at ?? null, disabled_at: key.disabled_at ?? null,
         // A paused key keeps its secret and is refused until resumed.
         paused_at: key.paused_at ?? null,
+        // Collected by the AI server (not made by hand).
+        collected_by_ai_server: collectedByServer.has(key.id),
       }))
       : undefined,
     // The scopes a new key for it may carry (what it holds on the api channel); with its keys only.
@@ -550,6 +556,17 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
       throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Copies at once works once the database update 20261204100000_agent_parallel_billing.sql is applied', { reason: 'migration_pending' });
     }
   }
+  // Where it runs: a workspace Owner's, a company agent's (an assistant always runs on the AI server).
+  if (body.runtime_hosted !== undefined) {
+    assertPersonCaller(caller.access);
+    if (caller.access.role !== 'owner') throw forbidden('Only a workspace Owner chooses where an agent runs', { reason: 'owner_only' });
+    if (before.delegate_of) {
+      throw new ApiError(422, 'VALIDATION_ERROR', 'An assistant always runs on the AI server', { reason: 'runtime_hosted_company_only' });
+    }
+    if (!('runtime_hosted' in before)) {
+      throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Running an agent on the AI server works once the database update 20261205100000_ai_server_runtime.sql is applied', { reason: 'migration_pending' });
+    }
+  }
   // Limits spend money and set how hard it may run: a workspace Owner's to set.
   if (body.limits !== undefined && caller.access.role !== 'owner') {
     throw forbidden("Only a workspace Owner sets an agent's limits", { reason: 'owner_only' });
@@ -566,6 +583,8 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
     ...(body.paused === true && !before.agent_paused_at ? { agent_paused_at: new Date().toISOString(), agent_paused_by: caller.memberId } : {}),
     ...(body.paused === false && before.agent_paused_at ? { agent_paused_at: null, agent_paused_by: null } : {}),
     ...(body.max_copies !== undefined ? { agent_max_copies: body.max_copies } : {}),
+    // Its hand-made keys stay as they are: the Owner revokes them when the AI server has its own.
+    ...(body.runtime_hosted !== undefined ? { runtime_hosted: body.runtime_hosted } : {}),
   };
   // Owners are checked (and refused) before anything changes.
   let owners: { added: string[]; removed: string[] } | null = null;
@@ -578,6 +597,9 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
     if (error) throw error;
     row = data as Row;
   }
+  // Moved off the AI server: the keys it collected for this agent stop now (its hand-made keys stay).
+  let revokedKeyIds: string[] | undefined;
+  if (body.runtime_hosted === false && before.runtime_hosted === true) revokedKeyIds = await revokeAiServerCollected(service, agentId);
   const limitsBefore = body.limits !== undefined ? await agentLimitsRow(service, agentId) : undefined;
   const limits = body.limits !== undefined ? await setAgentLimits(service, agentId, body.limits, caller.memberId) : undefined;
   return {
@@ -589,7 +611,28 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
     owners_changed: owners,
     owner_groups: (await ownerGroupsOf(service, [agentId])).get(agentId) ?? [],
     ...(ownerGroupChanges ? { owner_groups_changed: ownerGroupChanges } : {}),
+    ...(revokedKeyIds ? { revoked_key_ids: revokedKeyIds } : {}),
   };
+}
+
+/** The ids of an agent's keys an AI server key collected; empty on a database before the AI server. */
+async function aiServerCollectedIds(service: SupabaseClient, agentId: string): Promise<Set<string>> {
+  const { data: servers, error } = await service.from('api_keys').select('id').eq('ai_server', true);
+  if (error || !servers?.length) return new Set();
+  const { data } = await service.from('api_keys').select('id').eq('team_member_id', agentId).in('created_by_key_id', (servers as Row[]).map((row) => row.id as string));
+  return new Set(((data ?? []) as Row[]).map((row) => row.id as string));
+}
+
+/** Revokes an agent's live keys that an AI server key collected; answers their ids. */
+async function revokeAiServerCollected(service: SupabaseClient, agentId: string): Promise<string[]> {
+  const { data: servers, error } = await service.from('api_keys').select('id').eq('ai_server', true);
+  if (error) throw error;
+  const serverIds = ((servers ?? []) as Row[]).map((row) => row.id as string);
+  if (serverIds.length === 0) return [];
+  const { data, error: revokeError } = await service.from('api_keys').update({ revoked_at: new Date().toISOString() })
+    .eq('team_member_id', agentId).is('revoked_at', null).in('created_by_key_id', serverIds).select('id');
+  if (revokeError) throw revokeError;
+  return ((data ?? []) as Row[]).map((row) => row.id as string);
 }
 
 // ── Keys ────────────────────────────────────────────────────────────────
@@ -692,6 +735,8 @@ export interface HireResult {
   access_added: string[];
   /** Scopes the agent role lacks that this hire gave the agent (per-member allows on the API channel). */
   scopes_beyond_role: string[];
+  /** Set to run on the AI server: it collects the agent's key (no key in this answer). */
+  runtime_hosted: boolean;
   key?: NewAgentKey;
   /** Hired in an AI setup session: key powers that wait for the Owner's Allow on the setup screen. */
   needs_owner_confirm?: NeedsOwnerConfirm;
@@ -699,8 +744,8 @@ export interface HireResult {
 }
 
 /**
- * Hires an agent in one call (POST /api/workspace/agents). Owner only, with
- * the AI agents module on. Every part is checked before the first write; a
+ * Hires an agent in one call (POST /api/workspace/agents). agents.hire (Owners
+ * by default), with the AI agents module on. Every part is checked before the first write; a
  * failure after it undoes what this call made (undoHire).
  */
 export async function hireAgent(
@@ -711,8 +756,9 @@ export async function hireAgent(
   const apiKeyId = options.apiKeyId ?? null;
   const via = apiKeyId ? currentAuditVia() : 'app';
   requireAgentsEnabled(caller.access);
-  if (caller.access.role !== 'owner') {
-    throw forbidden('Only an Owner hires an agent', { reason: 'owner_only' });
+  // Hiring is agents.hire (Owners by default, grantable), on the caller's channel: a key must carry it.
+  if (!callerHolds(caller, 'agents.hire')) {
+    throw forbidden('Hiring an agent needs permission to hire agents. Owners have it; an Owner can give it to you.', { reason: 'owner_only', needs: 'agents.hire' });
   }
 
   // 1. Check everything first.
@@ -720,7 +766,7 @@ export async function hireAgent(
   const template = input.template_key ? requireTemplate(caller, input.template_key, templates) : null;
   await assertKnownAgentProfile(service, input.agent_profile ?? template?.profile);
   const projectIds = [...new Set(input.project_ids ?? [])];
-  // Hiring is an Owner's, so this holds; kept so the rule reads the same on every path.
+  // Whoever hires must also be able to give the agent these projects.
   if (projectIds.length && !canGrantProjectAccess(caller)) throw projectAccessNeeded(projectIds);
   const unknownSettings = Object.keys(input.project_settings ?? {}).filter((id) => !projectIds.includes(id));
   if (unknownSettings.length) {
@@ -747,11 +793,24 @@ export async function hireAgent(
   let keyScopes: string[] | null = null;
   let setupConfirm: string[] = [];
   let beyondRole: string[] = [];
-  if (input.create_key) {
-    if (!callerHolds(caller, 'api_keys.manage_all')) {
+  const runtimeHosted = input.runtime_hosted === true;
+  if (runtimeHosted) {
+    if (input.create_key) {
+      throw new ApiError(422, 'VALIDATION_ERROR', 'The AI server collects this agent\'s key: leave create_key off', { reason: 'runtime_hosted_key' });
+    }
+    const { error } = await service.from('team_members').select('runtime_hosted').limit(1);
+    if (error) throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Running an agent on the AI server works once the database update 20261205100000_ai_server_runtime.sql is applied', { reason: 'migration_pending' });
+  }
+  // On the AI server, the scopes sent (else the template's) go through the same checks as a key's, an AI
+  // setup session's cap included, and are stored for the key the AI server collects.
+  if (input.create_key || (runtimeHosted && (input.scopes?.length || template?.scopes?.length))) {
+    if (input.create_key && !callerHolds(caller, 'api_keys.manage_all')) {
       throw forbidden('Making a key needs api_keys.manage_all', { reason: 'missing_key_scope', needs: 'api_keys.manage_all' });
     }
-    keyScopes = [...new Set(input.scopes ?? template?.scopes ?? [])];
+    // On the AI server with no scopes sent: the template's, as far as the hirer may give them.
+    keyScopes = runtimeHosted && !input.scopes
+      ? [...new Set(template?.scopes ?? [])].filter((scope) => grantableScopes(granter).has(scope))
+      : [...new Set(input.scopes ?? template?.scopes ?? [])];
     if (keyScopes.length === 0) throw new ApiError(422, 'VALIDATION_ERROR', 'A key needs at least one scope: send scopes, or a template', { reason: 'scopes_required' });
     const unknown = keyScopes.filter((scope) => !API_ENDPOINT_PERMISSION_SET.has(scope as PermissionKey));
     if (unknown.length) throw new ApiError(422, 'VALIDATION_ERROR', `Not API scopes: ${unknown.join(', ')}`, { reason: 'unknown_scope' });
@@ -837,10 +896,16 @@ export async function hireAgent(
     });
     if (auditError) console.error('[agents] hire audit write failed', auditError);
     if (template) await recordTemplateKey(service, agentId, template.key);
+    // On the AI server: it lists the agent and collects its key with these scopes (null: the template's).
+    if (runtimeHosted) {
+      const { error } = await service.from('team_members').update({ runtime_hosted: true, runtime_key_scopes: keyScopes }).eq('id', agentId);
+      if (error) throw error;
+      state.done.push('set to run on the AI server');
+    }
 
     // With the workspace's key lifetime, the key says when it ends (null: until revoked).
     let key: (NewAgentKey & { expires_at: string | null }) | undefined;
-    if (keyScopes) {
+    if (keyScopes && input.create_key) {
       const granted = await checkKeyGrant(service, granter, { memberId: agentId, scopes: keyScopes });
       const made = await insertApiKey(service, {
         name: input.key_name ?? `${input.name}${template ? ` (${template.label})` : ''}`,
@@ -858,8 +923,9 @@ export async function hireAgent(
       };
     }
     if (requestId) await finishHireRequest(service, requestId, agentId);
-    const waits = key && setupConfirm.length
-      ? (await recordSetupConfirm(service, { kind: 'key_scopes', agentId, apiKeyId: key.id, scopes: setupConfirm })) ?? unrecordedConfirm(setupConfirm)
+    // What waits on the Owner: against the key, or for an agent on the AI server (no key yet) against the agent.
+    const waits = setupConfirm.length && (key || runtimeHosted)
+      ? (await recordSetupConfirm(service, { kind: 'key_scopes', agentId, apiKeyId: key?.id ?? null, scopes: setupConfirm })) ?? unrecordedConfirm(setupConfirm)
       : null;
 
     return {
@@ -873,6 +939,7 @@ export async function hireAgent(
       assignments,
       access_added: state.accessAdded,
       scopes_beyond_role: beyondRole,
+      runtime_hosted: runtimeHosted,
       ...(key ? { key } : {}),
       ...(waits ? { needs_owner_confirm: waits } : {}),
       connect: buildConnectInfo(appUrl),

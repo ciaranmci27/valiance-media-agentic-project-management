@@ -118,6 +118,7 @@ export function useAiHomeState(hub: AiHub): AiHomeState {
     assistantsOn: hub.access.assistantContent,
     manageAgents,
     manageTeam: hasPermission(access, 'team.manage'),
+    hireAgents: hasPermission(access, 'agents.hire'),
     isDemo: isDemoMode,
     assistant: hub.assistant?.assistant ? { state: hub.assistant.assistant.state, reason: hub.assistant.assistant.reason } : null,
     personalBots: hub.assistant ? hub.assistant.connections.length : null,

@@ -82,6 +82,8 @@ export interface AgentKeyView {
   disabled_at?: string | null;
   /** When it was paused: it keeps its secret and is refused until resumed. */
   paused_at?: string | null;
+  /** The AI server collected it (not made by hand). */
+  collected_by_ai_server?: boolean;
 }
 
 export interface AgentDetail {
@@ -101,6 +103,8 @@ export interface AgentDetail {
     max_copies?: number;
     /** When it was retired (it is suspended too); null while it is not. */
     retired_at?: string | null;
+    /** Runs on the AI server, which collects its key; false: connected by hand. */
+    runtime_hosted?: boolean;
   };
   /** A personal agent's person, and when they paused it on My Assistant; null for a shared agent. */
   person?: { id: string; name: string; status: 'active' | 'suspended'; paused_at: string | null } | null;
@@ -172,6 +176,8 @@ export interface HireRequest {
 export interface HireResponse {
   agent: { id: string; name: string };
   assignments: ProjectAgentAssignment[];
+  /** Set to run on the AI server: it collects the key, none comes here. */
+  runtime_hosted?: boolean;
   key?: NewKey;
   connect: ConnectInfo;
 }

@@ -7,6 +7,7 @@ import {
   type AiSetupAgentView, type AiSetupConfirmView, type AiSetupKeyView, type AiSetupKind, type AiSetupSessionView, type AiSetupView,
 } from '@/lib/ai-setup';
 import { editApiKey } from './key-edit';
+import { resolveMemberAccess } from './access';
 import { buildConnectInfo, type ConnectInfo } from '@/lib/agent-connect';
 import { API_KEY_COLUMNS } from '@/lib/supabase/queries';
 import { insertAuditRows } from './audit';
@@ -414,7 +415,33 @@ export async function decideSetupConfirm(
   if (row.status !== 'pending') throw new ApiError(409, 'CONFLICT', allow ? 'That was already decided.' : 'That was already decided.', { reason: 'already_decided', status: row.status });
   if (allow) {
     if (!mayStartAiSetup(person.access)) throw forbidden('Only an Owner allows what an AI setup asked for', { reason: 'owner_only' });
-    if (row.kind === 'key_scopes') {
+    if (row.kind === 'key_scopes' && !row.api_key_id && row.agent_id) {
+      // Hired to run on the AI server (no key yet): its powers wait in runtime_key_scopes for the key the AI server collects.
+      const { data: agent, error: agentError } = await service.from('team_members').select('runtime_key_scopes').eq('id', row.agent_id).maybeSingle();
+      if (agentError) throw agentError;
+      if (!agent) throw new ApiError(404, 'NOT_FOUND', 'That agent is gone.', { reason: 'agent_gone' });
+      const { error: scopesError } = await service.from('team_members')
+        .update({ runtime_key_scopes: [...new Set([...(((agent as Row).runtime_key_scopes ?? []) as string[]), ...(row.scopes ?? [])])] }).eq('id', row.agent_id);
+      if (scopesError) throw scopesError;
+      // A key the AI server already collected gets them too, as far as the agent holds them and the AI server key carries them.
+      const { data: servers, error: serversError } = await service.from('api_keys').select('id, scopes').eq('ai_server', true).is('revoked_at', null);
+      if (serversError) throw serversError;
+      const serverScopes = new Map(((servers ?? []) as Row[]).map((key) => [key.id as string, new Set<string>((key.scopes ?? []) as string[])]));
+      if (serverScopes.size) {
+        const { data: collected, error: collectedError } = await service.from('api_keys').select('id, scopes, created_by_key_id, expires_at')
+          .eq('team_member_id', row.agent_id).is('revoked_at', null).in('created_by_key_id', [...serverScopes.keys()]);
+        if (collectedError) throw collectedError;
+        const agentAccess = await resolveMemberAccess(service, row.agent_id);
+        const held = new Set<string>(agentAccess ? apiScopesFor(agentAccess) : []);
+        for (const key of (collected ?? []) as Row[]) {
+          if (key.expires_at && new Date(key.expires_at).getTime() <= Date.now()) continue;
+          const adds = ((row.scopes ?? []) as string[]).filter((scope) => held.has(scope) && serverScopes.get(key.created_by_key_id)?.has(scope) && !(key.scopes ?? []).includes(scope));
+          if (adds.length === 0) continue;
+          const result = await editApiKey(service, { memberId: person.memberId, access: person.access }, key.id, { scopes: [...new Set([...((key.scopes ?? []) as string[]), ...adds])] });
+          if (result.status !== 200) throw new ApiError(result.status, result.status === 404 ? 'NOT_FOUND' : 'CONFLICT', result.body.error, { reason: 'key_not_changed' });
+        }
+      }
+    } else if (row.kind === 'key_scopes') {
       const { data: key, error: keyError } = await service.from('api_keys').select('scopes').eq('id', row.api_key_id).maybeSingle();
       if (keyError) throw keyError;
       if (!key) throw new ApiError(404, 'NOT_FOUND', 'That key is gone.', { reason: 'key_gone' });

@@ -15,7 +15,7 @@ import {
 export const ICONS = {
   /** AI: My assistant, Connect AI, and anything an AI wrote, sorted or suggested. Nothing else. */
   ai: Sparkles,
-  /** An agent as a member of the team: the AI Agents home and its sidebar entry, the agents list, an agent's profile, a notice from an agent. */
+  /** An agent as a member of the team: the AI Agents home and its sidebar entry, the floating Chat with AI button, the agents list, an agent's profile, a notice from an agent. */
   agent: Bot,
   /** Chats with agents in the app (AI > Chats). */
   chats: MessagesSquare,

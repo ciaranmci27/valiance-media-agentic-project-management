@@ -196,6 +196,7 @@ export const PERMISSION_MODULE: Record<PermissionKey, ModuleId | 'core'> = {
   'inbound_email.signal': 'inbox',
   'inbound_email.manage': 'inbox',
   'inbound_email.personal': 'inbox',
+  'inbound_email.setup': 'inbox',
   'credentials.reveal_shared': 'credentials',
   'credentials.manage': 'credentials',
   'invoices.read': 'billing',
@@ -207,6 +208,7 @@ export const PERMISSION_MODULE: Record<PermissionKey, ModuleId | 'core'> = {
   'compensation.manage': 'team_pay',
   'payouts.manage': 'team_pay',
   'agents.manage': 'agents',
+  'agents.hire': 'agents',
   'agents.act_for': 'agents',
   'chat.notify': 'agents',
   // Saved context any AI working the project reads (an agent or a person's own Claude over MCP).

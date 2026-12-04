@@ -18,7 +18,12 @@ import {
   type InboxFormErrors,
   type InboxFormState,
 } from '@/components/settings/email/InboxForm';
-import { MxStatusBlock, RelayDomainRow, type MxCheck } from '@/components/settings/email/InboxSetup';
+import { MxStatusBlock, type MxCheck } from '@/components/settings/email/InboxSetup';
+import { InboxMembers } from '@/components/settings/email/InboxMembers';
+import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-groups';
+import { PanelHeader } from '@/components/ui/PanelHeader';
+import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
+import Link from 'next/link';
 import { isWaiting } from '@/components/settings/email/inbox-status';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -52,6 +57,11 @@ export function EmailHandlerSection() {
   const { team, visibleProjects: projects, emailsRefreshSignal } = useApp();
   // Only an Owner chooses who gets an inbox's decisions.
   const isOwner = useAuth().access?.role === 'owner';
+  const { show } = useSettingsAccess();
+  /** The inbox whose members are open in the side panel. */
+  const [membersOf, setMembersOf] = useState<InboxSettings | null>(null);
+  /** People the email groups update added so nobody lost access (Owners only). */
+  const [addedByUpdate, setAddedByUpdate] = useState(0);
   const groups = useRead(isDemoMode ? null : allGroupsRead(isDemoMode)).data ?? [];
   const liveProjects = useMemo(() => projects.filter((p) => !p.archived_at).map((p) => ({ id: p.id, name: p.name })), [projects]);
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
@@ -114,6 +124,7 @@ export function EmailHandlerSection() {
       const data = await client.list();
       setRelay(data.relay_domain);
       setInboxes(data.inboxes);
+      setAddedByUpdate(data.added_by_update ?? 0);
       setLoadError(null);
       setLoaded(true);
       return data;
@@ -170,21 +181,6 @@ export function EmailHandlerSection() {
   useEffect(() => {
     inboxesRef.current = inboxes;
   }, [inboxes]);
-
-  // ─── Relay domain ───────────────────────────────────────────────────────────
-
-  const saveRelay = async (domain: string): Promise<boolean> => {
-    try {
-      const result = await client.setRelayDomain(domain);
-      setRelay(result.relay_domain);
-      toast('success', 'Relay domain saved');
-      if (!mx[result.relay_domain]) checkMx([result.relay_domain]);
-      return true;
-    } catch (error) {
-      toast('error', errorMessage(error, 'Could not save the relay domain'));
-      return false;
-    }
-  };
 
   // ─── Form ───────────────────────────────────────────────────────────────────
 
@@ -298,9 +294,9 @@ export function EmailHandlerSection() {
     <section id="email-inboxes" className="glass-card rounded-xl p-4 lg:p-5 scroll-mt-6">
       <SectionHeading
         action={!showForm && loaded ? (
-          <Button id={addButtonId} size="sm" className="flex-shrink-0 whitespace-nowrap" onClick={() => openForm(null)} icon={<Plus size={14} aria-hidden="true" />}>
-            <span className="sm:hidden">Add</span>
-            <span className="hidden sm:inline">Add inbox</span>
+          <Button id={addButtonId} size="sm" className="flex-shrink-0 whitespace-nowrap" href={EMAIL_PAGES.newShared} icon={<Plus size={14} aria-hidden="true" />}>
+            <span className="sm:hidden">New</span>
+            <span className="hidden sm:inline">New shared inbox</span>
           </Button>
         ) : null}
       />
@@ -343,6 +339,13 @@ export function EmailHandlerSection() {
         </div>
       )}
 
+      {isOwner && addedByUpdate > 0 && !loadError && (
+        <p role="status" className="mb-4 rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-300 ring-1 ring-inset ring-white/[0.06]">
+          {addedByUpdate === 1 ? '1 person was' : `${addedByUpdate} people were`} added as members so nobody lost access; remove anyone who should not be here.
+          <span className="text-zinc-400"> Shared inboxes are now read by their members only. Open an inbox&apos;s members to review.</span>
+        </p>
+      )}
+
       {loadError ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-4 py-3">
           <p className="flex items-start gap-2 text-sm text-red-300 min-w-0">
@@ -367,6 +370,7 @@ export function EmailHandlerSection() {
                 editing={showForm && editing?.id === inbox.id}
                 onEdit={() => openForm(inbox)}
                 onToggle={() => requestToggle(inbox)}
+                onMembers={() => setMembersOf(inbox)}
               />
             ))}
           </ul>
@@ -404,7 +408,12 @@ export function EmailHandlerSection() {
 
           {setupOpen && (
             <div id={setupId} className="mt-4">
-              <RelayDomainRow relay={relay} onSave={saveRelay} />
+              <p className="mb-4 rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-300 ring-1 ring-inset ring-white/[0.06]">
+                Relay domain <span className="font-mono text-white">{relay || 'not set'}</span>.{' '}
+                {show.receiving
+                  ? <Link href={EMAIL_PAGES.receiving} className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Change it in Receiving</Link>
+                  : <span className="text-zinc-400">An Owner changes it under Mail server.</span>}
+              </p>
               {domains.length > 0 && <MxStatusBlock domains={domains} checks={mx} onRefresh={() => checkMx(domains)} />}
               {inboxes.length > 0 && (
                 <ul className="space-y-4">
@@ -431,6 +440,16 @@ export function EmailHandlerSection() {
             </div>
           )}
         </div>
+      )}
+
+      {membersOf && (
+        <TaskPanelShell labelledBy="inbox-members-title" onClose={() => { setMembersOf(null); void load(true); }}
+          header={<PanelHeader id="inbox-members-title" title={`${membersOf.name} members`} detail={membersOf.address} onClose={() => { setMembersOf(null); void load(true); }} />}>
+          <div className="px-5 pb-5">
+            <p className="mb-4 text-sm text-zinc-400">Members read its mail, like a group. Handlers also sort it and act on it. Managing inboxes alone does not read them.</p>
+            <InboxMembers inboxId={membersOf.id} />
+          </div>
+        </TaskPanelShell>
       )}
 
       <ConfirmDialog

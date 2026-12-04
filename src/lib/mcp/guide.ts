@@ -166,6 +166,8 @@ export const INBOX_TOOLS: readonly string[] = [
   'list_email_inboxes', 'create_email_inbox', 'update_email_inbox', 'set_personal_inbox_on', 'check_email_mx', 'set_email_relay_domain',
   'list_email_addresses', 'add_email_address', 'update_email_address', 'remove_email_address', 'ignore_email_address',
   'add_email_domain', 'remove_email_domain', 'set_owners_read_personal_inboxes',
+  // Who is in a shared inbox (it works like a group), and the shared inboxes you are in.
+  'list_email_inbox_members', 'set_email_inbox_member', 'remove_email_inbox_member', 'add_me_to_email_inbox', 'list_my_shared_inboxes',
 ];
 
 export const PM_INBOX_GUIDE = `Inbox triage

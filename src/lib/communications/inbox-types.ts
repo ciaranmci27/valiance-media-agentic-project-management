@@ -647,6 +647,51 @@ export interface InboxSettingsList {
   personal?: PersonalInboxHealth[];
   /** business_settings.owners_read_personal_inboxes. */
   owners_read_personal?: boolean;
+  /**
+   * People added as members of shared inboxes when shared inboxes became groups (20261205200000), so nobody
+   * who read them by managing inboxes lost access (until those inboxes'
+   * members are next changed). Left out by older servers and the demo.
+   */
+  added_by_update?: number;
+}
+
+/** Member (reads) or Handler (also acts on its mail). */
+export type InboxMemberRole = 'member' | 'handler';
+
+/** One member of a shared inbox: a person (or agent), or a group. */
+export interface InboxMember {
+  kind: 'person' | 'group';
+  /** A team member id, or a group id. */
+  id: string;
+  name: string;
+  role: InboxMemberRole;
+  /** The person is an AI agent. */
+  is_agent?: boolean;
+  /** The main handler (inboxes.handler_member_id): new work goes to them first. */
+  is_primary?: boolean;
+  /** Added when shared inboxes became groups (20261205200000), so nobody lost access. */
+  added_by_update?: boolean;
+}
+
+export interface InboxMemberList {
+  inbox_id: string;
+  members: InboxMember[];
+}
+
+/** A shared inbox the signed-in person is in: Settings > Email, Shared inboxes you're in. */
+export interface InboxMembership {
+  id: string;
+  name: string;
+  address: string;
+  enabled: boolean;
+  /** Your own role in it. */
+  role: InboxMemberRole;
+  members: InboxMember[];
+  last_received_at: string | null;
+}
+
+export interface InboxMembershipList {
+  inboxes: InboxMembership[];
 }
 
 /** Settings > Email > Your inbox: the signed-in person's own personal inboxes. */

@@ -99,6 +99,7 @@ function sinks() {
     'src/app/layout.tsx': 1, // the static theme script
     'src/components/ui/ThemeProvider.tsx': 1, // brand CSS variables, hex colors only (cleanShades, isHexColor)
     'src/components/ui/Markdown.tsx': 1, // marked + DOMPurify with a Markdown-only allowlist
+    'src/components/chat/ChatThread.tsx': 1, // an agent's answer through markdownToHtml (marked + DOMPurify, the same allowlist)
     'src/components/ui/FilePreviewModal.tsx': 1, // marked + DOMPurify, styles and forms dropped
   };
   const found: Record<string, number> = {};

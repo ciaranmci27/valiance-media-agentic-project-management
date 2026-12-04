@@ -3,7 +3,7 @@
 import { demoInbox, demoInboxSettings } from './inbox-demo';
 import type {
   AgentWorkUndo, ClientEmailDomain, ClientSenderAddress, ClientSenderAddressList, InboxReplyDraft, MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxTab, InboxThreadDetail, InboxThreadList,
-  MxStatus, MyInboxInput, MyInboxList, PersonalInboxHealth, ProjectEmailAddress, ProjectEmailAddressInput, ProjectEmailAddressList, SetThreadProjectRequest, SetThreadProjectResult,
+  InboxMemberList, InboxMemberRole, InboxMembershipList, MxStatus, MyInboxInput, MyInboxList, PersonalInboxHealth, ProjectEmailAddress, ProjectEmailAddressInput, ProjectEmailAddressList, SetThreadProjectRequest, SetThreadProjectResult,
   OwnDomain, TaskSourceEmails, YourAddress, YourAddressInput, YourAddressList, YourAddressPatchInput,
 } from './inbox-types';
 import { INBOX_TABLES, INBOX_UPDATED_EVENT } from './inbox-types';
@@ -174,7 +174,7 @@ export function inboxClient(isDemo: boolean) {
       if (isDemo) return { rules: [] };
       return call('/api/workspace/inbox/sender-rules');
     },
-    async createSenderRule(request: { match_kind: 'address' | 'domain'; match_value: string; topic: string | null; action: 'ignore' | 'fyi' | 'always'; reason?: string; thread_id?: string | null }) {
+    async createSenderRule(request: { match_kind: 'address' | 'domain'; match_value: string; topic: string | null; action: 'ignore' | 'fyi' | 'always'; reason?: string; thread_id?: string | null; scope?: 'workspace' | 'inbox'; inbox_id?: string | null }) {
       if (isDemo) throw new Error('Mail rules are off in demo mode');
       return post<{ rule: InboxSenderRule; filtered: number }>('/api/workspace/inbox/sender-rules', request);
     },
@@ -239,6 +239,9 @@ export function inboxSettingsClient(isDemo: boolean) {
     update(inboxId: string, input: InboxSettingsInput): Promise<InboxSettings> {
       return isDemo ? demoInboxSettings.update(inboxId, input) : put(`/api/workspace/email-inboxes/${inboxId}`, input);
     },
+    relayDomain(): Promise<{ relay_domain: string }> {
+      return isDemo ? demoInboxSettings.list().then((list) => ({ relay_domain: list.relay_domain })) : call('/api/workspace/email-inboxes/relay-domain');
+    },
     setRelayDomain(domain: string): Promise<{ relay_domain: string }> {
       return isDemo ? demoInboxSettings.setRelay(domain) : put('/api/workspace/email-inboxes/relay-domain', { domain });
     },
@@ -252,6 +255,25 @@ export function inboxSettingsClient(isDemo: boolean) {
     /** Whether Owners may read personal inboxes. */
     setPersonalPolicy(ownersRead: boolean): Promise<{ owners_read_personal: boolean }> {
       return isDemo ? demoInboxSettings.setPersonalPolicy(ownersRead) : put('/api/workspace/email-inboxes/personal-policy', { owners_read_personal: ownersRead });
+    },
+    /** A shared inbox's members (people and groups) and each one's role. */
+    members(inboxId: string): Promise<InboxMemberList> {
+      return isDemo ? demoInboxSettings.members(inboxId) : call(`/api/workspace/email-inboxes/${inboxId}/members`);
+    },
+    /** Add a person or group to a shared inbox, or change their role. */
+    setMember(inboxId: string, input: { member_id?: string; group_id?: string; role: InboxMemberRole }): Promise<InboxMemberList> {
+      return isDemo ? demoInboxSettings.setMember(inboxId, input) : post(`/api/workspace/email-inboxes/${inboxId}/members`, input);
+    },
+    removeMember(inboxId: string, memberOrGroupId: string): Promise<InboxMemberList> {
+      return isDemo ? demoInboxSettings.removeMember(inboxId, memberOrGroupId) : call(`/api/workspace/email-inboxes/${inboxId}/members/${memberOrGroupId}`, { method: 'DELETE' });
+    },
+    /** Add me: an Owner joins a shared inbox. */
+    addMe(inboxId: string, myId: string): Promise<InboxMemberList> {
+      return isDemo ? demoInboxSettings.setMember(inboxId, { member_id: myId, role: 'member' }) : post(`/api/workspace/email-inboxes/${inboxId}/members/me`, {});
+    },
+    /** The shared inboxes you are in. */
+    memberships(): Promise<InboxMembershipList> {
+      return isDemo ? demoInboxSettings.memberships() : call('/api/workspace/email-inboxes/memberships');
     },
     /** Your own personal inboxes. */
     myInboxes(): Promise<MyInboxList> {

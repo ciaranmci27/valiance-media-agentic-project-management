@@ -74,6 +74,8 @@ export async function rotateApiKey(
   actor: RotateActor,
   keyId: string,
   input: { overlap_hours?: number },
+  /** aiServerAgent: the AI server key rotating a runtime-hosted company agent's key (lib/api/ai-server.ts checked both). */
+  options: { aiServerAgent?: boolean } = {},
 ): Promise<RotatedKey> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(keyId)) throw notFound('API key');
   const { data, error } = await service.from('api_keys').select('id, key_prefix, team_member_id, scopes, revoked_at, expires_at, permissions, created_at').eq('id', keyId).maybeSingle();
@@ -81,6 +83,11 @@ export async function rotateApiKey(
   const old = data as { id: string; key_prefix: string; team_member_id: string | null; scopes: string[] | null; revoked_at: string | null; expires_at: string | null; permissions: string; created_at: string } | null;
   // A connected app's key is never rotated (that would hand out a secret for it).
   if (!old || !old.team_member_id || old.permissions === 'connection') throw notFound('API key');
+  // The AI server key is replaced, never rotated: a successor would quietly keep every key it collected.
+  const { data: server, error: serverError } = await service.from('api_keys').select('ai_server').eq('id', keyId).maybeSingle();
+  if (!serverError && (server as { ai_server?: boolean } | null)?.ai_server === true) {
+    throw new ApiError(409, 'CONFLICT', 'The AI server key is not rotated. Make a new one in AI > Setup > AI server (Replace key).', { reason: 'ai_server_key_rotate' });
+  }
 
   const { caller } = actor;
   const own = old.team_member_id === caller.memberId;
@@ -93,7 +100,7 @@ export async function rotateApiKey(
   const { data: target } = await service.from('team_members').select('delegate_of').eq('id', old.team_member_id).maybeSingle();
   const delegate = (target as { delegate_of?: string | null } | null)?.delegate_of ?? null;
   // A harness key for personal agents rotates theirs (checkKeyGrant lets nobody else but the person).
-  const harness = caller.scopes !== null && callerHolds(caller, 'assistants.provision') && !!delegate;
+  const harness = (caller.scopes !== null && callerHolds(caller, 'assistants.provision') && !!delegate) || options.aiServerAgent === true;
   if (!own && !callerHolds(caller, 'api_keys.manage_all')) {
     // Without api_keys.manage_all: a person's own personal agent (checked by
     // checkKeyGrant), or a harness key for personal agents.

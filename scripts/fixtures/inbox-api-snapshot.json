@@ -26407,17 +26407,6 @@
      "name": "Builder"
     },
     "owner": null
-   },
-   {
-    "id": "<inbox:Support>",
-    "name": "Support",
-    "address": "support@agency.example",
-    "enabled": true,
-    "handler": {
-     "id": "<ids.builder>",
-     "name": "Builder"
-    },
-    "owner": null
    }
   ],
   "threads": [

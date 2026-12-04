@@ -34,6 +34,7 @@ import { ReminderComposer } from '@/components/reminders/ReminderComposer';
 import { compareReminders, reminderGroup } from '@/lib/reminders';
 import { UnreadLabel, useCardUnread } from '@/components/tasks/TaskUnread';
 import { MyTaskSubtasks, type SubtaskFlag } from '@/components/tasks/MyTaskSubtasks';
+import { AskAiRowMenu } from '@/components/chat/useAskAi';
 import { formatCalendarDay } from '@/lib/time-format';
 import { pendingSuggestionsInReach } from '@/lib/suggestion-reach';
 
@@ -226,11 +227,12 @@ function RadarPageContent() {
       <>
         {opts.icon}
         <span className="flex-1 min-w-0">
-          <span className="flex items-center gap-2 min-w-0">
-            <span className="text-sm font-medium text-white truncate">{opts.title}</span>
+          {/* The label sits beside the title while both fit, else on its own line under it (never over the due date). */}
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+            <span className="text-sm font-medium text-white truncate min-w-[8rem] max-w-full">{opts.title}</span>
             {/* What changed since you looked, its subtasks' changes included. */}
             {opts.task && cardUnread(opts.task) && (
-              <span className="min-w-0 flex-shrink"><UnreadLabel task={opts.task} /></span>
+              <span className="flex min-w-0 max-w-full overflow-hidden"><UnreadLabel task={opts.task} /></span>
             )}
           </span>
           <span className="flex items-center gap-1.5 mt-0.5 min-w-0 text-xs text-zinc-500">
@@ -256,18 +258,27 @@ function RadarPageContent() {
     const className =
       'w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-white/[0.03] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500';
 
-    return opts.href ? (
-      <Link key={opts.key} href={opts.href} className={className} {...(opts.task ? warmTask(opts.task.id) : {})}>{inner}</Link>
+    const open = () => (opts.onOpen ? opts.onOpen() : opts.task && setViewingTaskId(opts.task.id));
+    const main = opts.href ? (
+      <Link href={opts.href} className={className} {...(opts.task ? warmTask(opts.task.id) : {})}>{inner}</Link>
     ) : (
       <button
-        key={opts.key}
         type="button"
-        onClick={() => (opts.onOpen ? opts.onOpen() : opts.task && setViewingTaskId(opts.task.id))}
+        onClick={open}
         className={className}
         {...(opts.task ? warmTask(opts.task.id) : {})}
       >
         {inner}
       </button>
+    );
+    // A task row carries the row menu (Open, Ask AI) beside it, never inside the row's own button.
+    if (!opts.task) return <div key={opts.key}>{main}</div>;
+    const task = opts.task;
+    return (
+      <div key={opts.key} className="group flex items-center">
+        <div className="min-w-0 flex-1">{main}</div>
+        <AskAiRowMenu task={task} onOpen={opts.href ? undefined : open} className="mr-2" />
+      </div>
     );
   };
 

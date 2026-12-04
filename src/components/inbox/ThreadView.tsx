@@ -183,6 +183,8 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
   // A rule made from a thread filters that thread's open mail now, which acts
   // on it: only where the viewer may act (never under the Owners switch).
   const canManageRules = hasPermission(access, 'inbound_email.manage') && !isDemoMode && canTriage;
+  // A rule for every inbox is receiving setup's (inbound_email.setup); anyone else makes one for this thread's inbox.
+  const canRuleEveryInbox = hasPermission(access, 'inbound_email.setup');
   useEffect(() => {
     if (detail) setReadData(inboxThreadRead(detail.id, isDemoMode), () => detail);
   }, [detail, isDemoMode]);
@@ -1068,6 +1070,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
                   onMoveToInbox={canTriage ? () => void after(() => client.moveToInbox(detail.id, message.id), `Moved to the Inbox. ${agentName} will read it in full.`, 'send_back') : undefined}
                   onAlwaysFilter={canManageRules ? (address) => void after(() => client.createSenderRule({
                     match_kind: 'address', match_value: address, topic: null, action: 'ignore', reason: 'Pitched more than once.',
+                    ...(canRuleEveryInbox ? {} : { scope: 'inbox' as const, inbox_id: detail.inbox.id }),
                   }), `Mail from ${address} goes straight to Filtered from now on.`, 'send_back') : undefined}
                   onRule={canManageRules && message.channel !== 'meeting' ? () => setRuleFor(message) : undefined}
                   decision={!isMeeting && asking?.id === message.id ? decisionCard : undefined}
@@ -1175,6 +1178,9 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
               isOpen
               onClose={() => setRuleFor(null)}
               threadId={detail.id}
+              inboxId={detail.inbox.id}
+              inboxName={detail.inbox.name}
+              canEveryInbox={canRuleEveryInbox}
               message={ruleFor}
               agentName={agentName}
               onSaved={async () => {

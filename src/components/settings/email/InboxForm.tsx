@@ -255,7 +255,7 @@ export function inboxRequest(form: InboxFormState, enabled: boolean, { decisions
 
 /** What the handler does with the mail, in a sentence; the inbox card says the same. */
 export function handlerSentence(handler: Pick<TeamMember, 'name' | 'role'> | null | undefined): string {
-  if (!handler) return 'Nobody is assigned; people with access read it.';
+  if (!handler) return 'Nobody handles it yet; its members read it.';
   if (handler.role === 'agent') {
     return `${handler.name} reads the mail that reaches these addresses, files it on its project and turns requests into tasks.`;
   }

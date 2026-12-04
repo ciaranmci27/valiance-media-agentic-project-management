@@ -23,8 +23,10 @@ const USERS = {
 type Who = keyof typeof USERS;
 const ROLE: Record<Who, string> = { owner: 'owner', owner2: 'owner', admin: 'admin', member: 'member' };
 
+// inbound_email.manage left this list in 20261205200000_email_groups.sql: Admins create and
+// edit shared inboxes, and managing no longer reads them. Receiving setup is inbound_email.setup.
 const OWNER_ONLY = [
-  'settings.manage', 'smtp.manage', 'webhooks.manage', 'inbound_email.manage',
+  'settings.manage', 'smtp.manage', 'webhooks.manage', 'inbound_email.setup', 'agents.hire',
   'billing.manage', 'finance.company.read', 'invoices.read', 'invoices.manage',
   'invoices.record_payments', 'compensation.manage', 'payouts.manage',
 ];

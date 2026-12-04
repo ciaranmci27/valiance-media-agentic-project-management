@@ -57,7 +57,7 @@ const MEMBER_TABLES: Record<string, string> = {
   initiative_entries: 'SELECT', initiatives: 'SELECT',
   // Import from Asana (20261205000000): written by the server; whoever holds data.import reads a run's progress live.
   import_jobs: 'SELECT',
-  ignored_addresses: 'SELECT', inbox_handlers: 'SELECT', invoice_payments: 'SELECT',
+  ignored_addresses: 'SELECT', inbox_group_access: 'SELECT', inbox_handlers: 'SELECT', invoice_payments: 'SELECT',
   maintenance_runs: 'SELECT', meetings: 'SELECT', member_identities: 'SELECT',
   message_candidates: 'SELECT', message_endpoints: 'SELECT', messages: 'SELECT',
   own_domains: 'SELECT', participants: 'SELECT', permission_modules: 'SELECT',

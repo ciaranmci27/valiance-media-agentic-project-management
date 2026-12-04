@@ -30,7 +30,6 @@ import {
   GripVertical,
   Bot,
   ListChecks,
-  Sparkles,
   Lock,
   Maximize2,
   ClipboardCopy,
@@ -51,7 +50,6 @@ import {
   LockOpen,
   type LucideIcon,
 } from 'lucide-react';
-import { openAsk } from '@/lib/chat/app-chat-client';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { taskAsText, taskUrl, copyText } from '@/lib/task-copy';
 import { TaskReminders } from '@/components/reminders/TaskReminders';
@@ -76,6 +74,7 @@ import { subtaskProgress } from '@/lib/subtasks';
 import { lastActivityAt, timeAgo } from '@/lib/task-times';
 import { useRegion } from '@/lib/region/context';
 import { SubtaskRing } from './SubtaskRing';
+import { AskAiIconButton, useAskAiAction } from '@/components/chat/useAskAi';
 import { useSubtaskMenuActions } from './MakeSubtaskDialog';
 import { useMoveTaskMenuAction } from './MoveTaskDialog';
 import { claimUntil, liveClaim, occurrenceLabel } from '@/lib/claims';
@@ -132,8 +131,8 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
   const canDelete = canManageAllTasks(access) || (!!parent && canEditTask(access, parent, teamMemberId));
   const subtaskMenu = useSubtaskMenuActions(task, canEdit);
   const moveMenu = useMoveTaskMenuAction(task, canEdit);
-  // In-app chat: anyone who may use AI agents can ask about the task they are looking at.
-  const canAsk = !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents');
+  // In-app chat: anyone with an agent to message can ask about the task they are looking at.
+  const askAi = useAskAiAction(task);
 
   const actions: RowAction[] = [
     ...(canEdit && task.acceptance_criteria.length === 0 && !criteriaHasRole(task)
@@ -142,16 +141,14 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
     ...(showOpenAsPage
       ? [{ label: 'Open as a page', icon: <Maximize2 size={14} />, onClick: () => router.push(`/projects/${task.project_id}/tasks/${task.id}`) }]
       : []),
-    ...(canAsk
-      ? [{ label: 'Ask about this task', icon: <Sparkles size={14} />, onClick: () => openAsk({ context: { kind: 'task', id: task.id, name: task.title } }) }]
-      : []),
+    ...askAi,
     ...subtaskMenu.actions,
     ...moveMenu.actions,
     {
       label: 'Copy details',
       icon: <ClipboardCopy size={14} />,
       onClick: () => copyText(taskAsText(task, { projectName: getProject(task.project_id)?.name, team, tasks: allTasks }), 'Task details'),
-      divider: canEdit || showOpenAsPage || subtaskMenu.actions.length > 0 || moveMenu.actions.length > 0,
+      divider: canEdit || showOpenAsPage || askAi.length > 0 || subtaskMenu.actions.length > 0 || moveMenu.actions.length > 0,
     },
     { label: 'Copy link', icon: <Link2 size={14} />, onClick: () => copyText(taskUrl(task), 'Task link') },
     { label: 'Copy ID', icon: <Hash size={14} />, onClick: () => copyText(task.id, 'Task ID') },
@@ -912,8 +909,10 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel' }: 
                   <AvatarGroup users={people} max={2} size="xs" />
                 </span>
               )}
-              {canEdit && editingSubtaskId !== subtask.id && (
+              {editingSubtaskId !== subtask.id && (
                 <div className={ROW_ACTIONS}>
+                  <AskAiIconButton task={subtask} className={ROW_ICON_BUTTON} />
+                  {canEdit && <>
                   <Tooltip content="Rename">
                     <button
                       type="button"
@@ -938,6 +937,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel' }: 
                     </button>
                   </Tooltip>
                   <GripVertical size={14} aria-hidden="true" className="text-zinc-600 flex-shrink-0 cursor-grab active:cursor-grabbing" />
+                  </>}
                 </div>
               )}
             </li>

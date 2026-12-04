@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { RULE_ACTIONS } from './sorting';
 import { describeRule, liveRuleFor, liveRulesForKey, readRules, ruleInboxOf, ruleTarget, RULE_COLUMNS, scopeFields, senderRuleSchema, switchOffRules, type SenderRuleRow } from './sender-rules';
-import { assertCanManageInboxes, assertId, canManageInboxes, InboxError, loadTriageableThread, managesInboxesForRead, many, one, type InboxContext } from './inbox-service';
+import { assertCanManageInboxes, assertId, holdsEmailSetup, InboxError, loadTriageableThread, managesInboxesForRead, many, one, type InboxContext } from './inbox-service';
 import { actingForOf, triageableInboxIdsFor } from './inbox-visibility';
 import { domainOf, organizationalDomain } from './email/addresses';
 import { forgetStoredAnswers } from './requeued';
@@ -72,17 +72,28 @@ async function personRuleInbox(ctx: InboxContext, request: CreateSenderRuleReque
   return inbox.id;
 }
 
+/** A rule for every inbox (the workspace's) is receiving setup: inbound_email.setup, Owners by default. */
+function assertWorkspaceRules(ctx: InboxContext) {
+  if (!holdsEmailSetup(ctx)) throw new InboxError(403, 'A rule for every inbox needs permission to set up receiving mail. Make it for this inbox instead.', 'email_setup');
+}
+
 /** Live rules first (newest first), then the switched-off ones. */
 export async function listSenderRules(ctx: InboxContext): Promise<{ rules: InboxSenderRule[] }> {
-  if (!managesInboxesForRead(ctx)) assertCanManageInboxes(ctx);
-  const rows = await readRules<SenderRuleRow>((columns) => comms(ctx.service).from('sender_rules').select(columns)
+  const setup = holdsEmailSetup(ctx);
+  const manage = managesInboxesForRead(ctx);
+  if (!manage && !setup) assertCanManageInboxes(ctx);
+  const all = await readRules<SenderRuleRow>((columns) => comms(ctx.service).from('sender_rules').select(columns)
     .order('created_at', { ascending: false }).limit(500));
+  // The workspace's own rules are receiving setup's (inbound_email.setup); a rule for one inbox is for whoever manages inboxes.
+  const rows = all.filter((rule) => (ruleInboxOf(rule) === null ? setup : manage));
   const ordered = [...rows.filter((rule) => !rule.disabled_at), ...rows.filter((rule) => rule.disabled_at)];
   return { rules: await present(ctx, ordered) };
 }
 
 export async function createSenderRule(ctx: InboxContext, request: CreateSenderRuleRequest): Promise<{ rule: InboxSenderRule; filtered: number }> {
-  assertCanManageInboxes(ctx);
+  // A rule for every inbox: receiving setup. A rule for one inbox: managing inboxes.
+  if (request.scope === 'workspace' || (!request.scope && !request.inbox_id)) assertWorkspaceRules(ctx);
+  else assertCanManageInboxes(ctx);
   const target = ruleTarget(request.match_kind, request.match_value);
   if (!target.ok) throw new InboxError(422, target.error);
   // Filtering the thread's open mail now acts on it: only in an inbox the
@@ -165,7 +176,8 @@ export async function moveToInbox(ctx: InboxContext, threadId: string, messageId
   const sender = (message.routing_basis === 'forwarded_original' && message.original_from_address) || from?.address || '';
 
   let rule: InboxSenderRule | null = null;
-  if (sender && canManageInboxes(ctx)) {
+  // A rule for every inbox is receiving setup's (inbound_email.setup); anyone else moves only this email.
+  if (sender && holdsEmailSetup(ctx)) {
     const existing = await liveRuleFor(ctx.service, 'address', sender, null);
     rule = existing?.action === 'always'
       ? (await present(ctx, [existing]))[0]
@@ -215,10 +227,13 @@ async function assertAgentMayChange(ctx: InboxContext, rule: SenderRuleRow): Pro
  */
 export async function updateSenderRule(ctx: InboxContext, ruleId: string, request: UpdateSenderRuleRequest): Promise<{ rule: InboxSenderRule }> {
   const agent = !!ctx.scopes && ctx.access.role === 'agent';
-  if (!agent) assertCanManageInboxes(ctx);
   const rule = (await readRules<SenderRuleRow & Record<string, unknown>>((columns) => comms(ctx.service).from('sender_rules').select(columns).eq('id', ruleId)))[0];
+  if (!agent && !rule) assertCanManageInboxes(ctx);
   if (!rule) throw new InboxError(404, 'Rule not found');
   if (agent) await assertAgentMayChange(ctx, rule);
+  // A rule for every inbox: receiving setup. A rule for one inbox: managing inboxes.
+  else if (ruleInboxOf(rule) === null) assertWorkspaceRules(ctx);
+  else assertCanManageInboxes(ctx);
   const patch: Record<string, unknown> = {};
   if (request.action !== undefined) patch.action = request.action;
   if (request.enabled === false && !rule.disabled_at) {

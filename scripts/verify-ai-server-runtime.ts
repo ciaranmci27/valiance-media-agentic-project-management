@@ -1,0 +1,543 @@
+/**
+ * The AI server runtime (20261205100000_ai_server_runtime.sql, lib/api/ai-server.ts):
+ *
+ * - The migration is schema.sql's last section, word for word, upgrades
+ *   the schema before it to the same database, runs twice, and keeps every
+ *   key and agent as it was (flags off).
+ * - The AI server key: made only by an Owner, carrying exactly
+ *   agents.host, assistants.provision and the agent templates' scopes,
+ *   never an admin power; it serves every assistant and runtime agent.
+ * - Through the real v1 routes (withApi over a fake PostgREST on PGlite):
+ *   it lists and collects keys for assistants and runtime-hosted company
+ *   agents only; a hand-hosted company agent is never listed (404); a
+ *   second collect is 409 key_exists, rotate works (both doors), rotating
+ *   with no key is 409 no_key; retired and paused agents are flagged and
+ *   a retired one is refused; its host feed covers runtime agents.
+ * - The heartbeat is stored and read back (REST and MCP); only the AI
+ *   server key sends one.
+ * - The agents.host-alone rule still holds for every ordinary host key,
+ *   even one that also carries assistants.provision; the AI server key
+ *   reaches nothing else and never acts for anyone.
+ * - Hiring with runtime_hosted stores it (refused with create_key), and
+ *   the database keeps it to company agents.
+ * - X-Act-For on the MCP HTTP request: a valid pass works, a forged,
+ *   expired or another agent's pass is refused.
+ * - The generated compose.yml and .env carry the key, the address and the
+ *   provider and no other secret.
+ *
+ *   npm run -s test:ai-server-runtime
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { PGlite } from '@electric-sql/pglite';
+import { join } from 'node:path';
+import { NextRequest } from 'next/server';
+import { applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
+import { startFakePostgrest } from './fake-postgrest';
+import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
+
+const MIGRATION = '20261205100000_ai_server_runtime.sql';
+const MIGRATION_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', MIGRATION), 'utf8').replace(/\r\n/g, '\n');
+const SCHEMA_SQL = readFileSync(SCHEMA_PATH, 'utf8').replace(/\r\n/g, '\n');
+const BANNER = `\n-- ============================================================\n-- AI SERVER RUNTIME (${MIGRATION})\n-- ============================================================\n`;
+
+let passed = 0;
+const failures: string[] = [];
+function check(label: string, ok: boolean, detail?: unknown) {
+  if (ok) passed++;
+  else failures.push(detail === undefined ? label : `${label}: ${JSON.stringify(detail)?.slice(0, 1500)}`);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- answers are untyped JSON read field by field
+type Loose = any;
+type Answer = { status: number; body: Loose };
+
+const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+
+async function migrationChecks() {
+  const at = SCHEMA_SQL.indexOf(BANNER);
+  const next = SCHEMA_SQL.indexOf('\n-- ============================================================\n-- ', at + BANNER.length);
+  // Found by its banner: later migrations add their own sections after it.
+  check('schema.sql: its section is the migration, word for word', at > 0 && SCHEMA_SQL.slice(at + BANNER.length, next < 0 ? undefined : next).trim() === MIGRATION_SQL.trim());
+  check('migration: no em or en dash', !MIGRATION_SQL.includes(String.fromCharCode(0x2013)) && !MIGRATION_SQL.includes(String.fromCharCode(0x2014)));
+  const old = await createFullSchemaDatabase({ schemaSql: SCHEMA_SQL.slice(0, at) });
+  await old.exec('RESET ROLE');
+  const owner = (await old.query<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Old', 'old@example.com', 'owner') RETURNING id")).rows[0].id;
+  const agent = (await old.query<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Bot', 'bot@example.com', 'agent') RETURNING id")).rows[0].id;
+  const key = (await old.query<{ id: string }>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions)
+    VALUES ('Server', 'pk_live', 'h', $1, ARRAY['agents.host'], 'scoped') RETURNING id`, [owner])).rows[0].id;
+  await applyMigrationsFrom(old, MIGRATION);
+  await applyMigrationsFrom(old, MIGRATION);
+  const keyRow = (await old.query<Loose>('SELECT ai_server, host_all_runtime_agents FROM pm.api_keys WHERE id = $1', [key])).rows[0];
+  const agentRow = (await old.query<Loose>('SELECT runtime_hosted, runtime_key_scopes FROM pm.team_members WHERE id = $1', [agent])).rows[0];
+  check('upgrade: keys and agents keep what they did (flags off), and it runs twice', keyRow.ai_server === false && keyRow.host_all_runtime_agents === false
+    && agentRow.runtime_hosted === false && agentRow.runtime_key_scopes === null, { keyRow, agentRow });
+  const fresh = await createFullSchemaDatabase();
+  const diff = diffSnapshots(await pmSnapshot(fresh), await pmSnapshot(old));
+  check('upgrade: the migration, run on the schema before it, matches schema.sql', diff.length === 0, diff.slice(0, 10));
+  await old.close();
+  await fresh.close();
+}
+
+/** Supabase Auth as hiring uses it: a login made for a new agent. */
+function authStandIn(db: PGlite) {
+  return async (request: IncomingMessage, response: ServerResponse, url: URL) => {
+    if (url.pathname !== '/auth/v1/admin/users' || request.method !== 'POST') return false;
+    const text = await new Promise<string>((resolve) => {
+      let raw = '';
+      request.on('data', (chunk) => (raw += chunk));
+      request.on('end', () => resolve(raw));
+    });
+    const body = JSON.parse(text || '{}');
+    const id = randomUUID();
+    await db.exec('RESET ROLE');
+    await db.query('INSERT INTO auth.users (id, email, email_confirmed_at) VALUES ($1, $2, now())', [id, String(body.email).toLowerCase()]);
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ id, aud: 'authenticated', role: 'authenticated', email: body.email, user_metadata: body.user_metadata ?? {}, app_metadata: {}, created_at: '2026-12-04T00:00:00Z' }));
+    return true;
+  };
+}
+
+async function main() {
+  await migrationChecks();
+
+  const db = await createFullSchemaDatabase();
+  const q = async <T = Loose>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
+  await db.exec(`DROP FUNCTION pm.consume_api_rate_limit(uuid, integer, integer);
+    CREATE FUNCTION pm.consume_api_rate_limit(p_api_key_id uuid, p_limit integer, p_window_seconds integer)
+    RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_build_object('allowed', true, 'remaining', p_limit - 1,
+      'reset_at', now() + make_interval(secs => p_window_seconds)) $$;`);
+  const member = async (name: string, role: string) => {
+    const user = randomUUID();
+    await q("INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES ($1, $2, jsonb_build_object('display_name', $3::text))", [user, `${name.toLowerCase()}@example.com`, name]);
+    return (await q<{ id: string }>('UPDATE pm.team_members SET role = $2 WHERE auth_user_id = $1 RETURNING id', [user, role]))[0].id;
+  };
+  const owner = await member('Olivia', 'owner');
+  const admin = await member('Adam', 'admin');
+  const morgan = await member('Morgan', 'member');
+  const agentRow = async (name: string, extra: { delegateOf?: string; runtime?: boolean; template?: string } = {}) =>
+    (await q<{ id: string }>(`INSERT INTO pm.team_members (name, email, role, delegate_of, assistant_template, runtime_hosted, agent_template_key)
+      VALUES ($1, $2, 'agent', $3, $4, $5, $6) RETURNING id`, [name, `${name.toLowerCase()}@example.com`, extra.delegateOf ?? null, extra.delegateOf ? 'personal-assistant' : null,
+      extra.runtime ?? false, extra.template ?? null]))[0].id;
+  const keyRows = new Map<string, string>();
+  const key = async (memberId: string, scopes: string[], extra = '') => {
+    const secret = `pk_live_${randomUUID().replace(/-/g, '')}`;
+    const id = (await q<{ id: string }>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions)
+      VALUES ('Key', 'pk_live', $1, $2, $3, 'scoped') RETURNING id`, [sha(secret), memberId, scopes]))[0].id;
+    await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+      SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [memberId, scopes]);
+    if (extra) await q(`UPDATE pm.api_keys SET ${extra} WHERE id = $1`, [id]);
+    keyRows.set(secret, id);
+    return secret;
+  };
+  await q('UPDATE pm.business_settings SET assistants_enabled = true');
+
+  const server = await startFakePostgrest(db, { handle: authStandIn(db) });
+  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key' });
+  try {
+    const { createPmClient } = await import('../src/lib/supabase/pm-client');
+    const { resolveMemberAccess } = await import('../src/lib/api/access');
+    const { makeAiServerKey } = await import('../src/lib/api/ai-server');
+    const { AGENT_TEMPLATES } = await import('../src/lib/agent-templates');
+    const { AI_SERVER_KEY_NEVER, liveChecks, runtimeComposeFile, runtimeEnvFile, runtimeCommands } = await import('../src/lib/ai-server');
+    const { accessAllows } = await import('../src/lib/api/access');
+    const { API_ENDPOINT_PERMISSION_SET } = await import('../src/lib/access-control');
+    const service = createPmClient(server.url, 'fake-service-key');
+
+    const agentsRoute = await import('../src/app/api/v1/ai-server/agents/route');
+    const keyRoute = await import('../src/app/api/v1/ai-server/agents/[id]/key/route');
+    const rotateRoute = await import('../src/app/api/v1/ai-server/agents/[id]/key/rotate/route');
+    const heartbeatRoute = await import('../src/app/api/v1/ai-server/heartbeat/route');
+    const statusRoute = await import('../src/app/api/v1/ai-server/status/route');
+    const assistantsRoute = await import('../src/app/api/v1/assistants/route');
+    const tasksRoute = await import('../src/app/api/v1/tasks/route');
+    const eventsRoute = await import('../src/app/api/v1/events/route');
+    const msgClaim = await import('../src/app/api/v1/chat/messages/[id]/claim/route');
+    const hireRoute = await import('../src/app/api/v1/agents/hire/route');
+    const mcpRoute = await import('../src/app/api/mcp/route');
+    const { PM_TOOLS } = await import('../src/lib/mcp/tools');
+    const { outcomeResult, routeCaller } = await import('../src/lib/mcp/server');
+
+    const call = async (handler: (request: NextRequest, context: never) => Promise<Response>, method: string, path: string, params: Record<string, string>, apiKey: string, body?: unknown, headers: Record<string, string> = {}): Promise<Answer> => {
+      const response = await handler(new NextRequest(`http://localhost${path}`, {
+        method, headers: { 'x-api-key': apiKey, 'content-type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }), { params: Promise.resolve(params) } as never);
+      return { status: response.status, body: await response.json().catch(() => null) };
+    };
+    const reason = (answer: Answer) => answer.body?.error?.details?.reason;
+
+    // ── The key ─────────────────────────────────────────────────────────
+    const ownerAccess = (await resolveMemberAccess(service, owner))!;
+    const adminAccess = (await resolveMemberAccess(service, admin))!;
+    let refused: Loose = null;
+    try { await makeAiServerKey(service, adminAccess, admin); } catch (error) { refused = error; }
+    check('key: an Admin cannot make the AI server key (owner_only)', (refused as Loose)?.details?.reason === 'owner_only', refused);
+    const made = await makeAiServerKey(service, ownerAccess, owner);
+    const never = new Set<string>(AI_SERVER_KEY_NEVER);
+    const expected = [...new Set(['agents.host', 'assistants.provision', ...AGENT_TEMPLATES.flatMap((t) => t.scopes ?? [])])]
+      .filter((s) => !never.has(s) && API_ENDPOINT_PERMISSION_SET.has(s as never) && accessAllows(ownerAccess, s as never, 'api')).sort();
+    check('key: it carries exactly agents.host, assistants.provision and the templates\' scopes the Owner holds', JSON.stringify(made.scopes) === JSON.stringify(expected), { got: made.scopes, expected });
+    check('key: never an admin power', made.scopes.every((s) => !never.has(s)) && !made.scopes.includes('api_keys.manage_all'), made.scopes);
+    const stored = (await q<Loose>('SELECT ai_server, host_all_assistants, host_all_runtime_agents, expires_at, created_by_key_id FROM pm.api_keys WHERE id = $1', [made.key.id]))[0];
+    check('key: marked as the AI server key, serving every assistant and runtime agent, no end date', stored.ai_server === true && stored.host_all_assistants === true
+      && stored.host_all_runtime_agents === true && stored.expires_at === null, stored);
+    const ai = made.secret;
+    const aiId = made.key.id as string;
+
+    // ── Agents ──────────────────────────────────────────────────────────
+    const template = AGENT_TEMPLATES.find((t) => t.key !== 'personal-assistant' && (t.scopes ?? []).length > 0)!;
+    const assistant = await agentRow('Ashley', { delegateOf: morgan });
+    const runner = await agentRow('Rita', { runtime: true, template: template.key });
+    const handHosted = await agentRow('Hank', { template: template.key });
+    const retiree = await agentRow('Remy', { runtime: true, template: template.key });
+    const pausedOne = await agentRow('Paula', { runtime: true, template: template.key });
+    await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+      SELECT m, key, 'api', 'allow' FROM unnest($1::uuid[]) AS m, unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [[runner, retiree, pausedOne, handHosted], template.scopes]);
+    await q("SELECT set_config('pm.agent_retire', $1, false)", [retiree]);
+    await q("UPDATE pm.team_members SET retired_at = now(), status = 'suspended' WHERE id = $1", [retiree]);
+    await q("SELECT set_config('pm.agent_retire', '', false)");
+    await q('UPDATE pm.team_members SET agent_paused_at = now() WHERE id = $1', [pausedOne]);
+
+    const list = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    const ids = (list.body?.data ?? []).map((a: Loose) => a.id) as string[];
+    const byId = new Map((list.body?.data ?? []).map((a: Loose) => [a.id, a]));
+    check('list: assistants and runtime-hosted company agents, never a hand-hosted one', list.status === 200 && ids.includes(assistant) && ids.includes(runner) && !ids.includes(handHosted), list.body);
+    check('list: kind, name, paused, retired, needs_key and expires_at on each row', (byId.get(assistant) as Loose)?.kind === 'personal' && (byId.get(runner) as Loose)?.kind === 'company'
+      && (byId.get(runner) as Loose)?.needs_key === true && 'expires_at' in ((byId.get(runner) as Loose) ?? {}) && (byId.get(runner) as Loose)?.paused === false, list.body);
+    check('list: a retired agent says retired and needs no key', (byId.get(retiree) as Loose)?.retired === true && (byId.get(retiree) as Loose)?.needs_key === false, byId.get(retiree));
+    check('list: a paused agent says paused', (byId.get(pausedOne) as Loose)?.paused === true, byId.get(pausedOne));
+    const needing = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents?needs_key=true', {}, ai);
+    check('list: needs_key=true leaves out the retired', needing.status === 200 && !needing.body.data.some((a: Loose) => a.id === retiree) && needing.body.data.some((a: Loose) => a.id === runner), needing.body);
+
+    const collect = (id: string, body?: unknown) => call(keyRoute.POST, 'POST', `/api/v1/ai-server/agents/${id}/key`, { id }, ai, body);
+    const first = await collect(runner);
+    check('collect: a runtime company agent\'s key, once, with its template\'s scopes and the secret', first.status === 201 && typeof first.body.data.secret === 'string'
+      && Array.isArray(first.body.data.left_out) && template.scopes.every((s) => first.body.data.key.scopes.includes(s)), first.body);
+    const keyRow = (await q<Loose>('SELECT created_by_key_id, team_member_id FROM pm.api_keys WHERE id = $1', [first.body?.data?.key?.id]))[0];
+    check('collect: the key records the AI server key', keyRow?.created_by_key_id === aiId && keyRow?.team_member_id === runner, keyRow);
+    const second = await collect(runner);
+    check('collect: a second collect is 409 key_exists', second.status === 409 && reason(second) === 'key_exists', second.body);
+    const rotated = await call(rotateRoute.POST, 'POST', `/api/v1/ai-server/agents/${runner}/key/rotate`, { id: runner }, ai, { overlap_hours: 0 });
+    check('rotate: the rotate route replaces it, the old key ends at once with overlap 0', rotated.status === 201 && rotated.body.data.replaced_key_id === first.body?.data?.key?.id
+      && typeof rotated.body.data.secret === 'string' && new Date(rotated.body.data.old_key_expires_at).getTime() <= Date.now() + 1000, rotated.body);
+    const viaBody = await collect(runner, { rotate: true });
+    check('rotate: rotate: true on the key route does the same', viaBody.status === 201 && viaBody.body.data.replaced_key_id === rotated.body?.data?.key?.id, viaBody.body);
+    const afterRotate = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    const runnerAfter = afterRotate.body.data.find((a: Loose) => a.id === runner);
+    const successor = (await q<Loose>('SELECT expires_at FROM pm.api_keys WHERE id = $1', [viaBody.body?.data?.key?.id]))[0];
+    const inOverlap = (await q<Loose>('SELECT expires_at FROM pm.api_keys WHERE id = $1', [rotated.body?.data?.key?.id]))[0];
+    check('rotate: during the overlap, expires_at is the successor\'s, never the replaced key\'s', !!runnerAfter && inOverlap?.expires_at !== null
+      && (runnerAfter.expires_at === null ? successor?.expires_at === null : new Date(runnerAfter.expires_at).getTime() === new Date(successor?.expires_at).getTime())
+      && new Date(runnerAfter.expires_at ?? 0).getTime() !== new Date(inOverlap?.expires_at).getTime(), { runnerAfter, successor, inOverlap });
+    const fixedRunner = await agentRow('Fiona', { runtime: true, template: template.key });
+    await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+      SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [fixedRunner, template.scopes]);
+    await q('UPDATE pm.team_members SET runtime_key_scopes = $2 WHERE id = $1', [fixedRunner, [template.scopes[0]]]);
+    const widened = await collect(fixedRunner, { scopes: template.scopes });
+    check('collect: a company agent\'s scopes cannot be widened from the body (company_key_fixed)', widened.status === 422 && reason(widened) === 'company_key_fixed', widened.body);
+    const renamed = await collect(fixedRunner, { name: 'Mine', read_only: true });
+    check('collect: nor its name or read_only', renamed.status === 422 && reason(renamed) === 'company_key_fixed', renamed.body);
+    const exact = await collect(fixedRunner);
+    check('collect: it carries exactly its runtime_key_scopes', exact.status === 201 && JSON.stringify(exact.body.data.key.scopes) === JSON.stringify([template.scopes[0]]), exact.body);
+    const racer = await agentRow('Rory', { runtime: true, template: template.key });
+    await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+      SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [racer, template.scopes]);
+    const race = await Promise.all([collect(racer), collect(racer), collect(racer)]);
+    const racerKeys = await q('SELECT id FROM pm.api_keys WHERE team_member_id = $1 AND revoked_at IS NULL', [racer]);
+    check('collect: three at once make one live key; the rest are 409', racerKeys.length === 1 && race.filter((r) => r.status === 201).length === 1
+      && race.filter((r) => r.status === 409 && ['collect_in_progress', 'key_exists'].includes(reason(r))).length === 2, { race: race.map((r) => [r.status, reason(r)]), keys: racerKeys.length });
+    const noKey = await call(rotateRoute.POST, 'POST', `/api/v1/ai-server/agents/${pausedOne}/key/rotate`, { id: pausedOne }, ai);
+    check('rotate: with no key is 409 no_key', noKey.status === 409 && reason(noKey) === 'no_key', noKey.body);
+    const hand = await collect(handHosted);
+    check('collect: a hand-hosted company agent is 404', hand.status === 404, hand.body);
+    const retired = await collect(retiree);
+    check('collect: a retired agent is refused (agent_retired)', retired.status === 422 && reason(retired) === 'agent_retired', retired.body);
+    const personal = await collect(assistant);
+    check('collect: an assistant\'s key by the assistant rules', personal.status === 201 && typeof personal.body.data.secret === 'string', personal.body);
+    const relisted = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    const runnerRow = relisted.body.data.find((a: Loose) => a.id === runner);
+    check('list: a collected agent no longer needs a key and lists its live keys', runnerRow?.needs_key === false && runnerRow?.keys.length >= 1, runnerRow);
+
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const audit = await q("SELECT 1 FROM pm.api_audit_log WHERE endpoint = $1", [`/api/v1/ai-server/agents/${runner}/key`]);
+    check('collect: audited', audit.length >= 1, audit);
+
+    // ── The agents.host-alone rule ──────────────────────────────────────
+    const plainHost = await key(owner, ['agents.host', 'assistants.provision']);
+    const plainList = await call(assistantsRoute.GET, 'GET', '/api/v1/assistants', {}, plainHost);
+    check('host-alone: an ordinary host key with assistants.provision is still 403 host_key_only on /assistants', plainList.status === 403 && reason(plainList) === 'host_key_only', plainList.body);
+    const plainAi = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, plainHost);
+    check('host-alone: ... and on /ai-server/agents', plainAi.status === 403 && reason(plainAi) === 'host_key_only', plainAi.body);
+    const provisioner = await key(owner, ['assistants.provision']);
+    const notAi = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, provisioner);
+    check('ai-server routes: any other key is 403 ai_server_key_only', notAi.status === 403 && reason(notAi) === 'ai_server_key_only', notAi.body);
+    const aiAssistants = await call(assistantsRoute.GET, 'GET', '/api/v1/assistants', {}, ai);
+    check('ai key: never the other assistants.provision routes (GET /assistants is 403 host_key_only)', aiAssistants.status === 403 && reason(aiAssistants) === 'host_key_only', aiAssistants.body);
+    const provisionRoute = await import('../src/app/api/v1/assistants/provision/route');
+    const forPersonRoute = await import('../src/app/api/v1/assistants/for-person/route');
+    const setupsRoute = await import('../src/app/api/v1/assistant-setups/route');
+    const setupRoute = await import('../src/app/api/v1/assistant-setups/[id]/route');
+    const assistantKeyRoute = await import('../src/app/api/v1/assistants/[id]/key/route');
+    const keyRotateRoute = await import('../src/app/api/v1/api-keys/[id]/rotate/route');
+    const anyId = randomUUID();
+    const refusedRoutes: [string, Answer][] = [
+      ['POST /assistants/provision', await call(provisionRoute.POST, 'POST', '/api/v1/assistants/provision', {}, ai, { dry_run: true })],
+      ['POST /assistants/for-person', await call(forPersonRoute.POST, 'POST', '/api/v1/assistants/for-person', {}, ai, { person_id: morgan })],
+      ['GET /assistant-setups', await call(setupsRoute.GET, 'GET', '/api/v1/assistant-setups', {}, ai)],
+      ['POST /assistant-setups', await call(setupsRoute.POST, 'POST', '/api/v1/assistant-setups', {}, ai, { match_role: 'member' })],
+      ['PATCH /assistant-setups/:id', await call(setupRoute.PATCH, 'PATCH', `/api/v1/assistant-setups/${anyId}`, { id: anyId }, ai, { enabled: false })],
+      ['DELETE /assistant-setups/:id', await call(setupRoute.DELETE, 'DELETE', `/api/v1/assistant-setups/${anyId}`, { id: anyId }, ai)],
+      ['POST /assistants/:id/key', await call(assistantKeyRoute.POST, 'POST', `/api/v1/assistants/${assistant}/key`, { id: assistant }, ai)],
+      ['POST /api-keys/:id/rotate', await call(keyRotateRoute.POST, 'POST', `/api/v1/api-keys/${aiId}/rotate`, { id: aiId }, ai)],
+    ];
+    check('ai key: provision, for-person, setups, assistants/:id/key and api-keys rotate all answer 403 host_key_only',
+      refusedRoutes.every(([, a]) => a.status === 403 && reason(a) === 'host_key_only'), refusedRoutes.map(([n, a]) => [n, a.status, reason(a)]));
+    const aiTasks = await call(tasksRoute.GET, 'GET', '/api/v1/tasks', {}, ai);
+    check('ai key: never reaches anything else (tasks are 403 host_key_only)', aiTasks.status === 403 && reason(aiTasks) === 'host_key_only', aiTasks.body);
+    const aiStatus = await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, ai);
+    check('ai key: cannot read the Owner\'s status route either', aiStatus.status === 403 && reason(aiStatus) === 'host_key_only', aiStatus.body);
+    const aiActFor = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai, undefined, { 'x-act-for': 'pd_x' });
+    check('ai key: never acts for anyone (X-Act-For refused)', aiActFor.status === 401 || aiActFor.status === 403, aiActFor.body);
+
+    // ── The host feed ───────────────────────────────────────────────────
+    const connection = (await q<{ id: string }>("INSERT INTO pm.chat_connections (provider, external_workspace_id, display_name, credentials, kind) VALUES ('slack', 'T1', 'Acme', 'pm1:x', 'company') RETURNING id"))[0].id;
+    let n = 0;
+    const message = async (agent: string) => (await q<{ id: string }>(`INSERT INTO pm.chat_messages (connection_id, direction, status, conversation_id, external_message_id, is_direct, agent_id, member_id, text, is_request)
+      VALUES ($1, 'inbound', 'pending', $2, $3, true, $4, $5, 'hello', true) RETURNING id`, [connection, `D${++n}`, `m${n}`, agent, morgan]))[0].id;
+    const cursor = (await call(eventsRoute.GET, 'GET', '/api/v1/events', {}, ai)).body.meta?.next_cursor as string;
+    const runnerMsg = await message(runner);
+    const handMsg = await message(handHosted);
+    const feed = await call(eventsRoute.GET, 'GET', `/api/v1/events?since=${encodeURIComponent(cursor)}`, {}, ai);
+    const feedIds = (feed.body.data ?? []).map((e: Loose) => e.subject.id) as string[];
+    check('feed: a runtime agent\'s chat reaches the AI server; a hand-hosted one\'s does not', feed.status === 200 && feedIds.includes(runnerMsg) && !feedIds.includes(handMsg), feed.body);
+    const leased = await call(msgClaim.POST, 'POST', `/api/v1/chat/messages/${runnerMsg}/claim`, { id: runnerMsg }, ai, { agent_id: runner, instance_id: 'w1' });
+    check('feed: the AI server leases it in the runtime agent\'s name', leased.status === 200 && leased.body.data.claim?.agent_id === runner, leased.body);
+    const handLease = await call(msgClaim.POST, 'POST', `/api/v1/chat/messages/${handMsg}/claim`, { id: handMsg }, ai, { agent_id: handHosted, instance_id: 'w1' });
+    check('feed: never a hand-hosted agent\'s (agent_not_bound)', handLease.status === 403 && reason(handLease) === 'agent_not_bound', handLease.body);
+
+    // ── Heartbeat ───────────────────────────────────────────────────────
+    const beat = { version: '2.0.78', provider: 'codex', provider_ready: true, feed_connected: true, agents_hosted: 3, chat_workers: 3, errors: [] };
+    const sent = await call(heartbeatRoute.POST, 'POST', '/api/v1/ai-server/heartbeat', {}, ai, beat);
+    check('heartbeat: stored', sent.status === 200 && sent.body.data.agents_hosted === 3 && sent.body.data.provider_ready === true, sent.body);
+    const plainBeat = await call(heartbeatRoute.POST, 'POST', '/api/v1/ai-server/heartbeat', {}, plainHost, beat);
+    check('heartbeat: an ordinary host key cannot send one', plainBeat.status === 403 && reason(plainBeat) === 'ai_server_key_only', plainBeat.body);
+    const badBeat = await call(heartbeatRoute.POST, 'POST', '/api/v1/ai-server/heartbeat', {}, ai, { ...beat, secret: 'x' });
+    check('heartbeat: unknown fields are refused', badBeat.status === 422 || badBeat.status === 400, badBeat.body);
+    // agents.hire: an Owner's key with team.manage gains it (20261205200000_email_groups.sql).
+    const ownerKey = await key(owner, ['api_keys.manage_all', 'team.manage', 'agents.hire', 'agents.manage', 'team.read']);
+    const status = await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, ownerKey);
+    check('status: an Owner reads the heartbeat, the agents and what was collected', status.status === 200 && status.body.data.heartbeat?.version === '2.0.78'
+      && status.body.data.keys.some((k: Loose) => k.id === aiId && k.heartbeat?.chat_workers === 3) && status.body.data.collected >= 2
+      && status.body.data.agents.company >= 2 && typeof status.body.data.app_version === 'string', status.body);
+    const checks = liveChecks(status.body.data, 'codex');
+    check('status: the live check turns green from it', checks.filter((c) => !c.optional).every((c) => c.state === 'done' || c.key === 'keys'), checks);
+    const adminKey = await key(admin, ['api_keys.manage_all']);
+    const adminStatus = await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, adminKey);
+    check('status: only an Owner', adminStatus.status === 403, adminStatus.body);
+    const tool = PM_TOOLS.find((t) => t.name === 'get_ai_server_status')!;
+    const viaMcp = outcomeResult(await tool.run(tool.input.parse({}) as Record<string, unknown>, routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), tool.write).structuredContent as Loose;
+    check('mcp: get_ai_server_status reads the same', viaMcp?.data?.heartbeat?.version === '2.0.78', viaMcp);
+
+    // ── Hiring ──────────────────────────────────────────────────────────
+    const hired = await call(hireRoute.POST, 'POST', '/api/v1/agents/hire', {}, ownerKey, { name: 'Nova', template_key: template.key, runtime_hosted: true });
+    const novaId = hired.body?.data?.agent?.id;
+    const nova = novaId ? (await q<Loose>('SELECT runtime_hosted FROM pm.team_members WHERE id = $1', [novaId]))[0] : null;
+    check('hire: runtime_hosted is stored, no key made', hired.status === 201 && hired.body.data.runtime_hosted === true && !hired.body.data.key && nova?.runtime_hosted === true, hired.body);
+    const both = await call(hireRoute.POST, 'POST', '/api/v1/agents/hire', {}, ownerKey, { name: 'Nell', runtime_hosted: true, create_key: true, scopes: ['tasks.read'] });
+    check('hire: runtime_hosted with create_key is refused', both.status === 422 && reason(both) === 'runtime_hosted_key', both.body);
+    const listedNova = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents?needs_key=true', {}, ai);
+    check('hire: the new runtime agent is listed for its key at once', listedNova.body.data.some((a: Loose) => a.id === novaId), listedNova.body);
+    // ── Moving an existing agent onto or off the AI server ─────────────
+    const agentRoute = await import('../src/app/api/v1/agents/[id]/route');
+    const patch = (id: string, apiKey: string, body: unknown) => call(agentRoute.PATCH, 'PATCH', `/api/v1/agents/${id}`, { id }, apiKey, body);
+    const handKey = await key(handHosted, ['tasks.read']);
+    const handKeyId = keyRows.get(handKey)!;
+    const adminManager = await key(admin, ['team.manage', 'team.read']);
+    const byAdmin = await patch(handHosted, adminManager, { runtime_hosted: true });
+    check('move: only an Owner moves an agent onto the AI server (owner_only)', byAdmin.status === 403 && reason(byAdmin) === 'owner_only', byAdmin.body);
+    const onto = await patch(handHosted, ownerKey, { runtime_hosted: true });
+    check('move: an Owner moves a hand-hosted agent onto the AI server', onto.status === 200 && onto.body.data.agent.runtime_hosted === true, onto.body);
+    const movedList = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    const handRow = (movedList.body.data ?? []).find((a: Loose) => a.id === handHosted);
+    const handKeyLive = (await q<Loose>('SELECT revoked_at FROM pm.api_keys WHERE id = $1', [handKeyId]))[0];
+    check('move: it is listed now, and its hand-made key keeps working until the Owner revokes it', !!handRow && handRow.keys.some((k: Loose) => k.id === handKeyId) && handKeyLive.revoked_at === null, { handRow, handKeyLive });
+    const offAgain = await patch(handHosted, ownerKey, { runtime_hosted: false });
+    const afterOff = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    const offCollect = await collect(handHosted);
+    check('move: turned off, the AI server no longer lists it or collects for it', offAgain.status === 200 && offAgain.body.data.agent.runtime_hosted === false
+      && !afterOff.body.data.some((a: Loose) => a.id === handHosted) && offCollect.status === 404, { offAgain: offAgain.body, offCollect: offCollect.body });
+    const onPersonal = await patch(assistant, ownerKey, { runtime_hosted: true });
+    check('move: an assistant is never moved (it always runs on the AI server)', onPersonal.status === 422 && reason(onPersonal) === 'runtime_hosted_company_only', onPersonal.body);
+    const updateTool = PM_TOOLS.find((t) => t.name === 'update_agent')!;
+    const viaTool = outcomeResult(await updateTool.run(updateTool.input.parse({ agent_id: handHosted, runtime_hosted: true }) as Record<string, unknown>,
+      routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), updateTool.write).structuredContent as Loose;
+    check('mcp: update_agent moves it too', viaTool?.data?.agent?.runtime_hosted === true, viaTool);
+
+    const runnerLive = async () => (await q('SELECT id FROM pm.api_keys WHERE team_member_id = $1 AND revoked_at IS NULL AND created_by_key_id = $2', [runner, aiId])).length;
+    const livesBefore = await runnerLive();
+    const paused = await patch(runner, ownerKey, { paused: true });
+    const livesPaused = await runnerLive();
+    await patch(runner, ownerKey, { paused: false });
+    check('move: pausing never revokes the keys the AI server collected', paused.status === 200 && livesBefore > 0 && livesPaused === livesBefore, { livesBefore, livesPaused });
+    const runnerHand = await key(runner, ['tasks.read']);
+    const runnerOff = await patch(runner, ownerKey, { runtime_hosted: false });
+    const handStill = (await q<Loose>('SELECT revoked_at FROM pm.api_keys WHERE id = $1', [keyRows.get(runnerHand)]))[0];
+    check('move: moving it off revokes the keys the AI server collected, not the ones made by hand', runnerOff.status === 200 && (await runnerLive()) === 0
+      && handStill.revoked_at === null && (runnerOff.body.data.revoked_key_ids ?? []).length === livesBefore, { body: runnerOff.body, handStill });
+    await patch(runner, ownerKey, { runtime_hosted: true });
+
+    // ── Rotating the AI server key ──────────────────────────────────────
+    const rotateAi = await call(keyRotateRoute.POST, 'POST', `/api/v1/api-keys/${aiId}/rotate`, { id: aiId }, ownerKey);
+    check('ai key: never rotated (409 ai_server_key_rotate, pointing at AI > Setup)', rotateAi.status === 409 && reason(rotateAi) === 'ai_server_key_rotate' && /AI > Setup/.test(rotateAi.body.error.message), rotateAi.body);
+    const rotateTool = PM_TOOLS.find((t) => t.name === 'rotate_api_key')!;
+    const rotateViaMcp = outcomeResult(await rotateTool.run(rotateTool.input.parse({ key_id: aiId }) as Record<string, unknown>,
+      routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), rotateTool.write).structuredContent as Loose;
+    check('mcp: rotate_api_key refuses it the same way', rotateViaMcp?.ok === false && rotateViaMcp?.error?.reason === 'ai_server_key_rotate', rotateViaMcp);
+
+    // ── One runtime per key ─────────────────────────────────────────────
+    const beatAs = (instance: string) => call(heartbeatRoute.POST, 'POST', '/api/v1/ai-server/heartbeat', {}, ai, { ...beat, instance_id: instance });
+    const firstBeat = await beatAs('server-a');
+    const secondBeat = await beatAs('server-b');
+    check('runtime: a second instance on a live key is 409 runtime_already_connected, naming when the other was seen', firstBeat.status === 200
+      && secondBeat.status === 409 && reason(secondBeat) === 'runtime_already_connected' && !!secondBeat.body.error.details.last_seen_at, secondBeat.body);
+    const bCollect = await call(keyRoute.POST, 'POST', `/api/v1/ai-server/agents/${pausedOne}/key`, { id: pausedOne }, ai, undefined, { 'x-runtime-instance': 'server-b' });
+    const bRotate = await call(rotateRoute.POST, 'POST', `/api/v1/ai-server/agents/${runner}/key/rotate`, { id: runner }, ai, undefined, { 'x-runtime-instance': 'server-b' });
+    check('runtime: its collect and rotate get the same 409', bCollect.status === 409 && reason(bCollect) === 'runtime_already_connected'
+      && bRotate.status === 409 && reason(bRotate) === 'runtime_already_connected', [bCollect.body, bRotate.body]);
+    const rivalView = await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, ownerKey);
+    const rivalBeat = rivalView.body.data.keys.find((k: Loose) => k.id === aiId)?.heartbeat;
+    check('runtime: the Owner sees the other server waiting', rivalBeat?.instance_id === 'server-a' && rivalBeat?.rival?.instance_id === 'server-b', rivalBeat);
+    const moveRoute = await import('../src/app/api/v1/ai-server/keys/[id]/move-runtime/route');
+    const moveByAi = await call(moveRoute.POST, 'POST', `/api/v1/ai-server/keys/${aiId}/move-runtime`, { id: aiId }, ai);
+    check('runtime: the AI server key cannot move itself', moveByAi.status === 403, moveByAi.body);
+    const moved = await call(moveRoute.POST, 'POST', `/api/v1/ai-server/keys/${aiId}/move-runtime`, { id: aiId }, ownerKey);
+    const moveTool = PM_TOOLS.find((t) => t.name === 'move_ai_server_runtime')!;
+    const noneWaiting = outcomeResult(await moveTool.run(moveTool.input.parse({ key_id: aiId }) as Record<string, unknown>,
+      routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), moveTool.write).structuredContent as Loose;
+    check('mcp: move_ai_server_runtime, with none waiting, is 409 no_other_runtime', noneWaiting?.ok === false && noneWaiting?.error?.reason === 'no_other_runtime', noneWaiting);
+    const aAfter = await beatAs('server-a');
+    const bAfter = await beatAs('server-b');
+    check('runtime: Move to this server: the waiting one takes over and the old one is turned away', moved.status === 200 && moved.body.data.instance_id === 'server-b'
+      && aAfter.status === 409 && reason(aAfter) === 'runtime_already_connected' && bAfter.status === 200, [moved.body, aAfter.status, bAfter.status]);
+    await q("UPDATE pm.ai_server_heartbeats SET reported_at = now() - interval '10 minutes', accepted_at = now() - interval '10 minutes' WHERE api_key_id = $1", [aiId]);
+    const takeover = await beatAs('server-c');
+    check('runtime: once the accepted one has been quiet, another takes over on its own', takeover.status === 200, takeover.body);
+    const sameAgain = await call(keyRoute.POST, 'POST', `/api/v1/ai-server/agents/${pausedOne}/key`, { id: pausedOne }, ai, undefined, { 'x-runtime-instance': 'server-c' });
+    check('runtime: and its own collects go through', sameAgain.status === 201, sameAgain.body);
+
+    // ── Assistants off ──────────────────────────────────────────────────
+    await q('UPDATE pm.business_settings SET assistants_enabled = false');
+    const offList = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    const offStatus = await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, ownerKey);
+    check('assistants off: the AI server lists no assistant, and the counts leave them out', offList.status === 200 && !offList.body.data.some((a: Loose) => a.kind === 'personal')
+      && offList.body.data.some((a: Loose) => a.kind === 'company') && offStatus.body.data.agents.assistants === 0
+      && offStatus.body.data.agents.total === offStatus.body.data.agents.company && offStatus.body.data.assistants_on === false, { list: offList.body, status: offStatus.body });
+    const offAssistantCollect = await collect(assistant);
+    check('assistants off: an assistant\'s key is not collected (assistants_off)', offAssistantCollect.status === 423 && reason(offAssistantCollect) === 'assistants_off', offAssistantCollect.body);
+    await q('UPDATE pm.business_settings SET assistants_enabled = true');
+
+    let dbRefused = '';
+    try { await q('UPDATE pm.team_members SET runtime_hosted = true WHERE id = $1', [assistant]); } catch (error) { dbRefused = (error as Error).message; }
+    check('database: only a company agent runs on the AI server', /runtime_hosted_company_only/.test(dbRefused), dbRefused);
+
+    // ── X-Act-For over MCP ──────────────────────────────────────────────
+    const chatAgent = await agentRow('Cleo');
+    const chatKey = await key(chatAgent, ['notifications.manage_own', 'tasks.read', 'agents.act_for']);
+    const otherAgent = await agentRow('Otto');
+    const pass = async (agent: string, expires: string) => {
+      const token = `pd_${randomUUID().replace(/-/g, '')}`;
+      await q(`INSERT INTO pm.delegation_tokens (token_hash, agent_id, principal_id, minted_via, expires_at) VALUES ($1, $2, $3, 'session', ${expires})`, [sha(token), agent, morgan]);
+      return token;
+    };
+    const mcp = async (actFor?: string) => {
+      const response = await mcpRoute.POST(new NextRequest('http://localhost/api/mcp', {
+        method: 'POST',
+        headers: { 'x-api-key': chatKey, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(actFor === undefined ? {} : { 'x-act-for': actFor }) },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+      }));
+      return response.status;
+    };
+    const valid = await mcp(await pass(chatAgent, "now() + interval '15 minutes'"));
+    check('mcp act-for: a valid pass on the MCP request works', valid === 200, valid);
+    const none = await mcp();
+    check('mcp act-for: without one the call is the agent\'s own', none === 200, none);
+    const forged = await mcp(`pd_${randomUUID().replace(/-/g, '')}`);
+    check('mcp act-for: a forged pass is refused', forged === 401, forged);
+    const expired = await mcp(await pass(chatAgent, "now() - interval '1 minute'"));
+    check('mcp act-for: an expired pass is refused', expired === 401, expired);
+    const borrowed = await mcp(await pass(otherAgent, "now() + interval '15 minutes'"));
+    check('mcp act-for: another agent\'s pass is refused', borrowed === 401, borrowed);
+
+    // ── Hiring in an AI setup session ───────────────────────────────────
+    const { apiRequestContext } = await import('../src/lib/api/request-context');
+    const { hireAgent, sessionCaller } = await import('../src/lib/api/agent-workspace');
+    const { decideSetupConfirm } = await import('../src/lib/api/ai-setup');
+    const session = (await q<{ id: string }>("INSERT INTO pm.ai_setup_sessions (member_id, kind, client_name, expires_at) VALUES ($1, 'key', 'Claude', now() + interval '1 hour') RETURNING id", [owner]))[0].id;
+    const asOwner = sessionCaller(owner, ownerAccess);
+    const wanted = [...template.scopes, 'chat.notify'];
+    const inSession = await apiRequestContext.run({ via: 'rest', aiSetup: { sessionId: session, memberId: owner, clientName: 'Claude' } } as never,
+      () => hireAgent(service, asOwner.caller, asOwner.granter, { name: 'Sage', template_key: template.key, runtime_hosted: true, scopes: wanted } as never, 'http://localhost'));
+    const sage = (await q<Loose>('SELECT runtime_key_scopes FROM pm.team_members WHERE id = $1', [inSession.agent.id]))[0];
+    const confirmRow = (await q<Loose>('SELECT id, agent_id, api_key_id, scopes FROM pm.ai_setup_confirms WHERE agent_id = $1', [inSession.agent.id]))[0];
+    check('hire in a session: the powers that wait on the Owner stay off runtime_key_scopes and are recorded against the agent', !(sage?.runtime_key_scopes ?? []).includes('chat.notify')
+      && template.scopes.every((sc) => (sage?.runtime_key_scopes ?? []).includes(sc)) && confirmRow?.api_key_id === null && JSON.stringify(confirmRow?.scopes) === JSON.stringify(['chat.notify'])
+      && (inSession as Loose).needs_owner_confirm?.id === confirmRow?.id, { sage, confirmRow, waits: (inSession as Loose).needs_owner_confirm });
+    if (confirmRow) await decideSetupConfirm(service, { memberId: owner, access: ownerAccess }, confirmRow.id, true);
+    const sageAfter = (await q<Loose>('SELECT runtime_key_scopes FROM pm.team_members WHERE id = $1', [inSession.agent.id]))[0];
+    check('hire in a session: the Owner\'s Allow adds them to runtime_key_scopes', (sageAfter?.runtime_key_scopes ?? []).includes('chat.notify'), sageAfter);
+    const skyHire = await apiRequestContext.run({ via: 'rest', aiSetup: { sessionId: session, memberId: owner, clientName: 'Claude' } } as never,
+      () => hireAgent(service, asOwner.caller, asOwner.granter, { name: 'Sky', template_key: template.key, runtime_hosted: true, scopes: wanted } as never, 'http://localhost'));
+    const skyId = skyHire.agent.id;
+    await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+      SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [skyId, wanted]);
+    await q("UPDATE pm.api_keys SET scopes = array_append(scopes, 'chat.notify') WHERE id = $1 AND NOT ('chat.notify' = ANY(scopes))", [aiId]);
+    const skyKey = await collect(skyId);
+    const skyConfirm = (await q<Loose>('SELECT id FROM pm.ai_setup_confirms WHERE agent_id = $1', [skyId]))[0];
+    const skyBefore = skyKey.body?.data?.key?.scopes ?? [];
+    if (skyConfirm) await decideSetupConfirm(service, { memberId: owner, access: ownerAccess }, skyConfirm.id, true);
+    const skyLive = (await q<Loose>('SELECT scopes FROM pm.api_keys WHERE id = $1', [skyKey.body?.data?.key?.id]))[0];
+    check('hire in a session: the Owner\'s Allow after the AI server collected the key adds the powers to that live key', skyKey.status === 201 && !skyBefore.includes('chat.notify')
+      && (skyLive?.scopes ?? []).includes('chat.notify'), { status: skyKey.status, skyBefore, skyLive });
+    const outside = await hireAgent(service, asOwner.caller, asOwner.granter, { name: 'Sol', template_key: template.key, runtime_hosted: true } as never, 'http://localhost');
+    const sol = (await q<Loose>('SELECT runtime_key_scopes FROM pm.team_members WHERE id = $1', [outside.agent.id]))[0];
+    check('hire outside a session: the template\'s scopes are stored as they are, nothing waits', JSON.stringify([...(sol?.runtime_key_scopes ?? [])].sort()) === JSON.stringify([...template.scopes].sort())
+      && !(outside as Loose).needs_owner_confirm, { sol, outside: (outside as Loose).needs_owner_confirm });
+
+    // ── Replacing the AI server key ─────────────────────────────────────
+    const collectedBefore = await q('SELECT id FROM pm.api_keys WHERE created_by_key_id = $1 AND revoked_at IS NULL', [aiId]);
+    const replaced = await makeAiServerKey(service, ownerAccess, owner, { replaceKeyId: aiId });
+    const oldRow = (await q<Loose>('SELECT revoked_at FROM pm.api_keys WHERE id = $1', [aiId]))[0];
+    const collectedAfter = await q('SELECT id FROM pm.api_keys WHERE created_by_key_id = $1 AND revoked_at IS NULL', [aiId]);
+    check('replace: a new AI server key, the old one revoked with every key it collected', !!replaced.secret && replaced.key.id !== aiId && oldRow.revoked_at !== null
+      && collectedBefore.length > 0 && collectedAfter.length === 0, { revoked: replaced.revoked_key_ids?.length, collectedBefore: collectedBefore.length });
+    const oldUse = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    check('replace: the old key stops at once', oldUse.status === 401, oldUse.body);
+
+    // ── The two files ───────────────────────────────────────────────────
+    const env = runtimeEnvFile({ pmUrl: 'https://pm.example.com', key: ai, provider: 'anthropic' });
+    const compose = runtimeComposeFile({ image: 'ghcr.io/example/agent-runtime', version: '2.0.78' });
+    check('files: .env carries the key, the address and the provider', env.includes(`AI_SERVER_KEY=${ai}`) && env.includes('PM_URL=https://pm.example.com') && env.includes('MODEL_PROVIDER=anthropic'), env);
+    check('files: .env holds no other secret (a placeholder for the model key)', /ANTHROPIC_API_KEY=paste-your-anthropic-api-key-here/.test(env) && !/OPENAI_API_KEY/.test(env)
+      && env.split('\n').filter((line) => /pk_live_|sk-/.test(line)).length === 1, env);
+    const codexEnv = runtimeEnvFile({ pmUrl: 'https://pm.example.com', key: ai, provider: 'codex' });
+    check('files: ChatGPT login needs no API key line, and adds the login command', !/_API_KEY=/.test(codexEnv) && runtimeCommands('codex').includes('docker compose exec runtime runtime login'), codexEnv);
+    check('files: compose.yml is the v1 contract with no secret in it', compose.includes('image: ghcr.io/example/agent-runtime:2.0.78') && compose.includes('env_file: .env')
+      && compose.includes('runtime-data:/data') && compose.includes('restart: unless-stopped') && compose.includes('"runtime", "health"') && !compose.includes(ai), compose);
+  } finally {
+    await server.close();
+    await db.close();
+  }
+
+  if (failures.length) {
+    console.error(`ai-server-runtime: ${failures.length} failed, ${passed} passed`);
+    for (const failure of failures) console.error(`  x ${failure}`);
+    process.exit(1);
+  }
+  console.log(`ai-server-runtime: all ${passed} checks passed`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

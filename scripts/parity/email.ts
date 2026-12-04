@@ -31,13 +31,15 @@ export async function emailArea(h: Harness) {
   await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [P, members.agent]);
   const INBOX_SCOPES = ['inbound_email.read', 'inbound_email.triage'];
   // The admin carries the inbox scopes on the API but does not manage inboxes there (Owners do by default).
+  // The admin also manages inboxes, by name here (Admins get it by default only from the next release's 20261205250000).
   await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
-    SELECT $1, k, 'api', 'allow' FROM unnest($2::text[]) AS k ON CONFLICT DO NOTHING`, [members.admin, INBOX_SCOPES]);
+    SELECT $1, k, 'api', 'allow' FROM unnest($2::text[]) AS k ON CONFLICT DO NOTHING`, [members.admin, [...INBOX_SCOPES, 'inbound_email.manage']]);
   const settingsBefore = await one<{ inbound_email_domain: string | null; assistants_enabled: boolean }>('SELECT inbound_email_domain, assistants_enabled FROM pm.business_settings LIMIT 1');
   // A personal agent must be live to reach the people-only refusal.
   await q('UPDATE pm.business_settings SET assistants_enabled = true');
   // Settings > Email gates on inbound_email.manage itself, and a person's own inbox on inbound_email.personal (20261204700000).
-  const ownerKey = await key(members.owner, [...INBOX_SCOPES, 'inbound_email.manage', 'tasks.read', 'projects.read', 'projects.read_all', 'contacts.read', 'contacts.manage']);
+  // The relay domain is receiving setup, inbound_email.setup (20261205200000_email_groups.sql).
+  const ownerKey = await key(members.owner, [...INBOX_SCOPES, 'inbound_email.manage', 'inbound_email.setup', 'tasks.read', 'projects.read', 'projects.read_all', 'contacts.read', 'contacts.manage']);
   const ownerReadOnly = await key(members.owner, [...INBOX_SCOPES, 'tasks.read']);
   const adminKey = await key(members.admin, [...INBOX_SCOPES, 'inbound_email.manage', 'tasks.read']);
   const memberKey = await key(members.member, ['tasks.read', 'inbound_email.personal']);
@@ -62,9 +64,9 @@ export async function emailArea(h: Harness) {
     const relaySet = await call(relay.PUT, ownerKey, 'PUT', '/api/v1/inbox/relay-domain', {}, { domain: 'relay.parity.example' });
     check('email setup: an Owner sets the relay domain', relaySet.status === 200 && relaySet.json.data?.relay_domain === 'relay.parity.example', relaySet.json);
     const relayAdmin = await call(relay.PUT, adminKey, 'PUT', '/api/v1/inbox/relay-domain', {}, { domain: 'relay.other.example' });
-    check('email setup: an admin with the inbox scopes who does not manage inboxes is refused (403)', relayAdmin.status === 403, relayAdmin.json);
+    check('email setup: an admin who does not set up receiving is refused the relay domain (403)', relayAdmin.status === 403, relayAdmin.json);
     const relayNoScope = await call(relay.PUT, ownerReadOnly, 'PUT', '/api/v1/inbox/relay-domain', {}, { domain: 'relay.other.example' });
-    check('email setup: an Owner\'s key without inbound_email.manage is refused by withApi (403 missing_key_scope)', relayNoScope.status === 403
+    check('email setup: an Owner\'s key without inbound_email.setup is refused by withApi (403 missing_key_scope)', relayNoScope.status === 403
       && relayNoScope.json.error?.details?.reason === 'missing_key_scope', relayNoScope.json);
     const settingsTools = await toolNames(ownerReadOnly);
     check('email setup mcp: a key without inbound_email.manage is not offered the settings tools', !settingsTools.includes('set_email_relay_domain')
@@ -80,6 +82,44 @@ export async function emailArea(h: Harness) {
     const listed = await call(inboxes.GET, ownerKey, 'GET', '/api/v1/inbox/inboxes');
     check('email setup: the Owner lists the inboxes with the relay domain', listed.status === 200
       && JSON.stringify(listed.json.data ?? {}).includes(inboxId) && listed.json.data?.relay_domain === 'relay.parity.example', listed.json);
+    // ── Shared inbox members (an inbox works like a group) ──────────────
+    const membersRoute = await import('../../src/app/api/v1/inbox/inboxes/[id]/members/route');
+    const memberRoute = await import('../../src/app/api/v1/inbox/inboxes/[id]/members/[memberId]/route');
+    const meRoute = await import('../../src/app/api/v1/inbox/inboxes/[id]/members/me/route');
+    const membershipsRoute = await import('../../src/app/api/v1/inbox/memberships/route');
+    const added = await call(membersRoute.POST, ownerKey, 'POST', `/api/v1/inbox/inboxes/${inboxId}/members`, { id: inboxId }, { member_id: members.member, role: 'handler' });
+    check('inbox members: an Owner adds a member as a handler', added.status === 200
+      && (added.json.data?.members ?? []).some((m: { id: string; role: string }) => m.id === members.member && m.role === 'handler'), added.json);
+    const listedMembers = await tool(ownerKey, 'list_email_inbox_members', { inbox_id: inboxId });
+    check('inbox members mcp: list_email_inbox_members lists them', listedMembers.result.ok === true
+      && (listedMembers.result.data?.members ?? []).some((m: { id: string }) => m.id === members.member), listedMembers.result);
+    const asMember = await tool(ownerKey, 'set_email_inbox_member', { inbox_id: inboxId, member_id: members.member, role: 'member' });
+    check('inbox members mcp: set_email_inbox_member changes the role', asMember.result.ok === true
+      && (asMember.result.data?.members ?? []).some((m: { id: string; role: string }) => m.id === members.member && m.role === 'member'), asMember.result);
+    const adminSelf = await call(membersRoute.POST, adminKey, 'POST', `/api/v1/inbox/inboxes/${inboxId}/members`, { id: inboxId }, { member_id: members.admin });
+    check('inbox members: someone who manages inboxes but is no Owner cannot add themselves (403 self_add)', adminSelf.status === 403
+      && adminSelf.json.error?.details?.reason === 'self_add', adminSelf.json);
+    const adminMe = await call(meRoute.POST, adminKey, 'POST', `/api/v1/inbox/inboxes/${inboxId}/members/me`, { id: inboxId });
+    check('inbox members: Add me is an Owner\'s (403 for an admin)', adminMe.status === 403, adminMe.json);
+    const agentMe = await call(meRoute.POST, agentKey, 'POST', `/api/v1/inbox/inboxes/${inboxId}/members/me`, { id: inboxId });
+    check('inbox members: an agent never adds itself (403)', agentMe.status === 403, agentMe.json);
+    const ownerMe = await tool(ownerKey, 'add_me_to_email_inbox', { inbox_id: inboxId });
+    check('inbox members mcp: add_me_to_email_inbox adds the Owner', ownerMe.result.ok === true
+      && (ownerMe.result.data?.members ?? []).some((m: { id: string }) => m.id === members.owner), ownerMe.result);
+    const mineListed = await call(membershipsRoute.GET, memberKey, 'GET', '/api/v1/inbox/memberships');
+    check('inbox members: the member sees the inbox among the ones they are in', mineListed.status === 200
+      && (mineListed.json.data?.inboxes ?? []).some((row: { id: string }) => row.id === inboxId), mineListed.json);
+    const mineTool = await tool(ownerKey, 'list_my_shared_inboxes', {});
+    check('inbox members mcp: list_my_shared_inboxes lists the Owner\'s', mineTool.result.ok === true
+      && (mineTool.result.data?.inboxes ?? []).some((row: { id: string }) => row.id === inboxId), mineTool.result);
+    const agentMembersAdd = await call(membersRoute.POST, agentKey, 'POST', `/api/v1/inbox/inboxes/${inboxId}/members`, { id: inboxId }, { member_id: members.member });
+    check('inbox members: an agent cannot change members (403)', agentMembersAdd.status === 403, agentMembersAdd.json);
+    const removedMember = await call(memberRoute.DELETE, ownerKey, 'DELETE', `/api/v1/inbox/inboxes/${inboxId}/members/${members.member}`, { id: inboxId, memberId: members.member });
+    check('inbox members: an Owner removes a member', removedMember.status === 200
+      && !(removedMember.json.data?.members ?? []).some((m: { id: string }) => m.id === members.member), removedMember.json);
+    const removedTool = await tool(ownerKey, 'remove_email_inbox_member', { inbox_id: inboxId, member_or_group_id: members.owner });
+    check('inbox members mcp: remove_email_inbox_member takes the Owner out again', removedTool.result.ok === true, removedTool.result);
+
     const agentList = await call(inboxes.GET, agentKey, 'GET', '/api/v1/inbox/inboxes');
     check('email setup: an agent cannot read the inbox settings (403)', agentList.status === 403, agentList.json);
 

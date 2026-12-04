@@ -164,6 +164,15 @@ export function managesInboxesForRead(ctx: InboxContext): boolean {
     && (ctx.scopes.includes('inbound_email.manage') || ctx.scopes.includes('inbound_email.read'));
 }
 
+/**
+ * Receiving setup (Settings > Email > Mail server): the relay domain and the
+ * workspace's own sender rules. inbound_email.setup, in the app or on the key
+ * and its member (20261205200000_email_groups.sql).
+ */
+export function holdsEmailSetup(ctx: InboxContext): boolean {
+  return ctx.scopes ? apiKeyAllows(ctx.access, ctx.scopes, 'inbound_email.setup') : accessAllows(ctx.access, 'inbound_email.setup', 'app');
+}
+
 /** Sender rules apply to every inbox, so seeing and changing them takes managing inboxes. */
 export function assertCanManageInboxes(ctx: InboxContext) {
   if (!canManageInboxes(ctx)) throw new InboxError(403, 'Sender rules apply to every inbox, so they need permission to manage inboxes.');

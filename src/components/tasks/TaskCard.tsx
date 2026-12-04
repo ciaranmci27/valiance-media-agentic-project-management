@@ -25,6 +25,7 @@ import { UnreadLabel, useCardUnread } from './TaskUnread';
 import { subtaskProgress } from '@/lib/subtasks';
 import { createdLabel, lastActivityAt, taskTimesTooltip, timeAgo } from '@/lib/task-times';
 import { formatCalendarDay } from '@/lib/time-format';
+import { useAskAiAction } from '@/components/chat/useAskAi';
 import { useSubtaskMenuActions } from './MakeSubtaskDialog';
 import { useMoveTaskMenuAction } from './MoveTaskDialog';
 import { SubtaskRing, SUBTASK_STATUS_RING as STATUS_RING } from './SubtaskRing';
@@ -130,8 +131,10 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
 
   const subtaskMenu = useSubtaskMenuActions(task, canEdit);
   const moveMenu = useMoveTaskMenuAction(task, canEdit);
+  const askAi = useAskAiAction(task);
   const actions: RowAction[] = [
     ...(onView ? [{ label: 'Open', icon: <PanelRight size={14} />, onClick: () => onView(task) }] : []),
+    ...askAi,
     ...(canEdit && onMove
       ? MOVE_ORDER.filter(s => s !== task.status).map((status, i) => ({
           label: `Move to ${TASK_STATUS_LABELS[status]}`,

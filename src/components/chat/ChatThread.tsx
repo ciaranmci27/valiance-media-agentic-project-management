@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowDown, ArrowUp, CheckSquare, FolderKanban, RefreshCw, X } from 'lucide-react';
 import { useRead } from '@/lib/query-cache';
@@ -8,8 +9,8 @@ import { appChatThreadRead, useOpenQuestions } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { formatDay, formatFull, formatTime } from '@/lib/time-format';
 import {
-  APP_CHAT_SEEN_EVERY_MS, APP_CHAT_TEXT_MAX, contextLabel, groupChatMessages, idsIn,
-  type AppChatAgent, type AppChatContext, type AppChatMessageView, type AppChatThread,
+  APP_CHAT_SEEN_EVERY_MS, APP_CHAT_TEXT_MAX, APP_CHAT_UNCLAIMED_TYPING_MS, chatWait, contextLabel, noticeParts, groupChatMessages, idsIn,
+  type AppChatAgent, type AppChatContext, type AppChatMessageView, type AppChatThread, type AppChatWait,
 } from '@/lib/chat/app-chat';
 import { discardAppChat, markAppChatRead, retryAppChat, sendAppChat, useOutbox } from '@/lib/chat/app-chat-client';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
@@ -21,7 +22,7 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { QuestionCard } from '@/components/questions/QuestionCard';
 import { chatProviderLabel } from '@/lib/chat/types';
-import { presenceOfChat } from './chat-ui';
+import { chatPresence } from './chat-ui';
 
 /**
  * One conversation with an agent, as an IM thread: grouped bubbles per
@@ -66,7 +67,7 @@ export function ChatThread({ agentId, agentHint, context, onClearContext, autoFo
     for (const item of outbox) {
       if (savedClients.has(item.clientId) || seen.has(item.clientId)) continue;
       list.push({
-        id: item.clientId, key: item.clientId, from: 'me', text: item.text, at: item.at, provider: 'app', status: null, context: item.context,
+        id: item.clientId, key: item.clientId, from: 'me', text: item.text, at: item.at, provider: 'app', status: null, hold: null, context: item.context,
         reply_to: null, client_id: item.clientId, attachments: [], delivery: item.state, error: item.error,
       });
     }
@@ -137,7 +138,31 @@ export function ChatThread({ agentId, agentHint, context, onClearContext, autoFo
     return () => window.clearTimeout(timer);
   }, [workingUntil, now]);
   const working = workingUntil > now;
-  useLayoutEffect(() => { if (working && atBottom.current) scrollToBottom(true); }, [working, scrollToBottom]);
+  // How your newest message stands: the typing bubble from Send until the answer lands, or why it waits.
+  const wait = useMemo(() => chatWait({ messages: items, working, agent, now }), [items, working, agent, now]);
+  // Unclaimed dots end APP_CHAT_UNCLAIMED_TYPING_MS after you send: one timer to that moment.
+  const newestMineAt = useMemo(() => [...items].reverse().find((m) => m.from === 'me')?.at ?? null, [items]);
+  useEffect(() => {
+    if (wait?.kind !== 'typing' || wait.claimed || !newestMineAt) return;
+    const left = Date.parse(newestMineAt) + APP_CHAT_UNCLAIMED_TYPING_MS - Date.now();
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, left) + 50);
+    return () => window.clearTimeout(timer);
+  }, [wait, newestMineAt]);
+  const waitKind = wait?.kind ?? null;
+  // When the dots go (the answer landed), they fade out for a moment rather than vanish.
+  const [leavingTyping, setLeavingTyping] = useState(false);
+  const wasTyping = useRef(false);
+  useEffect(() => {
+    const typing = waitKind === 'typing';
+    if (wasTyping.current && !typing && !waitKind) {
+      setLeavingTyping(true);
+      const timer = window.setTimeout(() => setLeavingTyping(false), 160);
+      wasTyping.current = false;
+      return () => window.clearTimeout(timer);
+    }
+    wasTyping.current = typing;
+  }, [waitKind]);
+  useLayoutEffect(() => { if (waitKind && atBottom.current) scrollToBottom(true); }, [waitKind, scrollToBottom]);
 
   const showOlder = async () => {
     const first = items.find((m) => !m.delivery);
@@ -175,12 +200,23 @@ export function ChatThread({ agentId, agentHint, context, onClearContext, autoFo
             <li key={group.key}>
               {group.day && <DayLabel day={group.day} />}
               {group.from === 'app'
-                ? <AppLine message={group.messages[0]} />
+                ? <AppLine message={group.messages[0]} onNavigate={onNavigate} />
                 : <Group from={group.from} messages={group.messages} agent={agent} onNavigate={onNavigate} />}
             </li>
           ))}
         </ol>
-        {working && agent && <WorkingRow agent={agent} />}
+        {wait && agent && (
+          <WaitRow
+            agent={agent}
+            wait={wait}
+            // Try again sends the same words and what they were about as a new request; the old one stays as it was.
+            onRetry={() => {
+              const mine = [...items].reverse().find((m) => m.from === 'me');
+              if (mine) { sendAppChat(agentId, mine.text, mine.context ?? null); requestAnimationFrame(() => scrollToBottom(true)); }
+            }}
+          />
+        )}
+        {!wait && agent && leavingTyping && <TypingBubble agent={agent} claimed={false} leaving />}
       </div>
 
       {unseen > 0 && (
@@ -193,6 +229,7 @@ export function ChatThread({ agentId, agentHint, context, onClearContext, autoFo
 
       <Composer
         agent={agent}
+        away={wait?.kind === 'away' || items[items.length - 1]?.from === 'app'}
         context={context ?? null}
         onClearContext={onClearContext}
         autoFocus={autoFocus}
@@ -231,9 +268,21 @@ function DayLabel({ day }: { day: string }) {
 }
 
 /** A line the app itself said (held, not available, asks its managers first). */
-function AppLine({ message }: { message: AppChatMessageView }) {
+function AppLine({ message, onNavigate }: { message: AppChatMessageView; onNavigate?: () => void }) {
+  // With a link, the path on its last line is the link: the words alone are shown.
+  const words = message.link ? noticeParts(message.text).text : message.text;
   return (
-    <p className="mx-auto max-w-[85%] text-center text-xs leading-relaxed text-zinc-400">{message.text}</p>
+    <p className="mx-auto max-w-[85%] text-center text-xs leading-relaxed text-zinc-400">
+      {words}
+      {message.link && (
+        <>
+          {' '}
+          <Link href={message.link.path} onClick={onNavigate} className="whitespace-nowrap font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-brand-500">
+            {message.link.label}
+          </Link>
+        </>
+      )}
+    </p>
   );
 }
 
@@ -258,6 +307,7 @@ function Group({ from, messages, agent, onNavigate }: { from: 'me' | 'agent'; me
 function GroupMeta({ mine, last, channel, agentName }: { mine: boolean; last: Item; channel: string | null; agentName: string | null }) {
   const state = last.delivery === 'sending' ? 'Sending'
     : last.delivery === 'failed' ? 'Not sent'
+      : mine && last.hold === 'approval' ? 'Needs approval'
       : mine && last.status === 'not_sent' ? 'Not sent'
         : mine && last.status === 'waiting' ? 'Sent'
           : null;
@@ -370,25 +420,61 @@ function ContextTag({ context, mine }: { context: AppChatContext; mine: boolean 
   );
 }
 
-function WorkingRow({ agent }: { agent: AppChatAgent }) {
+/** The agent's typing bubble: fades and grows in, and fades out when it goes (TypingRow keeps it a moment for that). */
+function TypingBubble({ agent, claimed, leaving = false }: { agent: AppChatAgent; claimed: boolean; leaving?: boolean }) {
   return (
-    <div className="mt-3 flex items-center gap-2" role="status">
-      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" presence="working" label={`${agent.name} is working`} />
-      <div className={`inline-flex items-center gap-1 rounded-2xl rounded-bl-md px-3.5 py-2.5 ${BUBBLE_AGENT}`}>
-        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
+    <div className={`${leaving ? 'chat-typing-out' : 'chat-typing-in'} mt-3 flex items-end gap-2`}>
+      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" />
+      <div className={`inline-flex h-9 items-center gap-[5px] rounded-2xl rounded-bl-md px-3.5 ${BUBBLE_AGENT}`} aria-hidden="true">
+        <span className="chat-dot h-2 w-2 rounded-full bg-zinc-400" />
+        <span className="chat-dot h-2 w-2 rounded-full bg-zinc-400" />
+        <span className="chat-dot h-2 w-2 rounded-full bg-zinc-400" />
       </div>
-      <span className="text-xs text-zinc-400">{agent.name} is working</span>
+      <span className="sr-only" role="status" aria-live="polite">{leaving ? '' : claimed ? `${agent.name} is working on it` : `${agent.name} has your message`}</span>
     </div>
   );
+}
+
+const AWAY_WORDS: Record<Extract<AppChatWait, { kind: 'away' }>['why'], string> = {
+  paused: 'is paused right now',
+  on_hold: 'is on hold right now',
+  getting_ready: 'is getting ready',
+  offline: 'is offline right now',
+};
+
+/**
+ * Under your newest message: the agent's typing bubble from the moment you
+ * send until its answer lands, as in any messaging app; or, when it truly
+ * cannot answer now, one plain line saying so (it answers when it is back).
+ */
+function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatWait; onRetry: () => void }) {
+  if (wait.kind === 'unanswered') {
+    return (
+      <div className="animate-fadeIn mt-3 flex items-center gap-2" role="status">
+        <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
+        <p className="min-w-0 text-xs leading-relaxed text-zinc-400">{agent.name} couldn&apos;t answer this.</p>
+        <Button variant="ghost" size="sm" icon={<RefreshCw size={13} />} onClick={onRetry}>Try again</Button>
+      </div>
+    );
+  }
+  if (wait.kind === 'away') {
+    return (
+      <div className="animate-fadeIn mt-3 flex items-center gap-2" role="status">
+        <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
+        <p className="min-w-0 text-xs leading-relaxed text-zinc-400">
+          {agent.name} {AWAY_WORDS[wait.why]}. It will answer when it&apos;s back.
+        </p>
+      </div>
+    );
+  }
+  return <TypingBubble agent={agent} claimed={wait.claimed} />;
 }
 
 /** The first look at an agent: who it is and three ways to start. */
 function AgentIntro({ agent, examples, onPick }: { agent: AppChatAgent; examples: string[]; onPick: (text: string) => void }) {
   return (
     <div className="flex min-h-full flex-col items-center justify-center px-2 py-8 text-center">
-      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="lg" presence={presenceOfChat(agent)} />
+      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="lg" {...chatPresence(agent)} />
       <h3 className="mt-3 text-base font-semibold text-white">{agent.name}</h3>
       <p className="mt-0.5 text-xs text-zinc-400">{agent.role ?? (agent.kind === 'assistant' ? 'Your assistant' : 'Company AI')}{agent.state_words ? ` · ${agent.state_words}` : ''}</p>
       <p className="mt-3 max-w-xs text-sm text-zinc-400">
@@ -417,8 +503,10 @@ function AgentIntro({ agent, examples, onPick }: { agent: AppChatAgent; examples
 
 // ── The composer ─────────────────────────────────────────────────────────
 
-function Composer({ agent, context, onClearContext, onSend, autoFocus }: {
+function Composer({ agent, away, context, onClearContext, onSend, autoFocus }: {
   agent: AppChatAgent | null;
+  /** The thread already says the agent is away (the line under your message, or the app's own notice). */
+  away: boolean;
   context: AppChatContext | null;
   onClearContext?: () => void;
   onSend: (text: string) => void;
@@ -445,7 +533,7 @@ function Composer({ agent, context, onClearContext, onSend, autoFocus }: {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const quiet = agent && agent.state !== 'ready' && agent.state !== 'working' ? agent.state_words : null;
+  const quiet = agent && !away && agent.state !== 'ready' && agent.state !== 'working' ? agent.state_words : null;
   return (
     <div ref={holder} className="flex-shrink-0 border-t border-white/[0.06] px-4 pb-4 pt-3 sm:px-5">
       {(context || quiet) && (

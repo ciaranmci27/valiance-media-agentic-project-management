@@ -62,6 +62,8 @@ async function seed(db: PGlite) {
     -- Apply automatically is on here, so the plans below exercise applying; "Suggestions first" turns it off.
     INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode, auto_apply)
       VALUES ('${ids.inbox}', 'Planner', 'planner@agency.example', '${ids.planner}', 'plans', true);
+    -- Shared inboxes are read by their members (20261205200000_email_groups.sql, which made every Owner one).
+    INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ('${ids.inbox}', '${ids.owner}') ON CONFLICT DO NOTHING;
   `);
   const permissions = ['inbound_email.read', 'inbound_email.triage', 'inbound_email.signal', 'tasks.read', 'tasks.create', 'tasks.manage_all',
     'projects.read', 'projects.read_all', 'reminders.manage_own', 'files.read', 'files.upload', 'project_context.manage', 'leads.manage'];

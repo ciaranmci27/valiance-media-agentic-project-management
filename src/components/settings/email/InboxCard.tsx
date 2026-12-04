@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { AlertTriangle, Loader2, Pencil } from 'lucide-react';
+import { AlertTriangle, Loader2, Pencil, Users } from 'lucide-react';
+import { IconButton } from '@/components/ui/IconButton';
 import { Badge } from '@/components/ui/Badge';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -32,6 +33,7 @@ export function InboxCard({
   editing,
   onEdit,
   onToggle,
+  onMembers,
 }: {
   inbox: InboxSettings;
   team: TeamMember[];
@@ -43,6 +45,8 @@ export function InboxCard({
   editing: boolean;
   onEdit: () => void;
   onToggle: () => void;
+  /** Opens its members (people and groups, member or handler). */
+  onMembers?: () => void;
 }) {
   const memberName = (id: string) => team.find((m) => m.id === id)?.name ?? 'Unknown member';
   const handler = inbox.handler_member_id ? team.find((m) => m.id === inbox.handler_member_id) ?? null : null;
@@ -88,6 +92,7 @@ export function InboxCard({
           {toggling && (
             <Loader2 size={14} className="animate-spin text-zinc-400 motion-reduce:animate-none" role="status" aria-label={`Saving ${inbox.name}`} />
           )}
+          {onMembers && <IconButton icon={<Users />} size="sm" label={`Members of ${inbox.name}`} onClick={onMembers} />}
           <Tooltip content="Edit">
             <button
               type="button"
@@ -141,8 +146,14 @@ export function InboxCard({
           </dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-zinc-400">{handler ? 'Who else can read it' : 'Who can read it'}</dt>
-          <dd className="text-zinc-200 break-words">{others.length ? others.join(', ') : 'Nobody else'}</dd>
+          <dt className="text-zinc-400">{handler ? 'Other members' : 'Members'}</dt>
+          <dd className="text-zinc-200 break-words">
+            {onMembers ? (
+              <button type="button" onClick={onMembers} className="rounded text-left text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                {others.length ? others.join(', ') : 'Nobody else yet. Add members'}
+              </button>
+            ) : others.length ? others.join(', ') : 'Nobody else'}
+          </dd>
         </div>
         <div className="min-w-0">
           <dt className="text-zinc-400">Keeps mail for</dt>

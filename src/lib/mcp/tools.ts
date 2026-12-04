@@ -2076,7 +2076,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'create_agent',
     lead: 'Add an AI agent to the team.',
     detail:
-      "Owner keys only (team.manage, AI agents module), as on the Team page. email is an address only this agent uses: it gets no sign-in link and works through keys. title (shown with its name), avatar and agent_profile (which MCP tools it sees) are optional. Then set_agent_projects, set_agent_rules, create_api_key and create_webhook_endpoint, and check everything with get_agent_setup. Answers with the member.",
+      "Needs team.manage and agents.hire (Owners by default, grantable), with the AI agents module on, as on the Team page. email is an address only this agent uses: it gets no sign-in link and works through keys. title (shown with its name), avatar and agent_profile (which MCP tools it sees) are optional. Then set_agent_projects, set_agent_rules, create_api_key and create_webhook_endpoint, and check everything with get_agent_setup. Answers with the member.",
     input: z.object({
       name: z.string().min(1).max(100),
       email: z.email('email must be an email address'),
@@ -2098,7 +2098,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'hire_agent',
     lead: 'Hire an agent in one call, as the Hire screen does.',
     detail:
-      "Owner keys only (team.manage, AI agents module). Makes the agent (no sign-in), applies template_key (list_agent_templates: its role, profile, rules and limits), makes owner_ids its owners (you when none are named), gives it project_ids with each project's settings and instructions in project_settings (keyed by project id, checked against the template's fields), sets rules, and with create_key makes a key carrying scopes (default: the template's). A scope the agent role lacks is given to this agent alone (scopes_beyond_role), such as agents.act_for to act for people. Everything is checked before anything is written; a failure partway undoes it (500 hire_incomplete names what stays). The key's secret is in this answer only: hand it to the person or the agent's host now. Answers with the agent, its assignments, the key and how its host connects. It starts with safe limits unless you send limits, and its key ends after 90 days unless you send key_expires_in_days. In an AI setup session the key carries at most the template's powers, and sensitive ones wait for the Owner's Allow (needs_owner_confirm). No idempotency_key: after a timeout, list_agents before trying again.",
+      "Needs team.manage and agents.hire (Owners by default, grantable), with the AI agents module on. Makes the agent (no sign-in), applies template_key (list_agent_templates: its role, profile, rules and limits), makes owner_ids its owners (you when none are named), gives it project_ids with each project's settings and instructions in project_settings (keyed by project id, checked against the template's fields), sets rules, and with create_key makes a key carrying scopes (default: the template's). A scope the agent role lacks is given to this agent alone (scopes_beyond_role), such as agents.act_for to act for people. Everything is checked before anything is written; a failure partway undoes it (500 hire_incomplete names what stays). The key's secret is in this answer only: hand it to the person or the agent's host now. Answers with the agent, its assignments, the key and how its host connects. It starts with safe limits unless you send limits, and its key ends after 90 days unless you send key_expires_in_days. In an AI setup session the key carries at most the template's powers, and sensitive ones wait for the Owner's Allow (needs_owner_confirm). No idempotency_key: after a timeout, list_agents before trying again.",
     input: z.object({
       name: z.string().min(1).max(100),
       title: z.string().max(80).optional(),
@@ -2123,6 +2123,7 @@ export const PM_TOOLS: PmTool[] = [
         status: z.enum(['active', 'paused']).optional(),
       }).strict()).optional().describe("Per project id: the template's settings fields and instructions for that project only"),
       create_key: z.boolean().optional(),
+      runtime_hosted: z.boolean().optional().describe('Run it on the AI server: the AI server collects its key (with scopes, else the template\'s), so leave create_key off'),
       key_name: z.string().min(1).max(100).optional(),
       scopes: z.array(z.string().max(100)).max(100).optional().describe("The key's scopes; left out, the template's"),
       key_expires_in_days: z.number().int().min(1).max(3650).nullable().optional().describe('Days its key lasts, or null for until revoked; left out, the workspace agent key lifetime, else 90'),
@@ -2234,7 +2235,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_agent',
     lead: "Change an agent's name, rules, owners, limits or pause.",
-    detail: "For an Owner, team.manage or one of the agent's owners (403 not_agent_owner otherwise). Send only what changes: name, title, description, avatar_url, agent_role (null clears it), rules (self_assign, close_policy, create_policy, escalate_to, escalate_to_group). owner_ids replaces its owners (people, never agents) and owner_group_ids its owner groups (any member manages it); both are for an Owner or one of its owners. limits (max_concurrent_runs, rate_per_minute, budget_usd, budget_tokens, budget_period, max_run_spend_cents, write_rate_per_minute, send_rate_per_minute; null clears one) is a workspace Owner's only (403 owner_only). paused true stops its writes (reads, heartbeats and telemetry go on; other writes answer 423 agent_paused), false resumes it. max_copies (1 to 100): copies of it that may hold work at once (a run, a claim or a running timer per instance_id), for a person who may manage it, never an agent (403 people_only). Keys stay create_api_key's.",
+    detail: "For an Owner, team.manage or one of the agent's owners (403 not_agent_owner otherwise). Send only what changes: name, title, description, avatar_url, agent_role (null clears it), rules (self_assign, close_policy, create_policy, escalate_to, escalate_to_group). owner_ids replaces its owners (people, never agents) and owner_group_ids its owner groups (any member manages it); both are for an Owner or one of its owners. limits (max_concurrent_runs, rate_per_minute, budget_usd, budget_tokens, budget_period, max_run_spend_cents, write_rate_per_minute, send_rate_per_minute; null clears one) is a workspace Owner's only (403 owner_only). paused true stops its writes (reads, heartbeats and telemetry go on; other writes answer 423 agent_paused), false resumes it. max_copies (1 to 100): copies of it that may hold work at once (a run, a claim or a running timer per instance_id), for a person who may manage it, never an agent (403 people_only). runtime_hosted (a workspace Owner only, a company agent only): true runs it on the AI server, which lists it and collects its key; its newest key made by hand stops working within a minute, when the AI server replaces it with its own (other keys made by hand keep working until revoked). false stops the AI server listing it and revokes the keys it collected. Keys stay create_api_key's.",
     input: z.object({
       agent_id: id('agent_id'),
       name: z.string().min(1).max(100).optional(),
@@ -2254,8 +2255,9 @@ export const PM_TOOLS: PmTool[] = [
       limits: agentLimitsPatchSchema.optional(),
       paused: z.boolean().optional(),
       max_copies: z.number().int().min(1).max(100).optional(),
+      runtime_hosted: z.boolean().optional().describe('A workspace Owner only: true runs this company agent on the AI server (its newest key made by hand stops working within a minute, when the AI server replaces it with its own (other keys made by hand keep working until revoked)), false stops the AI server listing it and revokes the keys it collected'),
     }).strict().refine(
-      atLeastOne(['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'owner_ids', 'owner_group_ids', 'limits', 'paused', 'max_copies']),
+      atLeastOne(['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'owner_ids', 'owner_group_ids', 'limits', 'paused', 'max_copies', 'runtime_hosted']),
       'Send at least one field to change',
     ),
     permission: 'team.read',
@@ -2434,7 +2436,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'rotate_api_key',
     lead: 'Replace a key, keeping the old one alive for a while.',
-    detail: "Needs api_keys.manage_all (an Owner's key for an agent's key), or assistants.provision for a personal agent's key. The new key has the same member, scopes and name; the old one keeps working for overlap_hours (default 24, 0 to 168; your own key: 1 hour at most), then stops. A key is replaced once: rotate the new one next time. The answer's secret is the only copy: hand it to the host now, before the old key stops. No idempotency_key.",
+    detail: "Needs api_keys.manage_all (an Owner's key for an agent's key), or assistants.provision for a personal agent's key. The new key has the same member, scopes and name; the old one keeps working for overlap_hours (default 24, 0 to 168; your own key: 1 hour at most), then stops. A key is replaced once: rotate the new one next time. The AI server key is never rotated (409 ai_server_key_rotate): an Owner replaces it in AI > Setup > AI server. The answer's secret is the only copy: hand it to the host now, before the old key stops. No idempotency_key.",
     input: z.object({ key_id: id('key_id'), overlap_hours: z.number().min(0).max(168).optional() }).strict(),
     permission: ['api_keys.manage_all', 'assistants.provision'],
     method: 'POST',
@@ -2509,9 +2511,9 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_chat_messages',
     lead: 'List chat messages sent to you.',
-    detail: `For a person's own assistant, or a company agent on a company chat connection. status pending (the default: messages no webhook was sent for, waiting for you), notified, replied, handled, unrouted, context (channel messages recorded for you to know, never to answer) or all; limit 1 to 100. wait (0 to ${LONG_POLL.maxWaitSeconds} seconds) holds an empty answer until a message arrives, for a harness with no webhook; at most ${LONG_POLL.maxConcurrentWaitsPerKey} waits open per key. Each has its text, person, provider, connection_kind, channel, is_request and the thread so far, oldest first. Answer each request with reply_in_chat, or mark_chat_handled when no answer is needed.`,
+    detail: `For a person's own assistant, or a company agent on a company chat connection. status pending (the default: messages no webhook was sent for, waiting for you, and requests marked unanswered in the last day, which you can still answer), notified, replied, handled, unrouted, context (channel messages recorded for you to know, never to answer), unanswered (nobody answered in time and the person was told; a late reply_in_chat still lands) or all; limit 1 to 100. wait (0 to ${LONG_POLL.maxWaitSeconds} seconds) holds an empty answer until a message arrives, for a harness with no webhook; at most ${LONG_POLL.maxConcurrentWaitsPerKey} waits open per key. Each has its text, person, provider, connection_kind, channel, is_request and the thread so far, oldest first. Answer each request with reply_in_chat, or mark_chat_handled when no answer is needed.`,
     input: z.object({
-      status: z.enum(['pending', 'notified', 'replied', 'handled', 'unrouted', 'context', 'all']).optional(),
+      status: z.enum(['pending', 'notified', 'replied', 'handled', 'unrouted', 'context', 'unanswered', 'all']).optional(),
       limit: z.number().int().min(1).max(100).optional(),
       wait: z.number().int().min(0).max(LONG_POLL.maxWaitSeconds).optional(),
     }).strict(),
@@ -2774,6 +2776,7 @@ export const PM_TOOLS: PmTool[] = [
       key_id: id('key_id'),
       agent_ids: z.array(id('agent_id')).max(200),
       all_assistants: z.boolean().optional().describe('Also serve every active assistant (personal agent), including ones made later; left out, unchanged'),
+      all_runtime_agents: z.boolean().optional().describe('Also serve every active company agent set to run on the AI server, including ones hired later; left out, unchanged'),
     }).strict(),
     permission: 'api_keys.manage_all',
     module: 'agents',
@@ -2781,6 +2784,28 @@ export const PM_TOOLS: PmTool[] = [
     path: '/api/v1/api-keys/{id}/agents',
     idempotent: true,
     request: ({ key_id, ...body }) => ({ params: { id: key_id }, body }),
+  }),
+  routeTool({
+    name: 'get_ai_server_status',
+    lead: 'Read whether the AI server is connected and working.',
+    detail: "An Owner's only. The AI server runs every assistant and every company agent set to run on it. Answers app_version (the standard runtime's image tag), its keys (never a secret) each with its last heartbeat (version, provider, provider_ready, feed_connected, agents_hosted, chat_workers, errors, reported_at), the newest heartbeat, the agents it runs ({ total, assistants, company, needs_key }) and how many hold a key it collected. A heartbeat older than 3 minutes means the runtime stopped reaching the app. Making the AI server key is app only (AI > Setup > AI server): it is a secret that never passes through an agent.",
+    input: z.object({}).strict(),
+    permission: 'api_keys.manage_all',
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/ai-server/status',
+    request: () => ({}),
+  }),
+  routeTool({
+    name: 'move_ai_server_runtime',
+    lead: 'Hand the AI server key to the waiting server.',
+    detail: "An Owner's only. One live runtime runs on an AI server key; a second one is refused (runtime_already_connected) and shows in get_ai_server_status as the key's heartbeat.rival. This accepts that one: it takes over at its next beat and the old one is refused. 409 no_other_runtime when none is waiting.",
+    input: z.object({ key_id: id('key_id') }).strict(),
+    permission: 'api_keys.manage_all',
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/ai-server/keys/{id}/move-runtime',
+    request: ({ key_id }) => ({ params: { id: key_id } }),
   }),
   routeTool({
     name: 'list_webhook_endpoints',
@@ -2911,7 +2936,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'import_agent_config',
     lead: 'Create or update an agent from an exported document.',
     detail:
-      "Needs team.manage. Without agent_id it adds a new agent (Owner keys only; email is an address only it uses, name overrides the document's); with agent_id it updates that agent. Projects and the escalation target match by id, then by name, among what you reach; what does not match is listed in unmatched, and parts your key cannot change in not_applied. Projects are only added. Keys are made only with create_keys, new webhook endpoints only with create_webhooks, and their secrets are in this answer only. dry_run true answers the plan and changes nothing: run it first. No idempotency_key: on a timeout, get_agent_setup before trying again.",
+      "Needs team.manage. Without agent_id it adds a new agent (hiring it: agents.hire, Owners by default; email is an address only it uses, name overrides the document's); with agent_id it updates that agent. Projects and the escalation target match by id, then by name, among what you reach; what does not match is listed in unmatched, and parts your key cannot change in not_applied. Projects are only added. Keys are made only with create_keys, new webhook endpoints only with create_webhooks, and their secrets are in this answer only. dry_run true answers the plan and changes nothing: run it first. No idempotency_key: on a timeout, get_agent_setup before trying again.",
     input: z.object({
       document: z.record(z.string(), z.unknown()).describe('The document export_agent_config answered'),
       agent_id: id('agent_id').optional(),

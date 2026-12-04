@@ -14,6 +14,7 @@ import { LoadErrorBanner } from '@/components/layout/LoadErrorBanner';
 import { UpdateNotice } from '@/components/settings/updates/UpdateNotice';
 import { KeyboardShortcuts } from '@/components/layout/KeyboardShortcuts';
 import { AskHost } from '@/components/chat/AskPanel';
+import { AskButton } from '@/components/chat/AskButton';
 import { ToastContainer } from '@/components/ui/Toast';
 import { BrandLoader } from '@/components/ui/BrandLoader';
 import { Button } from '@/components/ui/Button';
@@ -135,7 +136,7 @@ function StoreGate({ children }: { children: React.ReactNode }) {
       {ready && !isWelcomePath(pathname) && (
         <>
           <Sidebar />
-          <main className="lg:ml-60 min-h-screen">
+          <main className="app-main lg:ml-60 min-h-screen">
             <DemoBanner />
             <LoadErrorBanner />
             <UpdateNotice />
@@ -143,6 +144,7 @@ function StoreGate({ children }: { children: React.ReactNode }) {
           </main>
           <KeyboardShortcuts />
           <AskHost />
+          <AskButton />
         </>
       )}
     </>

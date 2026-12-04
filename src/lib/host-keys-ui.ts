@@ -16,6 +16,8 @@ export interface HostKeyAgents {
   agent_ids: string[];
   /** It also runs every assistant, including new ones (false before 20261204900000_ai_server.sql). */
   all_assistants?: boolean;
+  /** It also runs every company agent set to run on the AI server (false before 20261205100000_ai_server_runtime.sql). */
+  all_runtime_agents?: boolean;
   /** Everyone it runs now: the ticked agents, plus every active assistant while all_assistants is on. */
   agents: { id: string; name: string; status: string }[];
 }
@@ -89,11 +91,13 @@ export function hostServesSummary(agents: readonly HostKeyAgents['agents'][numbe
  * "every assistant" while it runs them all: "Runs Alexa and every
  * assistant", "Runs every assistant".
  */
-export function hostRunsLine(view: Pick<HostKeyAgents, 'agent_ids' | 'agents' | 'all_assistants'>, verb = 'Runs'): string {
+export function hostRunsLine(view: Pick<HostKeyAgents, 'agent_ids' | 'agents' | 'all_assistants' | 'all_runtime_agents'>, verb = 'Runs'): string {
   const listed = view.agents.filter((a) => view.agent_ids.includes(a.id));
-  if (!view.all_assistants) return hostServesSummary(listed, verb);
+  if (!view.all_assistants && !view.all_runtime_agents) return hostServesSummary(listed, verb);
   const active = listed.filter((a) => a.status === 'active').map((a) => a.name.trim() || 'Unnamed agent');
-  const line = `${verb} ${active.length ? `${active.join(', ')} and ` : ''}every assistant`;
+  const every = view.all_assistants && view.all_runtime_agents ? 'every assistant and every agent set to run on the AI server'
+    : view.all_assistants ? 'every assistant' : 'every agent set to run on the AI server';
+  const line = `${verb} ${active.length ? `${active.join(', ')} and ` : ''}${every}`;
   const rest = hostServesSummary(listed.filter((a) => a.status !== 'active'), verb);
   return rest.includes('. ') ? `${line}${rest.slice(rest.indexOf('. '))}` : line;
 }

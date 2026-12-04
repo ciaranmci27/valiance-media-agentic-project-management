@@ -26,10 +26,15 @@ export const SENDER_RULE_ACTIONS: { value: Action; label: string; description: s
  * mail or only this topic, and what to do with it. Filtering can also clear
  * this thread's open mail from the sender now.
  */
-export function SenderRuleDialog({ isOpen, onClose, threadId, message, agentName, onSaved }: {
+export function SenderRuleDialog({ isOpen, onClose, threadId, inboxId, inboxName, canEveryInbox = false, message, agentName, onSaved }: {
   isOpen: boolean;
   onClose: () => void;
   threadId: string;
+  /** The thread's inbox: a rule for it alone is anyone's who may make rules. */
+  inboxId: string;
+  inboxName: string;
+  /** inbound_email.setup: a rule for every inbox is offered too. */
+  canEveryInbox?: boolean;
   message: InboxMessage;
   agentName: string;
   onSaved: () => Promise<void> | void;
@@ -42,6 +47,8 @@ export function SenderRuleDialog({ isOpen, onClose, threadId, message, agentName
   const [scope, setScope] = useState<'address' | 'domain'>('address');
   const [topicOnly, setTopicOnly] = useState<'topic' | 'all'>(topic ? 'topic' : 'all');
   const [action, setAction] = useState<Action>('ignore');
+  // Without receiving setup, only this inbox; with it, every inbox stays the default, as before.
+  const [where, setWhere] = useState<'inbox' | 'workspace'>(canEveryInbox ? 'workspace' : 'inbox');
   const [filterNow, setFilterNow] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -61,6 +68,7 @@ export function SenderRuleDialog({ isOpen, onClose, threadId, message, agentName
         topic: topic && topicOnly === 'topic' ? topic : null,
         action,
         thread_id: action === 'ignore' && filterNow ? threadId : null,
+        ...(where === 'inbox' ? { scope: 'inbox' as const, inbox_id: inboxId } : { scope: 'workspace' as const }),
       });
       toast('success', result.filtered > 0 ? `Rule saved. ${result.filtered} open ${result.filtered === 1 ? 'email' : 'emails'} filtered.` : 'Rule saved. It applies to mail from now on.');
       await onSaved();
@@ -104,6 +112,19 @@ export function SenderRuleDialog({ isOpen, onClose, threadId, message, agentName
           />
         )}
         <RadioGroup label="What happens" value={action} onChange={setAction} options={actions} />
+        {canEveryInbox ? (
+          <RadioGroup
+            label="Where"
+            value={where}
+            onChange={setWhere}
+            options={[
+              { value: 'inbox', label: 'This inbox only', description: `Only mail that reaches ${inboxName}.` },
+              { value: 'workspace', label: 'Every inbox', description: 'Mail from them anywhere in the workspace.' },
+            ]}
+          />
+        ) : (
+          <p className="text-xs text-zinc-400">This rule is for {inboxName} only.</p>
+        )}
         {action === 'ignore' && (
           <Checkbox checked={filterNow} onChange={setFilterNow} label="Filter this thread's open mail from them now" />
         )}

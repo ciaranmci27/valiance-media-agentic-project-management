@@ -156,6 +156,43 @@ async function main() {
     check('shortcut: Alt+J off a Mac and Cmd+J on one; never Ctrl+J', isAskShortcut(key({ altKey: true }), false) && !isAskShortcut(key({ ctrlKey: true }), false)
       && isAskShortcut(key({ metaKey: true }), true) && !isAskShortcut(key({ ctrlKey: true }), true) && !isAskShortcut(key({ altKey: true, shiftKey: true }), false));
 
+    // ── How your newest message stands (the row under it) ────────────────
+    const { chatWait } = await import('../src/lib/chat/app-chat');
+    const ready = { state: 'ready' as const, state_words: null };
+    const justNow = new Date().toISOString();
+    const mineWaiting = { from: 'me' as const, status: 'waiting' as const, hold: null, at: justNow };
+    check('wait: right after Send (sending) the typing bubble shows at once, not claimed', JSON.stringify(chatWait({ messages: [{ from: 'me', status: null, delivery: 'sending', at: justNow }], working: false, agent: ready, now: Date.now() })) === JSON.stringify({ kind: 'typing', claimed: false }));
+    check('wait: sent and not picked up yet, still the typing bubble', chatWait({ messages: [mineWaiting], working: false, agent: ready, now: Date.now() })?.kind === 'typing');
+    check('wait: once claimed or typing, claimed', JSON.stringify(chatWait({ messages: [mineWaiting], working: true, agent: ready, now: Date.now() })) === JSON.stringify({ kind: 'typing', claimed: true }));
+    const longAgo = new Date(Date.now() - 3 * 60_000).toISOString();
+    check('wait: a message nobody picked up for over 2 minutes shows no dots (it reads Sent); claimed, any age shows them', chatWait({ messages: [{ ...mineWaiting, at: longAgo }], working: false, agent: ready, now: Date.now() }) === null
+      && chatWait({ messages: [{ ...mineWaiting, at: longAgo }], working: true, agent: ready, now: Date.now() })?.kind === 'typing');
+    check('wait: unanswered reads the line with Try again; with the agent away, the away line instead', chatWait({ messages: [{ ...mineWaiting, status: 'unanswered' }], working: false, agent: ready, now: Date.now() })?.kind === 'unanswered'
+      && chatWait({ messages: [{ ...mineWaiting, status: 'unanswered' }], working: false, agent: { state: 'paused', state_words: 'Paused' }, now: Date.now() })?.kind === 'away');
+    check('wait: answered, nothing shows', chatWait({ messages: [{ ...mineWaiting, status: 'answered' }, { from: 'agent', status: null, at: justNow }], working: false, agent: ready, now: Date.now() }) === null);
+    check('wait: an offline agent never shows typing: away, offline', JSON.stringify(chatWait({ messages: [mineWaiting], working: false, agent: { state: 'offline', state_words: "Can't answer right now" }, now: Date.now() })) === JSON.stringify({ kind: 'away', why: 'offline' }));
+    check('wait: when the app\'s own line already says why (right after yours), no second line', chatWait({ messages: [{ from: 'me', status: 'waiting', hold: 'held', at: justNow }, { from: 'app', status: null, at: justNow }], working: false, agent: { state: 'paused', state_words: 'Paused' }, now: Date.now() }) === null
+      && chatWait({ messages: [mineWaiting, { from: 'app', status: null, at: justNow }], working: false, agent: { state: 'offline', state_words: "Can't answer right now" }, now: Date.now() }) === null);
+    check('wait: held for a paused assistant: away, paused', chatWait({ messages: [{ from: 'me', status: 'waiting', hold: 'held', at: justNow }], working: false, agent: ready, now: Date.now() })?.kind === 'away');
+    check('wait: awaiting approval or not sent: the app line says why, no row', chatWait({ messages: [{ from: 'me', status: 'not_sent', hold: 'approval', at: justNow }, { from: 'app', status: null, at: justNow }], working: false, agent: ready, now: Date.now() }) === null
+      && chatWait({ messages: [{ from: 'me', status: null, delivery: 'failed', at: justNow }], working: false, agent: ready, now: Date.now() }) === null);
+
+    const { noticeParts } = await import('../src/lib/chat/app-chat');
+    check('notice: a path on its last line becomes the link, out of the words', JSON.stringify(noticeParts('Nova is paused. Resume it.\n/assistant'))
+      === JSON.stringify({ text: 'Nova is paused. Resume it.', link: { label: 'Open Your assistant', path: '/assistant' } }) && noticeParts('No path here.').link === null);
+
+    // ── Previews are plain text ─────────────────────────────────────────
+    const { plainPreview } = await import('../src/lib/chat/app-chat');
+    const previews: [string, string][] = [
+      ['You have **4 in progress and 15 to do** in [Website relaunch](/projects/abc).', 'You have 4 in progress and 15 to do in Website relaunch.'],
+      ['## Today\n- *Fix* the `redirects`\n- __Ship__ it\n1. ~~old~~ new', 'Today Fix the redirects Ship it old new'],
+      ['> Quoted line\n\n```ts\nconst x = 1;\n```', 'Quoted line const x = 1;'],
+      ['snake_case_name and 2*3*4 stay', 'snake_case_name and 2*3*4 stay'],
+      ['![chart](https://x.test/c.png) see <https://x.test>', 'chart see https://x.test'],
+      ['Nova is paused. Resume it on your Assistant page.\n/assistant', 'Nova is paused. Resume it on your Assistant page.'],
+    ];
+    for (const [input, want] of previews) check(`preview: ${JSON.stringify(input).slice(0, 40)} reads as plain text`, plainPreview(input) === want, { got: plainPreview(input), want });
+
     // ── Who Ana may write to ────────────────────────────────────────────
     const list = await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', s.keys.ana);
     const listed = (list.body?.data?.chats ?? []).map((chat: Loose) => chat.agent.id);
@@ -211,6 +248,8 @@ async function main() {
 
     const claimed = financeMessageId ? await call(claimRoute.POST, 'POST', `/api/v1/chat/messages/${financeMessageId}/claim`, s.keys.finance, { id: financeMessageId, body: {} }) : null;
     const working = await thread(s.keys.ana, s.finance);
+    const unreadWorking = await call(unreadRoute.GET, 'GET', '/api/v1/chat/app/unread', s.keys.ana);
+    check('working: the unread read names Finance Bot as working on hers (the Ask button\'s dots)', (unreadWorking.body?.data?.working ?? []).includes(s.finance), unreadWorking.body);
     check('working: once Finance Bot claims her message, her conversation shows it working', claimed?.status === 200 && !!working.body?.data?.working_until
       && Date.parse(working.body.data.working_until) > Date.now() && working.body.data.agent.state === 'working', { claimed: claimed?.body, working: working.body });
     const conversationId = read?.body?.data?.chat_conversation_id;
@@ -233,9 +272,15 @@ async function main() {
     // ── Unread and read ─────────────────────────────────────────────────
     const unread = await call(unreadRoute.GET, 'GET', '/api/v1/chat/app/unread', s.keys.ana);
     check('unread: one answer waits, from Finance Bot', unread.status === 200 && unread.body.data.unread === 1 && unread.body.data.agents[0] === s.finance && unread.body.data.available === true, unread.body);
+    check('unread: once answered, nobody reads as working', Array.isArray(unread.body?.data?.working) && !unread.body.data.working.includes(s.finance), unread.body);
     const chatsBefore = await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', s.keys.ana);
     const financeChat = chatsBefore.body?.data?.chats?.find((chat: Loose) => chat.agent.id === s.finance);
     check('unread: the list counts it, with the answer as the last message', financeChat?.unread === 1 && financeChat?.last_message?.from === 'agent', financeChat);
+    const novaChat = chatsBefore.body?.data?.chats?.find((chat: Loose) => chat.agent.id === s.nova);
+    check('list: her unanswered last message carries its status (waiting), the answer none', novaChat?.last_message?.from === 'me' && novaChat?.last_message?.status === 'waiting'
+      && financeChat?.last_message?.status === null, { nova: novaChat?.last_message, finance: financeChat?.last_message });
+    const sentNova = (await thread(s.keys.ana, s.nova)).body?.data?.messages?.find((m: Loose) => m.from === 'me');
+    check('timeline: a message on its way to the agent has no hold', sentNova && sentNova.hold === null, sentNova);
     const marked = await call(readRoute.POST, 'POST', `/api/v1/chat/app/conversations/${s.finance}/read`, s.keys.ana, { id: s.finance });
     const unreadAfter = await call(unreadRoute.GET, 'GET', '/api/v1/chat/app/unread', s.keys.ana);
     check('read: marking it read clears the count', marked.status === 200 && !!marked.body.data.read_at && unreadAfter.body?.data?.unread === 0, { marked: marked.body, unreadAfter: unreadAfter.body });
@@ -280,6 +325,13 @@ async function main() {
     // Ask first: the message waits on the managers, and is no proof for acting for her.
     const toLedger = await send(s.keys.ana, { agent_id: s.ledger, text: 'Can you book the invoice?' });
     check('ask first: writing to Ledger Bot asks its managers (awaiting_approval)', toLedger.status === 201 && toLedger.body.data.delivery === 'awaiting_approval', toLedger.body);
+    const ledgerThread = await thread(s.keys.ana, s.ledger);
+    const ledgerMine = (ledgerThread.body?.data?.messages ?? []).find((m: Loose) => m.from === 'me');
+    check('ask first: her message reads hold approval, in the answer and the timeline', toLedger.body?.data?.message?.hold === 'approval' && ledgerMine?.hold === 'approval' && ledgerMine?.status === 'not_sent', { sent: toLedger.body?.data?.message, ledgerMine });
+    const ledgerAgain = await send(s.keys.ana, { agent_id: s.ledger, text: 'Can you book it?', client_id: 'ledger-retry-1' });
+    const ledgerRetry = await send(s.keys.ana, { agent_id: s.ledger, text: 'Can you book it?', client_id: 'ledger-retry-1' });
+    check('ask first: a retry with the same client_id still reads awaiting_approval, hold approval', ledgerAgain.body?.data?.delivery === 'awaiting_approval'
+      && ledgerRetry.body?.data?.delivery === 'awaiting_approval' && ledgerRetry.body?.data?.message?.hold === 'approval', ledgerRetry.body);
     const ledgerMint = await call(delegationsRoute.POST, 'POST', '/api/v1/delegations', s.keys.ledger, { body: { provider: 'app', external_id: s.ana } });
     check('ask first: until approved, Ledger Bot cannot act for her (403 act_for_no_recent_message)', ledgerMint.status === 403 && reason(ledgerMint) === 'act_for_no_recent_message', ledgerMint.body);
 
@@ -317,6 +369,188 @@ async function main() {
     const budgets = (await s.q("SELECT subject FROM pm.chat_rate_limits WHERE subject LIKE '%' || $1", [s.ana])).map((row: Loose) => row.subject);
     check('away: forwarded answers have their own hourly budget, never the one question and approval notices use', budgets.includes(`out:away:member:${s.ana}`)
       && !budgets.includes(`out:to:member:${s.ana}`), budgets);
+
+    // ── Held: her assistant is paused, so it keeps her message for later ──
+    // Paused by her (suspended by its own person).
+    await s.q("UPDATE pm.team_members SET status = 'suspended', suspended_by = $2, suspended_at = now() WHERE id = $1", [s.nova, s.ana]);
+    const toPausedNova = await send(s.keys.ana, { agent_id: s.nova, text: 'Held for later?' });
+    const heldMine = ((await thread(s.keys.ana, s.nova)).body?.data?.messages ?? []).find((m: Loose) => m.text === 'Held for later?');
+    check('held: a paused assistant keeps her message (held), and it reads hold held', toPausedNova.body?.data?.delivery === 'held'
+      && toPausedNova.body?.data?.message?.hold === 'held' && heldMine?.hold === 'held' && heldMine?.status === 'waiting', { sent: toPausedNova.body, heldMine });
+    const heldNotice = ((await thread(s.keys.ana, s.nova)).body?.data?.messages ?? []).filter((m: Loose) => m.from === 'app').pop();
+    check('held: the paused line keeps its text as before and adds link (Open Your assistant, /assistant), purely additive', !!heldNotice && heldNotice.link?.path === '/assistant'
+      && heldNotice.link?.label === 'Open Your assistant' && /\n\/assistant$/.test(heldNotice.text), heldNotice);
+    await s.q("UPDATE pm.team_members SET status = 'active', suspended_by = NULL, suspended_at = NULL WHERE id = $1", [s.nova]);
+
+    // ── Unanswered: nobody answered in time, so the person is told ──────
+    const { sweepUnansweredChat } = await import('../src/lib/chat/unanswered');
+    const { getServiceClient } = await import('../src/lib/api/supabase-service');
+    const svc = getServiceClient();
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    const agentMessagesRoute = await import('../src/app/api/v1/chat/messages/route');
+    // A claim that lands between the sweep's look and its mark is never marked.
+    const racing = (client: Loose, before: () => Promise<void>): Loose => {
+      let fired = false;
+      const once = async () => { if (!fired) { fired = true; await before(); } };
+      const wrap = (builder: Loose): Loose => new Proxy(builder, {
+        get(target, prop) {
+          if (prop === 'then') return (res: Loose, rej: Loose) => once().then(() => target.then(res, rej));
+          const value = Reflect.get(target, prop);
+          return typeof value === 'function' ? (...args: unknown[]) => { const out = value.apply(target, args); return out && typeof out === 'object' && 'then' in out ? wrap(out) : out; } : value;
+        },
+      });
+      return new Proxy(client, {
+        get(target, prop) {
+          if (prop === 'rpc') return (...args: unknown[]) => wrap(target.rpc(...args));
+          if (prop === 'from') {
+            return (table: string) => {
+              const query = target.from(table);
+              if (table !== 'chat_messages') return query;
+              return new Proxy(query, { get(qt, qp) { const v = Reflect.get(qt, qp); if (qp === 'update' && typeof v === 'function') return (...a: unknown[]) => wrap(v.apply(qt, a)); return typeof v === 'function' ? v.bind(qt) : v; } });
+            };
+          }
+          const value = Reflect.get(target, prop);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    };
+    const raced = await send(s.keys.ana, { agent_id: s.finance, text: 'Race: claimed just in time' });
+    const racedId = raced.body?.data?.message?.id;
+    await s.q('UPDATE pm.chat_messages SET created_at = $2 WHERE id = $1', [racedId, ago(3 * 60_000)]);
+    await sweepUnansweredChat(racing(svc, async () => {
+      await s.q("UPDATE pm.chat_messages SET claimed_at = now(), claim_expires_at = now() + interval '5 minutes', claim_instance = 'race' WHERE id = $1", [racedId]);
+    }));
+    const racedRow = (await s.q('SELECT status FROM pm.chat_messages WHERE id = $1', [racedId]))[0];
+    check('unanswered: a claim that lands while the sweep runs is never marked (one statement re-tests as it marks)', racedRow?.status !== 'unanswered', racedRow);
+    await s.q("UPDATE pm.chat_messages SET status = 'handled', handled_at = now() WHERE id = $1", [racedId]);
+
+    const lonely = await send(s.keys.ana, { agent_id: s.finance, text: 'Is anyone there?' });
+    const lonelyId = lonely.body?.data?.message?.id;
+    await s.q('UPDATE pm.chat_messages SET created_at = $2 WHERE id = $1', [lonelyId, ago(3 * 60_000)]);
+    const fresh = await send(s.keys.ana, { agent_id: s.nova, text: 'Just sent, give it a moment' });
+    const swept = await sweepUnansweredChat(svc);
+    const again = await sweepUnansweredChat(svc);
+    const lonelyView = ((await thread(s.keys.ana, s.finance)).body?.data?.messages ?? []).find((m: Loose) => m.id === lonelyId);
+    const freshRow = (await s.q('SELECT status FROM pm.chat_messages WHERE id = $1', [fresh.body?.data?.message?.id]))[0];
+    check('unanswered: unclaimed for over 2 minutes it reads unanswered in her conversation, once; a fresh one is left alone', swept.marked >= 1 && again.marked === 0
+      && lonelyView?.status === 'unanswered' && freshRow?.status !== 'unanswered', { swept, again, lonelyView, freshRow });
+    const financeList = await call(agentMessagesRoute.GET, 'GET', '/api/v1/chat/messages', s.keys.finance);
+    check('unanswered: it stays in the agent\'s default (pending) list, so a busy agent still sees it', (financeList.body?.data?.messages ?? financeList.body?.data ?? []).some?.((m: Loose) => m.id === lonelyId), financeList.body?.data);
+    const owners = (await s.q("SELECT id FROM pm.team_members WHERE role = 'owner'")).map((row: Loose) => row.id);
+    const ownerNotes = await s.q("SELECT title, message, category, link FROM pm.team_member_notifications WHERE entity_id = $1 AND category = 'agent_offline' AND user_id = ANY($2::uuid[])", [s.finance, owners]);
+    check('unanswered: the agent\'s owners get one agent update, with who (no clock), never the text', ownerNotes.length === owners.length && ownerNotes.length >= 1
+      && String(ownerNotes[0].title).startsWith('Finance Bot missed') && !String(ownerNotes[0].message).includes('anyone there') && !String(ownerNotes[0].message).includes('UTC')
+      && ownerNotes[0].link === `/agent/${s.finance}`, ownerNotes);
+
+    // A claim that ran out in Telegram: one system reply there, never twice.
+    const tgLate = (await s.q(`INSERT INTO pm.chat_messages (connection_id, direction, status, conversation_id, external_user_id, member_id, agent_id, is_direct, text, created_at, claimed_at, claim_expires_at, claim_instance)
+      VALUES ($1, 'inbound', 'notified', '5001', '5001', $2, $3, true, 'Telegram: did you get this?', $4, $4, $5, 'w1') RETURNING id`, [s.telegram, s.ana, s.nova, ago(5 * 60_000), ago(60_000)]))[0].id;
+    const sentBefore = calls.filter((c) => c.url.includes('/sendMessage')).length;
+    const tgSweep = await sweepUnansweredChat(svc);
+    await sweepUnansweredChat(svc);
+    const sorry = calls.filter((c) => c.url.includes('/sendMessage')).slice(sentBefore);
+    const tgRow = (await s.q('SELECT status FROM pm.chat_messages WHERE id = $1', [tgLate]))[0];
+    check('unanswered: a claim that ran out in Telegram gets one system reply there, never twice', tgSweep.marked === 1 && tgRow?.status === 'unanswered'
+      && sorry.length === 1 && String(sorry[0].body?.text ?? '').includes("Nova couldn't answer this just now"), { tgSweep, tgRow, sorry });
+    const unansweredBudgets = (await s.q("SELECT subject FROM pm.chat_rate_limits WHERE subject LIKE '%' || $1", [s.ana])).map((row: Loose) => row.subject);
+    check('unanswered: the chat app notice has its own budget (out:unanswered:member), never the question and approval one', unansweredBudgets.includes(`out:unanswered:member:${s.ana}`)
+      && !unansweredBudgets.includes(`out:to:member:${s.ana}`), unansweredBudgets);
+    const ownerAgain = await s.q("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_id = $1 AND category = 'agent_offline'", [s.finance]);
+    await s.q('UPDATE pm.chat_messages SET created_at = $2 WHERE id = (SELECT id FROM pm.chat_messages WHERE text = $1)', ['Just sent, give it a moment', ago(3 * 60_000)]);
+
+    // Try again: the same words go as a fresh request; the old one stays as it was.
+    const retry = await send(s.keys.ana, { agent_id: s.finance, text: 'Is anyone there?', client_id: 'retry-after-unanswered-1' });
+    const old = (await s.q('SELECT status FROM pm.chat_messages WHERE id = $1', [lonelyId]))[0];
+    check('try again: a fresh request with the same words, the old one still unanswered', retry.status === 201 && retry.body.data.message.id !== lonelyId
+      && retry.body.data.message.status === 'waiting' && old?.status === 'unanswered', { retry: retry.body, old });
+
+    // Three misses in a row: Not responding, until it answers again.
+    // What Finance Bot answered earlier in this script, earlier still: the misses are its newest.
+    await s.q("UPDATE pm.chat_messages SET created_at = $2 WHERE agent_id = $1 AND direction = 'inbound' AND status IN ('replied', 'handled')", [s.finance, ago(30 * 60_000)]);
+    for (const text of ['Miss two', 'Miss three']) {
+      const missed = await send(s.keys.ana, { agent_id: s.finance, text });
+      await s.q('UPDATE pm.chat_messages SET created_at = $2 WHERE id = $1', [missed.body?.data?.message?.id, ago(4 * 60_000)]);
+    }
+    await sweepUnansweredChat(svc);
+    const grouped = await s.q("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_id = $1 AND category = 'agent_offline'", [s.finance]);
+    check('unanswered: a dead agent raises one owner update an hour, not one per message', grouped[0].n === ownerAgain[0].n && grouped[0].n === owners.length, { grouped, ownerAgain });
+    const listDown = await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', s.keys.ana);
+    const financeDown = listDown.body?.data?.chats?.find((chat: Loose) => chat.agent.id === s.finance)?.agent;
+    check('not responding: three unanswered in a row reads Not responding', financeDown?.state === 'not_responding' && financeDown?.state_words === 'Not responding', financeDown);
+
+    // A late reply still lands, and clears Not responding.
+    const beforeLate = (await s.q('SELECT status FROM pm.chat_messages WHERE id = $1', [lonelyId]))[0];
+    const lateRead = await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${lonelyId}`, s.keys.finance, { id: lonelyId });
+    const lateMint = await call(delegationsRoute.POST, 'POST', '/api/v1/delegations', s.keys.finance, { body: lateRead.body?.data?.act_for?.body ?? {} });
+    const late = await call(replyRoute.POST, 'POST', `/api/v1/chat/messages/${lonelyId}/reply`, s.keys.finance, { id: lonelyId, body: { text: 'Sorry, I am here now.' }, headers: { 'x-act-for': lateMint.body?.data?.token ?? '' } });
+    const lateView = ((await thread(s.keys.ana, s.finance)).body?.data?.messages ?? []).find((m: Loose) => m.id === lonelyId);
+    const listUp = await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', s.keys.ana);
+    const financeUp = listUp.body?.data?.chats?.find((chat: Loose) => chat.agent.id === s.finance)?.agent;
+    const afterLate = (await s.q('SELECT status FROM pm.chat_messages WHERE id = $1', [lonelyId]))[0];
+    const lateAnswer = ((await thread(s.keys.ana, s.finance)).body?.data?.messages ?? []).find((m: Loose) => m.reply_to === lonelyId);
+    check('unanswered: a late reply to a request already marked unanswered still lands: the answer shows, the request reads answered (its line goes), and Not responding clears',
+      beforeLate?.status === 'unanswered' && late.status === 201 && afterLate?.status === 'replied' && lateView?.status === 'answered'
+      && lateAnswer?.text === 'Sorry, I am here now.' && financeUp?.state !== 'not_responding', { beforeLate, late: late.body, afterLate, lateView, lateAnswer, financeUp });
+
+    // A fresh heartbeat is no sign of working (host scripts send it even while an agent is hung): two minutes, a true miss.
+    await s.q("INSERT INTO pm.agent_health (member_id, container, reported_at) VALUES ($1, 'finance', now()) ON CONFLICT (member_id) DO UPDATE SET reported_at = now()", [s.finance]);
+    const hung = await send(s.keys.ana, { agent_id: s.finance, text: 'Hung but heartbeating' });
+    const hungId = hung.body?.data?.message?.id;
+    await s.q('UPDATE pm.chat_messages SET created_at = $2 WHERE id = $1', [hungId, ago(3 * 60_000)]);
+    await sweepUnansweredChat(svc);
+    const hungRow = (await s.q('SELECT status, missed FROM pm.chat_messages WHERE id = $1', [hungId]))[0];
+    check('unanswered: a fresh heartbeat without a live lease is no sign of working: two minutes, and a true miss', hungRow?.status === 'unanswered' && hungRow?.missed === true, hungRow);
+    await s.q("UPDATE pm.chat_messages SET status = 'handled', handled_at = now() WHERE id = $1", [hungId]);
+    await s.q('DELETE FROM pm.agent_health WHERE member_id = $1', [s.finance]);
+
+    // A busy agent (a live lease on another open request) gets ten minutes, and those are not true misses.
+    const inHand = await send(s.keys.ana, { agent_id: s.finance, text: 'Being worked on right now' });
+    const workingId = inHand.body?.data?.message?.id;
+    await s.q("UPDATE pm.chat_messages SET claimed_at = now(), claim_expires_at = now() + interval '20 minutes', claim_instance = 'busy' WHERE id = $1", [workingId]);
+    const busyIds: string[] = [];
+    for (const text of ['Busy one', 'Busy two', 'Busy three']) {
+      const sent = await send(s.keys.ana, { agent_id: s.finance, text });
+      busyIds.push(sent.body?.data?.message?.id);
+    }
+    await s.q('UPDATE pm.chat_messages SET created_at = $2 WHERE id = ANY($1::uuid[])', [busyIds, ago(3 * 60_000)]);
+    await sweepUnansweredChat(svc);
+    const busyEarly = await s.q('SELECT status FROM pm.chat_messages WHERE id = ANY($1::uuid[])', [busyIds]);
+    await s.q('UPDATE pm.chat_messages SET created_at = $2 WHERE id = ANY($1::uuid[])', [busyIds, ago(11 * 60_000)]);
+    await sweepUnansweredChat(svc);
+    const busyLate = await s.q('SELECT status, missed FROM pm.chat_messages WHERE id = ANY($1::uuid[])', [busyIds]);
+    await s.q("UPDATE pm.chat_messages SET created_at = now() WHERE id = ANY($1::uuid[])", [busyIds]);
+    await s.q("UPDATE pm.chat_messages SET status = 'handled', handled_at = now(), claimed_at = NULL, claim_expires_at = NULL WHERE id = $1", [workingId]);
+    const busyList = await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', s.keys.ana);
+    const busyAgent = busyList.body?.data?.chats?.find((chat: Loose) => chat.agent.id === s.finance)?.agent;
+    check('unanswered: a busy agent gets ten minutes, not two; marked after that they are not true misses, so it never reads Not responding',
+      busyEarly.every((row: Loose) => row.status !== 'unanswered') && busyLate.every((row: Loose) => row.status === 'unanswered' && row.missed === false)
+      && busyAgent?.state !== 'not_responding', { busyEarly, busyLate, busyAgent });
+
+    // ── Speed: a long-poll open on this server hears a new message at once, not at the next probe ──
+    const eventsRoute = await import('../src/app/api/v1/events/route');
+    const events = async (query: string) => {
+      const response = await eventsRoute.GET(new NextRequest(`http://localhost/api/v1/events?types=chat.message${query}`, { headers: { 'x-api-key': s.keys.finance } }), { params: Promise.resolve({}) } as never);
+      return { status: response.status, body: await response.json() as Loose };
+    };
+    // Drain whatever is on Finance Bot's feed, then wait from there.
+    let cursor = (await events('')).body?.meta?.next_cursor;
+    for (let i = 0; i < 20; i++) {
+      const page = await events(`&since=${encodeURIComponent(cursor)}`);
+      cursor = page.body?.meta?.next_cursor ?? cursor;
+      if (!page.body?.meta?.has_more) break;
+    }
+    const waiting = events(`&since=${encodeURIComponent(cursor)}&wait=10`);
+    await sleep(150);
+    const sentAt = Date.now();
+    const quick = await sendRoute.POST(new NextRequest('http://localhost/api/v1/chat/app/messages', {
+      method: 'POST', headers: { 'x-api-key': s.keys.ana, 'content-type': 'application/json' }, body: JSON.stringify({ agent_id: s.finance, text: 'How fast is this?' }),
+    }), { params: Promise.resolve({}) } as never);
+    const heard = await waiting;
+    const latency = Date.now() - sentAt;
+    check('speed: a long-poll on Finance Bot\'s feed hears her message at once (well under the 2 s probe)', quick.status === 201 && heard.status === 200
+      // The wait registered just before the send: without the wake it hears nothing until the first probe, 2 s later.
+      && (heard.body?.data ?? []).length === 1 && heard.body?.meta?.wait?.waited_ms < 1800, { latency, heard: heard.body?.meta, count: heard.body?.data?.length });
+    console.log(`in-app-chat: send to feed (long-poll) ${latency} ms`);
   } finally {
     await server.close();
     await db.close();

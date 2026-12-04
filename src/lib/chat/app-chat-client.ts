@@ -23,6 +23,8 @@ export interface OpenAskDetail {
   agentId?: string | null;
   /** What it is about: a task or a project. Left out, the page's own (the task or project on screen). */
   context?: { kind: 'task' | 'project'; id: string; name: string } | null;
+  /** Open on the agent chooser (with agentId, or the current agent, picked out), as a task's Ask AI does. */
+  choose?: boolean;
 }
 
 /** Opens the Ask panel over the current page. */

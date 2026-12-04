@@ -209,7 +209,8 @@ async function seed(db: PGlite) {
     return secret;
   };
   const keys = {
-    owner: await key(owner, ['tasks.create', 'tasks.read', 'tasks.manage_all', 'projects.read', 'projects.read_all', 'templates.manage', 'approvals.decide']),
+    // initiatives.*: a key with tasks.read and tasks.create gains them (20261204700000_permission_gaps.sql).
+    owner: await key(owner, ['tasks.create', 'tasks.read', 'initiatives.read', 'initiatives.manage', 'tasks.manage_all', 'projects.read', 'projects.read_all', 'templates.manage', 'approvals.decide']),
     atlas: await key(atlas, AGENT),
     rex: await key(rex, AGENT),
     pia: await key(pia, [...AGENT, 'approvals.decide']),

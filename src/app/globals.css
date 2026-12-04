@@ -1291,6 +1291,125 @@ a.bg-brand-500 {
   animation-delay: 0.3s;
 }
 
+/* Ask AI (components/chat/AskButton): the round button bottom right, clear of
+   the phone's safe area; it rises above a pinned save bar, and pages leave
+   room under their last row while it shows. */
+.ask-fab {
+  right: calc(1.5rem + env(safe-area-inset-right));
+  bottom: calc(1.5rem + env(safe-area-inset-bottom));
+  transition: bottom 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ask-fab-button {
+  box-shadow: var(--shadow-overlay);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+.ask-fab-button:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-overlay), var(--shadow-glow);
+}
+.ask-fab-button:active {
+  transform: scale(0.96);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-fab,
+  .ask-fab-button {
+    transition: none;
+  }
+  .ask-fab-button:hover {
+    transform: none;
+  }
+}
+[data-save-bar] .ask-fab {
+  bottom: calc(5.25rem + env(safe-area-inset-bottom));
+}
+/* Toasts stack above it, never under it. */
+[data-ask-fab] .toast-stack {
+  bottom: calc(5.25rem + env(safe-area-inset-bottom));
+}
+[data-ask-fab][data-save-bar] .toast-stack {
+  bottom: calc(9rem + env(safe-area-inset-bottom));
+}
+/* --fab-inset: the button's real footprint, its size plus its offset from
+   the edge (48 + 24 on phones, 52 + 24 from sm). A scrolling page gets it as
+   bottom padding, so its last row scrolls clear; only the views sized to the
+   screen reserve it as a band: the Inbox column (100dvh less it) and the
+   fill-height views (useFillHeight: boards, project email). */
+[data-ask-fab] {
+  --fab-inset: calc(4.5rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 640px) {
+  [data-ask-fab] {
+    --fab-inset: calc(4.75rem + env(safe-area-inset-bottom));
+  }
+}
+[data-ask-fab] .app-main {
+  padding-bottom: var(--fab-inset);
+}
+/* A page that fills the screen keeps to it: the band is part of the screen, never extra scroll. */
+[data-ask-fab] .app-main .min-h-screen {
+  min-height: calc(100vh - var(--fab-inset));
+}
+
+/* In-app chat: the agent's typing bubble, as in iMessage: three even dots
+   that brighten and swell a little in turn, never bounce. Reduced motion
+   keeps them still with a slow, gentle fade. */
+@keyframes chat-dot {
+  0%,
+  70%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+  35% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+}
+.chat-dot {
+  animation: chat-dot 1.3s ease-in-out infinite;
+}
+.chat-dot:nth-child(2) {
+  animation-delay: 0.18s;
+}
+.chat-dot:nth-child(3) {
+  animation-delay: 0.36s;
+}
+@keyframes chat-dot-calm {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+@keyframes chat-typing-out {
+  to {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+.chat-typing-out {
+  transform-origin: bottom left;
+  animation: chat-typing-out 0.16s ease-in both;
+}
+
+/* In-app chat: the typing bubble grows in from its avatar, as in a messaging app. */
+@keyframes chat-typing-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.chat-typing-in {
+  transform-origin: bottom left;
+  animation: chat-typing-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Settings > Updates: the light that runs along the step in progress. */
 @keyframes update-sweep {
   0% {
@@ -1307,8 +1426,14 @@ a.bg-brand-500 {
 /* Respect reduced motion */
 @media (prefers-reduced-motion: reduce) {
   .presence-breathe,
-  .typing-dot {
+  .typing-dot,
+  .chat-typing-in,
+  .chat-typing-out {
     animation: none !important;
+  }
+  .chat-dot {
+    animation: chat-dot-calm 2.4s ease-in-out infinite !important;
+    transform: none !important;
   }
   .update-sweep {
     animation: none !important;

@@ -18,6 +18,7 @@ import { useTaskWarmer } from '@/lib/reads';
 import { useTaskFileCount } from './task-file-counts';
 import { TaskRepeatIcon } from '@/components/schedules/TaskRepeatIcon';
 import { useMoveTaskMenuAction } from './MoveTaskDialog';
+import { useAskAiAction } from '@/components/chat/useAskAi';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { isDateOverdue } from '@/lib/date-utils';
@@ -69,6 +70,7 @@ export function TaskRow({ task, onView, onDelete }: TaskRowProps) {
   const initiativeName = useTaskInitiativeName(task);
   const canDelete = canManageAllTasks(access);
   const moveMenu = useMoveTaskMenuAction(task, canEdit);
+  const menuActions = [...useAskAiAction(task), ...moveMenu.actions];
 
   const formatDate = (date: string | null) => {
     if (!date) return null;
@@ -117,7 +119,7 @@ export function TaskRow({ task, onView, onDelete }: TaskRowProps) {
               {task.title}
               <span className="mt-1 flex"><UnreadLabel task={task} /></span>
             </h3>
-            {(canEdit || canDelete) && <button
+            {(menuActions.length > 0 || canDelete) && <button
               ref={menuBtnRef}
               onClick={(e) => { e.stopPropagation(); setShowMenu(!showMenu); }}
               className="p-1 rounded text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.06] flex-shrink-0"
@@ -217,7 +219,7 @@ export function TaskRow({ task, onView, onDelete }: TaskRowProps) {
       </div>
 
       {/* Actions menu */}
-      {(canDelete || moveMenu.actions.length > 0) && (
+      {(canDelete || menuActions.length > 0) && (
         <Popover
           anchorRef={menuBtnRef}
           open={showMenu}
@@ -226,7 +228,7 @@ export function TaskRow({ task, onView, onDelete }: TaskRowProps) {
           width={176}
           className="bg-surface-raised rounded-lg shadow-xl border border-white/[0.08] py-1"
         >
-          {moveMenu.actions.map((action) => (
+          {menuActions.map((action) => (
             <button
               key={action.label}
               onClick={(e) => { e.stopPropagation(); setShowMenu(false); action.onClick(); }}
@@ -274,6 +276,7 @@ export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelec
   const initiativeName = useTaskInitiativeName(task);
   const canDelete = canManageAllTasks(access);
   const moveMenu = useMoveTaskMenuAction(task, canEdit);
+  const menuActions = [...useAskAiAction(task), ...moveMenu.actions];
 
   const formatDate = (date: string | null) => {
     if (!date) return null;
@@ -437,7 +440,7 @@ export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelec
 
       {/* Actions */}
       <div className="relative">
-        {(canDelete || moveMenu.actions.length > 0) && <>
+        {(canDelete || menuActions.length > 0) && <>
           <button
             ref={menuBtnRef}
             onClick={(e) => { e.stopPropagation(); setShowMenu(!showMenu); }}
@@ -455,7 +458,7 @@ export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelec
             width={176}
             className="bg-surface-raised rounded-lg shadow-xl border border-white/[0.08] py-1"
           >
-            {moveMenu.actions.map((action) => (
+            {menuActions.map((action) => (
               <button
                 key={action.label}
                 onClick={(e) => { e.stopPropagation(); setShowMenu(false); action.onClick(); }}

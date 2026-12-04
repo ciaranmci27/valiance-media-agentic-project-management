@@ -4,7 +4,7 @@ import { isPublicEmailDomain, validateClientDomain } from './email/public-domain
 import { attentionCounts, draftWaiting, matchesSearch, snippetOf, tabCounts, threadFlags, threadInTab, type InboxAttention, type MessageState, type ThreadExtras } from './inbox-view';
 import type {
   ClientEmailDomain, ClientSenderAddress, ClientSenderAddressList, InboxMessage, InboxReplyDraft, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxSummary, InboxTab,
-  MyInboxInput, MyInboxList, PersonalInboxHealth,
+  MyInboxInput, MyInboxList, PersonalInboxHealth, InboxMember, InboxMemberList, InboxMembershipList,
   InboxLinkedTask, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MxStatus, ProjectEmailAddress, ProjectEmailAddressInput,
   ProjectEmailAddressList, SetThreadProjectRequest, SetThreadProjectResult, TaskSourceEmails, ThreadProject,
   OwnDomain, UnlistedAddress, UnlistedDomain, YourAddress, YourAddressInput, YourAddressList, YourAddressPatchInput,
@@ -803,7 +803,65 @@ function applyInput(base: InboxSettings, input: InboxSettingsInput): InboxSettin
   };
 }
 
+/** The demo's members of a shared inbox: its readers and handlers, by the names the demo knows. */
+const DEMO_NAMES = new Map<string, { name: string; agent: boolean }>([
+  [SARAH.id, { name: SARAH.name, agent: false }], [ATLAS.id, { name: ATLAS.name, agent: true }], [SCOUT.id, { name: SCOUT.name, agent: true }],
+]);
+
+function demoMembers(inbox: InboxSettings): InboxMember[] {
+  const handlers = new Set([inbox.handler_member_id, ...inbox.handlers.map((h) => h.member_id)].filter((id): id is string => !!id));
+  return [...new Set([...inbox.access_member_ids, ...handlers])].map((id): InboxMember => ({
+    kind: 'person', id, name: DEMO_NAMES.get(id)?.name ?? 'Teammate', role: handlers.has(id) ? 'handler' : 'member',
+    ...(DEMO_NAMES.get(id)?.agent ? { is_agent: true } : {}), ...(inbox.handler_member_id === id ? { is_primary: true } : {}),
+  })).sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === 'handler' ? -1 : 1));
+}
+
 export const demoInboxSettings = {
+  async members(inboxId: string): Promise<InboxMemberList> {
+    await pause();
+    const inbox = settings.find((s) => s.id === inboxId);
+    if (!inbox) throw new Error('Inbox not found');
+    return { inbox_id: inboxId, members: demoMembers(inbox) };
+  },
+  async setMember(inboxId: string, input: { member_id?: string; group_id?: string; role?: 'member' | 'handler' }): Promise<InboxMemberList> {
+    await pause();
+    const inbox = settings.find((s) => s.id === inboxId);
+    if (!inbox) throw new Error('Inbox not found');
+    if (!input.member_id) throw new Error('Groups are not in the demo workspace.');
+    const id = input.member_id;
+    const others = inbox.handlers.filter((h) => h.member_id !== id);
+    const updated: InboxSettings = {
+      ...inbox,
+      access_member_ids: [...new Set([...inbox.access_member_ids, id])],
+      handlers: input.role === 'handler' ? [...others, { member_id: id, group_id: null, is_primary: false }] : others,
+      handler_member_id: input.role !== 'handler' && inbox.handler_member_id === id ? null : inbox.handler_member_id,
+    };
+    settings = settings.map((s) => (s.id === inboxId ? updated : s));
+    return { inbox_id: inboxId, members: demoMembers(updated) };
+  },
+  async removeMember(inboxId: string, memberId: string): Promise<InboxMemberList> {
+    await pause();
+    const inbox = settings.find((s) => s.id === inboxId);
+    if (!inbox) throw new Error('Inbox not found');
+    const updated: InboxSettings = {
+      ...inbox,
+      access_member_ids: inbox.access_member_ids.filter((id) => id !== memberId),
+      handlers: inbox.handlers.filter((h) => h.member_id !== memberId),
+      handler_member_id: inbox.handler_member_id === memberId ? null : inbox.handler_member_id,
+    };
+    settings = settings.map((s) => (s.id === inboxId ? updated : s));
+    return { inbox_id: inboxId, members: demoMembers(updated) };
+  },
+  async memberships(): Promise<InboxMembershipList> {
+    await pause();
+    // The demo signs in as an Owner who is in the first shared inbox.
+    return {
+      inboxes: settings.slice(0, 1).map((inbox) => ({
+        id: inbox.id, name: inbox.name, address: inbox.address, enabled: inbox.enabled, role: 'member' as const,
+        members: demoMembers(inbox), last_received_at: inbox.last_received_at,
+      })),
+    };
+  },
   async list(): Promise<InboxSettingsList> {
     await pause();
     const inboxes = settings.map((inbox) => ({ ...inbox, project_address_count: allYourAddresses().filter((row) => row.inbox_id === inbox.id).length }));

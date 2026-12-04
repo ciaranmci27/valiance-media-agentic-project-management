@@ -41,6 +41,8 @@ The server needs that API key, made by an Owner, carrying `assistants.provision`
 
 Each assistant then works the normal [work loop](work-loop.md) with its own key, and answers chat as below.
 
+The setup wizard on the AI server card makes the key and the two files the standard runtime needs (`compose.yml` and `.env`). What an AI server does, step by step, and how to build your own: [The agent runtime contract](runtime.md).
+
 A setup with an endpoint cannot be deleted until the endpoint goes: turn the setup off instead, so its assistants keep hearing their chat. An endpoint filtered to one assistant (`member_id`) still works, for a host that runs only some of them.
 
 All of this can also be done from a chat: [Set up from a chat](setup-by-ai.md#assistant-setups).

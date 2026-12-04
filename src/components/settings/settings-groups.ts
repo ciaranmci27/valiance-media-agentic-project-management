@@ -40,6 +40,10 @@ export const EMAIL_PAGES = {
   addresses: '/settings/email/addresses',
   rules: '/settings/email/rules',
   sending: '/settings/email/sending',
+  /** Mail server: the one-time receiving setup (relay domain, MX record, receiving key). */
+  receiving: '/settings/email/receiving',
+  /** The new shared inbox wizard. */
+  newShared: '/settings/email/shared/new',
 } as const;
 
 export const SETTINGS_GROUPS: SettingsGroup[] = [
@@ -75,6 +79,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       'personal-inboxes': EMAIL_PAGES.personal,
       'email-addresses': EMAIL_PAGES.addresses,
       'mail-rules': EMAIL_PAGES.rules,
+      receiving: EMAIL_PAGES.receiving,
     },
   },
   // Assistants, chat apps and the AI server moved to AI > Setup; Connect AI and chat accounts to AI > Your assistant (AI_SECTION_HREFS).
@@ -155,6 +160,9 @@ export function useSettingsAccess() {
     isOwner: access?.role === 'owner',
   });
   const canManageInboxes = hasPermission(access, 'inbound_email.manage');
+  // Mail server: the relay domain and mail rules (Owners by default, grantable).
+  const canSetUpReceiving = hasPermission(access, 'inbound_email.setup');
+  const inboxOn = isModuleEnabled(access, 'inbox');
   // Connecting your own inbox: people only, never an agent's session.
   const canConnectOwnInbox = hasPermission(access, 'inbound_email.personal') && access?.role !== 'agent';
   // A role, not a permission: a module switch hides parts of the app from
@@ -202,11 +210,19 @@ export function useSettingsAccess() {
     // The MCP and API addresses and docs: whoever sees Developers.
     developerDocs: developers,
     // SMTP is hidden in demo mode; inboxes show there too, on sample data whose changes last until a reload.
+    // Settings > Email by role (20261205200000_email_groups.sql). Sending (outbound): smtp.manage, Owners by default.
     smtp: canManageSmtp && !isDemoMode,
+    // Creating and editing shared inboxes: Owners and Admins by default.
     emailInboxes: canManageInboxes,
     myInbox: canConnectOwnInbox,
-    // The Resend keys mail arrives through: Owners only, with the Inbox on.
-    receiving: isOwner && !isDemoMode && isModuleEnabled(access, 'inbox'),
+    // The shared inboxes you are in: every person who may open the Inbox at all.
+    sharedYoureIn: inboxOn && access?.role !== 'agent' && (hasPermission(access, 'inbound_email.read') || canManageInboxes || canConnectOwnInbox),
+    // Receiving setup: the relay domain, its MX record and (Owners only) the Resend keys, with the Inbox on.
+    receiving: canSetUpReceiving && !isDemoMode && inboxOn,
+    // Mail rules in Settings, under Mail server.
+    mailRules: canSetUpReceiving,
+    // Everyone's personal inboxes (their health, and turning one off): Owners only, never an Admin who manages shared inboxes.
+    personalInboxes: canManageInboxes && isOwner,
     // Your own password and Google link. The demo workspace shows a sample, with nothing to change.
     signIn: true,
     // The exclusions filter portal analytics, so they go with the portal.
@@ -241,7 +257,7 @@ export function useSettingsAccess() {
     notifications: true,
     billing: show.invoiceDetails || show.hourApprovals,
     portal: show.analyticsExclusions,
-    email: show.smtp || show.emailInboxes || show.myInbox || show.receiving,
+    email: show.smtp || show.emailInboxes || show.myInbox || show.receiving || show.sharedYoureIn || show.mailRules,
     developers: show.myKeys || (developers && (show.apiKeys || show.keyLifetimes || show.webhooks || show.webhookRetries || show.developerDocs)),
     security: show.signInMethods || show.agentsPause || show.connectAiSetting || show.auditLog || show.dataRetention || show.encryption,
     data: !isGuest,

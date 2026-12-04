@@ -99,6 +99,8 @@ export function aiSetupRoute(method: string, pathname: string): string | null {
 export const AI_SETUP_KEY_SCOPES: readonly PermissionKey[] = [
   'team.read',
   'team.manage',
+  // Hiring is its own permission (20261205200000_email_groups.sql); the session is an Owner's.
+  'agents.hire',
   'project_members.manage',
   'projects.read',
   'api_keys.manage_all',
@@ -116,8 +118,8 @@ export const AI_SETUP_KEY_SCOPES: readonly PermissionKey[] = [
  */
 export const AI_SETUP_CONFIRM_SCOPES: readonly PermissionKey[] = [
   'billing.manage', 'invoices.manage', 'invoices.record_payments', 'payouts.manage', 'compensation.manage',
-  'team.manage', 'groups.manage', 'access.manage', 'project_members.manage',
-  'settings.manage', 'smtp.manage',
+  'team.manage', 'agents.hire', 'groups.manage', 'access.manage', 'project_members.manage',
+  'settings.manage', 'smtp.manage', 'inbound_email.setup',
   'agents.act_for', 'approvals.decide', 'chat.notify',
   'api_keys.manage_all', 'webhooks.manage', 'credentials.manage', 'credentials.reveal_shared',
 ];

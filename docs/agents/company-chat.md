@@ -104,6 +104,8 @@ Channel context is chat like any other: stored in the app with the same privacy 
 
 ## What the harness receives
 
+The harness is the server that runs the agent. Hire it with **Run it on the AI server** and your AI server does all of this for it: [The agent runtime contract](runtime.md).
+
 `chat.message`, on a webhook endpoint filtered to the agent (`member_id`). Ids only. Full payload: [WEBHOOKS.md](../../WEBHOOKS.md).
 
 ```json

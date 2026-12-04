@@ -73,6 +73,8 @@ async function seed(db: PGlite) {
   // Inboxes: routing addresses come from the address and the default domain.
   await db.query(`INSERT INTO pm.inboxes(id, name, address, handler_member_id, verification_code) VALUES ($1,'Planner','planner@agency.example',$2,'VM-7K2Q')`, [ids.inboxA, ids.planner]);
   await db.query(`INSERT INTO pm.inboxes(id, name, address, handler_member_id) VALUES ($1,'Billing','billing@agency.example',$2)`, [ids.inboxB, ids.builder]);
+  // A shared inbox is read by its members (20261205200000_email_groups.sql, which made every Owner one).
+  await db.query('INSERT INTO pm.inbox_access(inbox_id, member_id) VALUES ($1,$3),($2,$3) ON CONFLICT DO NOTHING', [ids.inboxA, ids.inboxB, ids.owner]);
   // Agent permissions beyond the migration's email grants.
   for (const key of ['tasks.read', 'tasks.create', 'tasks.manage_assigned', 'projects.read', 'agent_activity.write'])
     await db.query("INSERT INTO role_permissions(role, permission_key, access_channel) VALUES ('agent',$1,'api') ON CONFLICT DO NOTHING", [key]);
@@ -465,9 +467,8 @@ async function main() {
     check('scope: a member lists only their own inbox', builderList.body.data.every((m: Payload) => m.inbox_id === ids.inboxB) && builderList.body.data.length === 1, builderList.body.data.length);
     const ownerKeyList = await api(list.GET, 'GET', '/api/v1/inbound-emails?limit=100', keys.owner);
     const listedInboxes = new Set(ownerKeyList.body.data?.map((m: Payload) => m.inbox_id));
-    check('scope: an owner key reads every inbox, as the owner does in the app, without being listed on any',
-      ownerKeyList.status === 200 && listedInboxes.has(ids.inboxA) && listedInboxes.has(ids.inboxB)
-      && (await rows(db, 'SELECT 1 FROM pm.inbox_access WHERE member_id=$1', [ids.owner])).length === 0, ownerKeyList.body);
+    check('scope: an owner key reads the inboxes the Owner is in, as the owner does in the app',
+      ownerKeyList.status === 200 && listedInboxes.has(ids.inboxA) && listedInboxes.has(ids.inboxB), ownerKeyList.body);
     check('scope: an owner key opens an email in any inbox', (await api(detail.GET, 'GET', `/api/v1/inbound-emails/${reply.id}`, keys.owner, { id: reply.id })).status === 200);
     const ownerTriage = await api(triage.POST, 'POST', `/api/v1/inbound-emails/${reply.id}/triage`, keys.owner, { id: reply.id }, { outcome: 'fyi', urgent: false, summary: 'x' });
     check('scope: reading every inbox never lets a read-only key triage', ownerTriage.status === 403, ownerTriage.body);

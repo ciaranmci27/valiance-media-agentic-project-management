@@ -16,7 +16,8 @@ import { hireAgentSchema, type HireAgent } from '@/lib/schemas/agent-workspaces'
  * (reason hire_incomplete). The key it makes carries only scopes the calling
  * key may grant. Never cached; no Idempotency-Key (the answer holds a secret).
  *
- * Permission: team.manage, by an Owner, with the AI agents module on.
+ * Permission: team.manage and agents.hire (Owners by default; an Owner's keys
+ * that carried team.manage gained it), with the AI agents module on.
  */
 export const POST = withApi<HireAgent>(async ({ supabase, body, access, scopes, apiKeyId, teamMemberId, origin }) => {
   const caller = { memberId: teamMemberId, access, scopes };

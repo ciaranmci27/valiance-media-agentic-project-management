@@ -17,13 +17,13 @@ export function EmailSubpage({
   children,
 }: {
   title: string;
-  /** inbox: inbound_email.manage. mine: inbound_email.personal. smtp: smtp.manage (and not demo mode). */
-  need: 'inbox' | 'mine' | 'smtp';
+  /** inbox: inbound_email.manage. mine: inbound_email.personal. smtp: smtp.manage (and not demo mode). receiving and rules: inbound_email.setup. */
+  need: 'inbox' | 'mine' | 'smtp' | 'receiving' | 'rules' | 'personal';
   children: ReactNode;
 }) {
   const router = useRouter();
   const { show } = useSettingsAccess();
-  const allowed = need === 'inbox' ? show.emailInboxes : need === 'mine' ? show.myInbox : show.smtp;
+  const allowed = { inbox: show.emailInboxes, mine: show.myInbox, smtp: show.smtp, receiving: show.receiving, rules: show.mailRules, personal: show.personalInboxes }[need];
 
   useEffect(() => {
     if (!allowed) router.replace(EMAIL_PAGES.overview);

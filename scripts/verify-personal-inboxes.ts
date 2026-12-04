@@ -97,9 +97,13 @@ async function seed(db: PGlite) {
   await db.query(`INSERT INTO pm.inboxes (id, name, address, handler_member_id) VALUES ($1, 'Scout', 'scout@agency.example', $2)`, [ids.shared, ids.scout]);
   await db.query(`INSERT INTO pm.inboxes (id, name, address, handler_member_id, owner_member_id, created_by)
     VALUES ($1, 'Mia', 'mia@agency.example', $2, $3, $3)`, [ids.personal, ids.scout, ids.mia]);
-  // Mia shares her inbox with Ned; Rae and Ada are granted the shared one.
-  await db.query('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2), ($3, $4), ($3, $5), ($3, $6)',
-    [ids.personal, ids.ned, ids.shared, ids.rae, ids.admin, ids.mia]);
+  // Mia shares her inbox with Ned; Rae, Ada and the Owner are in the shared one (a shared inbox is read
+  // by its members only since 20261205200000_email_groups.sql, which made every Owner a member).
+  await db.query('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2), ($3, $4), ($3, $5), ($3, $6), ($3, $7)',
+    [ids.personal, ids.ned, ids.shared, ids.rae, ids.admin, ids.mia, ids.owner]);
+  // Members read the shared inboxes they are in by default now (inbound_email.read); Mia is denied it,
+  // so her grant to the shared inbox still shows that a grant alone reads nothing.
+  await db.query("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'inbound_email.read', 'app', 'deny')", [ids.mia]);
   for (const [thread, message, inbox] of [[ids.sharedThread, ids.sharedMessage, ids.shared], [ids.personalThread, ids.personalMessage, ids.personal]]) {
     await db.query('INSERT INTO pm.conversations (id, inbox_id) VALUES ($1, $2)', [thread, inbox]);
     await db.query(`INSERT INTO pm.messages (id, inbox_id, thread_id, status, provider, provider_email_id, internet_message_id, received_at, kind, subject)
@@ -131,7 +135,7 @@ async function main() {
   await setPolicy(db, true);
   check('db: with the switch on, an Owner reads personal inboxes', JSON.stringify(await messagesOf('owner')) === JSON.stringify([ids.shared, ids.personal]),
     await messagesOf('owner'));
-  check('db: the switch does not open it to an Admin without managing inboxes', !(await messagesOf('admin')).includes(ids.personal));
+  check('db: the switch does not open it to an Admin, who manages shared inboxes by default but is no Owner', !(await messagesOf('admin')).includes(ids.personal));
   await setPolicy(db, false);
   check('db: a teammate the owner shared it with reads it', JSON.stringify(await messagesOf('ned')) === JSON.stringify([ids.personal]), await messagesOf('ned'));
   check('db: someone not granted reads nothing of it', !(await messagesOf('rae')).includes(ids.personal) && !(await inboxRows('rae')).includes(ids.personal));
@@ -274,10 +278,13 @@ async function main() {
       && sorted(await agentAccess.memberTriageInboxIds(service, ids.scout, scout.access)) === sorted([ids.shared, ids.personal]));
 
     // The pure rule.
-    const reader = { memberId: ids.owner, moduleOn: true, manage: true, sharedGrants: true, ownersReadPersonal: false, granted: new Set<string>() };
-    check('rule: managing reads a shared inbox, not a personal one, until the switch is on',
+    const reader = { memberId: ids.owner, moduleOn: true, manage: true, sharedGrants: true, ownersReadPersonal: false, owner: true, granted: new Set<string>([ids.shared]) };
+    check('rule: a member reads a shared inbox, and an Owner a personal one only once the switch is on',
       visibility.readsInbox({ id: ids.shared, owner_member_id: null }, reader) && !visibility.readsInbox({ id: ids.personal, owner_member_id: ids.mia }, reader)
       && visibility.readsInbox({ id: ids.personal, owner_member_id: ids.mia }, { ...reader, ownersReadPersonal: true }));
+    check('rule: managing alone reads no shared inbox (20261205200000), and an Admin never reads personal ones under the switch',
+      !visibility.readsInbox({ id: ids.shared, owner_member_id: null }, { ...reader, granted: new Set<string>() })
+      && !visibility.readsInbox({ id: ids.personal, owner_member_id: ids.mia }, { ...reader, owner: false, ownersReadPersonal: true }));
 
     // Who is told when something in it waits on a person.
     check('notify: a personal inbox tells its owner and the people granted, not the Owners', sorted(await visibility.inboxPeopleIds(service, ids.personal)) === sorted([ids.mia, ids.ned]),

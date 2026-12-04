@@ -3,7 +3,7 @@ import { routeTool, type PmTool } from '../core';
 import { inboxSettingsSchema, myInboxSchema, projectAddressSchema, yourAddressSchema } from '@/lib/communications/schemas';
 import { atLeastOne, id } from './shared';
 
-const MANAGE = 'Needs inbound_email.manage (on the key, and held on the API: Owners by default), as Settings > Email.';
+const MANAGE = 'Needs inbound_email.manage (on the key, and held on the API: Owners and Admins by default), as Settings > Email.';
 const PERSON_ONLY = 'Your own, as a person: only your own key or connected AI tool, never an agent, with inbound_email.personal (connecting your own inbox).';
 const PROJECT_WRITE = 'A person who manages contacts or email inboxes and reaches the project; never an agent, as in the app.';
 const inboxId = id('inbox_id').describe('From list_email_inboxes');
@@ -20,7 +20,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_email_inboxes',
     lead: 'List the email inboxes and the relay domain.',
-    detail: `Shared inboxes in full (address, routing address, handler, who reads it, defaults, verified_at), personal inboxes by health only (owner, on or off, counts), relay_domain and owners_read_personal. ${MANAGE}`,
+    detail: `Shared inboxes in full (address, routing address, handler, who reads it, defaults, verified_at), personal inboxes by health only (Owners only: owner, on or off, counts), relay_domain and owners_read_personal. ${MANAGE}`,
     input: z.object({}).strict(),
     permission: ['inbound_email.manage', 'inbound_email.read'],
     method: 'GET',
@@ -51,7 +51,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_personal_inbox_on',
     lead: "Turn someone's personal inbox off or on.",
-    detail: `When someone leaves, say. Nothing else about it changes and its mail is never read; only its owner changes it otherwise. A shared inbox answers 409 (use update_email_inbox). ${MANAGE}`,
+    detail: `When someone leaves, say; an Owner's key only (403 owner_only). Nothing else about it changes and its mail is never read; only its owner changes it otherwise. A shared inbox answers 409 (use update_email_inbox). ${MANAGE}`,
     input: z.object({ inbox_id: inboxId, enabled: z.boolean() }).strict(),
     permission: 'inbound_email.manage',
     method: 'PATCH',
@@ -75,7 +75,7 @@ export const EMAIL_TOOLS: PmTool[] = [
     lead: 'Check whether a domain has an MX record.',
     detail: `A live DNS lookup, never cached: { domain, found, records: [{ exchange, priority }], error }. Use it on a routing domain before pointing inboxes at it. ${MANAGE}`,
     input: z.object({ domain: z.string().trim().min(3).max(253) }).strict(),
-    permission: ['inbound_email.manage', 'inbound_email.read'],
+    permission: ['inbound_email.manage', 'inbound_email.read', 'inbound_email.setup'],
     method: 'GET',
     path: '/api/v1/inbox/mx-check',
     request: ({ domain }) => ({ query: { domain } }),
@@ -83,13 +83,74 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_email_relay_domain',
     lead: 'Set the routing domain for new inboxes.',
-    detail: `The default routing domain (like relay.yourdomain.com) new inboxes and addresses take; existing inboxes keep theirs. ${MANAGE}`,
+    detail: 'The default routing domain (like relay.yourdomain.com) new inboxes and addresses take; existing inboxes keep theirs. Needs inbound_email.setup (setting up receiving mail: Owners by default), as Settings > Email > Mail server.',
     input: z.object({ domain: z.string().trim().min(3).max(253) }).strict(),
-    permission: 'inbound_email.manage',
+    permission: 'inbound_email.setup',
     method: 'PUT',
     path: '/api/v1/inbox/relay-domain',
     idempotent: true,
     request: (body) => ({ body }),
+  }),
+
+  // Shared inbox members (an inbox works like a group)
+  routeTool({
+    name: 'list_email_inbox_members',
+    lead: "List a shared inbox's members and their roles.",
+    detail: `People (and agents) and groups in a shared inbox, each a member (reads it) or a handler (also acts on its mail); is_primary marks the main handler, added_by_update someone added so nobody lost access. For whoever manages shared inboxes, and for its own members. Answers { inbox_id, members }.`,
+    input: z.object({ inbox_id: inboxId }).strict(),
+    permission: ['inbound_email.manage', 'inbound_email.read'],
+    method: 'GET',
+    path: '/api/v1/inbox/inboxes/{id}/members',
+    request: ({ inbox_id }) => ({ params: { id: inbox_id } }),
+  }),
+  routeTool({
+    name: 'set_email_inbox_member',
+    lead: 'Add someone to a shared inbox, or change their role.',
+    detail: `One of member_id (a person or agent) or group_id, and role: member (reads it) or handler (also triages and acts on its mail). Managing shared inboxes is not reading them: only an Owner adds themselves (403 self_add; use add_me_to_email_inbox). A personal inbox is 409. Answers { inbox_id, members }. ${MANAGE}`,
+    input: z.object({
+      inbox_id: inboxId,
+      member_id: id('member_id').optional(),
+      group_id: id('group_id').optional(),
+      role: z.enum(['member', 'handler']).optional().describe('member (default) or handler'),
+    }).strict(),
+    permission: 'inbound_email.manage',
+    method: 'POST',
+    path: '/api/v1/inbox/inboxes/{id}/members',
+    idempotent: true,
+    request: ({ inbox_id, ...body }) => ({ params: { id: inbox_id }, body }),
+  }),
+  routeTool({
+    name: 'remove_email_inbox_member',
+    lead: 'Take someone out of a shared inbox.',
+    detail: `By the person's (or agent's) or group's id: they stop reading and handling it. Answers { inbox_id, members }. ${MANAGE}`,
+    input: z.object({ inbox_id: inboxId, member_or_group_id: id('member_or_group_id') }).strict(),
+    permission: 'inbound_email.manage',
+    method: 'DELETE',
+    path: '/api/v1/inbox/inboxes/{id}/members/{memberId}',
+    idempotent: true,
+    request: ({ inbox_id, member_or_group_id }) => ({ params: { id: inbox_id, memberId: member_or_group_id } }),
+  }),
+  routeTool({
+    name: 'add_me_to_email_inbox',
+    lead: 'Add yourself (an Owner) to a shared inbox.',
+    detail: `Owners only: managing shared inboxes does not read them, so an Owner joins one in a click to read it (a handler stays one). Anyone else is 403 self_add: ask an Owner. Answers { inbox_id, members }. ${MANAGE}`,
+    input: z.object({ inbox_id: inboxId }).strict(),
+    permission: 'inbound_email.manage',
+    peopleOnly: true,
+    method: 'POST',
+    path: '/api/v1/inbox/inboxes/{id}/members/me',
+    idempotent: true,
+    request: ({ inbox_id }) => ({ params: { id: inbox_id } }),
+  }),
+  routeTool({
+    name: 'list_my_shared_inboxes',
+    lead: "List the shared inboxes you're in.",
+    detail: 'Each shared inbox you are in (yourself, through a group, or as a handler): name, address, on or off, your role, its members and who handles it, last email. Read only. Answers { inboxes }.',
+    input: z.object({}).strict(),
+    permission: ['inbound_email.read', 'inbound_email.manage', 'inbound_email.personal'],
+    method: 'GET',
+    path: '/api/v1/inbox/memberships',
+    request: () => ({}),
   }),
 
   // Your addresses and domains

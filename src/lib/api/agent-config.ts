@@ -325,8 +325,9 @@ export async function importAgentConfig(service: SupabaseClient, granter: Grante
     if (error) throw error;
     target = { id: loaded.id, name: loaded.name, row: data as Row };
   } else {
-    if (granter.access.role !== 'owner') {
-      throw forbidden('Only an Owner adds an agent', { reason: 'owner_only', hint: 'Use a key that belongs to an Owner, or pass agent_id to update an agent that exists.' });
+    // Making a new agent is hiring it: agents.hire on the key and its member (Owners by default, grantable).
+    if (!apiKeyAllows(granter.access, granter.scopes, 'agents.hire')) {
+      throw forbidden('Adding an agent needs permission to hire agents', { reason: 'owner_only', needs: 'agents.hire', hint: 'Use a key that carries agents.hire, or pass agent_id to update an agent that exists.' });
     }
     if (!input.email) {
       throw new ApiError(422, 'VALIDATION_ERROR', 'A new agent needs an email only it uses: send email, or agent_id to update an agent that exists', { reason: 'email_required' });

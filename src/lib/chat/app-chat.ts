@@ -38,6 +38,9 @@ export const APP_CHAT_SEEN_EVERY_MS = 30_000;
 export const APP_TYPING_LASTS_SECONDS = 10;
 export const APP_TYPING_REPEAT_SECONDS = 8;
 
+/** How long after you send the dots show while no agent has picked your message up (a claim or typing shows them at any age). */
+export const APP_CHAT_UNCLAIMED_TYPING_MS = 2 * 60_000;
+
 /** Messages per page of a timeline. */
 export const APP_CHAT_PAGE = 50;
 
@@ -90,8 +93,8 @@ export interface AppChatAgent {
   kind: 'assistant' | 'company';
   /** What it does, in a few words (its role or template), or null. */
   role: string | null;
-  /** How it is right now: ready, working (on a message from this person), paused, on_hold, offline (not connected). */
-  state: 'ready' | 'working' | 'paused' | 'on_hold' | 'offline';
+  /** How it is right now: ready, working (on a message from this person), paused, on_hold, offline (not connected), not_responding (its last 3 requests went unanswered, until it answers again). */
+  state: 'ready' | 'working' | 'paused' | 'on_hold' | 'offline' | 'not_responding';
   /** The words for a state that is not ready ("Paused", "Can't answer right now"), or null. */
   state_words: string | null;
 }
@@ -99,7 +102,7 @@ export interface AppChatAgent {
 /** One chat (a person and an agent) in the list. */
 export interface AppChatSummary {
   agent: AppChatAgent;
-  last_message: { text: string; from: 'me' | 'agent'; at: string; provider: string } | null;
+  last_message: { text: string; from: 'me' | 'agent'; at: string; provider: string; status: AppChatMessageView['status'] } | null;
   unread: number;
   read_at: string | null;
 }
@@ -114,9 +117,17 @@ export interface AppChatMessageView {
   at: string;
   /** The channel it went through: app, telegram, slack, discord. */
   provider: string;
-  /** For your own message: waiting for the agent, answered, or closed without an answer. */
-  status: 'waiting' | 'answered' | 'handled' | 'not_sent' | null;
+  /** For your own message: waiting for the agent, answered, closed without an answer, not sent, or unanswered (no agent answered it in time: try again; a late answer still lands). */
+  status: 'waiting' | 'answered' | 'handled' | 'not_sent' | 'unanswered' | null;
+  /**
+   * For your own message the agent does not have yet, why: held (kept for a
+   * paused assistant, sent when it is back) or approval (its managers were
+   * asked first: write again once one approves). Null otherwise.
+   */
+  hold: 'held' | 'approval' | null;
   context: AppChatContext | null;
+  /** For a line the app said: where it points in the app ({ label, path }), the path on the text's last line; the app shows this link in its place. */
+  link?: { label: string; path: string } | null;
   /** For an answer: the message it answers. */
   reply_to: string | null;
   /** The sender's own id, when it sent one: an optimistic message is matched to its saved copy by it. */
@@ -153,6 +164,23 @@ export interface AppChatSettingsView {
 export const APP_CHAT_WORDS = {
   askFirst: (name: string) => `${name} asks its managers before it helps you. They have been asked: write again once one of them approves.`,
 } as const;
+
+/** The words for a page an app line points at; any other page reads "Open". */
+export const APP_LINK_LABELS: Record<string, string> = {
+  '/assistant': 'Open Your assistant',
+  '/ai': 'Open AI',
+};
+
+/**
+ * A line the app said, as the person reads it: a path on its last line (the
+ * page to fix or resume something) leaves the words and becomes a link.
+ */
+export function noticeParts(text: string): { text: string; link: { label: string; path: string } | null } {
+  const trailing = /\n\s*(\/[A-Za-z0-9/_?=&.%-]*)\s*$/.exec(text);
+  if (!trailing) return { text, link: null };
+  const path = trailing[1];
+  return { text: text.slice(0, trailing.index).trimEnd(), link: { label: APP_LINK_LABELS[path.split('?')[0]] ?? 'Open', path } };
+}
 
 /** Example prompts by kind when an agent's template has none. */
 export const APP_CHAT_DEFAULT_EXAMPLES: Record<AppChatAgent['kind'], string[]> = {
@@ -205,4 +233,80 @@ export function groupChatMessages<M extends Pick<AppChatMessageView, 'from' | 'a
 /** The ids of records an answer points at (uuids in its text and links), to show what they are: a question to answer, a task. */
 export function idsIn(text: string): string[] {
   return [...new Set(text.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi)?.map((id) => id.toLowerCase()) ?? [])];
+}
+
+/**
+ * How your newest message stands with the agent, for the row under it:
+ * - typing: the agent holds it or shows typing (any age); or it was just
+ *   sent and nobody has picked it up yet, for APP_CHAT_UNCLAIMED_TYPING_MS
+ *   (the dots show at once after Send, as in any messaging app, never forever).
+ * - away: the agent is paused, on hold, getting ready or offline, or holds it
+ *   for a paused assistant: it answers when it is back, and the dots never
+ *   claim otherwise.
+ * - unanswered: no agent answered it in time (the server's sweep); Try again.
+ * Null when there is nothing to wait for: answered, handled, not sent (the
+ * app's own line says why), or the newest message is the agent's.
+ */
+export type AppChatWait =
+  | { kind: 'typing'; claimed: boolean }
+  | { kind: 'unanswered' }
+  | { kind: 'away'; why: 'paused' | 'on_hold' | 'getting_ready' | 'offline' };
+
+export function chatWait(input: {
+  /** The timeline, oldest first, with the outbox's own messages (delivery sending or failed) at the end. */
+  messages: readonly (Pick<AppChatMessageView, 'from' | 'status' | 'at'> & { hold?: AppChatMessageView['hold']; delivery?: 'sending' | 'failed' })[];
+  /** working_until is live: the agent holds one of yours or shows typing. */
+  working: boolean;
+  agent: Pick<AppChatAgent, 'state' | 'state_words'> | null;
+  now: number;
+}): AppChatWait | null {
+  const last = [...input.messages].reverse().find((m) => m.from !== 'app');
+  const mine = !!last && last.from === 'me' && last.delivery !== 'failed';
+  const away = (): AppChatWait | null => {
+    switch (input.agent?.state) {
+      case 'paused': return { kind: 'away', why: 'paused' };
+      case 'on_hold': return { kind: 'away', why: input.agent.state_words === 'On hold' ? 'on_hold' : 'offline' };
+      case 'offline': return { kind: 'away', why: input.agent.state_words === 'Getting ready' ? 'getting_ready' : 'offline' };
+      default: return null;
+    }
+  };
+  // The app already said why, right under your message: the line would only repeat it.
+  const explained = input.messages[input.messages.length - 1]?.from === 'app';
+  if (mine && last.hold === 'held') return explained ? null : away() ?? { kind: 'away', why: 'paused' };
+  // No agent answered in time: say so (or why, when it is away), with Try again.
+  if (mine && last.status === 'unanswered' && !input.working) return away() ?? { kind: 'unanswered' };
+  const open = mine && !last.hold && (last.delivery === 'sending' || last.status === 'waiting');
+  // Working on a message from another channel (a Telegram DM) shows too.
+  if (input.working) return { kind: 'typing', claimed: true };
+  if (!open) return null;
+  const quiet = away();
+  if (quiet) return explained ? null : quiet;
+  // Not picked up yet: the dots show for a while after you send, never forever (then it reads Sent).
+  return input.now - Date.parse(last.at) < APP_CHAT_UNCLAIMED_TYPING_MS ? { kind: 'typing', claimed: false } : null;
+}
+
+/**
+ * A message as one line of plain text for a preview (the chat list, the
+ * chooser, search): a path on its own last line gone (the app's link),
+ * Markdown marks gone (bold, italics, strike, code,
+ * headings, quotes, list bullets), links and images as their words, and
+ * whitespace collapsed, before any truncating.
+ */
+export function plainPreview(text: string): string {
+  return noticeParts(text).text
+    .replace(/```[a-z0-9_-]*\n?([\s\S]*?)```/gi, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<(https?:\/\/[^>\s]+)>/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, '')
+    .replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/gm, '')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, '$1$2')
+    .replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1$2')
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }

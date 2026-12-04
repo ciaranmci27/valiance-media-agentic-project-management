@@ -59,6 +59,7 @@ export const PERMISSIONS = [
   'inbound_email.signal',
   'inbound_email.manage',
   'inbound_email.personal',
+  'inbound_email.setup',
   'credentials.reveal_shared',
   'credentials.manage',
   'invoices.read',
@@ -70,6 +71,7 @@ export const PERMISSIONS = [
   'compensation.manage',
   'payouts.manage',
   'agents.manage',
+  'agents.hire',
   'agents.act_for',
   'chat.notify',
   'project_context.read',
@@ -119,8 +121,14 @@ export const API_ENDPOINT_PERMISSIONS = [
   // (inbound_email.personal, never an agent's). Owners hold manage by role; Admins and
   // Members hold personal on the API as in the app.
   'inbound_email.manage', 'inbound_email.personal',
+  // Settings > Email > Mail server: the relay domain (receiving setup) and mail rules in Settings.
+  // Owners by role; no role holds it by default (20261205200000_email_groups.sql).
+  'inbound_email.setup',
   'credentials.reveal_shared', 'credentials.manage',
   'invoices.read', 'invoices.manage', 'invoices.record_payments', 'billing.manage', 'agents.manage',
+  // Hiring an agent (POST /api/v1/agents/hire, with team.manage): Owners by role, grantable.
+  // Keys of Owners that could hire (team.manage) gained it in 20261205200000_email_groups.sql.
+  'agents.hire',
   // Team pay (Finances > Payroll): pay rates and adjustments, and payouts. People only: an
   // agent's key is refused (403 people_only). No role holds either on the API by default.
   'compensation.manage', 'payouts.manage',
@@ -426,11 +434,12 @@ export const PERMISSION_GROUPS: Array<{
       { key: 'portal.manage', label: 'Manage client portal', description: 'Set up and publish the client portal.' },
       { key: 'communications.read', label: 'View communications', description: 'See the history of messages with clients.' },
       { key: 'communications.manage', label: 'Manage communications', description: 'Send and manage messages to clients.' },
-      { key: 'inbound_email.read', label: 'View inbox', description: 'Read email in the shared inboxes they are given. Read only.' },
+      { key: 'inbound_email.read', label: 'View inbox', description: 'Read email in the shared inboxes they are in. Read only.' },
       { key: 'inbound_email.triage', label: 'Triage inbox email', description: 'Sort inbox email: mark threads handled, send them back to the agent, and set their project. Never sends email.' },
       { key: 'inbound_email.signal', label: 'Poll inbox signal', description: 'Let a key check for new mail, and how much, in the inboxes they are given.' },
-      { key: 'inbound_email.manage', label: 'Manage email inboxes', description: 'Create shared inboxes, choose who reads them, and read them all. Can see and turn off personal inboxes, and reads them only while the workspace allows it.' },
+      { key: 'inbound_email.manage', label: 'Manage shared inboxes', description: 'Create shared inboxes, change their settings and choose who is in them. Reading one still needs to be in it. Can see and turn off personal inboxes; an Owner also reads them while the workspace allows it.' },
       { key: 'inbound_email.personal', label: 'Connect your own inbox', description: 'Connect their own inbox, pick the agent that sorts it, and choose who else can read it.' },
+      { key: 'inbound_email.setup', label: 'Set up receiving mail', description: 'Choose the relay domain mail arrives on, check its MX record and change mail rules in Settings. Saving the receiving key stays with Owners.' },
     ],
   },
   {
@@ -454,6 +463,7 @@ export const PERMISSION_GROUPS: Array<{
     label: 'Agents and automation',
     permissions: [
       { key: 'agents.manage', label: 'Manage agents', description: 'Set up AI agents, their rules and the projects they work on.' },
+      { key: 'agents.hire', label: 'Hire agents', description: 'Hire a new AI agent onto the team (also needs Manage team). Owners by default.' },
       { key: 'agents.act_for', label: 'Act for a person', description: 'Let an AI agent work on behalf of the person who asked it, limited to what both of them may do.' },
       { key: 'chat.notify', label: 'Message people unasked', description: 'Let a company AI agent message a person in chat who did not ask it, such as an alert or a report. Without it, it only answers people who write to it.' },
       { key: 'project_context.read', label: 'View project context', description: 'Read the saved notes and context on projects they can open.' },

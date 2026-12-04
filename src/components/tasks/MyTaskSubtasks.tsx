@@ -5,6 +5,7 @@ import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import type { Task } from '@/lib/types';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
+import { AskAiRowMenu } from '@/components/chat/useAskAi';
 import { useTaskWarmer } from '@/lib/reads';
 import { Avatar } from '@/components/ui/Avatar';
 import { subtaskProgress } from '@/lib/subtasks';
@@ -62,11 +63,11 @@ export function MyTaskSubtasks({
     const unread = !!taskUnread(subtask);
     const status = TASK_STATUS_LABELS[subtask.status];
     return (
-      <li key={subtask.id}>
+      <li key={subtask.id} className="group flex items-center gap-1">
         <button
           type="button"
           onClick={() => (flag?.onOpen ? flag.onOpen() : onOpenTask(subtask.id))}
-          className="w-full grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2.5 px-3 py-2 text-left rounded-[10px] hover:bg-white/[0.04] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
+          className="min-w-0 flex-1 grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2.5 px-3 py-2 text-left rounded-[10px] hover:bg-white/[0.04] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
           {...warmTask(subtask.id)}
         >
           <span className={`flex h-3.5 w-3.5 items-center justify-center rounded-full ${done ? 'bg-emerald-500' : SUBTASK_STATUS_RING[subtask.status]}`} aria-hidden="true">
@@ -100,6 +101,7 @@ export function MyTaskSubtasks({
             {flag?.onOpen && <ChevronRight size={14} className="text-zinc-600" aria-hidden="true" />}
           </span>
         </button>
+        <AskAiRowMenu task={subtask} onOpen={() => (flag?.onOpen ? flag.onOpen() : onOpenTask(subtask.id))} />
       </li>
     );
   };

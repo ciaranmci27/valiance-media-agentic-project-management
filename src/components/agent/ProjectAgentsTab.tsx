@@ -78,7 +78,7 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
   );
   const canEditRow = (row: { agent_id: string }) => canEditAssignment(viewer, agentById.get(row.agent_id), groupIds);
   const project = projects.find((p) => p.id === projectId);
-  const canHire = !isDemoMode && access?.role === 'owner';
+  const canHire = !isDemoMode && hasPermission(access, 'agents.hire') && hasPermission(access, 'team.manage');
   const [adding, setAdding] = useState(false);
 
   const templateLabels = useMemo(() => new Map((templates.data ?? []).map((t) => [t.key, t.label])), [templates.data]);

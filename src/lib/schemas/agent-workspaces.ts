@@ -81,6 +81,13 @@ export const hireAgentSchema = z.object({
     status: z.enum(PROJECT_AGENT_STATUSES).optional(),
   }).strict()).optional(),
   create_key: z.boolean().optional(),
+  /**
+   * Run it on the AI server: the AI server key lists it and collects its key
+   * once (GET /api/v1/ai-server/agents), with scopes (else its template's),
+   * so no key is made here (create_key is refused with it). Left out: its
+   * Owner connects its host.
+   */
+  runtime_hosted: z.boolean().optional(),
   key_name: z.string().trim().min(1).max(100).optional(),
   scopes: z.array(z.string().max(100)).max(100).optional(),
   /** Days its key lasts (1 to 3650), or null for until revoked. Left out: the workspace's agent key lifetime, else 90 days. */
@@ -117,6 +124,13 @@ export const patchAgentSchema = z.object({
   paused: z.boolean().optional(),
   /** Copies of it that may hold work at once, 1 to 100 (a person who may manage it). */
   max_copies: z.number().int().min(1).max(100).optional(),
+  /**
+   * Run it on the AI server (a workspace Owner, a company agent only). On:
+   * the AI server lists it and collects its key, replacing its newest key
+   * made by hand within a minute (the rest keep working until revoked). Off:
+   * the AI server stops listing it and the keys it collected are revoked.
+   */
+  runtime_hosted: z.boolean().optional(),
 }).strict().refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one field to change');
 export type PatchAgent = z.infer<typeof patchAgentSchema>;
 

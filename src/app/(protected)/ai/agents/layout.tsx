@@ -30,7 +30,7 @@ export default function AgentLayout({ children }: { children: React.ReactNode })
   if (profileId) return <ModulePage module="agents"><ProfileGate agentId={profileId}>{children}</ProfileGate></ModulePage>;
   return (
     <ModulePage module="agents" anyOf={['agents.manage']}
-      noAccess={{ title: 'Only an Owner can hire an agent', body: 'Ask an Owner to hire one. Your own AI is in AI Agents.', action: <Button href={aiHomeHref('assistant')} variant="secondary" size="sm">Open Your AI</Button> }}>
+      noAccess={{ title: "You can't open agent setup", body: 'Setting up agents needs permission to manage agents. Your own AI is in AI Agents.', action: <Button href={aiHomeHref('assistant')} variant="secondary" size="sm">Open Your AI</Button> }}>
       {children}
     </ModulePage>
   );

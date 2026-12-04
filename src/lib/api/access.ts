@@ -43,11 +43,16 @@ export async function resolveMemberAccess(
   service: SupabaseClient,
   memberId: string,
 ): Promise<AccessContext | null> {
-  const memberResult = await service
+  // delegate_of in the same read: a personal agent needs it next (one round trip, not two).
+  let memberResult = await service
     .from('team_members')
-    .select('id, role, status')
+    .select('id, role, status, delegate_of')
     .eq('id', memberId)
     .maybeSingle();
+  // A database before 20261124001300_personal_agents_secrets.sql has no delegate_of.
+  if (memberResult.error && isSchemaMissingError(memberResult.error)) {
+    memberResult = await service.from('team_members').select('id, role, status').eq('id', memberId).maybeSingle() as typeof memberResult;
+  }
 
   // This fallback keeps a code-first deployment usable during the short window
   // before the additive authorization migration is applied. It is only safe to
@@ -80,15 +85,11 @@ export async function resolveMemberAccess(
 
   if (!member) return null;
 
-  const access = await accessForMember(service, member);
+  const { delegate_of: delegate, ...row } = member as typeof member & { delegate_of?: string | null };
+  const access = await accessForMember(service, row);
   if (!access || access.role !== 'agent') return access;
   // A personal agent never holds more than its person, whoever asks.
-  let person: string | null;
-  try {
-    person = await delegateOf(service, member.id);
-  } catch {
-    return null;
-  }
+  const person: string | null = delegate ?? null;
   if (!person) return access;
   const personAccess = await resolveMemberAccess(service, person);
   if (!personAccess || personAccess.role === 'agent') return null;

@@ -72,7 +72,8 @@ async function seed(db: PGlite, storage: FakeStorage) {
     INSERT INTO pm.inboxes (id, name, address, routing_domain, routing_local_part, retention_days)
       VALUES ('${ids.inbox}', 'Ops', 'ops@example.com', 'relay.example.com', 'ops', 90),
              ('${ids.hiddenInbox}', 'Billing', 'billing@example.com', 'relay.example.com', 'billing', 90);
-    INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ('${ids.inbox}', '${agent}');
+    -- The Owner is a member of both, as 20261205200000_email_groups.sql's backfill makes every Owner who read them.
+    INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ('${ids.inbox}', '${agent}'), ('${ids.inbox}', '${owner}'), ('${ids.hiddenInbox}', '${owner}');
     INSERT INTO pm.conversations (id, inbox_id) VALUES ('${ids.thread}', '${ids.inbox}'), ('${ids.hiddenThread}', '${ids.hiddenInbox}');
     INSERT INTO pm.messages (id, inbox_id, thread_id, status, provider, provider_email_id, internet_message_id, subject, received_at) VALUES
       ('${ids.message}', '${ids.inbox}', '${ids.thread}', 'handled', 'resend', 'tfa-1', 'tfa-1@example.com', 'Banner feedback', now() - interval '1 day'),

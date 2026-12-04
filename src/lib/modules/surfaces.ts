@@ -100,7 +100,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'answers', 'attachments', 'client_addresses',
       'client_domains', 'conversation_projects', 'conversations',
       'endpoints', 'files', 'ignored_addresses',
-      'inbox_access', 'inbox_handlers', 'inboxes', 'maintenance_runs',
+      'inbox_access', 'inbox_group_access', 'inbox_handlers', 'inboxes', 'maintenance_runs',
       'meetings', 'message_candidates', 'message_endpoints',
       'messages', 'own_domains', 'participants',
       'plan_items', 'plans', 'reply_drafts',
@@ -164,6 +164,10 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'event_feed', 'event_feed_state', 'event_feed_waits',
       // The workers behind an agent (a pool), and chat conversations its workers lease.
       'agent_instances', 'chat_conversations',
+      // An AI server's heartbeats and the usage it collects for its hosted agents.
+      'ai_server_heartbeats', 'ai_server_collects',
+      // Chat with agents in the app: each person's timeline per agent and their chat settings.
+      'chat_timelines', 'app_chat_settings',
     ],
     // The question sums for Agents > Analytics, and whether an open question
     // holds a waiting run (the run feed reads it as the caller).
@@ -198,6 +202,10 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'api/workspace/ai-setup',
       // An Owner's own agent profiles and templates, and their export and import.
       'api/v1/agent-profiles', 'api/v1/agent-registries', 'api/workspace/agent-profiles',
+      // The AI server that hosts agents: its status, heartbeat, hosted agents and their keys (v1 for the server, workspace for the Owner).
+      'api/v1/ai-server', 'api/workspace/ai-server',
+      // Chat with agents in the app, and the sweep that marks messages no agent answered.
+      'api/workspace/app-chat', 'api/internal/chat',
     ],
   },
 };
@@ -264,6 +272,8 @@ export const CORE_ROUTES: string[] = [
   '(protected)/reminders', '(protected)/settings', '(protected)/team', '(protected)/welcome',
   // The live pattern page (DESIGN.md): every pattern with the real components, for members and the demo.
   '(protected)/design',
+  // Imports from other tools (Asana) make projects and tasks, which are core, and the worker that runs them.
+  'api/v1/imports', 'api/workspace/imports', 'api/internal/imports',
   // Public and developer pages.
   'smtp/docs', '(dashboard)/email-preview', 'dev',
 ];
@@ -287,6 +297,8 @@ export const CORE_TABLES: string[] = [
   'oauth_clients', 'oauth_grants', 'oauth_codes', 'oauth_tokens', 'oauth_rate_limit_windows',
   // What the watchdog already did (agents offline, expired questions told, failing endpoints): server only.
   'watchdog_marks',
+  // Imports from other tools (Asana): each run and what it made, as projects and tasks are core.
+  'import_jobs', 'import_sources',
 ];
 
 /** Core functions a signed-in member may call. */

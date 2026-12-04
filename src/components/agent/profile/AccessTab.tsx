@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { KeyRound, Network, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
+import { KeyRound, Network, Server, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -17,6 +17,7 @@ import { groupTargetLabel } from '@/lib/groups';
 import { workspaceApi, type AgentDetail } from '@/lib/agent-workspace';
 import type { AgentAccessView } from '@/lib/api/agent-hierarchy';
 import { Button } from '@/components/ui/Button';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Card } from '@/components/ui/Card';
 import { ModalAdvanced } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -141,6 +142,10 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
               <WhoCanUseCard access={access.data} />
             </>
           )}
+
+          <WhereItRunsCard agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} canChange={!isDemoMode && viewer?.role === 'owner'}
+            liveKeys={(detail.keys ?? []).filter((key) => !key.revoked_at && !key.collected_by_ai_server).length}
+            serverKeys={(detail.keys ?? []).filter((key) => !key.revoked_at && key.collected_by_ai_server).length} />
 
           <Card title="Managed by" icon={<ShieldCheck />} id="access-managers" description="They change its setup, get its questions and approve what it asks for.">
             {managedBy}
@@ -403,6 +408,77 @@ function WhoCanUseCard({ access }: { access: AgentAccessView }) {
         )}
       </div>
       <SaveBar dirty={dirty} saving={busy} onDiscard={() => setDraft(null)} onSave={() => void save()} placement="panel" message="Who can use it is not saved" />
+    </Card>
+  );
+}
+
+/**
+ * Where a company agent runs, on the main path in plain words: on your AI
+ * server (it collects the agent's key itself) or connected by hand. A
+ * workspace Owner switches it (PATCH /api/workspace/agents/{id} runtime_hosted,
+ * the app's PATCH /api/v1/agents/{id}); it saves at once with Undo. Moving it
+ * onto the AI server with keys made by hand asks first: the runtime replaces the
+ * newest one within a minute (collect, 409 key_exists, rotate with no overlap).
+ */
+function WhereItRunsCard({ agentId, name, runtimeHosted, canChange, liveKeys, serverKeys }: {
+  agentId: string; name: string; runtimeHosted: boolean; canChange: boolean;
+  /** Its live keys made by hand: moving it on replaces the newest within a minute (the runtime rotates it), so that asks first. */
+  liveKeys: number;
+  /** Its live keys the AI server collected: moving it off revokes them, which cannot be undone. */
+  serverKeys: number;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState<boolean | null>(null);
+  const [confirmOff, setConfirmOff] = useState(false);
+  const [confirmOn, setConfirmOn] = useState(false);
+  const save = async (next: boolean, undo = false) => {
+    setBusy(true);
+    try {
+      await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { runtime_hosted: next } });
+      invalidateTables(['team_members']);
+      setChanged(undo ? null : next);
+    } catch (error) {
+      toast('error', error instanceof Error ? error.message : 'Could not change where it runs');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const line = runtimeHosted
+    ? `Your AI server runs ${name} and gets its key itself.`
+    : `${name} is connected by hand: you gave its key to the program that runs it.`;
+  return (
+    <Card title="Where it runs" icon={<Server />} id="access-runs-on">
+      {canChange ? (
+        <Toggle checked={runtimeHosted} onChange={(next) => (!next && serverKeys > 0 ? setConfirmOff(true) : next && liveKeys > 0 ? setConfirmOn(true) : void save(next))} disabled={busy} size="sm"
+          label={runtimeHosted ? 'Runs on your AI server' : 'Connected by hand'} description={line} />
+      ) : (
+        <>
+          <p className="text-sm text-zinc-200">{runtimeHosted ? 'Runs on your AI server' : 'Connected by hand'}</p>
+          <p className="mt-0.5 text-xs text-zinc-400">{line}</p>
+        </>
+      )}
+      {changed !== null && changed === runtimeHosted && (
+        <UndoLine className="mt-3" busy={busy} onUndo={() => void save(!changed, true)}>
+          {changed ? 'Moved to your AI server. It picks it up within a minute.' : 'Your AI server no longer runs it.'}
+        </UndoLine>
+      )}
+      <ConfirmDialog
+        isOpen={confirmOn}
+        onClose={() => setConfirmOn(false)}
+        onConfirm={() => { setConfirmOn(false); void save(true); }}
+        title="Run it on your AI server?"
+        message={`Your AI server takes over ${name}. Its newest key made by hand stops working within a minute.`}
+        confirmLabel="Run it on your AI server"
+      />
+      <ConfirmDialog
+        isOpen={confirmOff}
+        onClose={() => setConfirmOff(false)}
+        onConfirm={() => { setConfirmOff(false); void save(false); }}
+        title="Stop running it here?"
+        message={`Your AI server stops running ${name}, and the ${serverKeys === 1 ? 'key it collected stops' : `${serverKeys} keys it collected stop`} working at once. Connect it by hand with a new key afterwards.`}
+        confirmLabel="Stop running it"
+        variant="danger"
+      />
     </Card>
   );
 }

@@ -1,12 +1,12 @@
 'use client';
 
 import { EmailSubpage } from '@/components/settings/email/EmailSubpage';
-import { PersonalInboxSection } from '@/components/settings/email/PersonalInboxSection';
+import { MyInboxPage } from '@/components/settings/email/MyInboxPage';
 
 export default function YourInboxPage() {
   return (
-    <EmailSubpage title="Your inbox" need="mine">
-      <PersonalInboxSection />
+    <EmailSubpage title="My inbox" need="mine">
+      <MyInboxPage />
     </EmailSubpage>
   );
 }

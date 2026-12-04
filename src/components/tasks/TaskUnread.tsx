@@ -115,8 +115,8 @@ export function UnreadLabel({ task }: { task: Task }) {
       return `"${subtask.title}": ${taskUnread(subtask) === 'new' ? 'new subtask.' : update ? describeTaskUpdate(update, team) : 'changed since you looked.'}`;
     }).join(' ');
     return (
-      <Tooltip content={<span className="block max-w-64">{detail}</span>}>
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-brand-300">
+      <Tooltip content={<span className="block max-w-64">{detail}</span>} className="min-w-0 max-w-full">
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs font-medium text-brand-300">
           <History size={13} className="flex-shrink-0" aria-hidden="true" />
           <span aria-hidden="true" className="truncate">{text}</span>
           <span className="sr-only">{`Subtasks updated: ${detail}`}</span>
@@ -137,8 +137,8 @@ export function UnreadLabel({ task }: { task: Task }) {
     : `${updateAuthor(update, team)} ${DID[update.last_kind]} ${timeAgo(update.last_at)}`;
   const more = state === 'updated' && update && update.total > 1 ? update.total - 1 : 0;
   return (
-    <Tooltip content={<span className="block max-w-64">{detail}</span>}>
-      <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-brand-300">
+    <Tooltip content={<span className="block max-w-64">{detail}</span>} className="min-w-0 max-w-full">
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs font-medium text-brand-300">
         <Icon size={13} className="flex-shrink-0" aria-hidden="true" />
         <span aria-hidden="true" className="truncate">{text}</span>
         {more > 0 && <span aria-hidden="true" className="flex-shrink-0 text-brand-300/80">+{more}</span>}

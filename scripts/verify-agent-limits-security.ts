@@ -93,7 +93,8 @@ function pureChecks() {
   const now = new Date('2026-11-27T12:00:00Z');
   check('key list: a key ending within two weeks says how soon, as a warning', keyExpiry(new Date(now.getTime() + 9 * DAY).toISOString(), now).label === 'Ends in 9 days. Replace it to keep it working'
     && keyExpiry(new Date(now.getTime() + 9 * DAY).toISOString(), now).tone === 'warning');
-  const draft = { ...emptyHireDraft('owner-id'), name: 'Nova', scopes: ['tasks.read'] };
+  // Self-hosted: an agent on the AI server collects its key there, so only this hire screen makes one.
+  const draft = { ...emptyHireDraft('owner-id'), runtimeHosted: false, name: 'Nova', scopes: ['tasks.read'] };
   const body = hireRequestFrom(draft) as Loose;
   check(`hire screen: pre-fills no budget, ${NEW_AGENT_WRITES_PER_MINUTE} writes and ${NEW_AGENT_SENDS_PER_MINUTE} messages a minute and a ${NEW_AGENT_KEY_DAYS}-day key`,
     (body.limits?.budget_usd ?? null) === null && body.limits.write_rate_per_minute === 30 && body.limits.send_rate_per_minute === 10 && body.key_expires_in_days === 90, body);
@@ -160,7 +161,8 @@ async function seed(db: PGlite) {
   };
   const AGENT = ['tasks.read', 'tasks.create', 'questions.ask', 'agent_activity.write', 'projects.read', 'notifications.manage_own'];
   const keys = {
-    owner: await key(owner, ['team.read', 'team.manage', 'api_keys.manage_all', 'tasks.read', 'projects.read', 'webhooks.manage', 'agents.act_for']),
+    // agents.hire: an Owner's key with team.manage gains it (20261205200000_email_groups.sql).
+    owner: await key(owner, ['team.read', 'team.manage', 'agents.hire', 'api_keys.manage_all', 'tasks.read', 'projects.read', 'webhooks.manage', 'agents.act_for']),
     admin: await key(admin, ['api_keys.manage_all', 'team.read']),
     lead: await key(lead, AGENT),
     worker: await key(worker, AGENT),

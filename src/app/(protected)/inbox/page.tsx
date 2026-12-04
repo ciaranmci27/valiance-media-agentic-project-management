@@ -15,7 +15,8 @@ export default function InboxPage() {
   return (
     // A full-height column: the inbox fills what the header leaves, with the
     // same gap below it as at its sides.
-    <div className="animate-fadeIn flex h-dvh flex-col">
+    // While the Ask AI button shows, the column ends above the band it sits in (--fab-inset).
+    <div className="animate-fadeIn flex h-[calc(100dvh-var(--fab-inset,0px))] flex-col">
       <Header title="Inbox" subtitle={subtitle} />
       <div className="flex min-h-0 flex-1 flex-col px-4 pb-4 pt-4 lg:px-6 lg:pb-6">
         <InboxView />

@@ -264,7 +264,7 @@ async function migrationChecks() {
 
 // ── Seed ─────────────────────────────────────────────────────────────────
 
-const ALL_SCOPES = ['team.manage', 'team.read', 'project_members.manage', 'api_keys.manage_all', 'webhooks.manage', 'tasks.read', 'tasks.create',
+const ALL_SCOPES = ['team.manage', 'agents.hire', 'team.read', 'project_members.manage', 'api_keys.manage_all', 'webhooks.manage', 'tasks.read', 'tasks.create',
   'tasks.manage_assigned', 'projects.read', 'projects.manage', 'project_context.read', 'project_context.manage', 'goals.read', 'goals.manage',
   'notifications.send', 'agent_activity.write', 'files.read', 'time.manage_own'];
 

@@ -6,8 +6,9 @@ import { accessAllows } from '@/lib/api/access';
 import { domainOf, isHostname, normalizeAddress, validateClientSenderAddress } from './email/addresses';
 import { mergeClientSenders, type ProjectContactAddress } from './mapping';
 import { isPublicEmailDomain, validateClientDomain } from './email/public-domains';
-import { assertId, inboxAllows, InboxError, inboxReaches, managesInboxesForRead, ownAddresses, type InboxContext } from './inbox-service';
+import { assertId, holdsEmailSetup, inboxAllows, InboxError, inboxReaches, managesInboxesForRead, ownAddresses, type InboxContext } from './inbox-service';
 import { ownerColumnRead, ownersReadPersonalInboxes } from './inbox-visibility';
+import { addedByUpdateCount, assertNotAddingSelf } from './inbox-members';
 import { DEFAULT_COLUMNS, inboxDefaults, inboxHandlerRows, isMissingSchema, NO_DEFAULTS, readDefaults, type InboxDefaults } from './inbox-handlers';
 import type { InboxSettingsRequest, MyInboxRequest, ProjectAddressPatch, ProjectAddressRequest, YourAddressPatch, YourAddressRequest } from './schemas';
 import type {
@@ -208,7 +209,8 @@ export async function listInboxSettings(ctx: InboxContext): Promise<InboxSetting
     ownersReadPersonalInboxes(ctx.service),
   ]);
   const shared = rows.filter((row) => !row.owner_member_id);
-  const personal = rows.filter((row) => row.owner_member_id);
+  // Someone's personal inbox (even that it exists) is for Owners alone in Settings, never an Admin who manages shared ones.
+  const personal = ctx.access.role === 'owner' ? rows.filter((row) => row.owner_member_id) : [];
   const [counts, addressCounts, personalCounts, owners, extras] = await Promise.all([
     Promise.all(shared.map((inbox) => messageCount(ctx.service, inbox.id as string))),
     Promise.all(shared.map((inbox) => projectAddressCount(ctx.service, inbox.id as string))),
@@ -230,14 +232,22 @@ export async function listInboxSettings(ctx: InboxContext): Promise<InboxSetting
     )),
     personal: personal.map((inbox, index) => presentHealth(inbox, ownerName.get(inbox.owner_member_id as string) ?? null, personalCounts[index])),
     owners_read_personal: ownersRead,
+    // Owners review who the update added; nobody else changes it alone.
+    ...(ctx.access.role === 'owner' ? { added_by_update: await addedByUpdateCount(ctx.service) } : {}),
   };
 }
 
-async function validate(ctx: InboxContext, input: InboxSettingsRequest) {
+async function validate(ctx: InboxContext, input: InboxSettingsRequest, inboxId: string | null = null) {
   const address = normalizeAddress(input.address);
   if (!address) throw new InboxError(422, 'Enter the public address people write to, such as hello@yourdomain.com.');
   if (input.routing_domain && !isHostname(input.routing_domain)) throw new InboxError(422, 'Enter a routing domain such as relay.yourdomain.com.');
   const memberIds = [...new Set([...input.access_member_ids, ...(input.handler_member_id ? [input.handler_member_id] : [])])];
+  // Managing is not reading: only an Owner puts themselves in a shared inbox,
+  // as a reader, its main handler, another handler or through a handler group.
+  await assertNotAddingSelf(ctx, inboxId, {
+    memberIds: [...memberIds, ...(input.handlers ?? []).map((handler) => handler.member_id).filter((id): id is string => !!id)],
+    groupIds: (input.handlers ?? []).map((handler) => handler.group_id).filter((id): id is string => !!id),
+  });
   if (memberIds.length) {
     const found = await many<{ id: string }>(ctx.service.from('team_members').select('id').in('id', memberIds));
     if (found.length !== memberIds.length) throw new InboxError(422, 'Every person with access must be a team member');
@@ -278,6 +288,11 @@ async function setAccess(ctx: InboxContext, inboxId: string, requested: string[]
   if (added.length) {
     const { error } = await comms(ctx.service).from('inbox_access').insert(added.map((member_id) => ({ inbox_id: inboxId, member_id, created_by: ctx.memberId })));
     if (error) throw error;
+  }
+  // Its members were reviewed: the "added so nobody lost access" mark goes.
+  if (removed.length || added.length) {
+    const { error } = await comms(ctx.service).from('inbox_access').update({ added_by_migration: false }).eq('inbox_id', inboxId).eq('added_by_migration', true);
+    if (error && !isMissingSchema(error)) throw error;
   }
 }
 
@@ -436,7 +451,7 @@ export async function updateInbox(ctx: InboxContext, inboxId: string, input: Inb
   const id = assertId(inboxId, 'inbox id');
   const before = await inboxById(ctx, id, { shared: true });
   assertCanSetAutoApply(ctx, before, input.auto_apply);
-  const { address, memberIds, aliases } = await validate(ctx, input);
+  const { address, memberIds, aliases } = await validate(ctx, input, id);
   const patch = await defaultsPatch(ctx, input, await inboxDefaults(ctx.service, id));
   const { error } = await comms(ctx.service).from('inboxes').update({
     name: input.name,
@@ -463,6 +478,8 @@ export async function updateInbox(ctx: InboxContext, inboxId: string, input: Inb
 /** Offboarding: someone's personal inbox turned off (or back on). Nothing else about it changes. */
 export async function setPersonalInboxEnabled(ctx: InboxContext, inboxId: string, enabled: boolean): Promise<PersonalInboxHealth> {
   requireManage(ctx);
+  // Offboarding someone's inbox is an Owner's (20261205200000_email_groups.sql), as is seeing it.
+  if (ctx.access.role !== 'owner') throw new InboxError(403, "Only an Owner turns someone's personal inbox off or on.", 'owner_only');
   const id = assertId(inboxId, 'inbox id');
   const row = await inboxRow(ctx.service, id);
   if (!row) throw new InboxError(404, 'Inbox not found');
@@ -589,8 +606,15 @@ export async function removeMyInbox(ctx: InboxContext, inboxId: string): Promise
   }
 }
 
+/** The relay domain alone: for receiving setup (inbound_email.setup) as well as whoever manages inboxes. */
+export async function getRelayDomain(ctx: InboxContext): Promise<{ relay_domain: string }> {
+  if (!holdsEmailSetup(ctx)) requireManageRead(ctx);
+  return { relay_domain: (await relayDomain(ctx.service))?.domain ?? '' };
+}
+
 export async function setRelayDomain(ctx: InboxContext, domain: string): Promise<{ relay_domain: string }> {
-  requireManage(ctx);
+  // Receiving setup (Settings > Email > Mail server), not managing inboxes (20261205200000_email_groups.sql).
+  if (!holdsEmailSetup(ctx)) throw new InboxError(403, 'Choosing the relay domain needs permission to set up receiving mail.', 'email_setup');
   const value = domain.trim().toLowerCase().replace(/\.$/, '');
   if (!isHostname(value)) throw new InboxError(422, 'Enter a domain such as relay.yourdomain.com.');
   const current = await relayDomain(ctx.service);
@@ -602,7 +626,7 @@ export async function setRelayDomain(ctx: InboxContext, domain: string): Promise
 
 /** Is there an MX record for the routing domain? A server-side DNS lookup, never cached. */
 export async function lookupMx(ctx: InboxContext, domainInput: string, resolve: (domain: string) => Promise<{ exchange: string; priority: number }[]> = dns.resolveMx): Promise<MxStatus> {
-  requireManageRead(ctx);
+  if (!holdsEmailSetup(ctx)) requireManageRead(ctx);
   const domain = domainInput.trim().toLowerCase().replace(/\.$/, '');
   if (!isHostname(domain)) throw new InboxError(422, 'Enter a domain such as relay.yourdomain.com.');
   try {

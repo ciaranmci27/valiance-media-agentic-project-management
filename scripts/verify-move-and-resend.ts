@@ -71,6 +71,8 @@ async function seed(db: PGlite) {
     -- Apply automatically on: the resend checks start from a plan that applied.
     INSERT INTO pm.inboxes (id, name, address, handler_member_id, triage_mode, auto_apply)
       VALUES ('${ids.inbox}', 'Happy Innovations', 'hi@agency.example', '${ids.planner}', 'plans', true);
+    -- The Owner is a member of the shared inbox, as 20261205200000_email_groups.sql's backfill makes every Owner who read it.
+    INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ('${ids.inbox}', '${ids.owner}');
   `);
   const permissions = ['inbound_email.read', 'inbound_email.triage', 'inbound_email.signal', 'tasks.read', 'tasks.create', 'tasks.manage_all',
     'projects.read', 'projects.read_all', 'reminders.manage_own', 'files.read', 'files.upload', 'project_context.manage', 'project_members.manage'];

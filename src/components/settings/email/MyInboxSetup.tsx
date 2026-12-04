@@ -1,0 +1,214 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bot, Inbox } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
+import { TextInput } from '@/components/ui/inputs/TextInput';
+import { Toggle } from '@/components/ui/inputs/Toggle';
+import { toast } from '@/components/ui/Toast';
+import { CopyAddress, ForwardingGuide, ReceivingStatus, receivingState } from '@/components/settings/email/ForwardingGuide';
+import { aiHomeHref } from '@/lib/ai-home';
+import { useRead } from '@/lib/query-cache';
+import { myAssistantRead } from '@/lib/reads';
+import { useApp } from '@/lib/store';
+import { useAuth } from '@/lib/auth-context';
+import { useDemo } from '@/lib/demo-context';
+import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
+import { OWNERS_READ_PERSONAL_LINE, type InboxSettings } from '@/lib/communications/inbox-types';
+
+/**
+ * Connect your own mailbox, guided: your address, forwarding it here (Gmail,
+ * Outlook or anything else) with a live "Receiving" check, then whether your
+ * assistant may sort it. Settings > Email > My inbox shows it while you have
+ * no inbox yet, and the assistant wizard embeds it as its inbox step: pass
+ * onDone to get control back when the person finishes.
+ */
+
+const STEPS = [
+  { key: 'address', label: 'Your address' },
+  { key: 'forward', label: 'Forward mail' },
+  { key: 'assistant', label: 'Your assistant' },
+  { key: 'done', label: 'Done' },
+] as const;
+type StepKey = (typeof STEPS)[number]['key'];
+
+const POLL_MS = 8_000;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+export function MyInboxSetup({ onDone, doneLabel = 'Done' }: {
+  /** Called from the last step; left out, the last step offers the Inbox instead. */
+  onDone?: (inbox: InboxSettings) => void;
+  doneLabel?: string;
+}) {
+  const { isDemoMode } = useDemo();
+  const { team } = useApp();
+  const { access } = useAuth();
+  const myId = access?.member_id ?? null;
+  const me = team.find((m) => m.id === myId) ?? null;
+  // The person's own assistant, from the same cached read the sidebar uses.
+  const assistantView = useRead(myAssistantRead(isDemoMode));
+  const assistant = assistantView.data?.assistant ?? null;
+  const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
+
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [inbox, setInbox] = useState<InboxSettings | null>(null);
+  const [ownersRead, setOwnersRead] = useState(false);
+  const [step, setStep] = useState<StepKey>('address');
+  const [address, setAddress] = useState('');
+  const [addressError, setAddressError] = useState<string | undefined>();
+  const [sorts, setSorts] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  const load = useCallback(async (quiet = false) => {
+    try {
+      const list = await client.myInboxes();
+      setOwnersRead(list.owners_read_personal);
+      const first = list.inboxes[0] ?? null;
+      setInbox(first);
+      setLoadFailed(false);
+      return first;
+    } catch {
+      if (!quiet) setLoadFailed(true);
+      return null;
+    } finally {
+      setLoaded(true);
+    }
+  }, [client]);
+
+  // A refresh mid-way resumes where the inbox stands.
+  useEffect(() => {
+    void load().then((first) => {
+      if (!first) return;
+      setAddress(first.address);
+      const receiving = receivingState(first) === 'receiving';
+      // Still forwarding: the assistant question is still ahead, so it starts on (the suggested choice).
+      setSorts(receiving ? first.handler_member_id !== null : true);
+      setStep(receiving ? 'assistant' : 'forward');
+    });
+  }, [load]);
+  useEffect(() => { if (!address && me?.email) setAddress(me.email); }, [me?.email, address]);
+
+  const waiting = !!inbox && receivingState(inbox) !== 'receiving';
+  useEffect(() => {
+    if (step !== 'forward' || !waiting) return;
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(true); }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [step, waiting, load]);
+
+  const saveAddress = async () => {
+    if (busy) return;
+    const value = address.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(value)) { setAddressError('Enter your address in full, such as you@yourcompany.com'); return; }
+    if (inbox && inbox.address === value) { setStep('forward'); return; }
+    setBusy(true);
+    setServerError(null);
+    try {
+      const saved = inbox
+        ? await client.updateMine(inbox.id, { address: value, handler_member_id: inbox.handler_member_id, enabled: inbox.enabled, access_member_ids: inbox.access_member_ids.filter((id) => id !== inbox.handler_member_id) })
+        : await client.createMine({ address: value, handler_member_id: null, enabled: true, access_member_ids: [] });
+      setInbox(saved);
+      announceInboxChange();
+      setStep('forward');
+    } catch (error) {
+      setServerError(errorMessage(error, 'Could not connect your inbox'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveAssistant = async () => {
+    if (busy || !inbox) return;
+    const handler = assistant && sorts ? assistant.id : null;
+    if (handler === inbox.handler_member_id) { setStep('done'); return; }
+    setBusy(true);
+    setServerError(null);
+    try {
+      const saved = await client.updateMine(inbox.id, { address: inbox.address, handler_member_id: handler, enabled: inbox.enabled, access_member_ids: inbox.access_member_ids.filter((id) => id !== inbox.handler_member_id && id !== handler) });
+      setInbox(saved);
+      announceInboxChange();
+      toast('success', handler ? `${assistant?.name} sorts your inbox` : 'Saved');
+      setStep('done');
+    } catch (error) {
+      setServerError(errorMessage(error, 'Could not save'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loadFailed) return <EmptyState variant="error" title="Couldn't load your inbox" description="Check your connection and try again." onRetry={() => void load()} />;
+  if (!loaded) return <div aria-busy="true" aria-label="Loading your inbox" className="h-64 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" />;
+
+  const index = STEPS.findIndex((s) => s.key === step);
+  return (
+    <div>
+      <Stepper steps={STEPS} current={index} reached={inbox ? STEPS.length - 1 : 0} onJump={inbox ? (i) => setStep(STEPS[i].key) : undefined} label="Connect your inbox" />
+      <div className="mt-8">
+        {step === 'address' && (
+          <StepPanel stepKey="my-address" title="Which address is yours?" description="The mailbox you read every day. Its mail is forwarded here, so you, and your assistant if you like, can sort it with your work.">
+            <div className="max-w-md">
+              <TextInput label="Your address" type="email" value={address} onChange={(value) => { setAddress(value); setAddressError(undefined); }}
+                onKeyDown={(e) => { if (e.key === 'Enter') void saveAddress(); }} placeholder="you@yourcompany.com" error={addressError} autoComplete="email" spellCheck={false} />
+            </div>
+            <p className="mt-4 max-w-2xl text-xs text-zinc-400">
+              {ownersRead ? `${OWNERS_READ_PERSONAL_LINE}.` : 'Only you read it, unless you share it with someone.'}
+            </p>
+            <StepFooter onNext={() => void saveAddress()} nextLabel={inbox ? 'Save and continue' : 'Connect'} busy={busy} busyLabel="Connecting" error={serverError} />
+          </StepPanel>
+        )}
+
+        {step === 'forward' && inbox && (
+          <StepPanel stepKey="my-forward" title="Forward your mail here" description="Copy this private address, then turn on forwarding in your mail. You keep your mail where it is; a copy comes here.">
+            <div className="max-w-3xl space-y-6">
+              <CopyAddress label="Forward to" value={inbox.routing_address} />
+              <ForwardingGuide personal publicAddress={inbox.address} relayAddress={inbox.routing_address} />
+              <ReceivingStatus inbox={inbox} testAddress={inbox.address} />
+            </div>
+            <StepFooter onBack={() => setStep('address')} onNext={() => setStep('assistant')} nextLabel={waiting ? 'Do this later' : 'Next'} />
+          </StepPanel>
+        )}
+
+        {step === 'assistant' && inbox && (
+          <StepPanel stepKey="my-assistant" title="Should your assistant sort it?" description="Optional. Your assistant reads new mail, files it on the right project and suggests tasks. Only for you: it never reads anyone else's inbox.">
+            <div className="max-w-2xl">
+              {assistantView.loading ? (
+                <div aria-busy="true" aria-label="Loading your assistant" className="h-20 rounded-xl bg-white/[0.03] motion-safe:animate-pulse" />
+              ) : assistant ? (
+                <div className="rounded-xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.06]">
+                  <Toggle checked={sorts} onChange={setSorts} label={`Let ${assistant.name} sort my inbox`}
+                    description="It suggests; you decide. You can turn this off any time." />
+                </div>
+              ) : (
+                <EmptyState compact icon={<Bot />} title="You don't have an assistant yet"
+                  description="Your inbox works without one. Once you have an assistant, you can let it sort this inbox here."
+                  action={<Button size="sm" variant="secondary" href={aiHomeHref('assistant')}>Set up your assistant</Button>} />
+              )}
+            </div>
+            <StepFooter onBack={() => setStep('forward')} onNext={() => void saveAssistant()} nextLabel="Next" busy={busy} error={serverError} />
+          </StepPanel>
+        )}
+
+        {step === 'done' && inbox && (
+          <StepPanel stepKey="my-done" title={waiting ? 'Almost there' : 'Your inbox is connected'} description={waiting ? 'Forward your mail to the address from the last step. This turns to Receiving on its own.' : 'New mail shows in the Inbox, under your own inbox.'}>
+            <div className="max-w-3xl space-y-6">
+              <ReceivingStatus inbox={inbox} testAddress={inbox.address} />
+              <div className="flex flex-wrap gap-2">
+                {waiting && <Button variant="secondary" onClick={() => setStep('forward')}>Back to forwarding</Button>}
+                {onDone
+                  ? <Button onClick={() => onDone(inbox)}>{doneLabel}</Button>
+                  : !waiting && <Button href="/inbox" icon={<Inbox size={15} aria-hidden="true" />}>Open the Inbox</Button>}
+              </div>
+            </div>
+          </StepPanel>
+        )}
+      </div>
+    </div>
+  );
+}

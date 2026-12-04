@@ -97,7 +97,8 @@ async function seed(db: PGlite) {
   const AGENT = ['tasks.read', 'tasks.manage_assigned', 'projects.read', 'project_context.read', 'files.read', 'agent_activity.write', 'audit.read'];
   const keys = {
     // approvals.decide: the Owner decides approvals with this key (20261125000700_approval_decisions.sql).
-    owner: await key(owner, ['tasks.read', 'projects.read', 'projects.read_all', 'team.manage', 'agents.manage', 'approvals.decide']),
+    // agents.hire: an Owner's key with team.manage gains it (20261205200000_email_groups.sql).
+    owner: await key(owner, ['tasks.read', 'projects.read', 'projects.read_all', 'team.manage', 'agents.hire', 'agents.manage', 'approvals.decide']),
     builder: await key(builder, AGENT),
     reviewer: await key(reviewer, [...AGENT, 'tasks.manage_all']),
     helper: await key(helper, AGENT),

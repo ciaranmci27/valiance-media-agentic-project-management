@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { probeNow } from '@/lib/api/long-poll';
 import { alertOf, assistantFixer, readAssistantSettings, findPersonalAgent, missingAssistantSchema, notifyAssistantBroken, statesOf } from '@/lib/api/assistant';
 import { BROKEN_WORDS, type AssistantFixer, type AssistantStatus } from '@/lib/assistant';
 import { createLinkRequest, findIdentity } from '@/lib/api/identities';
@@ -625,6 +626,8 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
  */
 export async function deliver(service: SupabaseClient, id: string, agentId: string, webhooksOn: boolean, options: { legacy: boolean; request: boolean }): Promise<InboundResult> {
   const waiting = done({ status: options.request ? 'pending' : 'context', id });
+  // The message is on the feed already (its insert's trigger): a long-poll open here hears it now, not at the next probe.
+  probeNow();
   if (!webhooksOn) return waiting;
   let emitted = false;
   if (options.legacy) {

@@ -3,7 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { MAX_PASSWORD, MIN_PASSWORD } from '@/lib/setup/first-owner';
-import type { AccessContext } from '@/lib/access-control';
+import { hasPermission, type AccessContext } from '@/lib/access-control';
 import { canChangeSignInEmail, canHaveSignIn, canInviteRole, NOT_OUR_LOGIN, PERSONAL_AGENT_NO_SIGN_IN } from './invite-rules';
 
 /**
@@ -321,7 +321,10 @@ export async function inviteMember(options: DeliveryOptions & {
   withoutSignIn?: boolean;
 }): Promise<InviteResult> {
   const { service, access, input } = options;
-  if (!canInviteRole(access.role, input.role)) {
+  // An agent is hired: agents.hire (Owners by default, grantable). Each caller checks it on its own
+  // channel first (hireAgent, POST /api/v1/agents, the import); here it is held on either.
+  const hires = input.role === 'agent' && (hasPermission(access, 'agents.hire', 'app') || hasPermission(access, 'agents.hire', 'api'));
+  if (!hires && !canInviteRole(access.role, input.role)) {
     throw new InviteError(403, 'Only an Owner can invite an Owner, an Admin or an agent');
   }
   if (options.withoutSignIn && input.password) throw new InviteError(422, 'A member made without sign-in takes no password');

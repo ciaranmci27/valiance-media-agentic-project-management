@@ -123,6 +123,21 @@ function scheduleProbe() {
   probeTimer = setTimeout(() => { void probe(); }, LONG_POLL.checkIntervalMs);
 }
 
+/**
+ * Something was just written to the feed by this server (a person's chat
+ * message): probe now instead of at the next interval, so a wait open on
+ * this same instance answers at once. Waits on other instances still hear
+ * it on their next probe (checkIntervalMs). Never throws.
+ */
+export function probeNow(): void {
+  if (waiters.size === 0) return;
+  if (probeTimer) {
+    clearTimeout(probeTimer);
+    probeTimer = null;
+  }
+  void probe();
+}
+
 type Pair = [string, string] | null;
 type Heads = { members?: Record<string, Pair>; agent_events?: Pair; projects?: Record<string, Pair> };
 
