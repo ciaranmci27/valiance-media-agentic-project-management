@@ -18,7 +18,7 @@ export const PUT = withApi<InboxSettingsRequest, Params>(async (ctx) => {
   const inbox = await inboxApi(() => updateInbox(inboxContextOf(ctx), ctx.params.id, ctx.body));
   auditInboxSetup(ctx, { method: 'PUT', endpoint: `/api/v1/inbox/inboxes/${ctx.params.id}`, entityType: 'inbox', entityId: inbox.id, body: ctx.body, after: inbox });
   return success(inbox);
-}, { schema: inboxSettingsSchema, permission: 'inbound_email.triage' });
+}, { schema: inboxSettingsSchema, permission: 'inbound_email.manage' });
 
 /**
  * Turn someone's personal inbox off or on (when they leave, say). Nothing
@@ -29,4 +29,4 @@ export const PATCH = withApi<{ enabled: boolean }, Params>(async (ctx) => {
   const health = await inboxApi(() => setPersonalInboxEnabled(inboxContextOf(ctx), ctx.params.id, ctx.body.enabled));
   auditInboxSetup(ctx, { method: 'PATCH', endpoint: `/api/v1/inbox/inboxes/${ctx.params.id}`, entityType: 'inbox', entityId: ctx.params.id, body: ctx.body });
   return success(health);
-}, { schema: inboxSwitchSchema, permission: 'inbound_email.triage' });
+}, { schema: inboxSwitchSchema, permission: 'inbound_email.manage' });

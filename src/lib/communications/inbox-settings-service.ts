@@ -6,7 +6,7 @@ import { accessAllows } from '@/lib/api/access';
 import { domainOf, isHostname, normalizeAddress, validateClientSenderAddress } from './email/addresses';
 import { mergeClientSenders, type ProjectContactAddress } from './mapping';
 import { isPublicEmailDomain, validateClientDomain } from './email/public-domains';
-import { assertId, inboxAllows, InboxError, inboxReaches, ownAddresses, type InboxContext } from './inbox-service';
+import { assertId, inboxAllows, InboxError, inboxReaches, managesInboxesForRead, ownAddresses, type InboxContext } from './inbox-service';
 import { ownerColumnRead, ownersReadPersonalInboxes } from './inbox-visibility';
 import { DEFAULT_COLUMNS, inboxDefaults, inboxHandlerRows, isMissingSchema, NO_DEFAULTS, readDefaults, type InboxDefaults } from './inbox-handlers';
 import type { InboxSettingsRequest, MyInboxRequest, ProjectAddressPatch, ProjectAddressRequest, YourAddressPatch, YourAddressRequest } from './schemas';
@@ -48,6 +48,11 @@ async function inboxRow(service: SupabaseClient, id: string): Promise<Row | null
 // it) through /api/v1.
 function requireManage(ctx: InboxContext) {
   if (!inboxAllows(ctx, 'inbound_email.manage')) throw new InboxError(403, 'Managing inboxes needs permission to manage email inboxes.', 'manage_inboxes');
+}
+
+/** Reading Settings > Email: a member who manages inboxes; a key with inbound_email.read is enough, as before 20261204700000. */
+function requireManageRead(ctx: InboxContext) {
+  if (!managesInboxesForRead(ctx)) throw new InboxError(403, 'Managing inboxes needs permission to manage email inboxes.', 'manage_inboxes');
 }
 
 /** Connecting your own inbox: a person (never an agent) with inbound_email.personal. */
@@ -192,7 +197,7 @@ function presentHealth(row: Row, ownerName: string | null, messages: number): Pe
 }
 
 export async function listInboxSettings(ctx: InboxContext): Promise<InboxSettingsList> {
-  requireManage(ctx);
+  requireManageRead(ctx);
   const [relay, rows, access, ownersRead] = await Promise.all([
     relayDomain(ctx.service),
     ownerColumnRead<Row[]>(
@@ -597,7 +602,7 @@ export async function setRelayDomain(ctx: InboxContext, domain: string): Promise
 
 /** Is there an MX record for the routing domain? A server-side DNS lookup, never cached. */
 export async function lookupMx(ctx: InboxContext, domainInput: string, resolve: (domain: string) => Promise<{ exchange: string; priority: number }[]> = dns.resolveMx): Promise<MxStatus> {
-  requireManage(ctx);
+  requireManageRead(ctx);
   const domain = domainInput.trim().toLowerCase().replace(/\.$/, '');
   if (!isHostname(domain)) throw new InboxError(422, 'Enter a domain such as relay.yourdomain.com.');
   try {
@@ -952,7 +957,7 @@ async function unlistedAddresses(service: SupabaseClient, rows: Row[], inboxes: 
 
 /** The list; the scan for unlisted addresses only when asked for (the review on the addresses page). */
 export async function listYourAddresses(ctx: InboxContext, { review = false }: { review?: boolean } = {}): Promise<YourAddressList> {
-  requireManage(ctx);
+  requireManageRead(ctx);
   const [relay, rows, inboxes, domains] = await Promise.all([
     relayDomain(ctx.service),
     many<Row>(comms(ctx.service).from('endpoints').select(ADDRESS_COLUMNS).order('created_at')),

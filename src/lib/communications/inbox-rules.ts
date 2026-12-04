@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { RULE_ACTIONS } from './sorting';
 import { describeRule, liveRuleFor, liveRulesForKey, readRules, ruleInboxOf, ruleTarget, RULE_COLUMNS, scopeFields, senderRuleSchema, switchOffRules, type SenderRuleRow } from './sender-rules';
-import { assertCanManageInboxes, assertId, canManageInboxes, InboxError, loadTriageableThread, many, one, type InboxContext } from './inbox-service';
+import { assertCanManageInboxes, assertId, canManageInboxes, InboxError, loadTriageableThread, managesInboxesForRead, many, one, type InboxContext } from './inbox-service';
 import { actingForOf, triageableInboxIdsFor } from './inbox-visibility';
 import { domainOf, organizationalDomain } from './email/addresses';
 import { forgetStoredAnswers } from './requeued';
@@ -74,7 +74,7 @@ async function personRuleInbox(ctx: InboxContext, request: CreateSenderRuleReque
 
 /** Live rules first (newest first), then the switched-off ones. */
 export async function listSenderRules(ctx: InboxContext): Promise<{ rules: InboxSenderRule[] }> {
-  assertCanManageInboxes(ctx);
+  if (!managesInboxesForRead(ctx)) assertCanManageInboxes(ctx);
   const rows = await readRules<SenderRuleRow>((columns) => comms(ctx.service).from('sender_rules').select(columns)
     .order('created_at', { ascending: false }).limit(500));
   const ordered = [...rows.filter((rule) => !rule.disabled_at), ...rows.filter((rule) => rule.disabled_at)];

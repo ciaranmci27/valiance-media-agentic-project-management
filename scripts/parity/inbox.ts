@@ -52,7 +52,8 @@ export async function inboxArea(h: Harness) {
   const assistantsBefore = (await one<{ assistants_enabled: boolean }>('SELECT assistants_enabled FROM pm.business_settings LIMIT 1')).assistants_enabled;
   await q('UPDATE pm.business_settings SET assistants_enabled = true');
   try {
-    const ownerKey = await key(members.owner, [...allows, 'projects.read', 'tasks.read']);
+    // Sender rules apply to every inbox: a person edits one with inbound_email.manage on the key (20261204700000).
+    const ownerKey = await key(members.owner, [...allows, 'inbound_email.manage', 'projects.read', 'tasks.read']);
     const memberKey = await key(members.member, [...allows, 'projects.read', 'tasks.read']);
     const memberReadKey = await key(members.member, ['inbound_email.read']);
     const adminKey = await key(members.admin, ['inbound_email.read']);

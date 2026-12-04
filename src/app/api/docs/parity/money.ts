@@ -119,4 +119,40 @@ export const MONEY_ENDPOINTS: EndpointDoc[] = [
     description: 'Turns auto-approval of people\'s hours on or off (Settings > Billing > Hour approvals). Applies to sessions finished from then on; entries already logged keep their status. Answers { auto_approve_human_hours }. MCP: set_hour_approvals.',
     body: [{ name: 'auto_approve_human_hours', type: 'boolean', required: true, description: 'true: approve as logged; false: wait for review' }],
   },
+
+  // Team pay
+  {
+    method: 'POST', path: '/api/v1/payroll/rates', group: 'Payroll', scopes: ['compensation.manage (a person only, never an agent)'],
+    description: 'Schedules a team member\'s pay rate from a date (Finances > Payroll, Schedule rate): their time from effective_at that is not paid out yet takes the new rate. Answers 201 { rate, updated_entries }. A person\'s own API key only (403 people_only for an agent; a connected AI tool never carries the scope). Owners and AI agents are never paid (409 not_payable). 403 MODULE_OFF while Team pay is off. MCP: schedule_pay_rate.',
+    body: [
+      { name: 'member_id', type: 'uuid', required: true, description: 'The team member' },
+      { name: 'hourly_rate', type: 'number', required: true, description: 'Pay per hour, at least 0' },
+      { name: 'effective_at', type: 'string', required: true, description: 'YYYY-MM-DD or an ISO time with offset' },
+    ],
+  },
+  {
+    method: 'POST', path: '/api/v1/payroll/adjustments', group: 'Payroll', scopes: ['compensation.manage (a person only, never an agent)'],
+    description: 'Records a bonus or a deduction for a team member (Finances > Payroll, Adjustment). Answers 201 with the adjustment. A person\'s own API key only (403 people_only for an agent; a connected AI tool never carries the scope). Owners and AI agents are never paid (409 not_payable). MCP: add_pay_adjustment.',
+    body: [
+      { name: 'member_id', type: 'uuid', required: true, description: 'The team member' },
+      { name: 'adjustment_type', type: 'bonus|deduction', required: true, description: 'Adds to or takes from what they are owed' },
+      { name: 'amount', type: 'number', required: true, description: 'Positive' },
+      { name: 'effective_date', type: 'YYYY-MM-DD', required: true, description: 'The day it counts' },
+      { name: 'project_id', type: 'uuid|null', required: false, description: 'The project it is for, if any' },
+      { name: 'description', type: 'string', required: false, description: 'A note' },
+    ],
+  },
+  {
+    method: 'POST', path: '/api/v1/payroll/payouts', group: 'Payroll', scopes: ['payouts.manage (a person only, never an agent)'],
+    description: 'Records a payout to a team member and how it splits (Finances > Payroll, Record payout), in one transaction: each allocation names one time_entry_id, adjustment_id or share_earning_id with allocated_amount; together they equal the amount, belong to the payee and pay no source twice (409 with the reason otherwise). Answers 201 with the payout. A person\'s own API key only (403 people_only for an agent; a connected AI tool never carries the scope). MCP: record_payout.',
+    body: [
+      { name: 'member_id', type: 'uuid', required: true, description: 'The team member paid' },
+      { name: 'payment_date', type: 'YYYY-MM-DD', required: true, description: 'When it was paid' },
+      { name: 'amount', type: 'number', required: true, description: 'Positive' },
+      { name: 'payment_method', type: 'string', required: false, description: 'For example bank transfer' },
+      { name: 'reference', type: 'string', required: false, description: 'A reference' },
+      { name: 'notes', type: 'string', required: false, description: 'Notes' },
+      { name: 'allocations', type: '{ time_entry_id | adjustment_id | share_earning_id, allocated_amount }[]', required: true, description: 'What it pays' },
+    ],
+  },
 ];

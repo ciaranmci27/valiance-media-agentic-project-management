@@ -578,9 +578,13 @@ export function settingsSummary(schema: readonly SettingsField[], values: Settin
  * script, a data system's export key, a person's own memory, and the
  * assistant host's provisioning (collecting keys is an Owner's, so it does
  * nothing for an agent), and workspace settings (every settings route is an
- * Owner's or a person's, so it does nothing for an agent either).
+ * Owner's or a person's, so it does nothing for an agent either), and a
+ * person's own inbox and Team pay (their routes refuse agents: people_only).
  */
-export const NEVER_AGENT_SCOPES: readonly PermissionKey[] = ['meetings.write', 'agent_events.export', 'audit.export', 'context.memory', 'assistants.provision', 'agents.host', 'settings.manage'];
+export const NEVER_AGENT_SCOPES: readonly PermissionKey[] = [
+  'meetings.write', 'agent_events.export', 'audit.export', 'context.memory', 'assistants.provision', 'agents.host', 'settings.manage',
+  'inbound_email.personal', 'compensation.manage', 'payouts.manage',
+];
 /** Scopes that let a key set up other keys and webhooks: shown with a warning. */
 export const SENSITIVE_SCOPES: readonly PermissionKey[] = ['api_keys.manage_all', 'webhooks.manage', 'credentials.manage', 'credentials.reveal_shared', 'invoices.manage', 'invoices.record_payments'];
 

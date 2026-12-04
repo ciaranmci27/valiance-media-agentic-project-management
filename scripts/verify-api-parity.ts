@@ -10,7 +10,9 @@
  *   can pass);
  * - each documented parity route has a tool, or is REST only with a reason;
  * - a people-only tool's route refuses agents (assertPersonCaller), an
- *   Owner's switch refuses everyone else (assertOwnerCaller);
+ *   Owner's switch refuses everyone else (assertOwnerCaller); a tool on a
+ *   scope no agent may carry (Team pay, a person's own inbox) is people only,
+ *   and so is changing who sees a credential;
  * - the tools.ts comment says what stays off MCP now.
  *
  * Behaviour, per area (scripts/parity/*.ts), on one real database: at least
@@ -110,6 +112,9 @@ function staticChecks() {
       // Comments stripped, so a call only named in a comment does not count.
       const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
       if (tool.peopleOnly) check(`static: ${tool.name} is people only and its route refuses agents`, /assertPersonCaller\(/.test(source));
+      // Pay and a person's own inbox are never an agent's, nor is choosing who sees a secret (20261204700000).
+      const personsOnly = ['compensation.manage', 'payouts.manage', 'inbound_email.personal'].includes(toolPermission) || route.path.endsWith('/credentials/{credentialId}/members');
+      if (personsOnly) check(`static: ${tool.name} (${toolPermission}) is people only`, tool.peopleOnly === true && /assertPersonCaller\(/.test(source));
     }
   }
   for (const doc of PARITY_ENDPOINTS) {

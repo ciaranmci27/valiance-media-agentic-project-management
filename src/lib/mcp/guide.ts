@@ -161,10 +161,11 @@ export const INBOX_TOOLS: readonly string[] = [
   'undo_agent_work', 'restore_agent_work', 'add_all_meeting_suggestions', 'mark_meeting_nothing_to_do', 'undo_meeting_nothing_to_do',
   'accept_plan_item', 'dismiss_plan_item', 'undo_plan_item', 'restore_plan_item', 'undo_triage_plan', 'resolve_reply_owed',
   'add_inbox_thread_project', 'remove_inbox_thread_project', 'link_inbox_thread_task', 'unlink_inbox_thread_task',
+  'move_inbox_thread_tasks',
   // Email setup (Settings > Email): for whoever manages inboxes, usually an Owner's own MCP client.
   'list_email_inboxes', 'create_email_inbox', 'update_email_inbox', 'set_personal_inbox_on', 'check_email_mx', 'set_email_relay_domain',
   'list_email_addresses', 'add_email_address', 'update_email_address', 'remove_email_address', 'ignore_email_address',
-  'add_email_domain', 'remove_email_domain',
+  'add_email_domain', 'remove_email_domain', 'set_owners_read_personal_inboxes',
 ];
 
 export const PM_INBOX_GUIDE = `Inbox triage

@@ -32,7 +32,7 @@ export const initiativeHref = (projectId: string, initiativeId: string) =>
  * A project's initiatives as cards: name, description, owner, status (and
  * health while active), target date, progress from the tasks on screen and
  * the log's last update. Done ones wait behind "Show done". Anyone who may
- * create tasks here starts a new one in the side panel. Template runs an
+ * manage initiatives starts a new one in the side panel. Template runs an
  * agent drafted here wait above them, under "Needs approval".
  */
 export function InitiativesTab({ projectId }: { projectId: string }) {
@@ -40,7 +40,7 @@ export function InitiativesTab({ projectId }: { projectId: string }) {
   const { isDemoMode } = useDemo();
   const { access } = useAuth();
   const { tasks } = useApp();
-  const canCreate = hasPermission(access, 'tasks.create');
+  const canCreate = hasPermission(access, 'initiatives.manage');
   const read = useRead(projectInitiativesRead(projectId, isDemoMode));
   const [showDone, setShowDone] = useState(false);
   const [creating, setCreating] = useState(false);

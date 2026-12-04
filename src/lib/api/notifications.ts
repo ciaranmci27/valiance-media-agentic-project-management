@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ApiError } from './errors';
 import {
-  AGENT_NOTICE_CATEGORIES, GROUP_KEY, RECEIPT_CATEGORIES, SNOOZE_KINDS, SNOOZE_MAX_DAYS, decodeCursor, encodeCursor, inNotificationScope, isReceiptCategory, noticeHubKey, parseGroupKey, safeNotificationLink, withCategory,
+  AGENT_NOTICE_CATEGORIES, GROUP_KEY, NOTIFICATION_SCOPES, RECEIPT_CATEGORIES, SNOOZE_KINDS, SNOOZE_MAX_DAYS, decodeCursor, encodeCursor, inNotificationScope, isReceiptCategory, noticeHubKey, parseGroupKey, safeNotificationLink, withCategory,
   type NotificationActor, type NotificationScope, type UpdateFilters, type NotificationFeedView, type NotificationGroupPage, type NotificationPage, type NotificationView, type Snooze,
 } from '@/lib/notifications';
 import type { Notification } from '@/lib/types';
@@ -303,6 +303,35 @@ export async function markGroupRead(db: SupabaseClient, memberId: string, groupK
   let query = db.from('team_member_notifications').update({ is_read: true }).eq('user_id', memberId).eq('is_read', false);
   query = parts.entityType === 'notification' ? query.eq('id', parts.entityId) : query.eq('entity_type', parts.entityType).eq('entity_id', parts.entityId);
   const { data, error } = await scopeQuery(query, scope).select('id');
+  if (error) throw error;
+  return { marked_read: (data ?? []).length };
+}
+
+/**
+ * The ?scope= of a public read or write: all (left out, as before), team
+ * (agent notices left out) or agents (agent notices alone), as the app's two
+ * homes split them. Anything else is a 400 naming the choices.
+ */
+export function apiNotificationScope(value: string | null | undefined): NotificationScope {
+  if (value === null || value === undefined || value === '') return 'all';
+  if ((NOTIFICATION_SCOPES as readonly string[]).includes(value)) return value as NotificationScope;
+  throw new ApiError(400, 'BAD_REQUEST', 'scope must be all, team or agents', { reason: 'invalid_scope' });
+}
+
+/**
+ * Marks a member's notifications read: every unread one in a scope ('all'),
+ * or the ones named (ids, the person's own pick, never narrowed). Answers
+ * { marked_read }.
+ */
+export async function markNotificationsRead(
+  db: SupabaseClient,
+  memberId: string,
+  target: 'all' | readonly string[],
+  scope: NotificationScope = 'all',
+): Promise<{ marked_read: number }> {
+  let query = db.from('team_member_notifications').update({ is_read: true }).eq('user_id', memberId).eq('is_read', false);
+  query = target === 'all' ? scopeQuery(query, scope) : query.in('id', [...target]);
+  const { data, error } = await query.select('id');
   if (error) throw error;
   return { marked_read: (data ?? []).length };
 }

@@ -329,6 +329,23 @@ export const INBOX_TOOLS: PmTool[] = [
 
   // Filing and links
   routeTool({
+    name: 'move_inbox_thread_tasks',
+    lead: "Move a conversation's agent tasks to another project.",
+    detail: `After the conversation moved project: its agent's top-level tasks follow, each by the rules of moving a task. dry_run true answers { tasks (each with refused, null when it can move), losing (who would lose access), can_unassign, can_add_members } and changes nothing; then call again without it. task_ids moves only some. lost_access refuse (default), unassign or add_to_project for whoever cannot open the new project. Your own decision as a person, with your own API key (a connected AI tool never carries inbound_email.triage), never an agent.`,
+    input: z.object({
+      thread_id: threadId,
+      project_id: id('project_id'),
+      task_ids: z.array(id('task_ids')).min(1).max(100).optional(),
+      lost_access: z.enum(['refuse', 'unassign', 'add_to_project']).optional(),
+      dry_run: z.boolean().optional(),
+    }).strict(),
+    permission: 'inbound_email.triage',
+    peopleOnly: true,
+    method: 'POST',
+    path: '/api/v1/inbox/threads/{threadId}/move-tasks',
+    request: ({ thread_id, ...body }) => ({ params: { threadId: thread_id }, body }),
+  }),
+  routeTool({
     name: 'add_inbox_thread_project',
     lead: 'File an Inbox conversation on a project.',
     detail: `Beside its other projects (or confirming one the agent guessed), as yours. remember_sender (an address that wrote in this conversation, needs contacts.manage) or remember_domain maps future mail to the projects you name. ${PERSON_ONLY} Agents file through submit_triage_plan.`,

@@ -18,19 +18,21 @@ import { readPage } from './pagination';
  * Initiatives for the API (v1, MCP) and the session routes. Routes run on
  * the service role, so the rules are here (the database holds the same in
  * its row policies, for anything a member reads in the browser):
- * - Reading: whoever can open the project (projects.read and membership, or
- *   projects.read_all), guests included. Progress counts only the tasks the
- *   reader can see: everything in the project with tasks.read, their own
- *   (made by them, assigned to them, or holding such a subtask) with only
+ * - Reading: whoever can open the project (projects.read and membership,
+ *   or projects.read_all), guests included, as before initiatives had
+ *   permissions of their own. Progress counts only the tasks the reader can
+ *   see: everything in the project with tasks.read, their own (made by
+ *   them, assigned to them, or holding such a subtask) with only
  *   tasks.read_assigned, nothing without either.
- * - Creating and changing: tasks.create in the project.
+ * - Creating and changing: initiatives.manage in the project.
  * - Trash and restore: projects.manage, or whoever made it.
- * - The log: the right to comment on the project's tasks (tasks.read), never
- *   a guest. Its author edits an entry's title, body and task; anyone who may
- *   log resolves or reopens an issue; Trash is its author's or projects.manage.
+ * - The log: initiatives.read (never initiatives.manage), never a guest, to read
+ *   it and to write in it, as tasks.read did before 20261204700000. Its
+ *   author edits an entry's title, body and task; anyone who may log
+ *   resolves or reopens an issue; Trash is its author's or projects.manage's.
  * - The brief: context scope 'initiative' (lib/api/context-scopes.ts), with
  *   project_context.read and project_context.manage as a project's brief.
- * No new permission. Every read is a fixed number of queries.
+ * Every read is a fixed number of queries.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field
@@ -61,14 +63,19 @@ const unprocessable = (message: string, details: Record<string, unknown>) => new
 
 const reaches = (caller: AgentCaller, projectId: string) => accessAllowsProject(caller.access, projectId, callerChannel(caller));
 
-/** May create and change initiatives in a project the caller reaches: tasks.create. */
-export function canEditInitiatives(caller: AgentCaller): boolean {
-  return callerHolds(caller, 'tasks.create');
+/** Holds initiatives.read: the log's permission (initiatives.manage never opens the log). */
+export function canReadInitiatives(caller: AgentCaller): boolean {
+  return callerHolds(caller, 'initiatives.read');
 }
 
-/** May read and add to the log: the right to comment on tasks (tasks.read), never a guest. */
+/** May create and change initiatives in a project the caller reaches: initiatives.manage. */
+export function canEditInitiatives(caller: AgentCaller): boolean {
+  return callerHolds(caller, 'initiatives.manage');
+}
+
+/** May read and write the log: initiatives.read, never a guest. */
 export function canUseLog(caller: AgentCaller): boolean {
-  return caller.access.role !== 'guest' && callerHolds(caller, 'tasks.read');
+  return caller.access.role !== 'guest' && canReadInitiatives(caller);
 }
 
 /** May move an initiative to Trash or restore it: projects.manage, or its creator. */
@@ -80,16 +87,18 @@ const readsBrief = (caller: AgentCaller) => callerHolds(caller, 'project_context
 
 function requireEdit(caller: AgentCaller): void {
   if (canEditInitiatives(caller)) return;
-  throw forbidden('Creating and changing initiatives needs permission to create tasks in the project', {
-    reason: 'missing_permission', needs: 'tasks.create',
-    hint: 'Ask an Owner to grant you Create tasks, or to make the change.',
+  throw forbidden('Creating and changing initiatives needs permission to manage initiatives', {
+    reason: 'missing_permission', needs: 'initiatives.manage',
+    hint: 'Ask an Owner to grant you Manage initiatives, or to make the change.',
   });
 }
 
 function requireLog(caller: AgentCaller): void {
   if (canUseLog(caller)) return;
-  throw forbidden(caller.access.role === 'guest' ? 'Guests do not read or write initiative logs' : 'The log needs permission to read and comment on the project\'s tasks', {
-    reason: caller.access.role === 'guest' ? 'guest' : 'missing_permission', needs: 'tasks.read',
+  if (caller.access.role === 'guest') throw forbidden('Guests do not read or write initiative logs', { reason: 'guest' });
+  throw forbidden('The log needs permission to view initiatives', {
+    reason: 'missing_permission', needs: 'initiatives.read',
+    hint: 'Ask an Owner to grant you View initiatives.',
   });
 }
 
@@ -385,7 +394,7 @@ export async function getInitiative(service: SupabaseClient, caller: AgentCaller
     can: {
       edit: canEditInitiatives(caller),
       trash: canTrashInitiative(caller, row as Initiative),
-      log,
+      log: canUseLog(caller),
       read_brief: brief,
       edit_brief: callerHolds(caller, 'project_context.manage'),
     },

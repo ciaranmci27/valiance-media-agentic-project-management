@@ -168,6 +168,8 @@ export const PERMISSION_MODULE: Record<PermissionKey, ModuleId | 'core'> = {
   'tasks.create': 'core',
   'tasks.manage_assigned': 'core',
   'tasks.manage_all': 'core',
+  'initiatives.read': 'core',
+  'initiatives.manage': 'core',
   'approvals.decide': 'core',
   'questions.ask': 'core',
   'templates.manage': 'core',

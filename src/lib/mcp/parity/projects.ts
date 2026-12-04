@@ -342,4 +342,21 @@ export const PROJECTS_TOOLS: PmTool[] = [
     path: '/api/v1/projects/{id}/portal/updates/{updateId}',
     request: ({ project_id, update_id, ...body }) => ({ params: { id: project_id, updateId: update_id }, body }),
   }),
+  // Credentials: who one is shared with (never a value)
+  routeTool({
+    name: 'share_credential',
+    lead: 'Choose who a project credential is shared with.',
+    detail: 'As Share on a credential: member_ids is the whole list afterwards (each a member of the project; [] shares it with nobody). Never reads or answers a value. A person\'s own API key only (a connected AI tool never carries credentials.manage): an agent never changes who sees a secret. Answers { credential_id, member_ids }.',
+    input: z.object({
+      project_id: id('project_id'),
+      credential_id: id('credential_id'),
+      member_ids: z.array(id('member_ids')).max(500),
+    }).strict(),
+    permission: 'credentials.manage',
+    peopleOnly: true,
+    module: 'credentials',
+    method: 'PUT',
+    path: '/api/v1/projects/{id}/credentials/{credentialId}/members',
+    request: ({ project_id, credential_id, member_ids }) => ({ params: { id: project_id, credentialId: credential_id }, body: { member_ids } }),
+  }),
 ];

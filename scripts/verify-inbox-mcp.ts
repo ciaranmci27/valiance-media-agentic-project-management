@@ -224,8 +224,12 @@ async function main() {
       isDeepStrictEqual([...deprecatedInbox].sort(), ['list_unsummarized_triage', 'mark_triage_summarized', 'record_email_triage']), deprecatedInbox);
     // A person's own decisions (people only) are never an agent's.
     const peopleOnlyInbox = INBOX_TOOLS.filter((name) => PM_TOOLS.find((t) => t.name === name)?.peopleOnly);
-    const agentInbox = INBOX_TOOLS.filter((name) => !peopleOnlyInbox.includes(name));
-    check('visible: a triage key sees every inbox tool but the deprecated and people-only ones', agentInbox.every((name) => scoutTools.includes(name) !== deprecatedInbox.includes(name)),
+    // Settings > Email gates on inbound_email.manage itself (20261204700000), a scope a triage key does not carry.
+    const managesInboxes = (name: string) => PM_TOOLS.find((t) => t.name === name)?.permission === 'inbound_email.manage';
+    const agentInbox = INBOX_TOOLS.filter((name) => !peopleOnlyInbox.includes(name) && !managesInboxes(name));
+    check('hidden: a triage key is not offered Settings > Email (inbound_email.manage)', INBOX_TOOLS.filter(managesInboxes).length >= 10
+      && !INBOX_TOOLS.filter(managesInboxes).some((name) => scoutTools.includes(name)), INBOX_TOOLS.filter(managesInboxes).filter((name) => scoutTools.includes(name)));
+    check('visible: a triage key sees every inbox tool but the deprecated, people-only and inbox-managing ones', agentInbox.every((name) => scoutTools.includes(name) !== deprecatedInbox.includes(name)),
       agentInbox.filter((name) => scoutTools.includes(name) === deprecatedInbox.includes(name)));
     check('hidden: the triage agent sees none of a person\'s own decisions', peopleOnlyInbox.length >= 20 && !peopleOnlyInbox.some((name) => scoutTools.includes(name)),
       peopleOnlyInbox.filter((name) => scoutTools.includes(name)));

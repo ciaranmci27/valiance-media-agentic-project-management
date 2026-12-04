@@ -141,9 +141,9 @@ export function getEndpointScopes(endpoint: EndpointDoc): string[] {
   if (path.includes('/portal')) return write ? ['portal.manage'] : ['portal.read', 'portal.manage'];
   if (path.includes('/context')) return write ? ['project_context.manage'] : ['project_context.read', 'project_context.manage'];
   if (path.includes('/goals')) return write ? ['goals.manage'] : ['goals.read', 'goals.manage'];
-  if (path.includes('/initiatives/:initiativeId/entries')) return ['tasks.read (never a guest)'];
-  if (path === '/api/v1/projects/:id/initiatives/:initiativeId' && method === 'DELETE') return ['projects.manage', 'tasks.create (the member who made it)'];
-  if (path.includes('/initiatives')) return write ? ['tasks.create'] : ['projects.read', 'projects.read_all'];
+  if (path.includes('/initiatives/:initiativeId/entries')) return ['initiatives.read (never a guest; initiatives.manage does not open the log)'];
+  if (path === '/api/v1/projects/:id/initiatives/:initiativeId' && method === 'DELETE') return ['projects.manage', 'initiatives.manage (the member who made it)'];
+  if (path.includes('/initiatives')) return write ? ['initiatives.manage'] : ['projects.read', 'projects.read_all'];
   if (path === '/api/v1/audit/export') return ['audit.export'];
   if (path.includes('/audit-log') || path.includes('/activities')) return ['audit.read'];
   if (path.includes('/team-members')) return write ? ['team.manage'] : ['team.read', 'team.manage'];
@@ -1386,7 +1386,7 @@ export const endpoints: EndpointDoc[] = [
       { name: 'limit', type: 'number', description: 'Items per page (default 25, max 100)' },
     ],
   },
-  { method: 'POST', path: '/api/v1/projects/:id/initiatives', description: 'Create an initiative in the project (tasks.create there). Answers 201 with it as the list shows it. Tag tasks with initiative_id on POST or PATCH /api/v1/tasks.', group: 'Initiatives',
+  { method: 'POST', path: '/api/v1/projects/:id/initiatives', description: 'Create an initiative in the project (initiatives.manage there). Answers 201 with it as the list shows it. Tag tasks with initiative_id on POST or PATCH /api/v1/tasks.', group: 'Initiatives',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Project ID' }],
     body: [
       { name: 'name', type: 'string', required: true, description: 'Name, up to 120 characters' },
@@ -1400,10 +1400,10 @@ export const endpoints: EndpointDoc[] = [
       { name: 'sort_order', type: 'number', required: false, description: 'Its place in the project (default: last)' },
     ],
   },
-  { method: 'GET', path: '/api/v1/projects/:id/initiatives/:initiativeId', description: 'An initiative\'s starting read: { initiative, open_issues (newest 20), recent_entries (last 10), brief (pinned entries of its brief, context scope initiative), template_run, can }. template_run is the template run that made it ({ run_id, template_id, template_name, key_dates: [{ key, label, date, main }], run_by_name, created_at }), or null. Each list is { rows, more } (more: how many were left out). A part the key may not read is null: the log needs tasks.read and is never a guest\'s; the brief needs project_context.read.', group: 'Initiatives',
+  { method: 'GET', path: '/api/v1/projects/:id/initiatives/:initiativeId', description: 'An initiative\'s starting read: { initiative, open_issues (newest 20), recent_entries (last 10), brief (pinned entries of its brief, context scope initiative), template_run, can }. template_run is the template run that made it ({ run_id, template_id, template_name, key_dates: [{ key, label, date, main }], run_by_name, created_at }), or null. Each list is { rows, more } (more: how many were left out). A part the key may not read is null: the log needs initiatives.read and is never a guest\'s; the brief needs project_context.read.', group: 'Initiatives',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Project ID' }, { name: 'initiativeId', type: 'uuid', required: true, description: 'Initiative ID' }],
   },
-  { method: 'PATCH', path: '/api/v1/projects/:id/initiatives/:initiativeId', description: 'Change an initiative (tasks.create in the project). Send only what changes. Its project never changes.', group: 'Initiatives',
+  { method: 'PATCH', path: '/api/v1/projects/:id/initiatives/:initiativeId', description: 'Change an initiative (initiatives.manage in the project). Send only what changes. Its project never changes.', group: 'Initiatives',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Project ID' }, { name: 'initiativeId', type: 'uuid', required: true, description: 'Initiative ID' }],
     body: [
       { name: 'name', type: 'string', required: false, description: 'Name, up to 120 characters' },
@@ -1420,7 +1420,7 @@ export const endpoints: EndpointDoc[] = [
   { method: 'DELETE', path: '/api/v1/projects/:id/initiatives/:initiativeId', description: 'Move an initiative to Trash (projects.manage, or the member who made it). Its tasks stay where they are and keep initiative_id; they read as having no initiative until it is restored from Trash in the app. Its log goes out of reach with it.', group: 'Initiatives',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Project ID' }, { name: 'initiativeId', type: 'uuid', required: true, description: 'Initiative ID' }],
   },
-  { method: 'GET', path: '/api/v1/projects/:id/initiatives/:initiativeId/entries', description: 'An initiative\'s log, the dated record, newest first: updates, decisions, issues (status open or resolved) and notes, each with created_by_name and resolved_by_name. Standing knowledge is its brief (GET /api/v1/context, scope initiative). Needs tasks.read; never a guest.', group: 'Initiatives',
+  { method: 'GET', path: '/api/v1/projects/:id/initiatives/:initiativeId/entries', description: 'An initiative\'s log, the dated record, newest first: updates, decisions, issues (status open or resolved) and notes, each with created_by_name and resolved_by_name. Standing knowledge is its brief (GET /api/v1/context, scope initiative). Needs initiatives.read; never a guest.', group: 'Initiatives',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Project ID' }, { name: 'initiativeId', type: 'uuid', required: true, description: 'Initiative ID' }],
     queryParams: [
       { name: 'kind', type: 'update|decision|issue|note', description: 'Only this kind' },
@@ -1429,7 +1429,7 @@ export const endpoints: EndpointDoc[] = [
       { name: 'limit', type: 'number', description: 'Items per page (default 50, max 100)' },
     ],
   },
-  { method: 'POST', path: '/api/v1/projects/:id/initiatives/:initiativeId/entries', description: 'Add an entry to the log under the key\'s member (tasks.read; never a guest). An issue starts open. A proposed task is a task suggestion (POST /api/v1/task-suggestions), never an entry. Answers 201 with the entry.', group: 'Initiatives',
+  { method: 'POST', path: '/api/v1/projects/:id/initiatives/:initiativeId/entries', description: 'Add an entry to the log under the key\'s member (initiatives.read; never a guest). An issue starts open. A proposed task is a task suggestion (POST /api/v1/task-suggestions), never an entry. Answers 201 with the entry.', group: 'Initiatives',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Project ID' }, { name: 'initiativeId', type: 'uuid', required: true, description: 'Initiative ID' }],
     body: [
       { name: 'kind', type: 'update|decision|issue|note', required: true, description: 'What it records' },
@@ -1438,7 +1438,7 @@ export const endpoints: EndpointDoc[] = [
       { name: 'task_id', type: 'uuid|null', required: false, description: 'A task in the same project it is about' },
     ],
   },
-  { method: 'PATCH', path: '/api/v1/projects/:id/initiatives/:initiativeId/entries/:entryId', description: 'Change a log entry. Its author changes title, body and task_id (403 not_author otherwise); status resolves or reopens an issue, for anyone who may log (422 not_an_issue for other kinds).', group: 'Initiatives',
+  { method: 'PATCH', path: '/api/v1/projects/:id/initiatives/:initiativeId/entries/:entryId', description: 'Change a log entry. Its author changes title, body and task_id (403 not_author otherwise); status resolves or reopens an issue, for anyone who may log (initiatives.read; 422 not_an_issue for other kinds).', group: 'Initiatives',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Project ID' }, { name: 'initiativeId', type: 'uuid', required: true, description: 'Initiative ID' }, { name: 'entryId', type: 'uuid', required: true, description: 'Log entry ID' }],
     body: [
       { name: 'title', type: 'string', required: false, description: 'Up to 200 characters' },
@@ -1447,7 +1447,7 @@ export const endpoints: EndpointDoc[] = [
       { name: 'status', type: 'open|resolved', required: false, description: 'Issues only' },
     ],
   },
-  { method: 'DELETE', path: '/api/v1/projects/:id/initiatives/:initiativeId/entries/:entryId', description: 'Move a log entry to Trash: its author, or whoever manages projects.', group: 'Initiatives',
+  { method: 'DELETE', path: '/api/v1/projects/:id/initiatives/:initiativeId/entries/:entryId', description: 'Move a log entry to Trash (initiatives.read): its author, or whoever manages projects.', group: 'Initiatives',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Project ID' }, { name: 'initiativeId', type: 'uuid', required: true, description: 'Initiative ID' }, { name: 'entryId', type: 'uuid', required: true, description: 'Log entry ID' }],
   },
 
@@ -1729,7 +1729,7 @@ export const endpoints: EndpointDoc[] = [
       { name: 'limit', type: 'number', description: 'Items per page (default 25, max 100)' },
     ],
   },
-  { method: 'POST', path: '/api/v1/entity-files', description: 'Attach a file to a lead, project, or contact. Provide the file URL (already uploaded to storage).', group: 'Entity Files',
+  { method: 'POST', path: '/api/v1/entity-files', description: 'Attach a file to a lead, project, or contact. Provide the file URL (already uploaded to storage). notify: true also tells the team (every active member who can open it, never the uploader), as the app does after an upload: it needs notifications.send as well (403 before anything is written), an agent\'s notice counts against its send rate (429 send_rate_limited), and the answer carries notified.', group: 'Entity Files',
     body: [
       { name: 'entity_type', type: 'lead|project|contact', required: true, description: 'What type of entity to attach the file to' },
       { name: 'entity_id', type: 'uuid', required: true, description: 'Entity ID' },
@@ -1738,6 +1738,7 @@ export const endpoints: EndpointDoc[] = [
       { name: 'file_size', type: 'number', required: false, description: 'File size in bytes (default 0)' },
       { name: 'mime_type', type: 'string', required: false, description: 'MIME type (default application/octet-stream)' },
       { name: 'visibility', type: 'internal|external', required: false, description: 'File visibility (default internal). Files with external visibility are shown on the client portal.' },
+      { name: 'notify', type: 'boolean', required: false, description: 'true: tell the team about it (needs notifications.send)' },
     ],
   },
   { method: 'GET', path: '/api/v1/entity-files/:fileId', description: 'Get a single file attachment by ID, with download_url: a signed link to the stored file that lasts an hour.', group: 'Entity Files',
@@ -2236,6 +2237,7 @@ export const endpoints: EndpointDoc[] = [
       { name: 'category', type: 'string', description: 'Filter by category, for example task_comments or invoice_drafts' },
       { name: 'group_key', type: 'string', description: 'One group\'s open Updates (group_key from GET /api/v1/notifications/groups), newest first, keyset paged with before; not with is_read, entity_type or category.' },
       { name: 'before', type: 'string', description: 'Keyset paging: the previous page\'s meta.next_cursor, with the same view (updates, unread or done) and no other filter. The answer is { data, meta: { limit, next_cursor } }, snoozed notifications left out, as the app lists them.' },
+      { name: 'scope', type: 'string', description: 'all (default, as before), team (agent notices left out: the Notifications page for someone with the AI Agents home) or agents (agent notices alone: that home). Anything else is 400 invalid_scope.' },
     ],
   },
   { method: 'POST', path: '/api/v1/notifications', description: "Send an in-app notification to the Owner (optionally admins too). Built for agent blocking questions and escalations; recipients are resolved server-side by role, never targeted directly. About one inbox (inbox_id, message_id or conversation_id), audience owner goes to that inbox's decision recipient when it has one (a member, or every active member of a group), else the Owner as before. Requires agents to be enabled. The notice is stored with category agent_message, an update the person reads in the app (category findings_nudge for the project nudge titled <agent>'s findings are waiting on you, which clears once no suggestion waits).", group: 'Notifications',
@@ -2265,6 +2267,7 @@ export const endpoints: EndpointDoc[] = [
   },
   { method: 'POST', path: '/api/v1/notifications/mark-all-read', description: 'Mark all unread notifications as read for the API key\'s linked team member. No request body needed; send { group_key } (from GET /api/v1/notifications/groups) to mark only that group read, as opening a grouped row in the app does. Answers { marked_read }.', group: 'Notifications',
     body: [{ name: 'group_key', type: 'string', required: false, description: 'Only this group\'s unread notifications' }],
+    queryParams: [{ name: 'scope', type: 'string', description: 'all (default, as before), team (agent notices left out: the Notifications page for someone with the AI Agents home) or agents (agent notices alone: that home). Narrows all and group_key alike. Anything else is 400 invalid_scope.' }],
   },
 
   // Groups

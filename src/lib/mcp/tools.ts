@@ -45,7 +45,8 @@ import { PARITY_TOOLS } from './parity';
  * billing.manage, time.approve, team.manage, settings.manage).
  *
  * Left out on purpose, because each handles a credential or secret or is a
- * file: credentials (list, reveal, write), pasting a chat bot token or signing
+ * file: credentials (list, reveal, write; who one is shared with is a tool,
+ * share_credential, since it never touches a value), pasting a chat bot token or signing
  * secret, revealing a webhook signing secret (rotating answers a new one once,
  * as creating does), integration secrets, the agent service key, a key's
  * collection by the assistant host, binary uploads (a logo, a picture, a
@@ -520,7 +521,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_initiative',
     lead: 'Create an initiative: a body of work in a project.',
-    detail: 'Needs tasks.create in the project. description says what it is for (an outcome to track is a goal). One owner at most: owner_member_id or owner_group_id. status planned (default), active, paused or done; health on_track, at_risk or blocked only while active; dates YYYY-MM-DD. Then tag tasks with create_task or update_task initiative_id.',
+    detail: 'Needs initiatives.manage in the project. description says what it is for (an outcome to track is a goal). One owner at most: owner_member_id or owner_group_id. status planned (default), active, paused or done; health on_track, at_risk or blocked only while active; dates YYYY-MM-DD. Then tag tasks with create_task or update_task initiative_id.',
     input: z.object({
       project_id: id('project_id'),
       name: z.string().min(1).max(120),
@@ -533,7 +534,7 @@ export const PM_TOOLS: PmTool[] = [
       target_date: date.nullable().optional(),
       idempotency_key: idempotencyKeyInput,
     }).strict(),
-    permission: 'tasks.create',
+    permission: 'initiatives.manage',
     method: 'POST',
     path: '/api/v1/projects/{id}/initiatives',
     request: ({ project_id, ...body }) => ({ params: { id: project_id }, body }),
@@ -541,7 +542,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_initiative',
     lead: 'Change an initiative: status, health, owner or dates.',
-    detail: 'Needs tasks.create in the project. Send only what changes. Naming a member owner clears a group owner and the other way round; health is cleared when it stops being active. Its project never changes. There is no delete tool: a person moves one to Trash.',
+    detail: 'Needs initiatives.manage in the project. Send only what changes. Naming a member owner clears a group owner and the other way round; health is cleared when it stops being active. Its project never changes. delete_initiative moves one to Trash.',
     input: z.object({
       project_id: id('project_id'),
       initiative_id: id('initiative_id'),
@@ -557,7 +558,7 @@ export const PM_TOOLS: PmTool[] = [
       atLeastOne(['name', 'description', 'owner_member_id', 'owner_group_id', 'status', 'health', 'start_date', 'target_date']),
       'Send at least one field to change',
     ),
-    permission: 'tasks.create',
+    permission: 'initiatives.manage',
     method: 'PATCH',
     path: '/api/v1/projects/{id}/initiatives/{initiativeId}',
     request: ({ project_id, initiative_id, ...body }) => ({ params: { id: project_id, initiativeId: initiative_id }, body }),
@@ -565,7 +566,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_initiative_entries',
     lead: "List an initiative's log: updates, decisions, issues.",
-    detail: 'The dated record, newest first, 50 a page: kind update, decision, issue (status open or resolved) or note, each with its author. Filters: kind, status. Needs tasks.read; guests never read it.',
+    detail: 'The dated record, newest first, 50 a page: kind update, decision, issue (status open or resolved) or note, each with its author. Filters: kind, status. Needs initiatives.read; guests never read it.',
     input: z.object({
       project_id: id('project_id'),
       initiative_id: id('initiative_id'),
@@ -574,7 +575,7 @@ export const PM_TOOLS: PmTool[] = [
       page,
       limit: limit(50),
     }).strict(),
-    permission: 'tasks.read',
+    permission: 'initiatives.read',
     method: 'GET',
     path: '/api/v1/projects/{id}/initiatives/{initiativeId}/entries',
     request: ({ project_id, initiative_id, ...query }) => ({ params: { id: project_id, initiativeId: initiative_id }, query }),
@@ -592,7 +593,7 @@ export const PM_TOOLS: PmTool[] = [
       task_id: id('task_id').nullable().optional(),
       idempotency_key: idempotencyKeyInput,
     }).strict(),
-    permission: 'tasks.read',
+    permission: 'initiatives.read',
     method: 'POST',
     path: '/api/v1/projects/{id}/initiatives/{initiativeId}/entries',
     request: ({ project_id, initiative_id, ...body }) => ({ params: { id: project_id, initiativeId: initiative_id }, body }),
@@ -610,7 +611,7 @@ export const PM_TOOLS: PmTool[] = [
       task_id: id('task_id').nullable().optional(),
       status: z.enum(['open', 'resolved']).optional(),
     }).strict().refine(atLeastOne(['title', 'body', 'task_id', 'status']), 'Send at least one field to change'),
-    permission: 'tasks.read',
+    permission: 'initiatives.read',
     method: 'PATCH',
     path: '/api/v1/projects/{id}/initiatives/{initiativeId}/entries/{entryId}',
     request: ({ project_id, initiative_id, entry_id, ...body }) => ({ params: { id: project_id, initiativeId: initiative_id, entryId: entry_id }, body }),
@@ -1421,7 +1422,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_notifications',
     lead: 'List your own notifications, newest first.',
-    detail: 'is_read=false for unread only. view: all (default, every notification), updates (what the app lists as Updates: not done, receipts for something waiting on you left out), unread (those Updates not read yet) or done. category narrows to one kind, such as task_comments, agent_message or reminder. Each has category, project_id, actor_id and done_at. With a view other than all, meta.next_cursor pages on: pass it back as before (with the same view, no other filter). Grouped: list_notification_groups; group_key lists one group\'s open Updates, newest first, paged the same way.',
+    detail: 'is_read=false for unread only. view: all (default, every notification), updates (what the app lists as Updates: not done, receipts for something waiting on you left out), unread (those Updates not read yet) or done. category narrows to one kind, such as task_comments, agent_message or reminder. Each has category, project_id, actor_id and done_at. With a view other than all, meta.next_cursor pages on: pass it back as before (with the same view, no other filter). Grouped: list_notification_groups; group_key lists one group\'s open Updates, newest first, paged the same way. scope team leaves agent notices out, agents keeps them alone.',
     input: z.object({
       is_read: z.boolean().optional(),
       entity_type: z.enum(['task', 'project', 'lead', 'comment', 'member', 'contact', 'suggestion', 'goal', 'question']).optional(),
@@ -1429,6 +1430,7 @@ export const PM_TOOLS: PmTool[] = [
       category: z.string().regex(/^[a-z][a-z0-9_]{0,59}$/).optional().describe('A category key such as task_comments'),
       before: z.string().min(1).max(100).optional().describe('meta.next_cursor from the previous page'),
       group_key: z.string().min(3).max(240).optional().describe('One group\'s rows (from list_notification_groups)'),
+      scope: z.enum(['all', 'team', 'agents']).optional().describe('all (default), team (leave agent notices out) or agents (agent notices alone)'),
       page, limit: limit(25),
     }).strict(),
     permission: 'notifications.manage_own',

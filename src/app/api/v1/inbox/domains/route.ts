@@ -11,4 +11,4 @@ export const POST = withApi<{ domain: string }>(async (ctx) => {
   const domain = await inboxApi(() => addOwnDomain(inboxContextOf(ctx), ctx.body.domain));
   auditInboxSetup(ctx, { method: 'POST', endpoint: '/api/v1/inbox/domains', entityType: 'own_domain', entityId: domain.id, body: ctx.body, after: domain, statusCode: 201 });
   return created(domain);
-}, { schema: ownDomainSchema, permission: 'inbound_email.triage' });
+}, { schema: ownDomainSchema, permission: 'inbound_email.manage' });

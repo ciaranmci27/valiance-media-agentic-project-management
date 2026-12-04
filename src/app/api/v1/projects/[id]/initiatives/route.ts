@@ -12,7 +12,7 @@ import { createInitiativeSchema, type CreateInitiativeInput } from '@/lib/initia
  * those the key's member can see; null without a task permission) and, for
  * whoever may read the log, open_issue_count and last_entry_at.
  *
- * Permission: projects.read (and the project).
+ * Permission: projects.read (and the project), as before initiatives had their own.
  */
 export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, searchParams, teamMemberId, access, scopes }) => {
   const { page, limit, offset } = parsePagination(searchParams);
@@ -27,10 +27,10 @@ export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, s
  * start_date and target_date (YYYY-MM-DD). It goes last in the project's
  * order unless sort_order says otherwise.
  *
- * Permission: tasks.create (and the project).
+ * Permission: initiatives.manage (and the project).
  */
 export const POST = withApi<CreateInitiativeInput, { id: string }>(async ({ supabase, params, body, teamMemberId, access, scopes, apiKeyId }) => {
   const initiative = await createInitiative(supabase, { memberId: teamMemberId, access, scopes }, params.id, body);
   logAudit(supabase, { method: 'POST', endpoint: `/api/v1/projects/${params.id}/initiatives`, entityType: 'initiative', entityId: initiative.id, apiKeyId, teamMemberId, requestBody: body, afterSnapshot: initiative, statusCode: 201 });
   return created(initiative);
-}, { schema: createInitiativeSchema, permission: 'tasks.create' });
+}, { schema: createInitiativeSchema, permission: 'initiatives.manage' });

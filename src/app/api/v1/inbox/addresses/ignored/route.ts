@@ -11,4 +11,4 @@ export const POST = withApi<{ address: string }>(async (ctx) => {
   await inboxApi(() => ignoreAddress(inboxContextOf(ctx), ctx.body.address));
   auditInboxSetup(ctx, { method: 'POST', endpoint: '/api/v1/inbox/addresses/ignored', entityType: 'ignored_address', body: ctx.body, statusCode: 201 });
   return created({ ignored: true });
-}, { schema: ignoredAddressSchema, permission: 'inbound_email.triage' });
+}, { schema: ignoredAddressSchema, permission: 'inbound_email.manage' });

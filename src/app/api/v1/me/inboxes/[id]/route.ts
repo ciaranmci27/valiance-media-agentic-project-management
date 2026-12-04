@@ -16,7 +16,7 @@ export const PUT = withApi<MyInboxRequest, Params>(async (ctx) => {
   const inbox = await inboxApi(() => updateMyInbox(inboxContextOf(ctx), ctx.params.id, ctx.body));
   auditInboxSetup(ctx, { method: 'PUT', endpoint: `/api/v1/me/inboxes/${ctx.params.id}`, entityType: 'inbox', entityId: ctx.params.id });
   return success(inbox);
-}, { schema: myInboxSchema, permission: 'tasks.read' });
+}, { schema: myInboxSchema, permission: 'inbound_email.personal' });
 
 /** Remove one of your own inboxes, only while it holds no mail (409: turn it off instead). People only. */
 export const DELETE = withApi<unknown, Params>(async (ctx) => {
@@ -25,4 +25,4 @@ export const DELETE = withApi<unknown, Params>(async (ctx) => {
   await inboxApi(() => removeMyInbox(inboxContextOf(ctx), ctx.params.id));
   auditInboxSetup(ctx, { method: 'DELETE', endpoint: `/api/v1/me/inboxes/${ctx.params.id}`, entityType: 'inbox', entityId: ctx.params.id });
   return success({ removed: true });
-}, { permission: 'tasks.read' });
+}, { permission: 'inbound_email.personal' });

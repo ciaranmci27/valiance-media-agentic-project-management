@@ -15,10 +15,10 @@ export const dynamic = 'force-dynamic';
 export const GET = withApi(async (ctx) => {
   const review = ctx.searchParams.get('review') === 'true' || ctx.searchParams.get('review') === '1';
   return success(await inboxApi(() => listYourAddresses(inboxContextOf(ctx), { review })));
-}, { permission: 'inbound_email.read' });
+}, { permission: ['inbound_email.manage', 'inbound_email.read'] });
 
 export const POST = withApi<YourAddressRequest>(async (ctx) => {
   const address = await inboxApi(() => addYourAddress(inboxContextOf(ctx), ctx.body));
   auditInboxSetup(ctx, { method: 'POST', endpoint: '/api/v1/inbox/addresses', entityType: 'email_address', entityId: address.id, body: ctx.body, after: address, statusCode: 201 });
   return created(address);
-}, { schema: yourAddressSchema, permission: 'inbound_email.triage' });
+}, { schema: yourAddressSchema, permission: 'inbound_email.manage' });

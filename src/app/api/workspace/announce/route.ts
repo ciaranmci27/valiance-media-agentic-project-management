@@ -4,6 +4,7 @@ import { accessAllows, accessAllowsEntity, accessAllowsProject, requireSessionAc
 import { readJsonBody } from '@/lib/api/body-limit';
 import { ApiError } from '@/lib/api/errors';
 import { deliverTeamNotice, type CanSee, type TeamNotice } from '@/lib/api/team-notice';
+import { entityFileNotice } from '@/lib/api/entity-file-notice';
 
 export const dynamic = 'force-dynamic';
 
@@ -84,14 +85,7 @@ export async function POST(request: NextRequest) {
     const row = file as { entity_type: 'project' | 'lead' | 'contact'; entity_id: string; uploaded_by: string | null; created_at: string; deleted_at: string | null } | null;
     if (!row || row.deleted_at || row.uploaded_by !== callerId || !recent(row.created_at)) return notFound();
     canSee = (access, memberId) => accessAllowsEntity(service, access, memberId, row.entity_type, row.entity_id, 'app');
-    notice = {
-      title: `File attached to ${row.entity_type}`,
-      message: `${actor} uploaded a file.`,
-      link: row.entity_type === 'project' ? `/projects/${row.entity_id}` : row.entity_type === 'lead' ? `/leads/${row.entity_id}` : `/contacts/${row.entity_id}`,
-      entity_type: row.entity_type,
-      entity_id: row.entity_id,
-      category: 'entity_files',
-    };
+    notice = entityFileNotice(row, actor);
   }
 
   const { data: team } = await service.from('team_members').select('id').eq('status', 'active');

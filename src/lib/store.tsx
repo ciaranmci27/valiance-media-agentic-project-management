@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useMemo, useRef, ReactNode, type SetStateAction } from 'react';
+import { sendJson } from '@/lib/send-json';
 import { AiReadiness, Project, Task, TeamMember, FilterState, ViewMode, AcceptanceCriterion, Comment, Contact, ContactEmail, ContactEmailDraft, ProjectContact, Lead, LeadInteraction, LeadProposal, LeadField, LeadContact, TeamActivity, PortalSettings, PortalUpdate, PortalUpdateAttachment, EntityFile, EntityFileType, ApiKey, NotificationCategory, ProjectGoal, TaskSuggestion, AgentActivity, TimeEntry, ProjectCredentialListItem, CredentialPayload, CredentialCategory, ProjectInvoice, InvoicePaymentMethod, BusinessSettings, EmployeeEarningsData, Reminder, TaskUpdate, TrashItem, DEFAULT_SECTION_ORDER } from './types';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/lib/auth-context';
@@ -4292,20 +4293,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const updated = await rejectTaskSuggestionQuery(supabase, id, reason, reviewedBy);
       setTaskSuggestions(s => s.map(sug => sug.id === id ? updated : sug));
 
-      // Create lesson_learned context entry from rejection
+      // The rejection becomes a lesson in the project's context, through the app's route (audited).
       if (suggestion) {
-        const content = reason
-          ? `Rejected suggestion: "${suggestion.title}" - ${reason}`
-          : `Rejected suggestion: "${suggestion.title}"`;
-        supabase
-          .from('project_context')
-          .insert({
-            project_id: suggestion.project_id,
-            category: 'lesson_learned',
-            content,
-            source: 'human',
-          })
-          .then(() => invalidateTables(['project_context']), (err: any) => console.error('[reject] Failed to create lesson_learned context entry:', err));
+        sendJson(`/api/workspace/task-suggestions/${id}/lesson`, reason ? { reason } : {})
+          .then(() => invalidateTables(['project_context']), (err: unknown) => console.error('[reject] Failed to create lesson_learned context entry:', err));
       }
 
       if (suggestion) {
@@ -4361,14 +4352,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // If reopening a rejected suggestion, deactivate the lesson_learned entry (a declined one recorded none)
       if (suggestion && suggestion.status === 'rejected' && updates.status === 'pending') {
-        supabase
-          .from('project_context')
-          .update({ is_active: false })
-          .eq('project_id', suggestion.project_id)
-          .eq('category', 'lesson_learned')
-          .eq('source', 'human')
-          .like('content', `Rejected suggestion: "${suggestion.title}"%`)
-          .then(() => invalidateTables(['project_context']), (err: any) => console.error('[reopen] Failed to deactivate lesson_learned entry:', err));
+        sendJson(`/api/workspace/task-suggestions/${id}/lesson`, {}, 'DELETE')
+          .then(() => invalidateTables(['project_context']), (err: unknown) => console.error('[reopen] Failed to deactivate lesson_learned entry:', err));
       }
 
       return true;

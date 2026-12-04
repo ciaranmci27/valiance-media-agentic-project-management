@@ -16,6 +16,7 @@ import * as addAll from '@/app/api/v1/inbox/threads/[threadId]/add-all/route';
 import * as nothingToDo from '@/app/api/v1/inbox/threads/[threadId]/nothing-to-do/route';
 import * as nothingToDoUndo from '@/app/api/v1/inbox/threads/[threadId]/nothing-to-do/undo/route';
 import * as threadProjects from '@/app/api/v1/inbox/threads/[threadId]/projects/route';
+import * as threadMoveTasks from '@/app/api/v1/inbox/threads/[threadId]/move-tasks/route';
 import * as threadProject from '@/app/api/v1/inbox/threads/[threadId]/projects/[projectId]/route';
 import * as threadLinks from '@/app/api/v1/inbox/threads/[threadId]/links/route';
 import * as planItemAccept from '@/app/api/v1/inbox/plan-items/[id]/accept/route';
@@ -43,6 +44,7 @@ export const INBOX_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unkn
   '/api/v1/inbox/threads/{threadId}/nothing-to-do': nothingToDo,
   '/api/v1/inbox/threads/{threadId}/nothing-to-do/undo': nothingToDoUndo,
   '/api/v1/inbox/threads/{threadId}/projects': threadProjects,
+  '/api/v1/inbox/threads/{threadId}/move-tasks': threadMoveTasks,
   '/api/v1/inbox/threads/{threadId}/projects/{projectId}': threadProject,
   '/api/v1/inbox/threads/{threadId}/links': threadLinks,
   '/api/v1/inbox/plan-items/{id}/accept': planItemAccept,

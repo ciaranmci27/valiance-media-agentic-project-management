@@ -292,8 +292,9 @@ async function seed(db: PGlite) {
     return secret;
   };
   const keys = {
-    owner: await key(owner, ['templates.manage', 'tasks.create', 'tasks.read', 'tasks.manage_all', 'projects.read', 'projects.read_all']),
-    morgan: await key(morgan, ['projects.manage', 'tasks.create', 'tasks.read', 'projects.read']),
+    // A run that makes an initiative needs initiatives.manage on the key too (20261204700000).
+    owner: await key(owner, ['templates.manage', 'tasks.create', 'tasks.read', 'tasks.manage_all', 'projects.read', 'projects.read_all', 'initiatives.read', 'initiatives.manage']),
+    morgan: await key(morgan, ['projects.manage', 'tasks.create', 'tasks.read', 'projects.read', 'initiatives.read', 'initiatives.manage']),
   };
   await q("INSERT INTO pm.webhook_endpoints (name, url, secret, events) VALUES ('Harness', 'https://hooks.example/pm', 'whsec_test', ARRAY['template.run'])");
   return { q, owner, admin, morgan, nina, sam, atlas, gone, launches, payroll, group, keys };

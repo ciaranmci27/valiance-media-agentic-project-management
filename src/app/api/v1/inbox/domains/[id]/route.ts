@@ -10,4 +10,4 @@ export const DELETE = withApi<unknown, { id: string }>(async (ctx) => {
   await inboxApi(() => removeOwnDomain(inboxContextOf(ctx), ctx.params.id));
   auditInboxSetup(ctx, { method: 'DELETE', endpoint: `/api/v1/inbox/domains/${ctx.params.id}`, entityType: 'own_domain', entityId: ctx.params.id });
   return success({ removed: true });
-}, { permission: 'inbound_email.triage' });
+}, { permission: 'inbound_email.manage' });

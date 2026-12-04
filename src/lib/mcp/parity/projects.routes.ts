@@ -10,6 +10,7 @@ import * as entityFile from '@/app/api/v1/entity-files/[fileId]/route';
 import * as portal from '@/app/api/v1/projects/[id]/portal/route';
 import * as portalUpdates from '@/app/api/v1/projects/[id]/portal/updates/route';
 import * as portalUpdate from '@/app/api/v1/projects/[id]/portal/updates/[updateId]/route';
+import * as credentialMembers from '@/app/api/v1/projects/[id]/credentials/[credentialId]/members/route';
 
 /** Projects, goals and brief entries: the v1 route module behind each tool path (routes.ts merges these). */
 export const PROJECTS_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unknown>>> = {
@@ -23,4 +24,5 @@ export const PROJECTS_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, u
   '/api/v1/projects/{id}/portal': portal,
   '/api/v1/projects/{id}/portal/updates': portalUpdates,
   '/api/v1/projects/{id}/portal/updates/{updateId}': portalUpdate,
+  '/api/v1/projects/{id}/credentials/{credentialId}/members': credentialMembers,
 };

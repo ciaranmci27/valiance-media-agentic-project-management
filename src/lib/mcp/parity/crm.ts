@@ -450,9 +450,9 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_initiative',
     lead: 'Move an initiative to Trash.',
-    detail: `projects.manage, or tasks.create for whoever made it. Its tasks stay and read as having no initiative until it comes back. ${TO_TRASH}`,
+    detail: `projects.manage, or initiatives.manage for whoever made it. Its tasks stay and read as having no initiative until it comes back. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), initiative_id: id('initiative_id') }).strict(),
-    permission: ['projects.manage', 'tasks.create'],
+    permission: ['projects.manage', 'initiatives.manage'],
     method: 'DELETE',
     path: '/api/v1/projects/{id}/initiatives/{initiativeId}',
     request: ({ project_id, initiative_id }) => ({ params: { id: project_id, initiativeId: initiative_id } }),
@@ -460,9 +460,9 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_initiative_entry',
     lead: "Move an initiative's log entry to Trash.",
-    detail: `Its author's, or whoever manages projects; never a guest. ${TO_TRASH}`,
+    detail: `Needs initiatives.read: its author's, or any with projects.manage; never a guest. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), initiative_id: id('initiative_id'), entry_id: id('entry_id') }).strict(),
-    permission: 'tasks.read',
+    permission: 'initiatives.read',
     method: 'DELETE',
     path: '/api/v1/projects/{id}/initiatives/{initiativeId}/entries/{entryId}',
     request: ({ project_id, initiative_id, entry_id }) => ({ params: { id: project_id, initiativeId: initiative_id, entryId: entry_id } }),

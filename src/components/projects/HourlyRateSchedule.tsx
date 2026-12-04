@@ -12,6 +12,7 @@ import { appLocale } from '@/lib/region';
 import { useMoney } from '@/lib/region/context';
 import type { ProjectHourlyRate } from '@/lib/types';
 import { moveToTrash, TrashError } from '@/lib/supabase/trash';
+import { ActionError, sendJson } from '@/lib/send-json';
 
 interface HourlyRateScheduleProps {
   projectId: string;
@@ -110,16 +111,15 @@ export function HourlyRateSchedule({
     }
     setSaving(true);
     const effectiveAt = localMidnightIso(effectiveDate, timezone);
-    const { error } = await supabase.from('project_hourly_rates').insert({
-      project_id: projectId,
-      hourly_rate: rate,
-      effective_at: effectiveAt,
-    });
-    setSaving(false);
-    if (error) {
-      toast('error', error.code === '23505' ? 'A rate already starts on that date' : 'Failed to schedule rate');
+    // Through the app's route, audited, by the same rules as the API.
+    try {
+      await sendJson(`/api/workspace/projects/${projectId}/hourly-rates`, { hourly_rate: rate, effective_at: effectiveAt });
+    } catch (error) {
+      setSaving(false);
+      toast('error', error instanceof ActionError && error.status === 409 ? 'A rate already starts on that date' : 'Failed to schedule rate');
       return;
     }
+    setSaving(false);
     if (new Date(effectiveAt).getTime() <= Date.now()) onCurrentRateChange(rate);
     toast('success', 'Hourly rate scheduled');
     await loadRates();

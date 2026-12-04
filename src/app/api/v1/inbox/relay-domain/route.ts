@@ -11,4 +11,4 @@ export const PUT = withApi<{ domain: string }>(async (ctx) => {
   const saved = await inboxApi(() => setRelayDomain(inboxContextOf(ctx), ctx.body.domain));
   auditInboxSetup(ctx, { method: 'PUT', endpoint: '/api/v1/inbox/relay-domain', entityType: 'business_settings', body: ctx.body, after: saved });
   return success(saved);
-}, { schema: relayDomainSchema, permission: 'inbound_email.triage' });
+}, { schema: relayDomainSchema, permission: 'inbound_email.manage' });

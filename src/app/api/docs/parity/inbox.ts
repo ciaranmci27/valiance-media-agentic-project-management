@@ -124,6 +124,17 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
     ],
   },
   {
+    method: 'POST', path: '/api/v1/inbox/threads/:threadId/move-tasks', group: GROUP, scopes: ['inbound_email.triage (a person\'s own API key; agents are refused, 403 people_only)'],
+    description: `After the conversation moved to another project: the top-level tasks its agent made from it follow, each by the rules of moving a task (PATCH /api/v1/tasks/:id with project_id). dry_run true answers { dry_run, project, tasks (each with refused: null, or why it cannot move), losing (who would lose access, and on which tasks), can_unassign, can_add_members } and changes nothing; without it, answers what moved. 404 when a named task is not one the agent made from this conversation or is already on that project. A person\'s own decision, with their own API key (a connected AI tool never carries inbound_email.triage); any agent, company or personal, is refused (403 people_only). The conversation must be in an inbox the key\'s member triages: 404 when unreadable, 403 when read only. MCP: move_inbox_thread_tasks.`,
+    params: [threadParam],
+    body: [
+      { name: 'project_id', type: 'uuid', required: true, description: 'Where the tasks go: a project the key reaches' },
+      { name: 'task_ids', type: 'uuid[]', required: false, description: 'Only these (up to 100); every one when left out' },
+      { name: 'lost_access', type: 'refuse|unassign|add_to_project', required: false, description: 'For whoever cannot open the new project: refuse (default), take them off, or add them to it (needs project_members.manage)' },
+      { name: 'dry_run', type: 'boolean', required: false, description: 'true: list what would move and who would lose it, change nothing' },
+    ],
+  },
+  {
     method: 'POST', path: '/api/v1/inbox/threads/:threadId/projects', group: GROUP, scopes: PERSON,
     description: `File the conversation on a project beside its others (or confirm one the agent guessed), as the person's (source person), optionally remembering the sender (needs contacts.manage) or domain for future mail. Agents file through POST /api/v1/inbox/messages/:id/plan. Answers { project, remembered_sender, remembered_domain } (201).${PERSON_NOTE} MCP: add_inbox_thread_project.`,
     params: [threadParam],

@@ -6,8 +6,13 @@ import { atLeastOne, id } from './shared';
 /**
  * Billing and money. Money writes need invoices.manage or settings.manage,
  * which no agent holds by default: an Owner grants them on purpose. Revenue
- * splits need compensation.manage, not an API scope, so no tool sets one.
+ * splits are not set over the API. Team pay (rates, adjustments, payouts)
+ * needs compensation.manage or payouts.manage and is a person's only: an
+ * agent's key is refused (people_only).
  */
+
+const PAY_PERSON_ONLY = 'A person\'s own API key only (a connected AI tool never carries these scopes), never an agent: an agent never changes anyone\'s pay. Owners and AI agents are never paid (409 not_payable).';
+const memberId = id('member_id').describe('The team member paid (list_team_members)');
 
 const retainerTiming = z.enum(['advance', 'arrears']).describe('advance: billed at the period start for the coming month; arrears: the day after the period ends');
 const retainerStatus = z.enum(['active', 'paused']);
@@ -208,6 +213,71 @@ export const MONEY_TOOLS: PmTool[] = [
     module: 'time',
     method: 'PATCH',
     path: '/api/v1/time/hour-approvals',
+    request: (body) => ({ body }),
+  }),
+
+  // Team pay (Finances > Payroll)
+  routeTool({
+    name: 'schedule_pay_rate',
+    lead: "Schedule a team member's pay rate from a date.",
+    detail: `Finances > Payroll, Schedule rate: time from effective_at that is not paid out yet takes the new rate. Answers { rate, updated_entries }. ${PAY_PERSON_ONLY}`,
+    input: z.object({
+      member_id: memberId,
+      hourly_rate: z.number().min(0).max(100000).describe('Pay per hour'),
+      effective_at: z.string().min(10).max(40).describe('From when: YYYY-MM-DD or an ISO time with offset'),
+      idempotency_key: idempotencyKeyInput,
+    }).strict(),
+    permission: 'compensation.manage',
+    peopleOnly: true,
+    module: 'team_pay',
+    method: 'POST',
+    path: '/api/v1/payroll/rates',
+    request: (body) => ({ body }),
+  }),
+  routeTool({
+    name: 'add_pay_adjustment',
+    lead: 'Record a bonus or a deduction for a team member.',
+    detail: `Finances > Payroll, Adjustment: adjustment_type bonus or deduction, a positive amount, the date it counts from and an optional project and note. Answers the adjustment. ${PAY_PERSON_ONLY}`,
+    input: z.object({
+      member_id: memberId,
+      adjustment_type: z.enum(['bonus', 'deduction']),
+      amount: z.number().positive().max(10000000),
+      effective_date: calendarDate.describe('YYYY-MM-DD'),
+      project_id: id('project_id').nullable().optional(),
+      description: z.string().max(2000).optional(),
+      idempotency_key: idempotencyKeyInput,
+    }).strict(),
+    permission: 'compensation.manage',
+    peopleOnly: true,
+    module: 'team_pay',
+    method: 'POST',
+    path: '/api/v1/payroll/adjustments',
+    request: (body) => ({ body }),
+  }),
+  routeTool({
+    name: 'record_payout',
+    lead: 'Record a payment to a team member and what it pays.',
+    detail: `Finances > Payroll, Record payout: the amount, payment_date and how it splits across their approved time entries, adjustments and share earnings (allocations, each naming one source; they must add up to the amount, and no source is paid twice). One transaction. Answers the payout. ${PAY_PERSON_ONLY}`,
+    input: z.object({
+      member_id: memberId,
+      payment_date: calendarDate.describe('YYYY-MM-DD'),
+      amount: z.number().positive().max(10000000),
+      payment_method: z.string().max(200).optional(),
+      reference: z.string().max(200).optional(),
+      notes: z.string().max(2000).optional(),
+      allocations: z.array(z.object({
+        time_entry_id: id('time_entry_id').optional(),
+        adjustment_id: id('adjustment_id').optional(),
+        share_earning_id: id('share_earning_id').optional(),
+        allocated_amount: z.number(),
+      }).strict()).min(1).max(2000),
+      idempotency_key: idempotencyKeyInput,
+    }).strict(),
+    permission: 'payouts.manage',
+    peopleOnly: true,
+    module: 'team_pay',
+    method: 'POST',
+    path: '/api/v1/payroll/payouts',
     request: (body) => ({ body }),
   }),
 ];

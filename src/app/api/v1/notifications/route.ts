@@ -14,7 +14,8 @@ import { logAudit } from '@/lib/api/audit';
 import { z } from 'zod';
 import { NextResponse } from 'next/server';
 import { RECEIPT_CATEGORIES, agentNoticeCategory, decodeCursor, encodeCursor, withCategory, type NotificationFeedView, type NotificationView } from '@/lib/notifications';
-import { missingFoundation, notificationFeed, notificationGroupRows, notificationsNotReady, upsertNotification } from '@/lib/api/notifications';
+import { apiNotificationScope, missingFoundation, notificationFeed, notificationGroupRows, notificationsNotReady, scopeQuery, upsertNotification } from '@/lib/api/notifications';
+import type { NotificationScope } from '@/lib/notifications';
 import { isRelativeAppPath } from '@/lib/security/safe-url';
 
 export const GET = withApi(async ({ supabase, searchParams, teamMemberId }) => {
@@ -29,13 +30,15 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId }) => {
   if (!['all', 'updates', 'unread', 'done'].includes(view)) throw badRequest('view must be all, updates, unread or done');
   const category = searchParams.get('category');
   if (category !== null && !/^[a-z][a-z0-9_]{0,59}$/.test(category)) throw badRequest('category must be a category key such as task_comments');
+  // scope: all (left out, as before), team (agent notices left out) or agents (agent notices alone), as the app's two homes split them.
+  const scope = apiNotificationScope(searchParams.get('scope'));
 
   // One group's rows (group_key from list_notification_groups), keyset paged.
   const groupKey = searchParams.get('group_key');
   if (groupKey !== null) {
     if (isRead !== null || entityType || category || (view !== 'all' && view !== 'updates')) throw badRequest('group_key cannot be combined with is_read, entity_type, category or a view other than updates');
     const limit = Math.min(100, Math.max(1, Number(searchParams.get('limit')) || 25));
-    const rows = await notificationGroupRows(supabase, teamMemberId, groupKey, { limit, before: searchParams.get('before') });
+    const rows = await notificationGroupRows(supabase, teamMemberId, groupKey, { limit, before: searchParams.get('before'), scope });
     return NextResponse.json({ success: true, data: rows.items, meta: { limit, next_cursor: rows.next_cursor } });
   }
 
@@ -47,7 +50,7 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId }) => {
     if (isRead !== null || entityType || category) throw badRequest('before cannot be combined with is_read, entity_type or category');
     if (!decodeCursor(before)) throw badRequest('before must be a next_cursor from a previous page');
     const limit = Math.min(100, Math.max(1, Number(searchParams.get('limit')) || 25));
-    const items = await notificationFeed(supabase, teamMemberId, { view: view as NotificationFeedView, limit, before });
+    const items = await notificationFeed(supabase, teamMemberId, { view: view as NotificationFeedView, limit, before, scope });
     return keysetPage(items, view as NotificationFeedView, limit);
   }
 
@@ -56,7 +59,7 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId }) => {
   // A view lists what the app lists (20261127003500): receipts, snoozed
   // notices and a blocked comment's notice left out, the total to match.
   if (view !== 'all') {
-    const listed = await updatesList(supabase, teamMemberId, { view: view as NotificationFeedView, category, entityType, isRead, limit, offset });
+    const listed = await updatesList(supabase, teamMemberId, { view: view as NotificationFeedView, category, entityType, isRead, limit, offset, scope });
     if (listed) {
       const response = paginated(listed.rows, { page, limit, total: listed.total });
       const body = await response.json() as { meta: Record<string, unknown> };
@@ -65,11 +68,11 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId }) => {
     }
   }
 
-  let query = supabase
+  let query = scopeQuery(supabase
     .from('team_member_notifications')
     .select('*', { count: 'exact' })
     .eq('user_id', teamMemberId)
-    .is('cleared_at', null);
+    .is('cleared_at', null), scope);
 
   if (isRead === 'true') query = query.eq('is_read', true);
   else if (isRead === 'false' || view === 'unread') query = query.eq('is_read', false);
@@ -99,9 +102,12 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId }) => {
 async function updatesList(
   db: SupabaseClient,
   memberId: string,
-  options: { view: NotificationFeedView; category: string | null; entityType: string | null; isRead: string | null; limit: number; offset: number },
+  options: { view: NotificationFeedView; category: string | null; entityType: string | null; isRead: string | null; limit: number; offset: number; scope: NotificationScope },
 ): Promise<{ rows: NotificationView[]; total: number } | null> {
-  const call = (limit: number, offset: number) => db.rpc('notification_updates_list', {
+  // A scope calls the scoped twin (20261204700000); before it, the plain query below answers, narrowed the same way.
+  const scoped = options.scope !== 'all';
+  const call = (limit: number, offset: number) => db.rpc(scoped ? 'notification_scoped_updates_list' : 'notification_updates_list', {
+    ...(scoped ? { p_scope: options.scope } : {}),
     p_member_id: memberId,
     p_view: options.view,
     p_category: options.category,

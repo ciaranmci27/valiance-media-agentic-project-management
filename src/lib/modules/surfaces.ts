@@ -71,7 +71,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'schedule_team_member_hourly_rate', 'record_team_member_payout', 'resolve_team_member_hourly_rate',
       'validate_team_member_payout', 'set_retainer_shares', 'set_invoice_line_shares',
     ],
-    routes: [],
+    // Pay rates, adjustments and payouts over the API (people only).
+    routes: ['api/v1/payroll'],
   },
   webhooks: {
     tables: ['webhook_endpoints', 'webhook_events', 'webhook_deliveries'],
@@ -170,6 +171,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       // The runs and agents' blocked comments that wait on the signed-in person (Needs you).
       'my_blocked_runs', 'my_blocked_comments'],
     routes: [
+      // AI provider plans saved from Analytics (the v1 twin sits under api/v1/workspace).
+      'api/workspace/provider-plans',
       // Every agent event and run, in order, for a data system.
       'api/v1/agent-events',
       // The event feed a harness with no public address long-polls.

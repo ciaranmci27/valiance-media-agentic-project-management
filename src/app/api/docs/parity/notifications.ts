@@ -16,6 +16,9 @@ export const NOTIFICATIONS_ENDPOINTS: EndpointDoc[] = [
       { name: 'all', type: 'boolean', required: false, description: 'true: every open Update done (instead of ids)' },
       { name: 'group_key', type: 'string', required: false, description: 'Every open Update in this group done (instead of ids), from GET /api/v1/notifications/groups' },
     ],
+    queryParams: [
+      { name: 'scope', type: 'string', description: 'all (default, as before), team (agent notices left out) or agents (agent notices alone): narrows all and group_key; ids are taken as given. Anything else is 400 invalid_scope.' },
+    ],
   },
   {
     method: 'GET', path: '/api/v1/notifications/groups', group: 'Notifications', scopes: OWN,
@@ -25,6 +28,7 @@ export const NOTIFICATIONS_ENDPOINTS: EndpointDoc[] = [
       { name: 'before', type: 'string', description: 'The previous page\'s next_cursor' },
       { name: 'from', type: 'string', description: 'agents: only notices an agent sent; anyone (default): every one' },
       { name: 'project_id', type: 'uuid', description: 'Only notices about these projects: repeat it or separate ids with commas (up to 50)' },
+      { name: 'scope', type: 'string', description: 'all (default, as before), team (agent notices left out) or agents (agent notices alone). Anything else is 400 invalid_scope.' },
     ],
   },
   {

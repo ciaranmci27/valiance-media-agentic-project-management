@@ -1,5 +1,6 @@
 /**
- * Initiatives (20261126000100_initiatives.sql), over the real schema, routes
+ * Initiatives (20261126000100_initiatives.sql; their own permissions,
+ * initiatives.read and initiatives.manage, since 20261204700000), over the real schema, routes
  * and services (session routes with a signed-in member, v1 routes with keys,
  * MCP tools through routeCaller, a fake PostgREST over PGlite):
  * - The migration, run twice on the schema before it, matches schema.sql,
@@ -9,9 +10,10 @@
  *   project clears it; an initiative's project never changes; health is an
  *   active initiative's; entries copy their project, issues start open.
  * - Row security: project members read initiatives (guests too); the log
- *   needs tasks.read and is never a guest's; nobody writes from the browser.
- * - Permissions per role: Owner, a member who may create tasks, one who may
- *   not, a tasks.read_assigned member, a guest, keys with and without scopes.
+ *   needs initiatives.read and is never a guest's; nobody writes from the browser.
+ * - Permissions per role: Owner, a member who may manage initiatives, one who
+ *   may not, one who may not see them, a tasks.read_assigned member, a guest,
+ *   keys with and without scopes.
  * - Progress counts top-level tasks the reader can see.
  * - The log: kinds, resolve by anyone who may log, author-only edits.
  * - Trash and restore keep task links; a trashed initiative is refused.
@@ -66,6 +68,7 @@ const LOGINS = {
   rita: { id: id(2104), email: 'rita@studio.example' },
   gus: { id: id(2105), email: 'gus@client.example' },
   sam: { id: id(2106), email: 'sam@studio.example' },
+  vic: { id: id(2107), email: 'vic@studio.example' },
 };
 let signedIn = LOGINS.owner;
 
@@ -180,19 +183,23 @@ async function seed(db: PGlite) {
   const rita = await member('Rita', 'member', LOGINS.rita);
   const gus = await member('Gus', 'guest', LOGINS.gus);
   const sam = await member('Sam', 'member', LOGINS.sam);
+  const vic = await member('Vic', 'member', LOGINS.vic);
   const agent = await member('Atlas', 'agent');
-  await permit(nina, 'tasks.create', 'deny');
+  await permit(nina, 'initiatives.manage', 'deny');
+  // Vic sees no initiatives at all.
+  await permit(vic, 'initiatives.read', 'deny');
+  await permit(vic, 'initiatives.manage', 'deny');
   // Rita reads only her own tasks.
   await permit(rita, 'tasks.read', 'deny');
   await permit(rita, 'tasks.read_assigned', 'allow');
-  for (const key of ['projects.read', 'tasks.read', 'tasks.create', 'project_context.read', 'project_context.manage']) await permit(agent, key, 'allow');
+  for (const key of ['projects.read', 'tasks.read', 'tasks.create', 'initiatives.read', 'initiatives.manage', 'project_context.read', 'project_context.manage']) await permit(agent, key, 'allow');
   await permit(morgan, 'project_context.read', 'allow');
   const project = async (name: string, members: string[]) => {
     const projectId = (await q<{ id: string }>('INSERT INTO pm.projects (name) VALUES ($1) RETURNING id', [name]))[0].id;
     for (const m of members) await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [projectId, m]);
     return projectId;
   };
-  const launch = await project('Launch', [morgan, nina, rita, gus, agent]);
+  const launch = await project('Launch', [morgan, nina, rita, gus, vic, agent]);
   const payroll = await project('Payroll', [sam]);
   const key = async (memberId: string, scopes: string[]) => {
     const secret = `pk_live_${randomUUID().replace(/-/g, '')}`;
@@ -201,14 +208,18 @@ async function seed(db: PGlite) {
     return secret;
   };
   const keys = {
-    owner: await key(owner, ['projects.read', 'projects.read_all', 'projects.manage', 'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'tasks.manage_all', 'project_context.read', 'project_context.manage']),
-    morgan: await key(morgan, ['projects.read', 'tasks.read', 'tasks.create', 'tasks.manage_assigned']),
-    morganNoCreate: await key(morgan, ['projects.read', 'tasks.read']),
-    morganProjectsOnly: await key(morgan, ['projects.read']),
-    agent: await key(agent, ['projects.read', 'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'project_context.read', 'project_context.manage']),
-    agentNoContext: await key(agent, ['projects.read', 'tasks.read', 'tasks.create']),
+    owner: await key(owner, ['projects.read', 'projects.read_all', 'projects.manage', 'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'tasks.manage_all', 'initiatives.read', 'initiatives.manage', 'project_context.read', 'project_context.manage']),
+    morgan: await key(morgan, ['projects.read', 'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'initiatives.read', 'initiatives.manage']),
+    // Tasks in full but only reading initiatives.
+    morganNoCreate: await key(morgan, ['projects.read', 'tasks.read', 'tasks.create', 'initiatives.read']),
+    // Initiatives without any task read.
+    morganProjectsOnly: await key(morgan, ['projects.read', 'initiatives.read']),
+    // Tasks without initiatives.
+    morganNoInitiatives: await key(morgan, ['projects.read', 'tasks.read', 'tasks.create']),
+    agent: await key(agent, ['projects.read', 'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'initiatives.read', 'initiatives.manage', 'project_context.read', 'project_context.manage']),
+    agentNoContext: await key(agent, ['projects.read', 'tasks.read', 'tasks.create', 'initiatives.read', 'initiatives.manage']),
   };
-  return { q, owner, morgan, nina, rita, gus, sam, agent, launch, payroll, keys };
+  return { q, owner, morgan, nina, rita, gus, sam, vic, agent, launch, payroll, keys };
 }
 
 async function main() {
@@ -278,15 +289,20 @@ async function main() {
     const P = (initiativeId?: string, entryId?: string) => ({ id: s.launch, ...(initiativeId ? { initiativeId } : {}), ...(entryId ? { entryId } : {}) });
 
     check('mcp: the seven initiative tools, gated as their routes', TOOLS.every((name) => PM_TOOLS.some((t) => t.name === name))
-      && PM_TOOLS.find((t) => t.name === 'create_initiative')?.permission === 'tasks.create' && PM_TOOLS.find((t) => t.name === 'add_initiative_entry')?.permission === 'tasks.read'
+      && PM_TOOLS.find((t) => t.name === 'create_initiative')?.permission === 'initiatives.manage' && PM_TOOLS.find((t) => t.name === 'add_initiative_entry')?.permission === 'initiatives.read'
+      && PM_TOOLS.find((t) => t.name === 'list_initiatives')?.permission === 'projects.read' && PM_TOOLS.find((t) => t.name === 'list_initiative_entries')?.permission === 'initiatives.read'
       // Moves to Trash have tools since the API parity decision (2026-11-27), with their routes' gates.
-      && JSON.stringify(PM_TOOLS.find((t) => t.name === 'delete_initiative')?.permission) === JSON.stringify(['projects.manage', 'tasks.create'])
-      && PM_TOOLS.find((t) => t.name === 'delete_initiative_entry')?.permission === 'tasks.read');
+      && JSON.stringify(PM_TOOLS.find((t) => t.name === 'delete_initiative')?.permission) === JSON.stringify(['projects.manage', 'initiatives.manage'])
+      && PM_TOOLS.find((t) => t.name === 'delete_initiative_entry')?.permission === 'initiatives.read');
 
-    // ── Create: tasks.create in the project ──────────────────────────
+    // ── Create: initiatives.manage in the project ─────────────────────
     as(LOGINS.nina);
     const ninaCreate = await session(listRoute.POST, 'POST', base, P(), { name: 'Pricing page' });
-    check('permissions: a member without tasks.create cannot create one', ninaCreate.status === 403 && reason(ninaCreate) === 'missing_permission', ninaCreate.body);
+    check('permissions: a member without initiatives.manage cannot create one (tasks.create alone is not enough)', ninaCreate.status === 403 && reason(ninaCreate) === 'missing_permission'
+      && ninaCreate.body?.error?.details?.needs === 'initiatives.manage', ninaCreate.body);
+    as(LOGINS.vic);
+    const vicList = await session(listRoute.GET, 'GET', base, P());
+    check('permissions: a member without initiatives.read still lists them (initiatives follow the project)', vicList.status === 200, vicList.body);
     as(LOGINS.gus);
     const gusCreate = await session(listRoute.POST, 'POST', base, P(), { name: 'Pricing page' });
     check('permissions: a guest cannot create one', gusCreate.status === 403, gusCreate.body);
@@ -297,7 +313,7 @@ async function main() {
       name: '  Website relaunch  ', description: 'New site on Next.js', owner_member_id: s.morgan, status: 'active', health: 'at_risk', start_date: '2026-12-01', target_date: '2027-01-15',
     });
     const web = created.body?.data?.id as string;
-    check('create: a member with tasks.create makes one, trimmed, owned, ordered first', created.status === 201 && created.body.data.name === 'Website relaunch'
+    check('create: a member with initiatives.manage makes one, trimmed, owned, ordered first', created.status === 201 && created.body.data.name === 'Website relaunch'
       && created.body.data.owner?.name === 'Morgan' && created.body.data.health === 'at_risk' && created.body.data.sort_order === 0 && created.body.data.created_by === s.morgan, created.body);
     const badHealth = await session(listRoute.POST, 'POST', base, P(), { name: 'Later', status: 'planned', health: 'blocked' });
     check('create: health only while active', badHealth.status === 422 && reason(badHealth) === 'health_needs_active', badHealth.body);
@@ -306,9 +322,11 @@ async function main() {
     const print = (await session(listRoute.POST, 'POST', base, P(), { name: 'Print collateral', status: 'done' })).body?.data?.id as string;
     const payrollInit = (await q<{ id: string }>("INSERT INTO pm.initiatives (project_id, name) VALUES ($1, 'Payroll run') RETURNING id", [s.payroll]))[0].id;
     const v1NoScope = await v1(v1List.POST, 'POST', `/api/v1/projects/${s.launch}/initiatives`, P(), s.keys.morganNoCreate, { name: 'Copy deck' });
-    check('permissions: a key without the tasks.create scope is refused', v1NoScope.status === 403 && reason(v1NoScope) === 'missing_key_scope', v1NoScope.body);
+    check('permissions: a key without the initiatives.manage scope is refused (tasks.create on it or not)', v1NoScope.status === 403 && reason(v1NoScope) === 'missing_key_scope', v1NoScope.body);
+    const v1NoRead = await v1(v1List.GET, 'GET', `/api/v1/projects/${s.launch}/initiatives`, P(), s.keys.morganNoInitiatives);
+    check('permissions: a key without initiatives.read still lists them (projects.read, as before)', v1NoRead.status === 200, v1NoRead.body);
     const mcpCreate = await runTool(s.keys.agent, s.agent, 'create_initiative', { project_id: s.launch, name: 'Launch emails', status: 'planned' });
-    check('mcp: an agent with tasks.create creates one (create_initiative)', mcpCreate.ok === true && mcpCreate.data.name === 'Launch emails' && mcpCreate.data.created_by === s.agent, mcpCreate);
+    check('mcp: an agent with initiatives.manage creates one (create_initiative)', mcpCreate.ok === true && mcpCreate.data.name === 'Launch emails' && mcpCreate.data.created_by === s.agent, mcpCreate);
     const emails = mcpCreate.data?.id as string;
 
     // ── Tasks on its board ───────────────────────────────────────────
@@ -337,10 +355,11 @@ async function main() {
     as(LOGINS.rita);
     const ritaWeb = ((await session(listRoute.GET, 'GET', base, P())).body?.data?.initiatives ?? []).find((i: Loose) => i.id === web);
     check('progress: a tasks.read_assigned member counts only the tasks they can see (theirs, and a parent of theirs)', ritaWeb?.progress?.done === 1 && ritaWeb?.progress?.total === 2, ritaWeb?.progress);
-    check('log counts: a member who may not read the log gets none', ritaWeb?.open_issue_count === null, ritaWeb);
+    check('log counts: a member with initiatives.read gets them without reading every task', typeof ritaWeb?.open_issue_count === 'number', ritaWeb);
     as(LOGINS.gus);
     const gusList = await session(listRoute.GET, 'GET', base, P());
     check('guests: read initiatives and progress', gusList.status === 200 && (gusList.body?.data?.initiatives ?? []).some((i: Loose) => i.id === web && i.progress?.total === 3), gusList.body);
+    check('log counts: a guest, who may not read the log, gets none', (gusList.body?.data?.initiatives ?? []).every((i: Loose) => i.open_issue_count === null), gusList.body);
     const projectsOnly = await v1(v1List.GET, 'GET', `/api/v1/projects/${s.launch}/initiatives`, P(), s.keys.morganProjectsOnly);
     check('progress: a key that reads no tasks gets null progress', projectsOnly.status === 200 && projectsOnly.body.data.every((i: Loose) => i.progress === null), projectsOnly.body);
 
@@ -352,7 +371,7 @@ async function main() {
     check('update: a member owner set', swapOwner.status === 200 && swapOwner.body.data.owner?.id === s.morgan, swapOwner.body);
     as(LOGINS.nina);
     const ninaPatch = await session(oneRoute.PATCH, 'PATCH', `${base}/${web}`, P(web), { name: 'Hijack' });
-    check('permissions: a member without tasks.create cannot change one', ninaPatch.status === 403, ninaPatch.body);
+    check('permissions: a member without initiatives.manage cannot change one', ninaPatch.status === 403, ninaPatch.body);
     const mcpUpdate = await runTool(s.keys.agent, s.agent, 'update_initiative', { project_id: s.launch, initiative_id: web, status: 'active', health: 'on_track' });
     check('mcp: update_initiative', mcpUpdate.ok === true && mcpUpdate.data.health === 'on_track', mcpUpdate);
 
@@ -438,8 +457,8 @@ async function main() {
       && mcpList.ok === true && mcpList.data.every((e: Loose) => e.kind === 'issue') && mcpList.data.length === 1, { mcpAdd, mcpList });
     const mcpResolve = await runTool(s.keys.agent, s.agent, 'update_initiative_entry', { project_id: s.launch, initiative_id: web, entry_id: issueId, status: 'open' });
     check('mcp: update_initiative_entry reopens an issue', mcpResolve.ok === true && mcpResolve.data.status === 'open' && mcpResolve.data.resolved_at === null, mcpResolve);
-    const noTasksRead = await v1(v1Entries.GET, 'GET', `/api/v1/projects/${s.launch}/initiatives/${web}/entries`, P(web), s.keys.morganProjectsOnly);
-    check('log: a key without tasks.read is refused', noTasksRead.status === 403, noTasksRead.body);
+    const noTasksRead = await v1(v1Entries.GET, 'GET', `/api/v1/projects/${s.launch}/initiatives/${web}/entries`, P(web), s.keys.morganNoInitiatives);
+    check('log: a key without initiatives.read is refused', noTasksRead.status === 403, noTasksRead.body);
 
     // ── get_initiative bounds ────────────────────────────────────────
     await q(`INSERT INTO pm.initiative_entries (initiative_id, kind, title, created_by)
@@ -521,7 +540,8 @@ async function main() {
     check('policy: a project member reads its initiatives; an outsider only their own project\'s', await seen(LOGINS.morgan, 'initiatives') >= 3
       && await seen(LOGINS.sam, 'initiatives') === 1 && await seen(LOGINS.sam, 'initiative_entries') === 0);
     check('policy: a guest reads initiatives but not the log', await seen(LOGINS.gus, 'initiatives') >= 3 && await seen(LOGINS.gus, 'initiative_entries') === 0);
-    check('policy: a tasks.read_assigned member reads initiatives but not the log', await seen(LOGINS.rita, 'initiatives') >= 3 && await seen(LOGINS.rita, 'initiative_entries') === 0);
+    check('policy: a tasks.read_assigned member with initiatives.read reads initiatives and the log', await seen(LOGINS.rita, 'initiatives') >= 3 && await seen(LOGINS.rita, 'initiative_entries') > 0);
+    check('policy: a member without initiatives.read reads the initiatives but not the log', await seen(LOGINS.vic, 'initiatives') >= 3 && await seen(LOGINS.vic, 'initiative_entries') === 0);
     check('policy: a member who may comment reads the log', await seen(LOGINS.morgan, 'initiative_entries') > 10);
     const browserWrite = await asMember(LOGINS.morgan, () => db.query("INSERT INTO pm.initiatives (project_id, name) VALUES ($1, 'From the browser')", [s.launch]).then(() => 'ok', (e: Error) => e.message));
     check('policy: nobody writes initiatives from the browser', /permission denied/.test(browserWrite), browserWrite);

@@ -4,6 +4,7 @@ import * as inboxes from '@/app/api/v1/inbox/inboxes/route';
 import * as inbox from '@/app/api/v1/inbox/inboxes/[id]/route';
 import * as mxCheck from '@/app/api/v1/inbox/mx-check/route';
 import * as relayDomain from '@/app/api/v1/inbox/relay-domain/route';
+import * as personalPolicy from '@/app/api/v1/inbox/personal-policy/route';
 import * as addresses from '@/app/api/v1/inbox/addresses/route';
 import * as address from '@/app/api/v1/inbox/addresses/[id]/route';
 import * as ignored from '@/app/api/v1/inbox/addresses/ignored/route';
@@ -24,6 +25,7 @@ export const EMAIL_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unkn
   '/api/v1/inbox/inboxes/{id}': inbox,
   '/api/v1/inbox/mx-check': mxCheck,
   '/api/v1/inbox/relay-domain': relayDomain,
+  '/api/v1/inbox/personal-policy': personalPolicy,
   '/api/v1/inbox/addresses': addresses,
   '/api/v1/inbox/addresses/{id}': address,
   '/api/v1/inbox/addresses/ignored': ignored,

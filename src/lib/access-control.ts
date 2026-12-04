@@ -31,6 +31,8 @@ export const PERMISSIONS = [
   'tasks.create',
   'tasks.manage_assigned',
   'tasks.manage_all',
+  'initiatives.read',
+  'initiatives.manage',
   'approvals.decide',
   'questions.ask',
   'templates.manage',
@@ -90,6 +92,8 @@ export const API_ENDPOINT_PERMISSIONS = [
   'team.read', 'team.manage', 'audit.read', 'notifications.manage_own', 'notifications.send', 'reminders.manage_own',
   'projects.read', 'projects.read_all', 'projects.manage', 'project_members.manage',
   'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'tasks.manage_all',
+  // Initiatives: their logs (read and write) and changing them (create, edit).
+  'initiatives.read', 'initiatives.manage',
   // Deciding, over the API, an approval that names a person (or as the Owner's
   // override): a person adds it to their own key on purpose. Admins and
   // members hold it on the API, no key carries it by default, no agent holds
@@ -109,8 +113,16 @@ export const API_ENDPOINT_PERMISSIONS = [
   'files.read', 'files.upload', 'files.manage',
   'portal.read', 'portal.manage', 'communications.read', 'communications.manage',
   'inbound_email.read', 'inbound_email.triage', 'inbound_email.signal',
+  // Settings > Email over the API: shared inboxes, the relay and own domains, the
+  // personal inbox switch (inbound_email.manage), and a person's own inbox
+  // (inbound_email.personal, never an agent's). Owners hold manage by role; Admins and
+  // Members hold personal on the API as in the app.
+  'inbound_email.manage', 'inbound_email.personal',
   'credentials.reveal_shared', 'credentials.manage',
   'invoices.read', 'invoices.manage', 'invoices.record_payments', 'billing.manage', 'agents.manage',
+  // Team pay (Finances > Payroll): pay rates and adjustments, and payouts. People only: an
+  // agent's key is refused (403 people_only). No role holds either on the API by default.
+  'compensation.manage', 'payouts.manage',
   'project_context.read', 'project_context.manage', 'goals.read', 'goals.manage',
   // A person's own memory (context scope member) through their own key or a connected AI tool.
   'context.memory',
@@ -380,6 +392,8 @@ export const PERMISSION_GROUPS: Array<{
       { key: 'tasks.create', label: 'Create tasks', description: 'Create tasks in the projects they can open.' },
       { key: 'tasks.manage_assigned', label: 'Manage assigned tasks', description: 'Edit tasks assigned to them.' },
       { key: 'tasks.manage_all', label: 'Manage all tasks', description: 'Edit any task in the projects they can open.' },
+      { key: 'initiatives.read', label: 'Use initiative logs', description: 'Read and write the dated logs of initiatives in the projects they can open. Never for guests. Anyone who can open a project sees its initiatives.' },
+      { key: 'initiatives.manage', label: 'Manage initiatives', description: 'Create and edit initiatives, and move to Trash the ones they made. Manage projects moves any to Trash.' },
       { key: 'approvals.decide', label: 'Decide approvals over the API', description: 'Let a key approve or reject a request that names this person (for an Owner, any request), as if they clicked it. Without it, they decide in the app. A key gets it only when its person adds it, and a connected AI tool never does.' },
       { key: 'questions.ask', label: 'Ask people', description: 'Let a key ask people a question, or ask for an approval, that is not tied to a task or project. For an agent that works in another system.' },
       { key: 'templates.manage', label: 'Manage templates', description: 'Create, edit and remove task templates for everyone. Using a template only needs Create tasks.' },

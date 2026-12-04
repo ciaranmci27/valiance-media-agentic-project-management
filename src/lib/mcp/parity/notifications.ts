@@ -4,6 +4,10 @@ import { SNOOZE_KINDS, SNOOZE_MAX_DAYS } from '@/lib/notifications';
 import { WEBHOOK_DELIVERY_STATUSES } from '@/lib/types';
 import { id } from './shared';
 
+/** Which notices: all (left out, as before), team (agent notices left out) or agents (agent notices alone), as the app's two homes split them. */
+export const NOTIFICATION_SCOPE = z.enum(['all', 'team', 'agents']).optional()
+  .describe('all (default), team (leave agent notices out) or agents (agent notices alone)');
+
 /** Notifications and webhooks. */
 export const NOTIFICATIONS_TOOLS: PmTool[] = [
   // Notifications: your own bell, as the Notifications page reads and clears it.
@@ -22,12 +26,12 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
     name: 'mark_all_notifications_read',
     lead: 'Mark all your unread notifications read.',
     detail: 'Every unread notification of yours becomes read, or only one group\'s with group_key (from list_notification_groups), as opening a grouped row in the app; done and snoozes are left as they are. Answers { marked_read }.',
-    input: z.object({ group_key: z.string().min(3).max(240).optional().describe('One group only') }).strict(),
+    input: z.object({ group_key: z.string().min(3).max(240).optional().describe('One group only'), scope: NOTIFICATION_SCOPE }).strict(),
     permission: 'notifications.manage_own',
     method: 'POST',
     path: '/api/v1/notifications/mark-all-read',
     idempotent: true,
-    request: ({ group_key }) => (group_key ? { body: { group_key } } : {}),
+    request: ({ group_key, scope }) => ({ ...(group_key ? { body: { group_key } } : {}), ...(scope ? { query: { scope } } : {}) }),
   }),
   routeTool({
     name: 'mark_notifications_done',
@@ -38,13 +42,17 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
       all: z.literal(true).optional().describe('Every open Update'),
       group_key: z.string().min(3).max(240).optional().describe('Every open Update in one group'),
       done: z.boolean().optional().describe('true (default) marks done, false not done again; ids only'),
+      scope: NOTIFICATION_SCOPE,
     }).strict().refine((value) => [value.ids, value.all, value.group_key].filter((v) => v !== undefined).length === 1, 'Send one of ids, all or group_key')
       .refine((value) => !((value.all || value.group_key) && value.done === false), 'all and group_key only mark done: send ids to mark not done'),
     permission: 'notifications.manage_own',
     method: 'POST',
     path: '/api/v1/notifications/done',
     idempotent: true,
-    request: ({ ids, done, group_key }) => ({ body: ids ? { ids, done: done ?? true } : group_key ? { group_key } : { all: true } }),
+    request: ({ ids, done, group_key, scope }) => ({
+      body: ids ? { ids, done: done ?? true } : group_key ? { group_key } : { all: true },
+      ...(scope ? { query: { scope } } : {}),
+    }),
   }),
   routeTool({
     name: 'list_notification_groups',
@@ -55,6 +63,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
       before: z.string().min(1).max(200).optional().describe('next_cursor from the previous page'),
       from_agents: z.boolean().optional().describe('Only notices an agent sent'),
       project_ids: z.array(id('project_ids')).min(1).max(50).optional().describe('Only these projects'),
+      scope: NOTIFICATION_SCOPE,
     }).strict(),
     permission: 'notifications.manage_own',
     method: 'GET',

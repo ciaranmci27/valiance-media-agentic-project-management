@@ -62,18 +62,24 @@ const EXPECTED: Record<string, string> = {
   'PATCH /api/v1/projects/[id]/credentials/[credentialId]': 'credentials.manage',
   'POST /api/v1/projects/[id]/contacts': 'contacts.manage',
   'GET /api/v1/projects/[id]/goals': 'goals.read',
-  // initiatives (20261126000100_initiatives.sql): no new permission. Reading
-  // follows the project; writing needs tasks.create there; the log needs the
-  // right to comment on its tasks.
+  // initiatives (20261204700000_permission_gaps.sql): their own permissions.
+  // Reading them follows the project as before; the log needs
+  // initiatives.read (as it needed tasks.read); creating and editing need
+  // initiatives.manage; Trash is projects.manage's or the creator's.
   'GET /api/v1/projects/[id]/initiatives': 'projects.read',
-  'POST /api/v1/projects/[id]/initiatives': 'tasks.create',
+  'POST /api/v1/projects/[id]/initiatives': 'initiatives.manage',
   'GET /api/v1/projects/[id]/initiatives/[initiativeId]': 'projects.read',
-  'PATCH /api/v1/projects/[id]/initiatives/[initiativeId]': 'tasks.create',
-  'DELETE /api/v1/projects/[id]/initiatives/[initiativeId]': 'projects.manage,tasks.create',
-  'GET /api/v1/projects/[id]/initiatives/[initiativeId]/entries': 'tasks.read',
-  'POST /api/v1/projects/[id]/initiatives/[initiativeId]/entries': 'tasks.read',
-  'PATCH /api/v1/projects/[id]/initiatives/[initiativeId]/entries/[entryId]': 'tasks.read',
-  'DELETE /api/v1/projects/[id]/initiatives/[initiativeId]/entries/[entryId]': 'tasks.read',
+  'PATCH /api/v1/projects/[id]/initiatives/[initiativeId]': 'initiatives.manage',
+  'DELETE /api/v1/projects/[id]/initiatives/[initiativeId]': 'initiatives.manage,projects.manage',
+  'GET /api/v1/projects/[id]/initiatives/[initiativeId]/entries': 'initiatives.read',
+  'POST /api/v1/projects/[id]/initiatives/[initiativeId]/entries': 'initiatives.read',
+  'PATCH /api/v1/projects/[id]/initiatives/[initiativeId]/entries/[entryId]': 'initiatives.read',
+  'DELETE /api/v1/projects/[id]/initiatives/[initiativeId]/entries/[entryId]': 'initiatives.read',
+  // Team pay and credential sharing: people only, each on its own permission.
+  'POST /api/v1/payroll/rates': 'compensation.manage',
+  'POST /api/v1/payroll/adjustments': 'compensation.manage',
+  'POST /api/v1/payroll/payouts': 'payouts.manage',
+  'PUT /api/v1/projects/[id]/credentials/[credentialId]/members': 'credentials.manage',
   'PUT /api/v1/projects/[id]/portal': 'portal.manage',
   // other inferred families
   'GET /api/v1/leads/[id]/contacts': 'leads.read',

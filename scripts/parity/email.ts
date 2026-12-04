@@ -36,10 +36,12 @@ export async function emailArea(h: Harness) {
   const settingsBefore = await one<{ inbound_email_domain: string | null; assistants_enabled: boolean }>('SELECT inbound_email_domain, assistants_enabled FROM pm.business_settings LIMIT 1');
   // A personal agent must be live to reach the people-only refusal.
   await q('UPDATE pm.business_settings SET assistants_enabled = true');
-  const ownerKey = await key(members.owner, [...INBOX_SCOPES, 'tasks.read', 'projects.read', 'projects.read_all', 'contacts.read', 'contacts.manage']);
-  const ownerReadOnly = await key(members.owner, ['inbound_email.read', 'tasks.read']);
-  const adminKey = await key(members.admin, [...INBOX_SCOPES, 'tasks.read']);
-  const memberKey = await key(members.member, ['tasks.read']);
+  // Settings > Email gates on inbound_email.manage itself, and a person's own inbox on inbound_email.personal (20261204700000).
+  const ownerKey = await key(members.owner, [...INBOX_SCOPES, 'inbound_email.manage', 'tasks.read', 'projects.read', 'projects.read_all', 'contacts.read', 'contacts.manage']);
+  const ownerReadOnly = await key(members.owner, [...INBOX_SCOPES, 'tasks.read']);
+  const adminKey = await key(members.admin, [...INBOX_SCOPES, 'inbound_email.manage', 'tasks.read']);
+  const memberKey = await key(members.member, ['tasks.read', 'inbound_email.personal']);
+  const memberNoPersonal = await key(members.member, ['tasks.read']);
   const agentKey = await key(members.agent, [...INBOX_SCOPES, 'tasks.read']);
   const personalKey = await key(members.personal, [...INBOX_SCOPES, 'tasks.read']);
   const form = (name: string, address: string) => ({
@@ -62,7 +64,11 @@ export async function emailArea(h: Harness) {
     const relayAdmin = await call(relay.PUT, adminKey, 'PUT', '/api/v1/inbox/relay-domain', {}, { domain: 'relay.other.example' });
     check('email setup: an admin with the inbox scopes who does not manage inboxes is refused (403)', relayAdmin.status === 403, relayAdmin.json);
     const relayNoScope = await call(relay.PUT, ownerReadOnly, 'PUT', '/api/v1/inbox/relay-domain', {}, { domain: 'relay.other.example' });
-    check('email setup: an Owner\'s key without inbound_email.triage is refused by withApi (403)', relayNoScope.status === 403, relayNoScope.json);
+    check('email setup: an Owner\'s key without inbound_email.manage is refused by withApi (403 missing_key_scope)', relayNoScope.status === 403
+      && relayNoScope.json.error?.details?.reason === 'missing_key_scope', relayNoScope.json);
+    const settingsTools = await toolNames(ownerReadOnly);
+    check('email setup mcp: a key without inbound_email.manage is not offered the settings tools', !settingsTools.includes('set_email_relay_domain')
+      && !settingsTools.includes('create_email_inbox') && !settingsTools.includes('set_owners_read_personal_inboxes'), settingsTools.filter((n) => /email|inbox/.test(n)));
 
     const made = await call(inboxes.POST, ownerKey, 'POST', '/api/v1/inbox/inboxes', {}, form('Parity support', 'support@parity.example'));
     const inboxId = made.json.data?.id as string;
@@ -84,6 +90,20 @@ export async function emailArea(h: Harness) {
     check('email setup: the MX check refuses a value that is not a domain (422), before any lookup', mxBad.status === 422, mxBad.json);
     const mxAgent = await call(mx.GET, agentKey, 'GET', '/api/v1/inbox/mx-check?domain=parity.example');
     check('email setup: an agent cannot run the MX check (403)', mxAgent.status === 403, mxAgent.json);
+
+    // ── Owners may read personal inboxes (an Owner's switch) ─────────
+    const policyRoute = await import('../../src/app/api/v1/inbox/personal-policy/route');
+    const policyBefore = (await one<{ owners_read_personal_inboxes: boolean }>('SELECT owners_read_personal_inboxes FROM pm.business_settings LIMIT 1')).owners_read_personal_inboxes;
+    const policySet = await call(policyRoute.PUT, ownerKey, 'PUT', '/api/v1/inbox/personal-policy', {}, { owners_read_personal: !policyBefore });
+    const policyNow = (await one<{ owners_read_personal_inboxes: boolean }>('SELECT owners_read_personal_inboxes FROM pm.business_settings LIMIT 1')).owners_read_personal_inboxes;
+    check('personal policy: an Owner switches whether Owners read personal inboxes', policySet.status === 200
+      && policySet.json.data?.owners_read_personal === !policyBefore && policyNow === !policyBefore, policySet.json);
+    const policyAdmin = await call(policyRoute.PUT, adminKey, 'PUT', '/api/v1/inbox/personal-policy', {}, { owners_read_personal: policyBefore });
+    const policyAgent = await call(policyRoute.PUT, agentKey, 'PUT', '/api/v1/inbox/personal-policy', {}, { owners_read_personal: policyBefore });
+    const policyMcp = await tool(ownerKey, 'set_owners_read_personal_inboxes', { owners_read_personal: policyBefore });
+    const policyAfter = (await one<{ owners_read_personal_inboxes: boolean }>('SELECT owners_read_personal_inboxes FROM pm.business_settings LIMIT 1')).owners_read_personal_inboxes;
+    check('personal policy: an admin and an agent are refused (403), the Owner\'s tool switches it back', policyAdmin.status === 403 && policyAgent.status === 403
+      && policyMcp.listed && policyMcp.result.ok === true && policyAfter === policyBefore, { policyAdmin: policyAdmin.json, policyAgent: policyAgent.json, policyMcp: policyMcp.result });
 
     // ── Your addresses and domains ─────────────────────────────────────
     const addedOver = await tool(ownerKey, 'add_email_address', { address: 'hello@parity.example', project_id: P, owner_member_id: null, inbox_id: inboxId });
@@ -112,12 +132,15 @@ export async function emailArea(h: Harness) {
     const mineId = mine.json.data?.id as string;
     check('my inbox: a member connects their own inbox with their own key', mine.status === 201 && !!mineId
       && (await one<{ owner_member_id: string }>('SELECT owner_member_id FROM pm.inboxes WHERE id = $1', [mineId]))?.owner_member_id === members.member, mine.json);
+    const mineNoScope = await call(myInboxes.GET, memberNoPersonal, 'GET', '/api/v1/me/inboxes');
+    check('my inbox: a key without inbound_email.personal is refused (403 missing_key_scope)', mineNoScope.status === 403
+      && mineNoScope.json.error?.details?.reason === 'missing_key_scope', mineNoScope.json);
     const mineList = await call(myInboxes.GET, memberKey, 'GET', '/api/v1/me/inboxes');
     check('my inbox: they list it', mineList.status === 200 && JSON.stringify(mineList.json.data ?? {}).includes(mineId), mineList.json);
     const agentMine = await call(myInboxes.GET, agentKey, 'GET', '/api/v1/me/inboxes');
     const personalMine = await call(myInboxes.POST, personalKey, 'POST', '/api/v1/me/inboxes', {}, { address: 'pa@parity-mail.example', handler_member_id: null, enabled: true, access_member_ids: [] });
-    check('my inbox: agents, company and personal, are refused (403 people_only)', agentMine.status === 403 && agentMine.json.error?.details?.reason === 'people_only'
-      && personalMine.status === 403 && personalMine.json.error?.details?.reason === 'people_only', { agentMine: agentMine.json, personalMine: personalMine.json });
+    // An agent never holds inbound_email.personal (NEVER_AGENT_SCOPES), so withApi refuses it before the people-only rule would.
+    check('my inbox: agents, company and personal, are refused (403)', agentMine.status === 403 && personalMine.status === 403, { agentMine: agentMine.json, personalMine: personalMine.json });
     const memberTools = await toolNames(memberKey);
     const agentTools = await toolNames(agentKey);
     const personalTools = await toolNames(personalKey);

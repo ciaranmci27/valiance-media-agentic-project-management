@@ -1,9 +1,10 @@
 import type { EndpointDoc } from '../docs-data';
 
 const GROUP = 'Inbound Email';
-const MANAGE_READ = ['inbound_email.read', 'the member also manages email inboxes (inbound_email.manage on the API: Owners by default)'];
-const MANAGE_WRITE = ['inbound_email.triage', 'the member also manages email inboxes (inbound_email.manage on the API: Owners by default)'];
-const MINE = ['tasks.read (any member)', "a person's own key or connected AI tool, never an agent (403 people_only)", 'the person may connect their own inbox (inbound_email.personal, as in the app)'];
+// Since 20261204700000 the key carries the scope itself (keys that reached these before gained it).
+const MANAGE_WRITE = ['inbound_email.manage (on the key, and held on the API: Owners by default)'];
+const MANAGE_READ = ['inbound_email.manage or inbound_email.read on the key', 'the member manages email inboxes (inbound_email.manage on the API: Owners by default)'];
+const MINE = ['inbound_email.personal (on the key, and held: Admins and Members by default)', "a person's own key or connected AI tool, never an agent (403 people_only)"];
 const PROJECT_READ = ['contacts.read or inbound_email.read', 'the member reaches the project'];
 const PROJECT_WRITE = ['contacts.manage or inbound_email.triage', 'a person who manages contacts or email inboxes (never an agent, 403 people_only)', 'the member reaches the project'];
 const SETUP = 'Settings > Email over the API, by the same functions and checks as the app. Nothing here reads mail or handles a secret.';
@@ -71,6 +72,12 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
     method: 'PUT', path: '/api/v1/inbox/relay-domain', group: GROUP, scopes: MANAGE_WRITE,
     description: 'The default routing domain new inboxes and addresses take; existing inboxes keep theirs. Answers { relay_domain }. MCP: set_email_relay_domain.',
     body: [{ name: 'domain', type: 'string', required: true, description: 'Like relay.yourdomain.com' }],
+  },
+
+  {
+    method: 'PUT', path: '/api/v1/inbox/personal-policy', group: GROUP, scopes: ['inbound_email.manage', 'an Owner only, by role (403 owner_only)', "the Owner's own API key, never an agent (403 people_only); a connected AI tool never carries inbound_email.manage"],
+    description: 'Settings > Email, Personal inboxes: whether Owners (and whoever manages inboxes) may read people\'s personal inboxes. Answers { owners_read_personal }. GET /api/v1/inbox/inboxes reads it. MCP: set_owners_read_personal_inboxes.',
+    body: [{ name: 'owners_read_personal', type: 'boolean', required: true, description: 'true: Owners may read them; false: only their owners and whom they share with' }],
   },
 
   // ─── Your addresses and domains ─────────────────────────────────────

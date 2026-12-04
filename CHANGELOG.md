@@ -9,6 +9,27 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.76 (2026-12-03)
+
+### Added
+
+- Initiative permissions: Use initiative logs (`initiatives.read`: read and write an initiative's log) and Manage initiatives (`initiatives.manage`: create and edit initiatives). Both are on Roles & permissions and API key scopes. Everyone keeps what they had: Use initiative logs is given wherever Read tasks was held, Manage initiatives wherever Create tasks was, denies included. Seeing initiatives still follows project access; Trash stays with project managers and the initiative's creator.
+- Payroll through the API and MCP, for people only: `POST /api/v1/payroll/rates`, `/adjustments` and `/payouts` (`schedule_pay_rate`, `add_pay_adjustment`, `record_payout`). `compensation.manage` and `payouts.manage` are key scopes that agents never get.
+- `POST /api/v1/inbox/threads/{threadId}/move-tasks` (with a dry run) and `move_inbox_thread_tasks`: a thread's tasks follow it to another project.
+- `PUT /api/v1/inbox/personal-policy` and `set_owners_read_personal_inboxes`: Owners only.
+- `PUT /api/v1/projects/{id}/credentials/{credentialId}/members` and `share_credential`: who a saved login is shared with, people only, values never returned.
+- `scope` (`all`, `team` or `agents`) on the v1 notifications list, groups, done and mark-all-read, and their MCP tools.
+- `notify` on `POST /api/v1/entity-files`, announcing the file as the app does.
+
+### Changed
+
+- `inbound_email.manage` and `inbound_email.personal` are key scopes. Settings > Email writes need `inbound_email.manage` on the key (given to keys that could already triage); reads still accept `inbound_email.read`. Connected AI tools keep their own inbox.
+- AI provider plans, project hourly rates and rejected-suggestion lessons save through audited routes.
+
+### Database
+
+- `supabase/migrations/20261204700000_permission_gaps.sql`
+
 ## 2.0.75 (2026-12-03)
 
 ### Added

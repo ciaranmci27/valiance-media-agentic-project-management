@@ -24,7 +24,7 @@ import { ProviderPicker } from '@/components/ui/ProviderPicker';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { toast } from '@/components/ui/Toast';
-import { createClient } from '@/lib/supabase/client';
+import { sendJson } from '@/lib/send-json';
 import { loadRead, useRead } from '@/lib/query-cache';
 import { formatMoney } from '@/lib/format';
 import { providerPlansRead, type ProviderPlanRow } from '@/lib/agent-analytics-reads';
@@ -57,15 +57,11 @@ export function ProviderPlans() {
     if (!Number.isInteger(seatCount) || seatCount < 1) return toast('error', 'Seats is a whole number, 1 or more');
     setSaving(true);
     try {
-      const supabase = createClient();
-      const existing = plans.find((p) => p.provider.toLowerCase() === name.toLowerCase());
-      const fields = { provider: name, monthly_cost_usd: monthly, seats: seatCount, notes: notes.trim() };
-      const { error } = existing
-        ? await supabase.from('provider_plans').update(fields).eq('id', existing.id)
-        : await supabase.from('provider_plans').insert(fields);
-      if (error) throw error;
+      // Through the app's route, audited; a provider already listed (any case) has its plan changed.
+      const saved = await sendJson<{ created: boolean }>('/api/workspace/provider-plans',
+        { provider: name, monthly_cost_usd: monthly, seats: seatCount, notes: notes.trim() }, 'PUT');
       await refresh();
-      setLine(`${existing ? 'Changed' : 'Added'} ${planProvider(name).name}: ${formatMoney(monthly * seatCount)} a month.`);
+      setLine(`${saved.created ? 'Added' : 'Changed'} ${planProvider(name).name}: ${formatMoney(monthly * seatCount)} a month.`);
       setProvider('');
       setCost('');
       setSeats('1');
@@ -81,8 +77,7 @@ export function ProviderPlans() {
   const remove = async (plan: ProviderPlanRow) => {
     setSaving(true);
     try {
-      const { error } = await createClient().from('provider_plans').delete().eq('id', plan.id);
-      if (error) throw error;
+      await sendJson(`/api/workspace/provider-plans/${plan.id}`, {}, 'DELETE');
       await refresh();
       setLine(`Removed ${planProvider(plan.provider).name}.`);
     } catch (error) {

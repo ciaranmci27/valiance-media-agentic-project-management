@@ -4,13 +4,12 @@ import { useMemo } from 'react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { createClient } from '@/lib/supabase/client';
 import { invalidateTables, peekRead, setReadData } from '@/lib/query-cache';
 import { blockedCommentsRead, decidedQuestionsRead, mySnoozesRead, openQuestionsRead } from '@/lib/reads';
 import { demoDecidedQuestions } from '@/lib/demo-agents-home';
 import { demoMarkDone, demoMarkGroupDone, demoMarkGroupRead, demoMarkRead, demoSnooze, demoUnsnooze } from '@/lib/demo-notifications';
 import type { QuestionView } from '@/lib/questions';
-import { AGENT_NOTICE_CATEGORIES, type NotificationScope, type Snooze, type SnoozeKind } from '@/lib/notifications';
+import type { NotificationScope, Snooze, SnoozeKind } from '@/lib/notifications';
 import type { AiReadiness } from '@/lib/types';
 
 /**
@@ -41,27 +40,9 @@ export interface ActionOptions {
   optimistic?: boolean;
 }
 
-/** A refused write, with its HTTP status. */
-export class ActionError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
+import { ActionError, sendJson } from '@/lib/send-json';
 
-/** POSTs (or DELETEs) JSON to a workspace route and answers its data, or throws ActionError with the server's words. */
-export async function sendJson<T>(path: string, body: unknown, method: 'POST' | 'PATCH' | 'DELETE' = 'POST'): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const payload = await response.json().catch(() => null) as { data?: T; error?: string | { message?: string } } | null;
-  if (!response.ok || !payload || payload.data === undefined) {
-    const message = typeof payload?.error === 'string' ? payload.error : payload?.error?.message;
-    throw new ActionError(message || 'Something went wrong. Try again.', response.status);
-  }
-  return payload.data;
-}
+export { ActionError, sendJson };
 
 function failure<T>(error: unknown, fallback: string): ActionResult<T> {
   if (error instanceof ActionError && error.status === 409) return { status: 'handled', message: error.message };
@@ -276,15 +257,10 @@ export function createNeedsYouActions(deps: ActionDeps): NeedsYouActions {
           return { status: 'failed', message: 'Could not mark it read' };
         }
       } else {
-        // Row security keeps this to the person's own notifications.
-        const query = createClient().from('team_member_notifications').update({ is_read: true });
-        // Every unread one in the scope: agent notices are read in the AI home, the rest in Notifications.
-        const agentList = `(${AGENT_NOTICE_CATEGORIES.join(',')})`;
-        const unread = ids === 'all' ? query.eq('is_read', false) : null;
-        const { error } = await (unread
-          ? scope === 'agents' ? unread.in('category', [...AGENT_NOTICE_CATEGORIES]) : scope === 'team' ? unread.not('category', 'in', agentList) : unread
-          : query.in('id', [...(ids as readonly string[])]));
-        if (error) {
+        // Through the API layer: the person's own notifications only, every unread one in the scope or those named.
+        try {
+          await sendJson(`/api/workspace/notifications${scopeQuery}`, ids === 'all' ? { all: true } : { ids: [...(ids as readonly string[])] });
+        } catch {
           invalidateTables(['team_member_notifications']);
           return { status: 'failed', message: 'Could not mark it read' };
         }

@@ -1,5 +1,7 @@
 import { readWorkspaceBody, workspaceRoute } from '@/lib/api/workspace-route';
-import { groupReadSchema, markGroupRead, notificationGroupRows, notificationPage, notificationUnreadCount, unreadAgentNoticeSubjects } from '@/lib/api/notifications';
+import { z } from 'zod';
+import { GROUP_KEY } from '@/lib/notifications';
+import { markGroupRead, markNotificationsRead, notificationGroupRows, notificationPage, notificationUnreadCount, unreadAgentNoticeSubjects } from '@/lib/api/notifications';
 import { NOTIFICATION_FEED_VIEWS, notificationScopeFrom, type NotificationFeedView } from '@/lib/notifications';
 
 export const dynamic = 'force-dynamic';
@@ -31,10 +33,23 @@ export async function GET(request: Request) {
   }, { noStore: true });
 }
 
-/** Marks one group's unread notifications read ({ group_key }, in ?scope=), as opening a grouped row does. Answers { marked_read }. */
+const readSchema = z.union([
+  z.object({ group_key: z.string().regex(GROUP_KEY, 'group_key must be a group_key from a list of groups') }).strict(),
+  z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }).strict(),
+  z.object({ all: z.literal(true) }).strict(),
+]);
+
+/**
+ * Marks the signed-in member's notifications read: one group's ({ group_key },
+ * as opening a grouped row does), the ones named ({ ids }), or every unread
+ * one ({ all: true }); a group and all stay in ?scope= (team or agents).
+ * Answers { marked_read }.
+ */
 export async function POST(request: Request) {
   return workspaceRoute(request, async ({ service, memberId }) => {
-    const body = await readWorkspaceBody(request, groupReadSchema);
-    return markGroupRead(service, memberId, body.group_key, notificationScopeFrom(new URL(request.url).searchParams.get('scope')));
+    const body = await readWorkspaceBody(request, readSchema);
+    const scope = notificationScopeFrom(new URL(request.url).searchParams.get('scope'));
+    if ('group_key' in body) return markGroupRead(service, memberId, body.group_key, scope);
+    return markNotificationsRead(service, memberId, 'ids' in body ? body.ids : 'all', scope);
   });
 }

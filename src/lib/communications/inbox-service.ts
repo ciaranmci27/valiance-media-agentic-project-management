@@ -68,8 +68,9 @@ export function inboxChannel(ctx: InboxContext): AccessChannel {
 /**
  * Whether the member may do this. In the app: their app grant. Through the
  * API: their api grant, and the key's scope when it is a permission a key
- * carries (inbound_email.manage is not: as everywhere in the inbox API it is
- * the member's alone).
+ * carries (every API scope, inbound_email.manage and inbound_email.personal
+ * included since 20261204700000). A permission no key carries is the
+ * member's alone.
  */
 export function inboxAllows(ctx: InboxContext, permission: PermissionKey): boolean {
   if (!ctx.scopes) return accessAllows(ctx.access, permission, 'app');
@@ -149,6 +150,18 @@ const TRIAGE_DENIED = 'Viewing this inbox is read only. Acting on its email need
 
 export function canManageInboxes(ctx: InboxContext): boolean {
   return inboxAllows(ctx, 'inbound_email.manage');
+}
+
+/**
+ * Reads what only inbox managers see (inbox settings, sender rules): the
+ * member manages inboxes, and a key carries inbound_email.manage or, as
+ * before it was a key scope, inbound_email.read. Writes need the manage
+ * scope itself (canManageInboxes).
+ */
+export function managesInboxesForRead(ctx: InboxContext): boolean {
+  if (!ctx.scopes) return accessAllows(ctx.access, 'inbound_email.manage', 'app');
+  return accessAllows(ctx.access, 'inbound_email.manage', 'api')
+    && (ctx.scopes.includes('inbound_email.manage') || ctx.scopes.includes('inbound_email.read'));
 }
 
 /** Sender rules apply to every inbox, so seeing and changing them takes managing inboxes. */
