@@ -5,9 +5,10 @@ import { DATA_RETENTION_KEYS } from '@/lib/data-retention';
 import { id } from './shared';
 
 const days = (min: number) => z.number().int().min(min).max(3650).nullable();
+const PEOPLE_OWNER = "An Owner's own key or connected AI tool, carrying team.manage: anyone else is refused (403 owner_only), and so is every agent key (403 people_only).";
 const OWNER_ONLY = "Owner only (403 owner_only for anyone else), on a key that carries settings.manage, which only an Owner's key can.";
 
-/** Pause every agent and workspace settings. */
+/** Pause every agent, retire or delete an agent, and workspace settings. */
 export const WORKSPACE_TOOLS: PmTool[] = [
   // Pause every agent
   routeTool({
@@ -31,6 +32,46 @@ export const WORKSPACE_TOOLS: PmTool[] = [
     method: 'PUT',
     path: '/api/v1/agents/pause-all',
     request: ({ paused }) => ({ body: { paused } }),
+  }),
+
+  // Retire, restore or delete an agent (AI Agents > an agent's page, its More menu)
+  routeTool({
+    name: 'retire_agent',
+    lead: 'Retire a company agent: it stops, its history stays.',
+    detail: `It leaves AI Agents and pickers; its time, comments, runs, activity and audit stay. In one step it is suspended, its keys and delegations are revoked, it leaves agent server keys, inbox handling (an inbox it handled falls back to none) and the org chart, its open questions are withdrawn, its runs stopped, its task claims and chat leases freed and its timers finished now. 409 orchestrates_agents (naming them) while it directs agents: move them first. 422 personal_agent for a personal assistant. Retiring it again changes nothing (already_retired true). ${PEOPLE_OWNER} Answers { agent, already_retired, retired_at, keys_revoked, delegations_revoked, host_key_ids, inbox_ids, questions_withdrawn, run_ids, released_task_ids, chat_leases_released, time_entry_ids }.`,
+    input: z.object({ agent_id: id('agent_id') }).strict(),
+    peopleOnly: true,
+    permission: 'team.manage',
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/agents/{id}/retire',
+    destructive: true,
+    idempotent: true,
+    request: ({ agent_id }) => ({ params: { id: agent_id } }),
+  }),
+  routeTool({
+    name: 'restore_agent',
+    lead: 'Bring a retired agent back.',
+    detail: `It is active again, in AI Agents and pickers. Its keys stay revoked (make new ones with create_api_key), and it is not put back on agent server keys, inboxes or under an orchestrator. 409 not_retired for an agent that is not retired. ${PEOPLE_OWNER} Answers { agent }.`,
+    input: z.object({ agent_id: id('agent_id') }).strict(),
+    peopleOnly: true,
+    permission: 'team.manage',
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/agents/{id}/restore',
+    request: ({ agent_id }) => ({ params: { id: agent_id } }),
+  }),
+  routeTool({
+    name: 'delete_agent',
+    lead: 'Delete an agent that never did anything, for good.',
+    detail: `Only for an agent with no history at all: no time, comments, runs, activity, questions, audit entries, task assignments, notifications or chat it sent. Its own setup (limits, owners, keys, project membership) goes with it. 409 has_history, with history (each { schema, table, column, label }), otherwise: use retire_agent. 409 orchestrates_agents while it directs agents. Cannot be undone. ${PEOPLE_OWNER} Answers { deleted: true, agent: { id, name } }.`,
+    input: z.object({ agent_id: id('agent_id') }).strict(),
+    peopleOnly: true,
+    permission: 'team.manage',
+    module: 'agents',
+    method: 'DELETE',
+    path: '/api/v1/agents/{id}',
+    request: ({ agent_id }) => ({ params: { id: agent_id } }),
   }),
 
   // Workspace settings

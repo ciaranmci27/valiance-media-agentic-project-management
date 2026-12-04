@@ -3,6 +3,8 @@ import { success } from '@/lib/api/response';
 import { agentDetail, patchAgent } from '@/lib/api/agent-workspace';
 import { logAudit } from '@/lib/api/audit';
 import { patchAgentSchema, type PatchAgent } from '@/lib/schemas';
+import { assertPersonCaller } from '@/lib/api/people-only';
+import { deleteAgent } from '@/lib/api/agent-retire';
 
 /**
  * One agent as the calling key may see it: who it is (role label,
@@ -35,3 +37,23 @@ export const PATCH = withApi<PatchAgent, { id: string }>(async ({ supabase, para
   logAudit(supabase, { method: 'PATCH', endpoint: `/api/v1/agents/${params.id}`, entityType: 'team_member', entityId: params.id, apiKeyId, teamMemberId, requestBody: body, beforeSnapshot: before, afterSnapshot: { agent, rules, owners, owner_groups, ...changedLimits }, statusCode: 200 });
   return success({ agent, rules, owners, owner_groups, ...changedLimits });
 }, { schema: patchAgentSchema, permission: 'team.read' });
+
+/**
+ * Deletes an agent for good, only when it has no history at all (no time,
+ * comments, runs, activity, questions, audit entries, task assignments,
+ * notifications or chat it sent; its own setup such as limits, owners,
+ * keys and project membership goes with it). 409 has_history otherwise,
+ * with history (each { schema, table, column, label }): retire it instead.
+ * 409 orchestrates_agents while it directs agents. Its keys are revoked
+ * first. Answers { deleted: true, agent: { id, name } }.
+ *
+ * Permission: team.manage, an Owner's own key or connected AI tool (403
+ * owner_only for anyone else, 403 people_only for an agent key), with the
+ * AI agents module on.
+ */
+export const DELETE = withApi<unknown, { id: string }>(async ({ supabase, params, access, apiKeyId, teamMemberId }) => {
+  assertPersonCaller(access);
+  const { before, answer } = await deleteAgent(supabase, { access, memberId: teamMemberId }, params.id);
+  logAudit(supabase, { method: 'DELETE', endpoint: `/api/v1/agents/${params.id}`, entityType: 'team_member', entityId: params.id, apiKeyId, teamMemberId, beforeSnapshot: before, afterSnapshot: null, statusCode: 200 });
+  return success(answer);
+}, { permission: 'team.manage' });

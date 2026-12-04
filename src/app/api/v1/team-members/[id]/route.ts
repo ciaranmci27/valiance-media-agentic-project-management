@@ -42,6 +42,10 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   if (requested.role === 'owner') {
     throw forbidden('An API key cannot make anyone an Owner', { reason: 'owner_protected' });
   }
+  // A retired agent comes back only through its restore (an Owner's; the database refuses any other write too).
+  if (before.retired_at && 'status' in requested && requested.status !== before.status) {
+    throw new ApiError(409, 'CONFLICT', `${before.name} is retired. An Owner restores it from its page in AI Agents.`, { reason: 'agent_retired', hint: 'POST /api/v1/agents/{id}/restore (restore_agent)' });
+  }
   // A person never becomes an agent, nor an agent a person (the screens' rule too).
   const kindProblem = 'role' in requested ? agentRoleChangeProblem(before.role, String(requested.role)) : null;
   if (kindProblem) throw new ApiError(422, 'VALIDATION_ERROR', kindProblem, { reason: 'agent_role_fixed' });

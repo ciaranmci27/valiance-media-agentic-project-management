@@ -7,12 +7,15 @@ import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import { agentTreeRead, runningAgentRunsRead, useAgentWarmer } from '@/lib/reads';
 import { agentPageHref, orgChartRows, orgChartSplit, orgPresence } from '@/lib/ai-home';
+import { splitRetired } from '@/lib/agent-retire-ui';
 import type { AgentTreeNode } from '@/lib/api/agent-hierarchy';
 import { useAgentRoster } from '@/components/agent/AgentRoster';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
+import { GroupLabel } from '@/components/ui/GroupLabel';
 import { Pill } from '@/components/ui/Pill';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -34,6 +37,8 @@ const INDENT = 28;
  * page through "Show more", and a search keeps a match with its orchestrators.
  * Suspended agents wait in one collapsed row at the end ("Suspended agents
  * (4)"), unless one still heads an active team; a search still finds them.
+ * Retired agents are left out, search included, until "Show retired" (the
+ * filter, shown once there is one) lists them on their own at the end.
  */
 export function AgentOrgChart({ onHire }: { onHire?: () => void }) {
   const { isDemoMode } = useDemo();
@@ -44,15 +49,18 @@ export function AgentOrgChart({ onHire }: { onHire?: () => void }) {
   const [tops, setTops] = useState(TOPS);
   const [q, setQ] = useState('');
   const [showSuspended, setShowSuspended] = useState(false);
+  const [showRetired, setShowRetired] = useState(false);
 
-  const nodes = useMemo(() => tree.data?.agents ?? [], [tree.data]);
+  const everyNode = useMemo(() => tree.data?.agents ?? [], [tree.data]);
+  // Retired agents leave the chart (a retired one directs nobody); "Show retired" lists them at the end.
+  const { current: nodes, retired } = useMemo(() => splitRetired(everyNode), [everyNode]);
   const roster = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries]);
   const runsBy = useMemo(() => {
     const counts = new Map<string, number>();
     for (const run of running.data?.runs ?? []) if (run.status === 'running') counts.set(run.agent_id, (counts.get(run.agent_id) ?? 0) + 1);
     return counts;
   }, [running.data]);
-  const names = useMemo(() => new Map(nodes.map((n) => [n.id, n.name])), [nodes]);
+  const names = useMemo(() => new Map(everyNode.map((n) => [n.id, n.name])), [everyNode]);
 
   const needle = q.trim().toLowerCase();
   // Suspended agents wait in one collapsed row at the end; a search still finds them.
@@ -63,9 +71,30 @@ export function AgentOrgChart({ onHire }: { onHire?: () => void }) {
   }), [nodes, chart, tops, needle]);
   const shownTops = rows.filter((n) => n.depth === 0).length;
 
-  const search = nodes.length >= SEARCH_FROM && (
+  const searchBox = nodes.length >= SEARCH_FROM && (
     <div className="w-full sm:w-56">
       <TextInput type="search" aria-label="Search agents" placeholder="Search agents" value={q} onChange={setQ} leftIcon={Search} clearable size="sm" />
+    </div>
+  );
+  const retiredFilter = retired.length > 0 && (
+    <FilterButton activeCount={showRetired ? 1 : 0} onClear={() => setShowRetired(false)} width={260}>
+      <FilterSection label="Retired agents">
+        <FilterOption selected={showRetired} onToggle={() => setShowRetired(!showRetired)}>Show retired ({retired.length})</FilterOption>
+      </FilterSection>
+    </FilterButton>
+  );
+  const search = (searchBox || retiredFilter) && (
+    <div className="flex w-full items-center gap-2 sm:w-auto">
+      {searchBox}
+      {retiredFilter}
+    </div>
+  );
+  const retiredRows = showRetired && retired.length > 0 && (
+    <div className="border-t border-white/[0.06]">
+      <GroupLabel as="h3" id="org-chart-retired" className="px-4 pb-1 pt-3 lg:px-5">Retired agents ({retired.length})</GroupLabel>
+      <ul aria-labelledby="org-chart-retired" className="divide-y divide-white/[0.06]">
+        {retired.map((node) => renderRow(node, 0))}
+      </ul>
     </div>
   );
 
@@ -84,6 +113,8 @@ export function AgentOrgChart({ onHire }: { onHire?: () => void }) {
         ))}
       </ul>
     );
+  } else if (nodes.length === 0 && retiredRows) {
+    body = retiredRows;
   } else if (nodes.length === 0) {
     body = (
       <EmptyState compact icon={<Network />} title="No company agents yet"
@@ -114,6 +145,7 @@ export function AgentOrgChart({ onHire }: { onHire?: () => void }) {
             )}
           </div>
         )}
+        {retiredRows}
       </>
     );
   }
@@ -122,8 +154,8 @@ export function AgentOrgChart({ onHire }: { onHire?: () => void }) {
     const entry = roster.get(node.id);
     const runs = runsBy.get(node.id) ?? 0;
     // An agent the roster has not loaded reads from the chart's own status.
-    const known = entry?.presence ?? (node.status === 'suspended' ? 'suspended' : 'idle');
-    const presence = orgPresence(known, runs);
+    const known = node.retired_at ? 'suspended' : entry?.presence ?? (node.status === 'suspended' ? 'suspended' : 'idle');
+    const presence = node.retired_at ? { label: 'Retired', tone: 'neutral' as const } : orgPresence(known, runs);
     // The face's dot agrees with the words: running work reads as working.
     const dot = known === 'paused' || known === 'suspended' ? known : runs > 0 ? 'working' : known;
     const reports = node.report_ids.map((id) => names.get(id)).filter(Boolean) as string[];

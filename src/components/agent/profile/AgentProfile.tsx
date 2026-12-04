@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  AlertTriangle, ArrowLeft, ChevronRight, FileText, FolderKanban, IdCard, ListChecks, LogOut, PauseCircle, PlayCircle, Plug, Plus, RefreshCw, StickyNote, UserCheck, Users, UserX,
+  AlertTriangle, Archive, ArchiveRestore, ArrowLeft, ChevronRight, FileText, FolderKanban, IdCard, ListChecks, LogOut, PauseCircle, PlayCircle, Plug, Plus, RefreshCw, StickyNote, Trash2, UserCheck, Users, UserX,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { createClient } from '@/lib/supabase/client';
@@ -83,7 +83,10 @@ import { agentAccessRead } from '@/lib/agent-access-reads';
  * AccessTab), Rules, Connect (snippets and its AGENTS.md), Activity.
  *
  * The header holds Pause and, for who manages the team, Suspend (Team
- * lists people only, so an agent is suspended here). It says everything holding it back (suspended, every agent
+ * lists people only, so an agent is suspended here). A workspace Owner also
+ * finds Retire there (it stops for good, its history stays, Restore brings it
+ * back without its keys) and, for an agent with no history at all, Delete
+ * permanently; each asks first, saying what happens. It says everything holding it back (suspended, every agent
  * paused, its person's pause, its own pause, a spent budget), each with the
  * way out. Edit controls show only to who may manage this agent: its
  * owners, or whoever manages the team; keys follow the server's rules
@@ -150,6 +153,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const canManage = isDemoMode ? !!data : (data?.can_manage ?? (isOwnerOfIt || hasPermission(access, 'team.manage')));
   const person = data?.agent.delegate_of ? data.person ?? null : null;
   const suspended = (data?.agent.status ?? member?.status) === 'suspended';
+  const retiredAt = data?.agent.retired_at ?? null;
   // Runs (and the activity on Overview) are row-secured to agents.manage: a
   // viewer without it does not get the tab. Agent notes, on Rules, are for
   // who manages it (the server's rule).
@@ -206,6 +210,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const pausedAt = data?.agent.paused_at ?? member?.agent_paused_at ?? null;
   const workspacePause = sampleWorkspacePause ?? agentsPause.state;
   const holds = agentHolds({
+    retiredAt,
     suspended,
     workspacePausedAt: workspacePause?.paused_at ?? null,
     workspacePausedBy: workspacePause?.paused_by?.name ?? null,
@@ -238,6 +243,36 @@ export function AgentProfile({ agentId }: { agentId: string }) {
     if (await updateTeamMember(agentId, { status: 'active' })) {
       invalidateTables(['team_members']);
       toast('success', `${name} is active again`);
+    }
+  };
+
+  // Retire, Restore and Delete permanently: a workspace Owner's, never in demo, never for a personal agent (it goes with its person's assistant).
+  const ownerActs = !isDemoMode && isWorkspaceOwner && !!data && !data.agent.delegate_of;
+  const canRetire = ownerActs && !retiredAt;
+  // Offered only when the server found no history at all; it checks again on delete.
+  const canDelete = ownerActs && Array.isArray(data?.history) && data.history.length === 0;
+  const [confirming, setConfirming] = useState<'retire' | 'restore' | 'delete' | null>(null);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const lifecycle = async (action: 'retire' | 'restore' | 'delete') => {
+    setConfirming(null);
+    setLifecycleBusy(true);
+    try {
+      const base = `/api/workspace/agents/${encodeURIComponent(agentId)}`;
+      if (action === 'delete') {
+        await workspaceApi(base, { method: 'DELETE' });
+        invalidateTables(['team_members', 'api_keys', 'agent_owners', 'project_agents']);
+        toast('success', `${name} is deleted`);
+        router.push('/ai?tab=company');
+        return;
+      }
+      await workspaceApi(`${base}/${action}`, { method: 'POST' });
+      invalidateTables(['team_members', 'api_keys', 'agent_runs', 'tasks', 'project_time_entries', 'inboxes', 'inbox_handlers', 'questions']);
+      detail.reload();
+      toast('success', action === 'retire' ? `${name} is retired` : `${name} is back. Make it a new key on Access to connect it.`);
+    } catch (error) {
+      toast('error', error instanceof Error ? error.message : action === 'retire' ? 'Could not retire it' : action === 'restore' ? 'Could not restore it' : 'Could not delete it');
+    } finally {
+      setLifecycleBusy(false);
     }
   };
 
@@ -275,7 +310,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const openRun = openRunId && currentRun?.id === openRunId ? { ...currentRun, agent_name: name } : null;
   const viewingTask = viewingTaskId ? allTasks.find((t) => t.id === viewingTaskId) ?? null : null;
   const presence = suspended ? presenceOf(null, true) : held ? presenceOf(null, false, true) : live?.presence ?? null;
-  const sentence = suspended ? 'Suspended: cannot act' : held ? 'Paused: reads and reports only' : live?.sentence ?? 'Status unknown';
+  const sentence = retiredAt ? 'Retired: cannot act' : suspended ? 'Suspended: cannot act' : held ? 'Paused: reads and reports only' : live?.sentence ?? 'Status unknown';
   const openLimits = () => {
     setTab('rules');
     window.setTimeout(() => document.getElementById('rp-limits')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
@@ -294,14 +329,19 @@ export function AgentProfile({ agentId }: { agentId: string }) {
     </Link>
   ) : undefined;
   // The Pause slot is held at its exact size until the profile says who may use it, so nothing moves under the cursor.
-  const more = canSuspend && !suspended && data ? (
+  const moreActions = [
+    ...(canSuspend && !suspended && data ? [{ label: 'Suspend', icon: <UserX size={14} />, onClick: () => setConfirmSuspend(true), variant: 'danger' as const }] : []),
+    ...(canRetire ? [{ label: 'Retire', icon: <Archive size={14} />, onClick: () => setConfirming('retire'), variant: 'danger' as const }] : []),
+    ...(canDelete ? [{ label: 'Delete permanently', icon: <Trash2 size={14} />, onClick: () => setConfirming('delete'), variant: 'danger' as const }] : []),
+  ];
+  const more = moreActions.length > 0 && !lifecycleBusy ? (
     <RowActionsMenu
       label={`More actions for ${name}`}
       triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
-      actions={[{ label: 'Suspend', icon: <UserX size={14} />, onClick: () => setConfirmSuspend(true), variant: 'danger' }]}
+      actions={moreActions}
     />
   ) : null;
-  const actions = suspended ? undefined : !data ? (detail.loading ? <PauseButtonSkeleton /> : undefined) : canManage || more ? (
+  const actions = suspended ? (more ?? undefined) : !data ? (detail.loading ? <PauseButtonSkeleton /> : undefined) : canManage || more ? (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {canManage && pause.notice && <UndoLine onUndo={() => void pause.undo()} busy={pause.busy}>Paused {pause.notice}.</UndoLine>}
       {canManage && <PauseButton paused={pause.paused} busy={pause.busy} onToggle={() => void pause.toggle()} />}
@@ -320,7 +360,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
             <AgentAvatar id={agentId} name={name} src={data?.agent.avatar_url ?? member?.avatar ?? null} presence={presence} label={sentence} size="xl" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {presence && <PresencePill presence={presence} />}
+                {presence && <PresencePill presence={presence}>{retiredAt ? 'Retired' : undefined}</PresencePill>}
                 <p className="min-w-0 text-sm text-zinc-300">{subtitle}</p>
               </div>
               {data ? (
@@ -346,6 +386,9 @@ export function AgentProfile({ agentId }: { agentId: string }) {
                   name={name}
                   canReactivate={canReactivate}
                   onReactivate={() => void reactivate()}
+                  canRestore={ownerActs}
+                  onRestore={() => setConfirming('restore')}
+                  restoreBusy={lifecycleBusy}
                   canResumeAll={agentsPause.canSwitch && !sampleWorkspacePause}
                   onResumeAll={agentsPause.resume}
                   resumeBusy={agentsPause.busy}
@@ -487,6 +530,33 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         confirmLabel="Suspend"
         variant="danger"
       />
+      <ConfirmDialog
+        isOpen={confirming === 'retire'}
+        onClose={() => setConfirming(null)}
+        onConfirm={() => void lifecycle('retire')}
+        title={`Retire ${name}?`}
+        message={`${name} stops now and leaves AI Agents and every picker. Its keys are revoked, it comes off agent servers, shared inboxes and the org chart, its running work stops and its timers end now. Its time, comments, runs and activity stay. An Owner can restore it later, but not its keys.`}
+        confirmLabel="Retire"
+        variant="danger"
+      />
+      <ConfirmDialog
+        isOpen={confirming === 'restore'}
+        onClose={() => setConfirming(null)}
+        onConfirm={() => void lifecycle('restore')}
+        title={`Restore ${name}?`}
+        message={`${name} comes back to AI Agents and can be given work again. Its old keys stay revoked: make it a new key on Access to connect it. It is not put back on agent servers, inboxes or under an orchestrator.`}
+        confirmLabel="Restore"
+        variant="default"
+      />
+      <ConfirmDialog
+        isOpen={confirming === 'delete'}
+        onClose={() => setConfirming(null)}
+        onConfirm={() => void lifecycle('delete')}
+        title={`Delete ${name} permanently?`}
+        message={`${name} has no history, so only the agent and its setup (keys, owners, limits, projects) go. This cannot be undone.`}
+        confirmLabel="Delete permanently"
+        variant="danger"
+      />
     </div>
   );
 }
@@ -503,14 +573,17 @@ function CurrentRunLine({ run }: { run: NonNullable<AgentDetail['current_run']> 
 
 /**
  * What holds the agent back, one soft line each with its way out:
- * Reactivate, Resume agents (an Owner), Open Limits. Its own pause is undone
+ * Restore (an Owner, for a retired agent), Reactivate, Resume agents (an Owner), Open Limits. Its own pause is undone
  * by the Resume button beside the header.
  */
-function HoldsList({ holds, name, canReactivate, onReactivate, canResumeAll, onResumeAll, resumeBusy, canEditLimits, onOpenLimits }: {
+function HoldsList({ holds, name, canReactivate, onReactivate, canRestore, onRestore, restoreBusy, canResumeAll, onResumeAll, resumeBusy, canEditLimits, onOpenLimits }: {
   holds: AgentHold[];
   name: string;
   canReactivate: boolean;
   onReactivate: () => void;
+  canRestore: boolean;
+  onRestore: () => void;
+  restoreBusy: boolean;
   canResumeAll: boolean;
   onResumeAll: () => void;
   resumeBusy: boolean;
@@ -520,6 +593,13 @@ function HoldsList({ holds, name, canReactivate, onReactivate, canResumeAll, onR
   const ago = (at: string | null) => (at ? `, ${formatAgo(at, { midSentence: true })}` : '');
   const line = (hold: AgentHold): { text: string; action?: ReactNode; tone: 'red' | 'amber'; icon: ReactNode } => {
     switch (hold.kind) {
+      case 'retired':
+        return {
+          tone: 'red',
+          icon: <Archive size={16} aria-hidden="true" />,
+          text: `Retired${ago(hold.at)}: ${name} cannot act and its keys are revoked. Its history stays.${canRestore ? '' : ' A workspace Owner can restore it.'}`,
+          action: canRestore ? <Button size="sm" variant="secondary" icon={<ArchiveRestore size={14} aria-hidden="true" />} onClick={onRestore} disabled={restoreBusy}>Restore</Button> : undefined,
+        };
       case 'suspended':
         return {
           tone: 'red',

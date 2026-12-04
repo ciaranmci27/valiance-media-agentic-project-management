@@ -1,4 +1,6 @@
 import { agentDetail, patchAgent } from '@/lib/api/agent-workspace';
+import { deleteAgent } from '@/lib/api/agent-retire';
+import { insertAuditRows } from '@/lib/api/audit';
 import { forbidden } from '@/lib/api/errors';
 import { readWorkspaceBody, workspaceRoute } from '@/lib/api/workspace-route';
 import { patchAgentSchema } from '@/lib/schemas/agent-workspaces';
@@ -34,4 +36,22 @@ export async function PATCH(request: Request, { params }: Params) {
     const { agent, rules, owners, owner_groups, limits } = await patchAgent(service, caller, (await params).id, body);
     return { agent, rules, owners, owner_groups, ...(limits !== undefined ? { limits } : {}) };
   });
+}
+
+/**
+ * Delete permanently on an agent's page: an Owner's, only for an agent with
+ * no history (409 has_history otherwise; lib/api/agent-retire.ts). Answers
+ * { deleted: true, agent: { id, name } }.
+ */
+export async function DELETE(request: Request, { params }: Params) {
+  return workspaceRoute(request, async ({ service, caller, memberId }) => {
+    const id = (await params).id;
+    const { before, answer } = await deleteAgent(service, caller, id);
+    const { error } = await insertAuditRows(service, {
+      method: 'DELETE', endpoint: `/api/workspace/agents/${id}`, entity_type: 'team_member', entity_id: id,
+      api_key_id: null, team_member_id: memberId, before_snapshot: before, status_code: 200, via: 'app',
+    });
+    if (error) console.error('[agents] delete audit write failed', error);
+    return answer;
+  }, { noStore: true });
 }

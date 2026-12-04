@@ -9,6 +9,19 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.74 (2026-12-03)
+
+### Added
+
+- Retire agent (Owners, on the agent's page in AI Agents): suspends the agent, revokes its API keys, takes it off agent servers and inboxes, withdraws its open questions, stops its runs, releases its claims and closes its timers at the time it last worked. Every record of its work stays. An agent that still directs other agents is refused until they are moved (409 `orchestrates_agents`).
+- Retired agents are hidden from AI Agents and pickers, with a Show retired filter. Restore makes one active again, without keys.
+- Delete permanently, only for an agent with no history at all (409 `has_history` otherwise).
+- `POST /api/v1/agents/{id}/retire`, `POST /api/v1/agents/{id}/restore`, `DELETE /api/v1/agents/{id}`, MCP `retire_agent`, `restore_agent` and `delete_agent`: an Owner's own key or connected AI tool only.
+
+### Database
+
+- `supabase/migrations/20261204600000_retire_agent.sql`
+
 ## 2.0.73 (2026-12-03)
 
 ### Changed

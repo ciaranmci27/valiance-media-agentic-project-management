@@ -48,6 +48,7 @@ import {
   requireTemplate,
 } from './project-agents';
 import { requireAgentsEnabled } from './agents';
+import { agentHistory } from './agent-retire';
 import { loadAgentAccess } from './agent-access';
 import { audienceSummaries, audienceWords, writeManagersOnlyAudience, type AudienceSummary } from './agent-hierarchy';
 import { readAll } from './read-all';
@@ -405,6 +406,8 @@ function agentView(row: Row) {
     paused_at: (row.agent_paused_at as string | null | undefined) ?? null,
     /** Copies of it that may hold work at once (1 on a database before the setting). */
     max_copies: Number(row.agent_max_copies ?? 1) || 1,
+    /** When it was retired (it is suspended too); null while it is not, or on a database before retiring. */
+    retired_at: (row.retired_at as string | null | undefined) ?? null,
   };
 }
 
@@ -469,7 +472,12 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     audienceSummaries(service, [agentId]),
   ]);
   // Its workers (a pool on one key): distinct live instances, and how many work now.
-  const [pool, copies] = await Promise.all([liveInstances(service, agentId), loadCopiesState(service, agentId)]);
+  // What it did, for a workspace Owner deciding whether it can be deleted for good (a personal agent never is).
+  const [pool, copies, history] = await Promise.all([
+    liveInstances(service, agentId),
+    loadCopiesState(service, agentId),
+    viewer.access.role === 'owner' && !delegateId ? agentHistory(service, agentId) : Promise.resolve(undefined),
+  ]);
   return {
     agent: { ...agentView(row), delegate_of: delegateId },
     // A personal agent's person, and whether they paused it on My Assistant.
@@ -518,6 +526,7 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     reachable_directly: chart?.reachable_directly ?? true,
     ask_first: chart?.ask_first ?? false,
     audience_summary: delegateId ? { limited: true, words: 'Only its person' } : audiences.get(agentId) ?? audienceWords([]),
+    ...(history !== undefined ? { history } : {}),
     omitted,
   };
 }

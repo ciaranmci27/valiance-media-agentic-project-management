@@ -125,6 +125,7 @@ export function periodWords(period: BudgetPeriod): string {
 }
 
 export type AgentHold =
+  | { kind: 'retired'; at: string }
   | { kind: 'suspended' }
   | { kind: 'workspace_paused'; at: string | null; by: string | null }
   | { kind: 'person_paused'; person: string; at: string | null }
@@ -132,11 +133,14 @@ export type AgentHold =
   | { kind: 'budget'; period: BudgetPeriod };
 
 /**
- * Everything stopping it now, most fundamental first: suspended, every
- * agent paused, its person's pause, its own pause, a spent budget. A
- * suspended agent shows only that: nothing else matters until it is back.
+ * Everything stopping it now, most fundamental first: retired, suspended,
+ * every agent paused, its person's pause, its own pause, a spent budget. A
+ * retired or suspended agent shows only that: nothing else matters until it
+ * is back.
  */
 export function agentHolds(input: {
+  /** When it was retired (it is suspended too); null or absent while it is not. */
+  retiredAt?: string | null;
   suspended: boolean;
   workspacePausedAt: string | null;
   workspacePausedBy?: string | null;
@@ -145,6 +149,7 @@ export function agentHolds(input: {
   budgetSpent: boolean;
   budgetPeriod: BudgetPeriod;
 }): AgentHold[] {
+  if (input.retiredAt) return [{ kind: 'retired', at: input.retiredAt }];
   if (input.suspended) return [{ kind: 'suspended' }];
   const holds: AgentHold[] = [];
   if (input.workspacePausedAt) holds.push({ kind: 'workspace_paused', at: input.workspacePausedAt, by: input.workspacePausedBy ?? null });

@@ -99,6 +99,8 @@ export interface AgentDetail {
     delegate_of?: string | null;
     /** Copies of it that may hold work at once. */
     max_copies?: number;
+    /** When it was retired (it is suspended too); null while it is not. */
+    retired_at?: string | null;
   };
   /** A personal agent's person, and when they paused it on My Assistant; null for a shared agent. */
   person?: { id: string; name: string; status: 'active' | 'suspended'; paused_at: string | null } | null;
@@ -130,6 +132,12 @@ export interface AgentDetail {
   can_manage?: boolean;
   /** Whether the viewer is one of its owners, in person or through a group: opens its profile without agents.manage. */
   is_owner?: boolean;
+  /**
+   * For a workspace Owner: what it did, as the records that keep it ([] when
+   * it never did anything, so it can be deleted for good). Absent for anyone
+   * else, and null on a database before retiring agents.
+   */
+  history?: { schema: string; table: string; column: string; label: string }[] | null;
   omitted: string[];
 }
 

@@ -1,6 +1,8 @@
 import type { EndpointDoc } from '../docs-data';
 
 const OWNER = ["settings.manage (an Owner's key; every other member is refused, 403 owner_only)"];
+const PEOPLE_OWNER = ["team.manage (an Owner's own key or connected AI tool; anyone else 403 owner_only, every agent key 403 people_only)"];
+const PEOPLE_OWNER_NOTE = "Owner only, by role, and a person's own: a key whose member is not an Owner answers 403 owner_only, and an agent key (even one that works for an Owner) answers 403 people_only.";
 const ANY_MEMBER = ['tasks.read (any member but a guest; no other scope needed)'];
 const OWNER_NOTE = "Owner only, by role, as in Settings: a key whose member is not an Owner answers 403 owner_only, and the key must carry settings.manage (no role but Owner holds it on the API, so only an Owner's key can).";
 
@@ -17,6 +19,20 @@ export const WORKSPACE_ENDPOINTS: EndpointDoc[] = [
     method: 'PUT', path: '/api/v1/agents/pause-all', group: 'Agent Setup', scopes: OWNER,
     description: `Pauses (paused true) or resumes (false) every agent at once. People's keys are never paused, so an Owner's key can always resume them. Pausing again keeps when and by whom it was first paused. ${OWNER_NOTE} Answers { paused_at, paused_by }. MCP: set_agents_pause.`,
     body: [{ name: 'paused', type: 'boolean', required: true, description: 'true pauses every agent, false resumes them' }],
+  },
+
+  // ─── Retire, restore or delete an agent ─────────────────────────────
+  {
+    method: 'POST', path: '/api/v1/agents/:id/retire', group: 'Agent Setup', scopes: PEOPLE_OWNER,
+    description: `Retires a company agent: it leaves AI Agents and pickers, and its history (time, comments, runs, activity, audit) stays. In one step it is suspended, its keys and delegations are revoked, it leaves agent server keys, inbox handling (an inbox it handled falls back to none, as before one was set) and the org chart, its open questions are withdrawn, its running and waiting runs are cancelled, its task claims and chat leases are freed and its timers finish now (a paused one at its pause). 409 orchestrates_agents, naming them, while it directs agents: move them to another orchestrator or to none first. 422 personal_agent for a personal assistant. Retiring it again changes nothing (already_retired true). ${PEOPLE_OWNER_NOTE} Answers { agent, already_retired, retired_at, keys_revoked, delegations_revoked, host_key_ids, inbox_ids, questions_withdrawn, run_ids, released_task_ids, chat_leases_released, time_entry_ids }. MCP: retire_agent.`,
+  },
+  {
+    method: 'POST', path: '/api/v1/agents/:id/restore', group: 'Agent Setup', scopes: PEOPLE_OWNER,
+    description: `Brings a retired agent back: active again, in AI Agents and pickers. Its keys stay revoked (make new ones), and it is not put back on agent server keys, inboxes or under an orchestrator. 409 not_retired for an agent that is not retired. ${PEOPLE_OWNER_NOTE} Answers { agent }. MCP: restore_agent.`,
+  },
+  {
+    method: 'DELETE', path: '/api/v1/agents/:id', group: 'Agent Setup', scopes: PEOPLE_OWNER,
+    description: `Deletes an agent for good, only when it has no history at all: no time entries, comments, runs, activity, questions, audit entries, task assignments, notifications or chat it sent (any record that names it, an install's own tables included). Its own setup (limits, owners, audience, keys, project and group membership, inbox handling) goes with it; its keys are revoked first. 409 has_history otherwise, with history (each { schema, table, column, label }): retire it instead. 409 orchestrates_agents while it directs agents. Cannot be undone. ${PEOPLE_OWNER_NOTE} Answers { deleted: true, agent: { id, name } }. MCP: delete_agent.`,
   },
 
   // ─── Workspace settings ─────────────────────────────────────────────

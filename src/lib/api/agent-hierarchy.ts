@@ -390,6 +390,18 @@ export interface AgentTreeNode {
   ask_first: boolean;
   audience_summary: AudienceSummary;
   report_ids: string[];
+  /** When it was retired (suspended too, and out of the chart); null while it is not. */
+  retired_at?: string | null;
+}
+
+/** Retired company agents and when (20261204600000_retire_agent.sql); none on a database before it. */
+async function retiredAgents(db: SupabaseClient): Promise<Map<string, string>> {
+  const { data, error } = await db.from('team_members').select('id, retired_at').eq('role', 'agent').not('retired_at', 'is', null);
+  if (error) {
+    if (['42703', 'PGRST204'].includes(error.code ?? '') || /retired_at/.test(error.message ?? '')) return new Map();
+    throw error;
+  }
+  return new Map(((data ?? []) as Row[]).map((r) => [r.id as string, r.retired_at as string]));
 }
 
 /** The chart of company agents, top orchestrators first, each followed by the agents under it. Personal agents are left out. */
@@ -404,7 +416,10 @@ export async function agentTree(db: SupabaseClient, caller: AgentCaller): Promis
   }
   if (error) throw error;
   const rows = (data ?? []) as Row[];
-  const summaries = before ? new Map<string, AudienceSummary>() : await audienceSummaries(db, rows.map((r) => r.id));
+  const [summaries, retired] = await Promise.all([
+    before ? new Map<string, AudienceSummary>() : audienceSummaries(db, rows.map((r) => r.id)),
+    retiredAgents(db),
+  ]);
   const byId = new Map(rows.map((r) => [r.id as string, r]));
   const children = new Map<string, Row[]>();
   for (const row of rows) {
@@ -423,6 +438,7 @@ export async function agentTree(db: SupabaseClient, caller: AgentCaller): Promis
       reachable_directly: row.reachable_directly !== false, ask_first: row.ask_first === true,
       audience_summary: summaries.get(row.id) ?? audienceWords([]),
       report_ids: reports.map((r) => r.id as string),
+      retired_at: retired.get(row.id as string) ?? null,
     });
     for (const report of reports) visit(report, depth + 1);
   };
