@@ -146,6 +146,12 @@ export function inboxClient(isDemo: boolean) {
       if (isDemo) throw new Error('Nothing to do is off in demo mode');
       return call(`/api/workspace/inbox/threads/${threadId}/nothing-to-do`, { method: 'DELETE', body: JSON.stringify(undo) });
     },
+    /** "This is really them" (real) or "Report as fake" (fake) on one email; undo puts back what it changed. */
+    async senderCheck(threadId: string, messageId: string, verdict: 'real' | 'fake' | 'undo'): Promise<{ message_ids: string[]; standing: string }> {
+      if (isDemo) throw new Error('Sender checks are off in demo mode');
+      const path = verdict === 'real' ? 'confirm-sender' : verdict === 'fake' ? 'report-fake' : 'sender-check/undo';
+      return post(`/api/workspace/inbox/threads/${threadId}/${path}`, { message_id: messageId });
+    },
     async answerQuestion(threadId: string, messageId: string, answer: string): Promise<{ message_id: string }> {
       if (isDemo) throw new Error('Answers are off in demo mode');
       return post(`/api/workspace/inbox/threads/${threadId}/answer`, { message_id: messageId, answer });

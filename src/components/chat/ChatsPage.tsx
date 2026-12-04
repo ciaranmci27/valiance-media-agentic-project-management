@@ -41,6 +41,7 @@ export function ChatsPage() {
   const { data: chats, loading, failed, reload } = useRead(appChatsRead(false));
   const list = useMemo(() => chats ?? [], [chats]);
   const [query, setQuery] = useState('');
+  const [searchingThread, setSearchingThread] = useState(false);
   // The answer for the words it was asked for: older words' answers are never shown.
   const [found, setFound] = useState<{ q: string; hits: AppChatSearchHit[] } | null>(null);
   const term = query.trim();
@@ -66,6 +67,7 @@ export function ChatsPage() {
   const openAgent = openChat?.agent ?? openThread?.agent ?? null;
 
   const pick = (id: string | null) => {
+    setSearchingThread(false);
     const next = new URLSearchParams(searchParams.toString());
     if (id) next.set('agent', id);
     else next.delete('agent');
@@ -133,6 +135,7 @@ export function ChatsPage() {
                         <h2 className="truncate text-base font-semibold leading-snug text-white">{openAgent.name}</h2>
                         <p className="truncate text-xs text-zinc-400">{agentLine(openAgent)}</p>
                       </div>
+                      <IconButton icon={<Search />} label="Search this conversation" active={searchingThread} onClick={() => setSearchingThread((value) => !value)} />
                     </>
                   ) : (
                     <div className="flex flex-1 items-center gap-3" aria-hidden="true">
@@ -142,7 +145,7 @@ export function ChatsPage() {
                   )}
                 </div>
                 <div className="min-h-0 flex-1">
-                  <ChatThread key={open} agentId={open} agentHint={openAgent} autoFocus={wide} />
+                  <ChatThread key={open} agentId={open} agentHint={openAgent} autoFocus={wide} searchOpen={searchingThread} onSearchClose={() => setSearchingThread(false)} />
                 </div>
               </>
             ) : !loading && list.length > 0 ? (

@@ -8,7 +8,8 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Searches the key's person's own chat messages with agents and the answers
- * to them, across agents and channels (q, at least 2 characters), newest
+ * to them, across agents and channels (q, at least 2 characters; agent_id:
+ * only with that agent), newest
  * first, at most 30: { results: [{ agent, message }] }. Never cached. An
  * agent's key is refused (403 people_only).
  *
@@ -17,6 +18,6 @@ export const dynamic = 'force-dynamic';
 export const GET = withApi(async ({ supabase, access, teamMemberId, searchParams }) => {
   assertPersonCaller(access);
   requireAgentsEnabled(access);
-  const data = await searchAppChat(supabase, { id: teamMemberId, access, channel: 'api' }, searchParams.get('q') ?? '');
+  const data = await searchAppChat(supabase, { id: teamMemberId, access, channel: 'api' }, searchParams.get('q') ?? '', { agentId: searchParams.get('agent_id') });
   return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'no-store' } });
 }, { permission: 'notifications.manage_own' });

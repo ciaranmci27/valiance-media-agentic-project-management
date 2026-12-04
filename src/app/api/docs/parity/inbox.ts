@@ -110,6 +110,24 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
     params: [threadParam],
   },
   {
+    method: 'POST', path: '/api/v1/inbox/threads/:threadId/confirm-sender', group: GROUP, scopes: PERSON,
+    description: `"This is really them": the email and the address's other unconfirmed emails in the conversation become known (auth.standing), not unverified or suspicious, with sender_check recording who said so; later email from the address reads as known until someone reports one as fake. Meetings have no sender to check (409). Answers { message_ids, standing, verdict }, which POST .../sender-check/undo takes back.${PERSON_NOTE} MCP: confirm_email_sender.`,
+    params: [threadParam],
+    body: [{ name: 'message_id', type: 'uuid', required: false, description: 'One email of the conversation; the newest when left out' }],
+  },
+  {
+    method: 'POST', path: '/api/v1/inbox/threads/:threadId/report-fake', group: GROUP, scopes: PERSON,
+    description: `"Report as fake": the email becomes suspicious (auth.standing, a reported_fake signal first), so every item an agent plans for it is proposed and nothing applies on its own. Answers { message_ids, standing, verdict }, which POST .../sender-check/undo takes back.${PERSON_NOTE} MCP: report_email_fake.`,
+    params: [threadParam],
+    body: [{ name: 'message_id', type: 'uuid', required: false, description: 'One email of the conversation; the newest when left out' }],
+  },
+  {
+    method: 'POST', path: '/api/v1/inbox/threads/:threadId/sender-check/undo', group: GROUP, scopes: PERSON,
+    description: `Undo "This is really them" or "Report as fake": the emails it changed go back to the standing they had before. Answers { message_ids, standing, verdict: null }.${PERSON_NOTE} MCP: undo_email_sender_check.`,
+    params: [threadParam],
+    body: [{ name: 'message_id', type: 'uuid', required: false, description: 'One email of the conversation; the newest when left out' }],
+  },
+  {
     method: 'POST', path: '/api/v1/inbox/threads/:threadId/nothing-to-do', group: GROUP, scopes: PERSON,
     description: `Nothing to do: a meeting's waiting suggestions are skipped, its messages handled, and the dismissal recorded. Meetings only. Answers the dismissal and its undo receipt, which POST .../nothing-to-do/undo takes.${PERSON_NOTE} MCP: mark_meeting_nothing_to_do.`,
     params: [threadParam],

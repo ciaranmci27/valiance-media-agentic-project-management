@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Maximize2 } from 'lucide-react';
+import { ArrowLeft, Maximize2, Search } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -57,13 +57,14 @@ export function AskHost() {
   const [agentId, setAgentId] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [context, setContext] = useState<AppChatContext | null>(null);
+  const [pageContext, setPageContext] = useState<AppChatContext | null>(null);
 
   /** What the page on screen is about: the open task, else the project. */
   const routeContext = useCallback((): AppChatContext | null => {
     const taskId = searchParams.get('task') ?? pathname.match(/^\/projects\/[^/]+\/tasks\/([0-9a-f-]{36})/i)?.[1] ?? null;
     if (taskId) {
       const task = allTasks.find((t) => t.id === taskId);
-      if (task) return { kind: 'task', id: task.id, name: task.title, path: `/projects/${task.project_id}/tasks/${task.id}` };
+      if (task) return { kind: 'task', id: task.id, name: task.title, path: `/projects/${task.project_id}?task=${task.id}` };
     }
     const projectId = pathname.match(/^\/projects\/([0-9a-f-]{36})/i)?.[1] ?? null;
     const project = projectId ? getProject(projectId) : null;
@@ -72,10 +73,11 @@ export function AskHost() {
 
   const show = useCallback((detail: OpenAskDetail = {}) => {
     if (!enabled) return;
+    // Opened from a task or project (Ask AI): it is already added. Otherwise the page on screen is offered.
     const given = detail.context;
-    setContext(given === null ? null : given
-      ? { ...given, path: given.kind === 'task' ? '' : `/projects/${given.id}` }
-      : routeContext());
+    const task = given?.kind === 'task' ? allTasks.find((t) => t.id === given.id) : null;
+    setContext(given ? { ...given, path: given.kind === 'task' ? (task ? `/projects/${task.project_id}?task=${task.id}` : '') : `/projects/${given.id}` } : null);
+    setPageContext(given === null ? null : routeContext());
     if (detail.choose) {
       if (detail.agentId) setAgentId(detail.agentId);
       setChoosing(true);
@@ -89,7 +91,7 @@ export function AskHost() {
       setChoosing(!session);
     }
     setOpen(true);
-  }, [enabled, routeContext]);
+  }, [enabled, routeContext, allTasks]);
 
   useEffect(() => {
     const onOpen = (event: Event) => show((event as CustomEvent<OpenAskDetail>).detail ?? {});
@@ -115,18 +117,20 @@ export function AskHost() {
       onChoose={() => setChoosing(true)}
       onAgent={(id) => { setAgentId(id); writeLast(id); setChoosing(false); }}
       context={context}
+      pageContext={pageContext}
       onClearContext={() => setContext(null)}
       onClose={() => setOpen(false)}
     />
   );
 }
 
-function AskPanel({ agentId, choosing, onChoose, onAgent, context, onClearContext, onClose }: {
+function AskPanel({ agentId, choosing, onChoose, onAgent, context, pageContext, onClearContext, onClose }: {
   agentId: string | null;
   choosing: boolean;
   onChoose: () => void;
   onAgent: (id: string) => void;
   context: AppChatContext | null;
+  pageContext: AppChatContext | null;
   onClearContext: () => void;
   onClose: () => void;
 }) {
@@ -143,11 +147,15 @@ function AskPanel({ agentId, choosing, onChoose, onAgent, context, onClearContex
   const othersUnread = list.some((chat) => chat.agent.id !== chosen && chat.unread > 0);
   const headingId = 'ask-panel-title';
   const showChooser = choosing || !chosen;
+  // Search belongs to one conversation: switching closes it.
+  const [searchFor, setSearchFor] = useState<string | null>(null);
+  const searching = !showChooser && !!chosen && searchFor === chosen;
 
   return (
     <TaskPanelShell
       labelledBy={headingId}
       onClose={onClose}
+      sheet
       header={(
         <div className="border-b border-white/[0.06]">
           <PanelHeader
@@ -159,8 +167,13 @@ function AskPanel({ agentId, choosing, onChoose, onAgent, context, onClearContex
                   <IconButton icon={<ArrowLeft />} label={`Back to ${hint?.name ?? 'the conversation'}`} tooltipPosition="bottom" onClick={() => onAgent(chosen)} />
                 )}
                 {!showChooser && chosen && (
+                  <IconButton icon={<Search />} label="Search this conversation" tooltipPosition="bottom" active={searching} onClick={() => setSearchFor(searching ? null : chosen)} />
+                )}
+                {!showChooser && chosen && (
                   <IconButton
                     icon={<Maximize2 />}
+                    // On a phone the sheet already fills the screen.
+                    className="max-sm:hidden"
                     label="Open full chat"
                     tooltipPosition="bottom"
                     onClick={() => { onClose(); router.push(`/ai/chat?agent=${chosen}`); }}
@@ -174,7 +187,18 @@ function AskPanel({ agentId, choosing, onChoose, onAgent, context, onClearContex
       )}
     >
       {!showChooser && chosen ? (
-        <ChatThread key={chosen} agentId={chosen} agentHint={hint} context={context} onClearContext={onClearContext} autoFocus />
+        <ChatThread
+          key={chosen}
+          agentId={chosen}
+          agentHint={hint}
+          context={context}
+          pageContext={pageContext}
+          onClearContext={onClearContext}
+          onOpenRecord={onClose}
+          searchOpen={searching}
+          onSearchClose={() => setSearchFor(null)}
+          autoFocus
+        />
       ) : loading && !chats ? (
         <div className="space-y-1 p-3" aria-hidden="true">
           {[0, 1, 2].map((i) => (

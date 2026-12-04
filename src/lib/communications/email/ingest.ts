@@ -17,6 +17,7 @@ import { verifiedTeamSender, type TeamMemberRow } from './team-sender';
 import { ingestMeetingPackage } from '../meeting/ingest';
 import { meetingEmailOf, meetingPackageFromEmail, memberCanReadInbox, type MeetingEmail } from '../meeting/email';
 import { pmStorage } from '@/lib/supabase/storage';
+import { senderStandingFor } from './standing-facts';
 
 /**
  * The provider-agnostic ingestion core. A transport hands it one received
@@ -680,6 +681,26 @@ async function finalize(
   if (message.auto_mail_reason === UNSUBSCRIBE_FOOTER_REASON && (sorted.kind === 'person' || sorted.kind === 'team')) {
     const { error: reasonError } = await comms(supabase).from('messages').update({ auto_mail_reason: null }).eq('id', messageId);
     if (reasonError) throw reasonError;
+  }
+  // The sender's standing (verified, known, unverified, suspicious) beside the
+  // check, before the message is filed, so its first reader and the agent see
+  // it. A failure here leaves it to be read from the check (standingOf).
+  try {
+    const standing = await senderStandingFor(supabase, {
+      messageId,
+      receivedAt: message.received_at as string,
+      prepared,
+      headers: email.headers,
+      ownDomains: [...ownDomains],
+      verifiedTeammate: !!teamSender,
+      mapped: basis === 'sender' && (senderContactIds.length > 0 || senderProjectIds.length > 0),
+      machine: !!message.auto_mail_reason || sorted.kind === 'notification' || sorted.kind === 'marketing',
+    });
+    const { error: standingError } = await comms(supabase).from('messages')
+      .update({ auth: { ...prepared.message.auth, standing: standing.standing, signals: standing.signals } }).eq('id', messageId);
+    if (standingError) throw standingError;
+  } catch (standingError) {
+    console.warn(`[inbound-email] could not work out the sender's standing for ${messageId}`, standingError);
   }
   // How it reached us, recorded before the message is filed so its first
   // reader already sees it.

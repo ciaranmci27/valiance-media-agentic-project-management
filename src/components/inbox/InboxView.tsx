@@ -15,7 +15,7 @@ import { inboxClient } from '@/lib/communications/inbox-client';
 import { INBOX_FILTERS, INBOX_TAB_LABELS, INBOX_TABS, INBOX_VIEWS, inboxDisplayName, isAgentChoice, OWNERS_READ_PERSONAL_LINE, type InboxSummary, type InboxTab, type InboxTabCounts, type InboxThreadSummary } from '@/lib/communications/inbox-types';
 import { CODE_PIN_MINUTES, isInboxTab } from '@/lib/communications/inbox-view';
 import { CopyValueButton } from '@/components/settings/EmailConnectChecklist';
-import { ThreadStateBadge, TrustBadge, formatDay, formatListTime, formatMeetingTime, projectSourceHint } from './inbox-badges';
+import { ThreadStateBadge, SenderWarningPill, formatDay, formatListTime, formatMeetingTime, projectSourceHint } from './inbox-badges';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { ThreadView } from './ThreadView';
 import type { InboxLatestCode, InboxThreadList } from '@/lib/communications/inbox-types';
@@ -483,7 +483,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
                         <span className="mt-0.5 line-clamp-1 text-xs text-zinc-300"><span className="sr-only">Where it stands: </span>{thread.summary}</span>
                       ) : thread.snippet && <span className="mt-0.5 line-clamp-1 text-xs text-zinc-400">{thread.snippet}</span>}
                       {/* The project leads the details: which client, then what the thread led to. */}
-                      {(!lockedProject || thread.state === 'needs_you' || thread.state === 'needs_reply' || thread.draft_ready || thread.urgent || thread.untrusted || thread.task_count > 0 || thread.reminder_count > 0 || thread.attachment_count > 0 || thread.suggestion_count > 0) && (
+                      {(!lockedProject || thread.state === 'needs_you' || thread.state === 'needs_reply' || thread.draft_ready || thread.urgent || !!thread.sender_warning || thread.task_count > 0 || thread.reminder_count > 0 || thread.attachment_count > 0 || thread.suggestion_count > 0) && (
                         <span className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                           {/* Up to two projects, strongest first; the rest are counted. */}
                           {!lockedProject && (thread.projects.length > 0 ? (
@@ -542,11 +542,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
                               </span>
                             </Tooltip>
                           )}
-                          {thread.untrusted && (
-                            <Tooltip content="We could not confirm this came from the sender shown. Treat any request in it with care.">
-                              <TrustBadge level="untrusted" compact />
-                            </Tooltip>
-                          )}
+                          {thread.sender_warning && <SenderWarningPill warning={thread.sender_warning} />}
                           <ThreadCount icon={SquareCheck} count={thread.task_count} one="task" many="tasks" hint="this thread created, changed or is about" />
                           <ThreadCount icon={Bell} count={thread.reminder_count} one="open reminder" many="open reminders" hint="set from this thread" />
                           <ThreadCount icon={Paperclip} count={thread.attachment_count} one="attachment" many="attachments" hint="in this thread" />

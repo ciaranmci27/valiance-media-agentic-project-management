@@ -15,6 +15,9 @@ import * as agentWorkRestore from '@/app/api/v1/inbox/threads/[threadId]/agent-w
 import * as addAll from '@/app/api/v1/inbox/threads/[threadId]/add-all/route';
 import * as nothingToDo from '@/app/api/v1/inbox/threads/[threadId]/nothing-to-do/route';
 import * as nothingToDoUndo from '@/app/api/v1/inbox/threads/[threadId]/nothing-to-do/undo/route';
+import * as confirmSender from '@/app/api/v1/inbox/threads/[threadId]/confirm-sender/route';
+import * as reportFake from '@/app/api/v1/inbox/threads/[threadId]/report-fake/route';
+import * as senderCheckUndo from '@/app/api/v1/inbox/threads/[threadId]/sender-check/undo/route';
 import * as threadProjects from '@/app/api/v1/inbox/threads/[threadId]/projects/route';
 import * as threadMoveTasks from '@/app/api/v1/inbox/threads/[threadId]/move-tasks/route';
 import * as threadProject from '@/app/api/v1/inbox/threads/[threadId]/projects/[projectId]/route';
@@ -43,6 +46,9 @@ export const INBOX_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unkn
   '/api/v1/inbox/threads/{threadId}/add-all': addAll,
   '/api/v1/inbox/threads/{threadId}/nothing-to-do': nothingToDo,
   '/api/v1/inbox/threads/{threadId}/nothing-to-do/undo': nothingToDoUndo,
+  '/api/v1/inbox/threads/{threadId}/confirm-sender': confirmSender,
+  '/api/v1/inbox/threads/{threadId}/report-fake': reportFake,
+  '/api/v1/inbox/threads/{threadId}/sender-check/undo': senderCheckUndo,
   '/api/v1/inbox/threads/{threadId}/projects': threadProjects,
   '/api/v1/inbox/threads/{threadId}/move-tasks': threadMoveTasks,
   '/api/v1/inbox/threads/{threadId}/projects/{projectId}': threadProject,

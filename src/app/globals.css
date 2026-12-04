@@ -1410,6 +1410,37 @@ a.bg-brand-500 {
   animation: chat-typing-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* In-app chat: the long-press action sheet rises from the bottom; a message jumped to from search glows once. */
+@keyframes chat-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+.chat-sheet-in {
+  animation: chat-sheet-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes chat-flash {
+  0%,
+  40% {
+    box-shadow: 0 0 0 2px var(--color-brand-400);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+.chat-flash {
+  animation: chat-flash 1.6s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-sheet-in,
+  .chat-flash {
+    animation-duration: 0.01s;
+  }
+}
+
 /* Settings > Updates: the light that runs along the step in progress. */
 @keyframes update-sweep {
   0% {

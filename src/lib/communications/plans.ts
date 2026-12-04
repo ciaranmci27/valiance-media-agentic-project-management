@@ -293,6 +293,12 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
     : { data: [], error: null };
   if (projectError) throw projectError;
   const projects = new Map(((projectRows ?? []) as { id: string; status: string; archived_at: string | null }[]).map((p) => [p.id, p]));
+  // Projects a guest belongs to: guests may be the client's own people.
+  const { data: guestRows, error: guestError } = projectIds.length
+    ? await db.from('project_members').select('project_id, member:team_members!inner(role)').in('project_id', projectIds).eq('member.role', 'guest')
+    : { data: [], error: null };
+  if (guestError) throw guestError;
+  const guestProjects = new Set(((guestRows ?? []) as { project_id: string }[]).map((row) => row.project_id));
 
   // The message's scope for each project, as the database decides it.
   const sources = new Map<string, string | null>();
@@ -402,6 +408,7 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
       hasProject: !!projectId,
       projectSource: projectId && !(moveFrom && !sources.get(moveFrom)) ? sources.get(projectId) ?? null : null,
       projectStatus: project ? (project.archived_at ? 'archived' : project.status as 'active' | 'completed' | 'archived') : null,
+      projectHasGuests: !!projectId && guestProjects.has(projectId),
       changes,
       // A reminder with no date applies as unsure at most.
       undated: item.type === 'add_reminder' ? !item.remind_on : undefined,

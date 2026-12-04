@@ -1,6 +1,7 @@
 import { getServiceClient } from '@/lib/api/supabase-service';
 import { runRetention } from '@/lib/communications/retention';
 import { expireWaiting } from '@/lib/communications/plans';
+import { drainChatFileDeletions } from '@/lib/chat/app-files';
 import { cronAuthorization, privateHeaders } from '@/lib/webhooks/internal-auth';
 
 export const runtime = 'nodejs';
@@ -13,7 +14,9 @@ export const maxDuration = 60;
  * 500 when the run itself broke, so the cron log shows it; a partial run
  * (some files failed, or more left than one run handles) is 200 and resumes
  * next time. Then lapses triage proposals, questions and replies owed that
- * have waited too long.
+ * have waited too long. Then removes the in-app chat files nobody holds any
+ * more (pm.chat_file_deletions: chat retention, deleted people, uploads never
+ * sent); a failure there is logged and retried tomorrow.
  */
 export async function GET(request: Request) {
   const denied = cronAuthorization(request);
@@ -25,5 +28,8 @@ export async function GET(request: Request) {
   } catch (error) {
     console.error('[inbound-email] expiring waiting triage failed:', error);
   }
+  const chatFiles = await drainChatFileDeletions(service);
+  if (chatFiles.outcome === 'failed') console.error(JSON.stringify({ event: 'chat_files.drain', ...chatFiles }));
+  Object.assign(summary, { chat_files: chatFiles });
   return Response.json(summary, { status: summary.outcome === 'failed' ? 500 : 200, headers: privateHeaders });
 }

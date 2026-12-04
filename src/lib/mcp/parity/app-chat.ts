@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { routeTool, type PmTool } from '../core';
-import { APP_CHAT_TEXT_MAX } from '@/lib/chat/app-chat';
+import { APP_CHAT_REF_KINDS, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX } from '@/lib/chat/app-chat';
 
 const PEOPLE = 'For your own key or connected AI tool only: an agent is never a person, so it is refused (403 people_only).';
 
@@ -25,23 +25,25 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_app_chat',
     lead: 'Read your conversation with one agent.',
-    detail: `agent_id from list_app_chats. Your messages with it across every channel (the app, and your DMs on Telegram, Slack and Discord), oldest first, each with its provider and status; before (a message id) pages back. Also working_until while it works on one of yours. Someone else's assistant reads as missing. ${PEOPLE}`,
-    input: z.object({ agent_id: z.uuid(), before: z.uuid().optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
+    detail: `agent_id from list_app_chats. Your messages with it across every channel (the app, and your DMs on Telegram, Slack and Discord), oldest first, each with its provider and status; before (a message id) pages back; around (a message id of yours, from search_app_chat) reads the page around it instead (with has_newer). Each of your messages carries context, refs and quote_of. Also working_until while it works on one of yours. Someone else's assistant reads as missing. ${PEOPLE}`,
+    input: z.object({ agent_id: z.uuid(), before: z.uuid().optional(), around: z.uuid().optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
     permission: 'notifications.manage_own',
     peopleOnly: true,
     module: 'agents',
     method: 'GET',
     path: '/api/v1/chat/app/conversations/{id}',
-    request: ({ agent_id, before, limit }) => ({ params: { id: agent_id }, query: { ...(before ? { before } : {}), ...(limit ? { limit: String(limit) } : {}) } }),
+    request: ({ agent_id, before, around, limit }) => ({ params: { id: agent_id }, query: { ...(before ? { before } : {}), ...(around ? { around } : {}), ...(limit ? { limit: String(limit) } : {}) } }),
   }),
   routeTool({
     name: 'send_app_chat_message',
     lead: 'Write to your assistant or a company agent, as in the app.',
-    detail: `agent_id from list_app_chats. The agent hears it as any chat message and answers in the app. context names a task (task_id) or project (project_id) you can open that it is about. client_id makes a retry the same message. Answers the message and its delivery: sent, held (your assistant is paused), awaiting_approval (its managers were asked first) or not_sent. At most ${APP_CHAT_TEXT_MAX} characters. ${PEOPLE}`,
+    detail: `agent_id from list_app_chats. The agent hears it as any chat message and answers in the app. context names a task (task_id) or project (project_id) you can open that it is about; refs (at most ${APP_CHAT_REFS_MAX}, from list_app_chat_refs) what it points at, each one you can open; quote_of a message of this conversation it quotes. client_id makes a retry the same message. Answers the message and its delivery: sent, held (your assistant is paused), awaiting_approval (its managers were asked first) or not_sent. At most ${APP_CHAT_TEXT_MAX} characters. ${PEOPLE}`,
     input: z.object({
       agent_id: z.uuid(),
       text: z.string().min(1).max(APP_CHAT_TEXT_MAX),
       context: z.union([z.object({ task_id: z.uuid() }).strict(), z.object({ project_id: z.uuid() }).strict()]).optional(),
+      refs: z.array(z.object({ kind: z.enum(APP_CHAT_REF_KINDS), id: z.uuid() }).strict()).max(APP_CHAT_REFS_MAX).optional(),
+      quote_of: z.uuid().optional(),
       client_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
     }).strict(),
     permission: 'notifications.manage_own',
@@ -79,14 +81,26 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'search_app_chat',
     lead: 'Search your chat messages with agents.',
-    detail: `q (at least 2 characters) over your messages and the answers to them, across agents and channels, newest first, at most 30. ${PEOPLE}`,
-    input: z.object({ q: z.string().min(2).max(100) }).strict(),
+    detail: `q (at least 2 characters) over your messages and the answers to them, across agents and channels (agent_id: only with that agent), newest first, at most 30. ${PEOPLE}`,
+    input: z.object({ q: z.string().min(2).max(100), agent_id: z.uuid().optional() }).strict(),
     permission: 'notifications.manage_own',
     peopleOnly: true,
     module: 'agents',
     method: 'GET',
     path: '/api/v1/chat/app/search',
-    request: ({ q }) => ({ query: { q } }),
+    request: ({ q, agent_id }) => ({ query: { q, ...(agent_id ? { agent_id } : {}) } }),
+  }),
+  routeTool({
+    name: 'list_app_chat_refs',
+    lead: 'Find things to point a chat message at.',
+    detail: `Only records you can open. q (1 to 100 characters) finds them by name; left out, your recent ones; ids (comma separated, at most 20) reads those records instead. agent_id (an agent from list_app_chats) adds agent_can_open to each. Pass { kind, id } of each as refs to send_app_chat_message. ${PEOPLE}`,
+    input: z.object({ q: z.string().max(100).optional(), agent_id: z.uuid().optional(), ids: z.string().max(800).optional() }).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/chat/app/refs',
+    request: ({ q, agent_id, ids }) => ({ query: { ...(q ? { q } : {}), ...(agent_id ? { agent_id } : {}), ...(ids ? { ids } : {}) } }),
   }),
   routeTool({
     name: 'get_app_chat_settings',

@@ -16,7 +16,7 @@ export function pmStorage(client: SupabaseClient) {
   return {
     from(bucket: string): FileApi {
       const main = client.storage.from(bucket);
-      const legacyName = LEGACY_BUCKET[bucket as BucketId];
+      const legacyName = (LEGACY_BUCKET as Partial<Record<BucketId, string>>)[bucket as BucketId];
       if (!legacyName) return main;
       const legacy = client.storage.from(legacyName);
       const firstThenLegacy = (name: 'download' | 'createSignedUrl' | 'createSignedUrls') =>

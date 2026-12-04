@@ -238,9 +238,11 @@ async function main() {
 
     // ── The agent's side: read, act for her, typing, reply ──────────────
     const read = financeMessageId ? await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${financeMessageId}`, s.keys.finance, { id: financeMessageId }) : null;
-    check('agent: Finance Bot reads it as any chat message: provider app, the task as context and in the text, act_for for Ana', read?.status === 200
+    check('agent: Finance Bot reads it as any chat message: provider app, the task (outside its projects) as kind and id only, act_for for Ana', read?.status === 200
       && read.body.data.provider === 'app' && read.body.data.connection_kind === 'company' && read.body.data.context?.id === s.task
-      && read.body.data.text.includes('Fix the redirects') && read.body.data.act_for?.body?.provider === 'app' && read.body.data.act_for?.body?.external_id === s.ana, read?.body);
+      && read.body.data.context?.name === "(an item you can't open)" && read.body.data.context?.path === ''
+      && read.body.data.text.endsWith(`[About the task (id ${s.task}) (an item you can't open)]`) && !JSON.stringify(read.body).includes('Fix the redirects')
+      && read.body.data.act_for?.body?.provider === 'app' && read.body.data.act_for?.body?.external_id === s.ana, read?.body);
     const mint = await call(delegationsRoute.POST, 'POST', '/api/v1/delegations', s.keys.finance, { body: read?.body?.data?.act_for?.body ?? {} });
     check('agent: it mints a pass for Ana with provider app', mint.status === 201 && mint.body.data.principal?.id === s.ana, mint.body);
     const vaultMint = await call(delegationsRoute.POST, 'POST', '/api/v1/delegations', s.keys.vault, { body: { provider: 'app', external_id: s.ana } });
@@ -525,6 +527,148 @@ async function main() {
     check('unanswered: a busy agent gets ten minutes, not two; marked after that they are not true misses, so it never reads Not responding',
       busyEarly.every((row: Loose) => row.status !== 'unanswered') && busyLate.every((row: Loose) => row.status === 'unanswered' && row.missed === false)
       && busyAgent?.state !== 'not_responding', { busyEarly, busyLate, busyAgent });
+
+    // ── Refs: what a message points at (@-mentions), quotes, around and search by agent ──
+    const refsRoute = await import('../src/app/api/v1/chat/app/refs/route');
+    const refs = (apiKey: string, query: string) => call(refsRoute.GET, 'GET', `/api/v1/chat/app/refs?${query}`, apiKey);
+    const initiative = (await s.q<{ id: string }>("INSERT INTO pm.initiatives (project_id, name, status) VALUES ($1, 'Launch week', 'active') RETURNING id", [s.project]))[0].id;
+    const countMine = async () => (await s.q("SELECT count(*)::int AS n FROM pm.chat_messages WHERE member_id = $1 AND direction = 'inbound'", [s.ana]))[0].n;
+    const mineBefore = await countMine();
+    const hiddenRef = await send(s.keys.ana, { agent_id: s.nova, text: 'About this hidden one', refs: [{ kind: 'task', id: s.task }, { kind: 'task', id: s.hiddenTask }] });
+    check('refs: a task she cannot open reads as missing (404), nothing recorded', hiddenRef.status === 404 && (await countMine()) === mineBefore, hiddenRef.body);
+    const personNoTeam = await send(s.keys.ana, { agent_id: s.nova, text: 'Ask Ben', refs: [{ kind: 'person', id: s.ben }] });
+    check('refs: a person without team.read reads as missing (404)', personNoTeam.status === 404, personNoTeam.body);
+    await s.q("UPDATE pm.api_keys SET scopes = array_append(scopes, 'team.read') WHERE team_member_id = $1", [s.ana]);
+    await s.q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'team.read', 'api', 'allow') ON CONFLICT DO NOTHING", [s.ana]);
+    const tooMany = await send(s.keys.ana, { agent_id: s.nova, text: 'Six things', refs: Array.from({ length: 6 }, () => ({ kind: 'task', id: s.task })) });
+    check('refs: more than 5 is refused (validation error)', tooMany.status >= 400 && tooMany.status < 500 && tooMany.body?.error?.code === 'VALIDATION_ERROR', tooMany.body);
+
+    const toFinanceRefs = await send(s.keys.ana, { agent_id: s.finance, text: 'Look at these', refs: [{ kind: 'project', id: s.project }, { kind: 'person', id: s.ben }, { kind: 'initiative', id: initiative }, { kind: 'project', id: s.project }] });
+    const refsMsg = toFinanceRefs.body?.data?.message;
+    check('refs: a project, a person and an initiative she can open are stored in order, duplicates gone; the project is the context; Finance Bot cannot open the project',
+      toFinanceRefs.status === 201 && refsMsg?.refs?.map((r: Loose) => r.kind).join() === 'project,person,initiative'
+      && refsMsg.refs?.[0]?.path === `/projects/${s.project}` && refsMsg.refs?.[1]?.path === `/team/${s.ben}` && refsMsg.refs?.[2]?.path === `/projects/${s.project}/initiatives/${initiative}`
+      && refsMsg.refs?.[0]?.agent_can_open === false && refsMsg.context?.id === s.project && refsMsg.quote_of === null, toFinanceRefs.body);
+    const asAgent = refsMsg ? await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${refsMsg.id}`, s.keys.finance, { id: refsMsg.id }) : null;
+    const agentRead = JSON.stringify(asAgent?.body ?? null);
+    check('refs: what the agent cannot open (no team.read, not in the project) reaches it as kind and id only, never a name or path, in refs[], context and the About line', asAgent?.status === 200
+      && asAgent.body.data.refs?.length === 3 && asAgent.body.data.context?.id === s.project && asAgent.body.data.context?.name === "(an item you can't open)"
+      && asAgent.body.data.refs.every((r: Loose) => r.name === "(an item you can't open)" && r.path === '' && r.agent_can_open === false)
+      && String(asAgent.body.data.text).endsWith(`[About: project (id ${s.project}) (an item you can't open), person (id ${s.ben}) (an item you can't open), initiative (id ${initiative}) (an item you can't open)]`)
+      && !/Website relaunch|"Ben"|Launch week|\/team\/|\/initiatives\//.test(agentRead), asAgent?.body);
+    const mixed = await send(s.keys.ana, { agent_id: s.finance, text: 'Mixed', context: { task_id: s.task }, refs: [{ kind: 'person', id: s.ben }] });
+    const mixedRead = mixed.body?.data?.message?.id ? await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${mixed.body.data.message.id}`, s.keys.finance, { id: mixed.body.data.message.id }) : null;
+    check('context: a context unlike every ref is checked on its own: kind and id only to an agent outside its project', mixed.status === 201 && mixedRead?.status === 200
+      && mixedRead.body.data.context?.id === s.task && mixedRead.body.data.context?.name === "(an item you can't open)"
+      && !JSON.stringify(mixedRead.body).includes('Fix the redirects') && !JSON.stringify(mixedRead.body).includes(`task=${s.task}`) && !JSON.stringify(mixedRead.body).includes(`/tasks/${s.task}`), mixedRead?.body ?? mixed.body);
+    await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [s.project, s.finance]);
+    const memberNow = await send(s.keys.ana, { agent_id: s.finance, text: 'Now you are in it', refs: [{ kind: 'task', id: s.task }] });
+    check('refs: once Finance Bot is in the project, it can open the task', memberNow.status === 201 && memberNow.body.data.message.refs?.[0]?.agent_can_open === true
+      && memberNow.body.data.message.refs?.[0]?.path === `/projects/${s.project}?task=${s.task}`, memberNow.body);
+    const oldShape = financeMessageId ? await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${financeMessageId}`, s.keys.finance, { id: financeMessageId }) : null;
+    check('context: sent while the agent could not open it, it stays kind and id only (no refs)', oldShape?.body?.data?.context?.id === s.task && oldShape.body.data.refs === undefined
+      && oldShape.body.data.text.endsWith(`[About the task (id ${s.task}) (an item you can't open)]`) && !JSON.stringify(oldShape.body).includes('Fix the redirects'), oldShape?.body);
+    // History: a context stored before it carried agent_can_open is checked with the agent's access today, never assumed.
+    if (financeMessageId) await s.q("UPDATE pm.chat_messages SET app_context = app_context - 'agent_can_open' WHERE id = $1", [financeMessageId]);
+    const history = financeMessageId ? await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${financeMessageId}`, s.keys.finance, { id: financeMessageId }) : null;
+    check('context: an old unflagged context the agent can open today reads the exact old line', history?.body?.data?.text?.endsWith(`[About the task "Fix the redirects" (id ${s.task})]`), history?.body);
+    const hiddenOld = await send(s.keys.ana, { agent_id: s.finance, text: 'And the other one', context: { task_id: s.task } });
+    const hiddenId = hiddenOld.body?.data?.message?.id;
+    await s.q("UPDATE pm.chat_messages SET app_context = jsonb_set(app_context - 'agent_can_open', '{name}', '\"Board numbers\"') || jsonb_build_object('id', $2::text, 'path', '/projects/hidden-place') WHERE id = $1", [hiddenId, s.hiddenTask]);
+    const hiddenRead = hiddenId ? await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${hiddenId}`, s.keys.finance, { id: hiddenId }) : null;
+    check('context: an old unflagged context the agent cannot open today is redacted', hiddenRead?.status === 200 && hiddenRead.body.data.context?.id === s.hiddenTask
+      && !JSON.stringify(hiddenRead.body).includes('Board numbers') && !JSON.stringify(hiddenRead.body).includes('/projects/hidden-place'), hiddenRead?.body);
+    const longName = 'L'.repeat(400);
+    const longIds = (await s.q<{ id: string }>(`INSERT INTO pm.tasks (project_id, title, status, priority) SELECT $1, $2, 'todo', 'medium' FROM generate_series(1, 5) RETURNING id`, [s.project, longName])).map((r) => r.id);
+    const long = await send(s.keys.ana, { agent_id: s.nova, text: 'Long names', refs: longIds.map((id) => ({ kind: 'task', id })), context: { task_id: longIds[0] } });
+    const stored = long.body?.data?.message?.id ? (await s.q('SELECT app_context::text AS v FROM pm.chat_messages WHERE id = $1', [long.body.data.message.id]))[0]?.v ?? '' : '';
+    check('refs: names are cut, and app_context stays under 2000 characters', long.status === 201 && stored.length < 2000 && long.body.data.message.refs?.length === 5
+      && long.body.data.message.refs?.every((r: Loose) => r.name.length <= 120), { status: long.status, length: stored.length });
+
+    // Quote
+    const quoted = await send(s.keys.ana, { agent_id: s.finance, text: '> The invoice is paid\n\nThanks, and the other one?', quote_of: answer?.id });
+    const quotedInThread = ((await thread(s.keys.ana, s.finance)).body?.data?.messages ?? []).find((m: Loose) => m.id === quoted.body?.data?.message?.id);
+    check('quote: quote_of is stored and shown on the timeline message', quoted.status === 201 && !!answer?.id && quotedInThread?.quote_of === answer.id, { quoted: quoted.body, quotedInThread });
+    const quotedAgent = quoted.body?.data?.message?.id ? await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${quoted.body.data.message.id}`, s.keys.finance, { id: quoted.body.data.message.id }) : null;
+    check('quote: the agent reads quote_of and the quoted words in the text', quotedAgent?.body?.data?.quote_of === answer?.id && !!quotedAgent?.body?.data?.text?.startsWith('> The invoice is paid'), quotedAgent?.body);
+    const foreignQuote = await send(s.keys.ana, { agent_id: s.nova, text: 'Quoting another chat', quote_of: answer?.id });
+    check('quote: a message from another conversation reads as missing (404)', foreignQuote.status === 404, foreignQuote.body);
+
+    // Around and search by agent
+    const filler: string[] = [];
+    for (let i = 0; i < 14; i++) filler.push((await s.q<{ id: string }>(`INSERT INTO pm.chat_messages (connection_id, direction, status, conversation_id, member_id, agent_id, is_direct, is_request, text, created_at)
+      SELECT connection_id, 'inbound', 'replied', conversation_id, member_id, agent_id, true, true, $2, $3 FROM pm.chat_messages WHERE id = $1 RETURNING id`, [novaMessageId, `Filler ${i}`, at(400 - i)]))[0].id);
+    const hitId = filler[12];
+    const around = await call(threadRoute.GET, 'GET', `/api/v1/chat/app/conversations/${s.nova}?around=${hitId}`, s.keys.ana, { id: s.nova });
+    const aroundTexts = (around.body?.data?.messages ?? []).map((m: Loose) => m.text);
+    check('around: the hit with up to 10 before it and what comes after, oldest first, has_more and has_newer false', around.status === 200
+      && aroundTexts.indexOf('Filler 12') === 10 && aroundTexts[9] === 'Filler 11' && aroundTexts[11] === 'Filler 13' && around.body.data.has_more === true && around.body.data.has_newer === false, { aroundTexts, more: around.body?.data?.has_more });
+    const aroundForeign = await call(threadRoute.GET, 'GET', `/api/v1/chat/app/conversations/${s.nova}?around=${financeMessageId}`, s.keys.ana, { id: s.nova });
+    check('around: a message of another conversation reads as missing (404)', aroundForeign.status === 404, aroundForeign.body);
+    const searchAll = await call(searchRoute.GET, 'GET', '/api/v1/chat/app/search?q=Filler%201', s.keys.ana);
+    const searchFinance = await call(searchRoute.GET, 'GET', `/api/v1/chat/app/search?q=Filler%201&agent_id=${s.finance}`, s.keys.ana);
+    check('search: agent_id keeps only that agent\'s messages', (searchAll.body?.data?.results ?? []).length > 0 && (searchFinance.body?.data?.results ?? []).length === 0, { all: searchAll.body, finance: searchFinance.body });
+
+    // The refs read
+    const foundBoard = await refs(s.keys.ana, `q=${encodeURIComponent('Board')}`);
+    const foundFix = await refs(s.keys.ana, `q=fix&agent_id=${s.finance}`);
+    check('refs read: search finds only what she can open (never the hidden board items), with agent_can_open for the agent', foundBoard.status === 200 && (foundBoard.body.data.results ?? []).length === 0
+      && foundFix.body?.data?.results?.[0]?.id === s.task && foundFix.body.data.results[0].meta === 'Website relaunch' && foundFix.body.data.results[0].agent_can_open === true
+      && foundFix.body.data.results[0].status === 'todo', { foundBoard: foundBoard.body, foundFix: foundFix.body });
+    const foundPeople = await refs(s.keys.ana, 'q=be');
+    check('refs read: people by name, never agents', (foundPeople.body?.data?.results ?? []).some((r: Loose) => r.kind === 'person' && r.id === s.ben)
+      && !(foundPeople.body?.data?.results ?? []).some((r: Loose) => r.kind === 'person' && r.id === s.bens), foundPeople.body);
+    await s.q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [s.task, s.ana]);
+    const recents = await refs(s.keys.ana, '');
+    check('refs read: recents are her assigned open tasks and her projects', recents.body?.data?.results?.some((r: Loose) => r.kind === 'task' && r.id === s.task && r.assignee?.id === s.ana)
+      && recents.body.data.results.some((r: Loose) => r.kind === 'project' && r.id === s.project) && !recents.body.data.results.some((r: Loose) => r.id === s.hiddenTask), recents.body);
+    const byIds = await refs(s.keys.ana, `ids=${[s.task, s.hiddenTask, s.project, initiative, s.ben, s.nova, 'junk'].join(',')}&agent_id=${s.nova}`);
+    const idKinds = (byIds.body?.data?.results ?? []).map((r: Loose) => `${r.kind}:${r.id}:${r.agent_can_open}`).sort();
+    check('refs read: ids returns only those she can open, any kind (agents never), each with agent_can_open', byIds.status === 200
+      && JSON.stringify(idKinds) === JSON.stringify([`initiative:${initiative}:true`, `person:${s.ben}:false`, `project:${s.project}:true`, `task:${s.task}:true`].sort()), idKinds);
+    const refsAsAgent = await refs(s.keys.finance, 'q=fix');
+    check('refs read: an agent\'s key is refused (403 people_only)', refsAsAgent.status === 403 && reason(refsAsAgent) === 'people_only', refsAsAgent.body);
+
+    // ── The composer's rules (lib/chat/compose.ts) ──────────────────────
+    const compose = await import('../src/lib/chat/compose');
+    check('mention: @ at the start or after a space opens the picker with what follows', JSON.stringify(compose.mentionAt('@web', 4)) === JSON.stringify({ start: 0, query: 'web' })
+      && JSON.stringify(compose.mentionAt('ask (@ana', 9)) === JSON.stringify({ start: 5, query: 'ana' }) && compose.mentionAt('hi @', 4)?.query === '');
+    check('mention: never inside an email address', compose.mentionAt('mail ana@acme.test', 18) === null && compose.mentionAt('ana@a', 5) === null);
+    check('mention: a full name with up to two spaces, never a line break or a leading space', compose.mentionAt('@Ana Silva Cruz', 15)?.query === 'Ana Silva Cruz'
+      && compose.mentionAt('@a b c d', 8) === null && compose.mentionAt('@ana\nx', 6) === null && compose.mentionAt('@ ana', 5) === null);
+    check('mention: only up to the caret', compose.mentionAt('@website and more', 3)?.query === 'we' && compose.mentionAt('no mention here', 5) === null);
+    check('slash: only at the very start, one word, caret right after', compose.slashAt('/sum', 4)?.query === 'sum' && compose.slashAt('/', 1)?.query === ''
+      && compose.slashAt('x /sum', 6) === null && compose.slashAt('a/b', 3) === null && compose.slashAt('/summarize this', 15) === null);
+    check('slash: matches by any word of the action', compose.slashMatches('rem').map((a) => a.id).join() === 'reminder' && compose.slashMatches('').length === 4
+      && compose.slashMatches('task').map((a) => a.id).join() === 'create_task');
+    check('trigger: taking the typed @word out leaves one space', JSON.stringify(compose.withoutTrigger('ask @web now', 4, 8)) === JSON.stringify({ text: 'ask now', caret: 4 }));
+    const longWords = 'word '.repeat(100).trim();
+    const quoteOut = compose.quoteBlock(longWords);
+    check('quote: the first 300 characters as quote lines, cut on a word with ..., then a blank line', quoteOut.startsWith('> word') && quoteOut.endsWith('...\n\n')
+      && quoteOut.length <= 2 + compose.QUOTE_MAX + 3 + 2 && !quoteOut.includes('wor...'));
+    check('quote: every line is quoted, short text whole', compose.quoteBlock('one\ntwo') === '> one\n> two\n\n');
+    check('collapse: an answer folds only past 480px', !compose.shouldCollapse(480) && compose.shouldCollapse(481) && compose.COLLAPSED_PX < compose.COLLAPSE_AT_PX);
+    const memory = new Map<string, string>();
+    const store = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => { memory.set(k, v); }, removeItem: (k: string) => { memory.delete(k); } };
+    const dk = compose.draftKey('m1', 'a1');
+    const ref = { kind: 'task' as const, id: 't1', name: 'Fix', path: '/p', agent_can_open: false };
+    compose.writeDraft(store, dk, { text: 'half a thought', refs: [ref] });
+    check('draft: kept per person and agent, text and chips, read back as written', dk === 'chat-draft:m1:a1' && JSON.stringify(compose.readDraft(store, dk)) === JSON.stringify({ text: 'half a thought', refs: [ref] })
+      && compose.readDraft(store, compose.draftKey('m1', 'a2')) === null);
+    compose.writeDraft(store, dk, { text: '  ', refs: [] });
+    check('draft: an empty draft is removed', !memory.has(dk));
+    memory.set(dk, '{not json');
+    const throwing = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('full'); }, removeItem: () => { throw new Error('denied'); } };
+    let threw = false;
+    try { compose.writeDraft(throwing, dk, { text: 'x', refs: [] }); compose.clearDraft(throwing, dk); } catch { threw = true; }
+    check('draft: unreadable or blocked storage reads as no draft and never throws', compose.readDraft(store, dk) === null && compose.readDraft(throwing, dk) === null && !threw);
+    memory.set(dk, JSON.stringify({ text: 'x', refs: [{ kind: 'bogus', id: 'y', name: 'z' }, ...Array.from({ length: 7 }, (_, i) => ({ kind: 'person', id: `p${i}`, name: 'P' }))] }));
+    check('draft: junk chips are dropped and at most 5 kept', compose.readDraft(store, dk)?.refs.length === 5 && compose.readDraft(store, dk)?.refs.every((r) => r.kind === 'person') === true);
+    const pid = '141dc1f7-f7d7-4821-818a-11e9d9f59bff';
+    const tid = '087a83f3-59df-494f-8e2c-66d78a3e6651';
+    const iid = '4ecdfb73-bbb3-4475-8212-3327ff3aff9c';
+    check('cards: app links name the record (a task in ?task= or /tasks/, an initiative), bare ids follow, each once', JSON.stringify(compose.refIdsIn(`See [x](/projects/${pid}?task=${tid}) and /projects/${pid}/initiatives/${iid} and ${pid}.`))
+      === JSON.stringify([tid, iid, pid]));
 
     // ── Speed: a long-poll open on this server hears a new message at once, not at the next probe ──
     const eventsRoute = await import('../src/app/api/v1/events/route');

@@ -560,8 +560,15 @@ async function main() {
     check('triage: the other candidate files the thread on a second project; the first stays its strongest', secondProject.status === 201
       && replyProjects.length === 2 && replyProjects.every((p) => p.source === 'inferred')
       && secondProject.body.data.thread.project_id === ids.acme && secondProject.body.data.triage.project_ids.includes(ids.acme2), [secondProject.body, replyProjects]);
+    // Microsoft 365 mail signed by its own tenant (DKIM gray): no proof either way, no sign of a fake.
+    const outlookAuth = (await rows(db, 'SELECT auth FROM pm.messages WHERE id=$1', [outlook.id]))[0].auth as Payload;
+    check('ingest: a gray email from a mapped client is unverified beside its untrusted check, with a plain reason', outlookAuth.trust === 'untrusted'
+      && outlookAuth.standing === 'unverified' && outlookAuth.signals.at(-1).code === 'no_proof', outlookAuth);
+    const unverified = await triageOf(outlook.id, { outcome: 'task', urgent: false, summary: 'Send corrected invoice' });
+    check('triage: an unverified sender follows the outcome', unverified.status === 201 && unverified.body.data.status === 'handled', unverified.body);
+    await db.query(`UPDATE pm.messages SET auth = auth || '{"standing":"suspicious","signals":[{"code":"reply_to_elsewhere","text":"Replies would go to birch-pay.example, not birchpartners.example."}]}'::jsonb WHERE id=$1`, [outlook.id]);
     const untrusted = await triageOf(outlook.id, { outcome: 'task', urgent: false, summary: 'Send corrected invoice' });
-    check('triage: an untrusted sender is needs_human whatever the outcome', untrusted.status === 201 && untrusted.body.data.status === 'needs_human', untrusted.body);
+    check('triage: a suspicious sender is needs_human whatever the outcome', untrusted.status === 201 && untrusted.body.data.status === 'needs_human', untrusted.body);
     const mappedChoice = await triageOf(outlook.id, { outcome: 'needs_reply', urgent: false, summary: 'x', project_id: ids.other });
     check('triage: a mapped thread refuses a project outside its scope', mappedChoice.status === 422 && mappedChoice.body.error.details.reason === 'project_out_of_scope', mappedChoice.body);
     const doneProject = randomUUID();
@@ -852,9 +859,12 @@ async function main() {
       && ownerList.counts.ignored > 0 && ownerList.counts.everything === threadCount && ownerList.threads.every((t) => t.state !== 'ignored') && sortedDesc && ownerList.inboxes.length === 2,
       { total: ownerList.total, updates: ownerList.counts.updates, ignored: ownerList.counts.ignored, threadCount, sortedDesc });
     const byId = (list: typeof ownerList, threadId: string) => list.threads.find((t) => t.id === threadId);
-    check('inbox ui: needs you (untrusted, needs_human) and needs reply read from messages and triage',
+    check('inbox ui: needs you (suspicious, needs_human) and needs reply read from messages and triage',
       byId(ownerList, forward.thread_id)?.needs_you === true && byId(ownerList, forward.thread_id)?.urgent === true
       && byId(ownerList, outlook.thread_id)?.untrusted === true && byId(ownerList, outlook.thread_id)?.state === 'needs_you'
+      && byId(ownerList, outlook.thread_id)?.standing === 'suspicious' && /^May not be from /.test(byId(ownerList, outlook.thread_id)?.sender_warning?.label ?? '')
+      && byId(ownerList, outlook.thread_id)?.sender_warning?.reason === 'Replies would go to birch-pay.example, not birchpartners.example.'
+      && byId(ownerList, forward.thread_id)?.sender_warning === null
       && byId(ownerList, htmlOnly.thread_id)?.needs_reply === true, ownerList.threads.map((t) => [t.subject, t.state]));
     const needsReplyTab = await inbox.listThreads(owner, { ...allThreads, tab: 'needs_reply' });
     check('inbox ui: a status tab filters and the counts agree', needsReplyTab.threads.every((t) => t.needs_reply) && needsReplyTab.total === ownerList.counts.needs_reply && needsReplyTab.total >= 1);

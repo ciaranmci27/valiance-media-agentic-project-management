@@ -293,10 +293,11 @@ async function main() {
     const [read] = await q("SELECT is_read FROM pm.team_member_notifications WHERE entity_type = 'question' AND entity_id = $1", [scoped.message]);
     check('accept: with nothing left waiting, the notification is read', read?.is_read === true, read);
 
-    // ---- Untrusted sender: everything proposes -------------------------------------
+    // ---- Suspicious sender (a failed signature, older mail read from its check): everything proposes ----
     const spoof = await message(db, { trust: 'untrusted' });
+    await q(`UPDATE pm.messages SET auth = auth || '{"dkim":"fail"}'::jsonb WHERE id = $1`, [spoof.message]);
     const spoofed = await plan(spoof.message, { summary: 'Asks for a change', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Spoofed change' }] });
-    check('trust: an unverified sender\'s task is proposed', (spoofed.body.data?.items as Row[])?.[0]?.decision === 'propose', spoofed.body);
+    check('trust: a suspicious sender\'s task is proposed', (spoofed.body.data?.items as Row[])?.[0]?.decision === 'propose', spoofed.body);
 
     // ---- A failed item, then a retry --------------------------------------------------
     await q('INSERT INTO pm.task_dependencies (task_id, blocked_by_task_id) VALUES ($1, $2)', [ids.agentTask, ids.personTask]);
@@ -667,9 +668,22 @@ async function main() {
     const undoBanner = await inboxPlans.undoPlanItem(ownerCtx, autoItems[0].id as string);
     const [banner] = await q("SELECT deleted_at FROM pm.tasks WHERE title = 'Design the holiday banner'");
     check('apply automatically: the applied task keeps its Undo', !!banner?.deleted_at && !(undoBanner as Row).changed_since, [undoBanner, banner]);
+    // Unverified is no sign of a fake: it follows the rules. Suspicious makes everything wait.
     const unverified = await message(db, { trust: 'unknown', subject: 'Quick favour' });
     const unverifiedPlan = await plan(unverified.message, { summary: 'A request', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Swap the footer logo' }] });
-    check('apply automatically: an unverified sender\'s request still waits', (unverifiedPlan.body.data?.items as Row[])?.[0]?.state === 'pending', unverifiedPlan.body.data?.items);
+    check('apply automatically: an unverified sender\'s plain request applies', (unverifiedPlan.body.data?.items as Row[])?.[0]?.state === 'done', unverifiedPlan.body.data?.items);
+    // A guest on the project (possibly the client's own people): the unverified sender's task waits.
+    const guest = randomUUID();
+    await q("INSERT INTO pm.team_members (id, name, role, email) VALUES ($1, 'Gail Guest', 'guest', 'gail@client.example')", [guest]);
+    await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [ids.acme, guest]);
+    const guestSeen = await message(db, { trust: 'unknown', subject: 'Quick favour for the shared board' });
+    const guestPlan = await plan(guestSeen.message, { summary: 'A request', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Swap the sidebar logo' }] });
+    check('apply automatically: on a project with a guest, an unverified sender\'s task waits', (guestPlan.body.data?.items as Row[])?.[0]?.state === 'pending', guestPlan.body.data?.items);
+    await q('DELETE FROM pm.project_members WHERE member_id = $1', [guest]);
+    const suspicious = await message(db, { trust: 'untrusted', subject: 'Quick favour, again' });
+    await q(`UPDATE pm.messages SET auth = auth || '{"standing":"suspicious","signals":[{"code":"dkim_failed","text":"x"}]}'::jsonb WHERE id = $1`, [suspicious.message]);
+    const suspiciousPlan = await plan(suspicious.message, { summary: 'A request', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Swap the header logo' }] });
+    check('apply automatically: a suspicious sender\'s request still waits', (suspiciousPlan.body.data?.items as Row[])?.[0]?.state === 'pending', suspiciousPlan.body.data?.items);
     const strangerMsg = await message(db, { from: 'someone@unknown.example', candidates: [], subject: 'Partnership' });
     const strangerPlan = await plan(strangerMsg.message, { summary: 'A pitch', items: [{ type: 'create_lead', intent: 'new_business', name: 'Unknown Co' }] });
     check('apply automatically: a stranger\'s lead still waits', (strangerPlan.body.data?.items as Row[])?.[0]?.state === 'pending', strangerPlan.body.data?.items);

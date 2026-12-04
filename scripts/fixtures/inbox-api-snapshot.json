@@ -25,6 +25,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -65,6 +66,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -105,6 +107,7 @@
     "sender_member_id": null,
     "sender_verified": false,
     "trust": "untrusted",
+    "standing": "suspicious",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -132,7 +135,7 @@
     ],
     "attachment_count": 0,
     "latest_triage": {
-     "id": "<triage:BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example/Send corrected invoice>",
+     "id": "<triage:BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example/Send corrected invoice#2>",
      "outcome": "task",
      "urgent": false,
      "category": null,
@@ -162,6 +165,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": "bounce: mailer-daemon sender",
     "sorting": {
      "kind": "notification",
@@ -199,6 +203,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -263,6 +268,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -314,6 +320,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -374,6 +381,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -425,6 +433,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -477,6 +486,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -517,6 +527,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -557,6 +568,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -621,6 +633,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "notification",
@@ -658,6 +671,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "notification",
@@ -695,6 +709,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "notification",
@@ -732,6 +747,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -787,6 +803,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -830,6 +847,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -881,6 +899,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -938,6 +957,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1003,6 +1023,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1057,6 +1078,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -1114,6 +1136,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1177,6 +1200,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1234,6 +1258,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1291,6 +1316,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1334,6 +1360,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1377,6 +1404,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1426,6 +1454,7 @@
     "sender_member_id": null,
     "sender_verified": false,
     "trust": "untrusted",
+    "standing": "suspicious",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1463,6 +1492,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1509,6 +1539,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -1564,6 +1595,7 @@
     "sender_member_id": null,
     "sender_verified": false,
     "trust": "unknown",
+    "standing": "unverified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1614,6 +1646,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": "precedence: bulk",
     "sorting": {
      "kind": "marketing",
@@ -1671,6 +1704,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": "precedence: bulk",
     "sorting": {
      "kind": "marketing",
@@ -1728,6 +1762,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1768,6 +1803,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": "auto-submitted: auto-replied",
     "sorting": {
      "kind": "notification",
@@ -1808,6 +1844,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1869,6 +1906,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1920,6 +1958,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -1971,6 +2010,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2011,6 +2051,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2068,6 +2109,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2142,6 +2184,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": "precedence: bulk",
     "sorting": {
      "kind": "marketing",
@@ -2199,6 +2242,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2257,6 +2301,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2306,6 +2351,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2363,6 +2409,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2420,6 +2467,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2463,6 +2511,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2506,6 +2555,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2549,6 +2599,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -2595,6 +2646,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -2650,6 +2702,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "notification",
@@ -2687,6 +2740,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "notification",
@@ -2724,6 +2778,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "notification",
@@ -2764,6 +2819,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -2810,6 +2866,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -2853,6 +2910,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -2893,6 +2951,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -2954,6 +3013,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -3008,6 +3068,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -3062,6 +3123,7 @@
     "sender_member_id": "<ids.owner>",
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "team",
@@ -3113,6 +3175,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -3164,6 +3227,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -3219,6 +3283,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -3259,6 +3324,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -3314,6 +3380,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "notification",
@@ -3351,6 +3418,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "notification",
@@ -3388,6 +3456,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "untrusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "notification",
@@ -3431,6 +3500,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -3468,6 +3538,7 @@
     "sender_member_id": null,
     "sender_verified": true,
     "trust": "trusted",
+    "standing": "verified",
     "auto_mail_reason": null,
     "sorting": {
      "kind": "person",
@@ -3532,7 +3603,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -3722,7 +3801,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -3848,7 +3929,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -3974,7 +4057,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -4100,7 +4185,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -4200,7 +4287,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -4338,7 +4427,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -4528,7 +4625,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -4654,7 +4753,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -4780,7 +4881,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -4906,7 +5009,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -5006,7 +5111,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -5144,7 +5251,15 @@
      "spf": "pass",
      "dkim": "gray",
      "dmarc": "gray",
-     "reason": "provider: not signed, or signed by a domain other than From"
+     "reason": "provider: not signed, or signed by a domain other than From",
+     "standing": "suspicious",
+     "signals": [
+      {
+       "code": "reply_to_elsewhere",
+       "text": "Replies would go to birch-pay.example, not birchpartners.example."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -5155,7 +5270,7 @@
      "superseded_by": null
     },
     "latest_triage": {
-     "id": "<triage:BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example/Send corrected invoice>",
+     "id": "<triage:BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example/Send corrected invoice#2>",
      "message_id": "<message:Planner/BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example>",
      "member_id": "<ids.planner>",
      "outcome": "task",
@@ -5283,7 +5398,9 @@
         "spf": "pass",
         "dkim": "gray",
         "dmarc": "gray",
-        "reason": "provider: not signed, or signed by a domain other than From"
+        "reason": "provider: not signed, or signed by a domain other than From",
+        "standing": "suspicious",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -5294,7 +5411,7 @@
         "superseded_by": null
        },
        "latest_triage": {
-        "id": "<triage:BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example/Send corrected invoice>",
+        "id": "<triage:BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example/Send corrected invoice#2>",
         "message_id": "<message:Planner/BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example>",
         "member_id": "<ids.planner>",
         "outcome": "task",
@@ -5369,7 +5486,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "googlemail.com vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": "bounce: mailer-daemon sender",
     "sorting": {
@@ -5477,7 +5602,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "bounce: mailer-daemon sender",
        "sorting": {
@@ -5569,7 +5696,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -5785,7 +5920,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -5912,7 +6049,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -5992,7 +6131,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -6058,7 +6199,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -6132,7 +6275,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -6198,7 +6343,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -6264,7 +6411,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -6346,7 +6495,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "birchpartners.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -6471,7 +6628,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -6543,7 +6702,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "gmail.com vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -6695,7 +6862,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -6767,7 +6936,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "gmail.com vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -6891,7 +7068,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -6963,7 +7142,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "gmail.com vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -7100,7 +7287,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -7172,7 +7361,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -7362,7 +7559,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -7488,7 +7687,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -7614,7 +7815,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -7740,7 +7943,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -7840,7 +8045,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -7978,7 +8185,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -8142,7 +8357,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -8268,7 +8485,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -8394,7 +8613,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -8520,7 +8741,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -8620,7 +8843,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -8758,7 +8983,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -8921,7 +9154,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9048,7 +9283,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9128,7 +9365,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9194,7 +9433,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9268,7 +9509,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9334,7 +9577,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9400,7 +9645,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9482,7 +9729,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "forms.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -9576,7 +9831,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9636,7 +9893,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9696,7 +9955,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9768,7 +10029,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "forms.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -9862,7 +10131,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9922,7 +10193,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -9982,7 +10255,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10054,7 +10329,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "forms.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -10148,7 +10431,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10208,7 +10493,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10268,7 +10555,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10346,7 +10635,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -10479,7 +10776,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10606,7 +10905,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10686,7 +10987,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10752,7 +11055,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10826,7 +11131,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10892,7 +11199,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -10958,7 +11267,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -11040,7 +11351,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -11134,7 +11453,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -11212,7 +11533,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -11343,7 +11672,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -11415,7 +11746,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "cliffbuilders.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -11539,7 +11878,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -11617,7 +11958,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -11763,7 +12112,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -11841,7 +12192,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -11986,7 +12345,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -12081,7 +12442,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -12215,7 +12584,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -12293,7 +12664,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -12438,7 +12817,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -12530,7 +12911,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -12661,7 +13050,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -12739,7 +13130,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -12870,7 +13269,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -12948,7 +13349,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -13064,7 +13473,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -13138,7 +13549,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -13224,7 +13637,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -13318,7 +13739,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -13396,7 +13819,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -13518,7 +13949,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -13590,7 +14023,15 @@
      "spf": "pass",
      "dkim": "fail",
      "dmarc": "fail",
-     "reason": "provider: DKIM failed"
+     "reason": "provider: DKIM failed",
+     "standing": "suspicious",
+     "signals": [
+      {
+       "code": "dkim_failed",
+       "text": "The signature from agency.example did not check out, so the email may have been changed or faked."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -13684,7 +14125,9 @@
         "spf": "pass",
         "dkim": "fail",
         "dmarc": "fail",
-        "reason": "provider: DKIM failed"
+        "reason": "provider: DKIM failed",
+        "standing": "suspicious",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -13756,7 +14199,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -13864,7 +14315,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -13953,7 +14406,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -14088,7 +14549,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -14176,7 +14639,15 @@
      "spf": null,
      "dkim": null,
      "dmarc": null,
-     "reason": "no authentication results we can rely on"
+     "reason": "no authentication results we can rely on",
+     "standing": "unverified",
+     "signals": [
+      {
+       "code": "no_proof",
+       "text": "Nothing proved or disproved who sent it."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -14300,7 +14771,9 @@
         "spf": null,
         "dkim": null,
         "dmarc": null,
-        "reason": "no authentication results we can rely on"
+        "reason": "no authentication results we can rely on",
+        "standing": "unverified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -14386,7 +14859,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-supplies.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": "precedence: bulk",
     "sorting": {
@@ -14509,7 +14990,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "precedence: bulk",
        "sorting": {
@@ -14569,7 +15052,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "precedence: bulk",
        "sorting": {
@@ -14629,7 +15114,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "precedence: bulk",
        "sorting": {
@@ -14701,7 +15188,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-supplies.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": "precedence: bulk",
     "sorting": {
@@ -14824,7 +15319,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "precedence: bulk",
        "sorting": {
@@ -14884,7 +15381,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "precedence: bulk",
        "sorting": {
@@ -14944,7 +15443,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "precedence: bulk",
        "sorting": {
@@ -15016,7 +15517,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -15206,7 +15715,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -15332,7 +15843,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -15458,7 +15971,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -15584,7 +16099,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -15684,7 +16201,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -15822,7 +16341,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": "auto-submitted: auto-replied",
     "sorting": {
@@ -15946,7 +16473,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "auto-submitted: auto-replied",
        "sorting": {
@@ -16024,7 +16553,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -16171,7 +16708,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -16298,7 +16837,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -16378,7 +16919,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -16444,7 +16987,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -16518,7 +17063,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -16584,7 +17131,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -16650,7 +17199,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -16732,7 +17283,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "birchpartners.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -16884,7 +17443,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -16971,7 +17532,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -17070,7 +17633,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "birchpartners.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -17222,7 +17793,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -17309,7 +17882,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -17408,7 +17983,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -17532,7 +18115,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -17604,7 +18189,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "oldco.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -17728,7 +18321,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -17800,7 +18395,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -17982,7 +18585,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -18070,7 +18675,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-supplies.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": "precedence: bulk",
     "sorting": {
@@ -18194,7 +18807,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "precedence: bulk",
        "sorting": {
@@ -18254,7 +18869,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "precedence: bulk",
        "sorting": {
@@ -18314,7 +18931,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": "precedence: bulk",
        "sorting": {
@@ -18386,7 +19005,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -18542,7 +19169,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -18669,7 +19298,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -18749,7 +19380,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -18815,7 +19448,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -18889,7 +19524,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -18955,7 +19592,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -19021,7 +19660,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -19103,7 +19744,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "oldco.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -19218,7 +19867,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -19290,7 +19941,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "oldco.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -19420,7 +20079,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -19492,7 +20153,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "oldco.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -19622,7 +20291,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -19694,7 +20365,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "prospect.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -19802,7 +20481,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -19888,7 +20569,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "prospect.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -20002,7 +20691,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -20076,7 +20767,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -20167,7 +20860,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -20296,7 +20997,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -20371,7 +21074,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -20484,7 +21195,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -20573,7 +21286,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -20719,7 +21440,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -20818,7 +21541,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "datahealth.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -20912,7 +21643,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -20972,7 +21705,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21032,7 +21767,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21104,7 +21841,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "datahealth.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -21198,7 +21943,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21258,7 +22005,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21318,7 +22067,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21390,7 +22141,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "datahealth.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -21484,7 +22243,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21544,7 +22305,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21604,7 +22367,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21679,7 +22444,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -21792,7 +22565,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21869,7 +22644,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -21965,7 +22742,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -22086,7 +22871,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -22163,7 +22950,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -22256,7 +23045,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "unknown-co.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -22350,7 +23147,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -22436,7 +23235,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -22604,7 +23411,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -22706,7 +23515,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -22845,7 +23662,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -22926,7 +23745,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -23060,7 +23887,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -23126,7 +23955,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -23207,7 +24038,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -23341,7 +24180,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -23419,7 +24260,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "verastudio.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -23552,7 +24401,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -23618,7 +24469,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -23696,7 +24549,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -23829,7 +24690,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -23956,7 +24819,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -24036,7 +24901,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -24102,7 +24969,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -24176,7 +25045,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -24242,7 +25113,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -24308,7 +25181,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -24395,7 +25270,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -24524,7 +25407,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -24602,7 +25487,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -24735,7 +25628,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -24862,7 +25757,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -24942,7 +25839,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -25008,7 +25907,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -25082,7 +25983,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -25148,7 +26051,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -25214,7 +26119,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -25296,7 +26203,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "tool.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -25390,7 +26305,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -25462,7 +26379,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "tool.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -25556,7 +26481,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -25628,7 +26555,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "tool.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -25736,7 +26671,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -25822,7 +26759,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "agency.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -25916,7 +26861,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -25988,7 +26935,15 @@
      "spf": "pass",
      "dkim": "pass",
      "dmarc": "pass",
-     "reason": "provider: DKIM pass aligned with From"
+     "reason": "provider: DKIM pass aligned with From",
+     "standing": "verified",
+     "signals": [
+      {
+       "code": "verified",
+       "text": "acme-roofing.example vouched for this email."
+      }
+     ],
+     "sender_check": null
     },
     "auto_mail_reason": null,
     "sorting": {
@@ -26112,7 +27067,9 @@
         "spf": "pass",
         "dkim": "pass",
         "dmarc": "pass",
-        "reason": "provider: DKIM pass aligned with From"
+        "reason": "provider: DKIM pass aligned with From",
+        "standing": "verified",
+        "sender_check": null
        },
        "auto_mail_reason": null,
        "sorting": {
@@ -26442,6 +27399,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26471,6 +27430,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26500,6 +27461,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 7,
     "summary": null,
@@ -26539,6 +27502,11 @@
     "has_new": false,
     "urgent": false,
     "untrusted": true,
+    "standing": "suspicious",
+    "sender_warning": {
+     "label": "May not be from Ben Ortiz",
+     "reason": "Replies would go to birch-pay.example, not birchpartners.example."
+    },
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26583,6 +27551,8 @@
     "has_new": false,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": "Footer done; Dana is happy with it.",
@@ -26622,6 +27592,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26661,6 +27633,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26700,6 +27674,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26739,6 +27715,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26768,6 +27746,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26807,6 +27787,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26846,6 +27828,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26885,6 +27869,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -26924,6 +27910,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 1,
     "summary": null,
@@ -26963,6 +27951,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27002,6 +27992,8 @@
     "has_new": false,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27041,6 +28033,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27080,6 +28074,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27109,6 +28105,8 @@
     "has_new": false,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27138,6 +28136,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27177,6 +28177,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27206,6 +28208,11 @@
     "has_new": true,
     "urgent": false,
     "untrusted": true,
+    "standing": "suspicious",
+    "sender_warning": {
+     "label": "May not be from owner@agency.example",
+     "reason": "The signature from agency.example did not check out, so the email may have been changed or faked."
+    },
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27235,6 +28242,8 @@
     "has_new": false,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27274,6 +28283,8 @@
     "has_new": false,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27309,6 +28320,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "unverified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27348,6 +28361,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 3,
     "summary": null,
@@ -27377,6 +28392,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27416,6 +28433,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27465,6 +28484,8 @@
     "has_new": false,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27504,6 +28525,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27543,6 +28566,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27582,6 +28607,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27611,6 +28638,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27640,6 +28669,8 @@
     "has_new": false,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27679,6 +28710,8 @@
     "has_new": false,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27708,6 +28741,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27737,6 +28772,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27776,6 +28813,8 @@
     "has_new": false,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27815,6 +28854,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27854,6 +28895,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27893,6 +28936,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27922,6 +28967,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27951,6 +28998,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -27980,6 +29029,8 @@
     "has_new": true,
     "urgent": false,
     "untrusted": false,
+    "standing": "verified",
+    "sender_warning": null,
     "draft_ready": false,
     "attachment_count": 0,
     "summary": null,
@@ -28040,6 +29091,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -28072,7 +29125,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "oldco.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -28133,6 +29194,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -28171,7 +29234,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -28222,6 +29293,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<ids.acme>",
@@ -28269,7 +29342,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -28385,7 +29466,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -28501,7 +29590,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -28617,7 +29714,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -28709,7 +29814,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -28849,6 +29962,11 @@
    "state": "needs_you",
    "urgent": false,
    "untrusted": true,
+   "standing": "suspicious",
+   "sender_warning": {
+    "label": "May not be from Ben Ortiz",
+    "reason": "Replies would go to birch-pay.example, not birchpartners.example."
+   },
    "candidates": [
     {
      "project_id": "<ids.birch>",
@@ -28890,7 +30008,15 @@
       "reason": "provider: not signed, or signed by a domain other than From",
       "spf": "pass",
       "dkim": "gray",
-      "dmarc": "gray"
+      "dmarc": "gray",
+      "standing": "suspicious",
+      "signals": [
+       {
+        "code": "reply_to_elsewhere",
+        "text": "Replies would go to birch-pay.example, not birchpartners.example."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -28906,7 +30032,7 @@
      "html_body": null,
      "attachments": [],
      "triage": {
-      "id": "<triage:BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example/Send corrected invoice>",
+      "id": "<triage:BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example/Send corrected invoice#2>",
       "outcome": "task",
       "urgent": false,
       "summary": "Send corrected invoice",
@@ -28990,6 +30116,8 @@
    "state": "handled",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<ids.acme>",
@@ -29043,7 +30171,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29180,7 +30316,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29258,7 +30402,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29322,7 +30474,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29394,7 +30554,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29458,7 +30626,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29522,7 +30698,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29604,6 +30788,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<ids.birch>",
@@ -29645,7 +30831,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "birchpartners.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29725,6 +30919,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Bob Plumbing>",
@@ -29772,7 +30968,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "gmail.com vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29851,6 +31055,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Bob Plumbing>",
@@ -29891,7 +31097,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "gmail.com vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -29970,6 +31184,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Bob Plumbing>",
@@ -30017,7 +31233,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "gmail.com vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -30084,6 +31308,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -30116,7 +31342,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -30189,6 +31423,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Vera Studio>",
@@ -30235,7 +31471,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -30312,6 +31556,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Cliff Builders>",
@@ -30352,7 +31598,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "cliffbuilders.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -30429,6 +31683,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Vera Studio>",
@@ -30475,7 +31731,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -30552,6 +31816,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Vera Studio>",
@@ -30598,7 +31864,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -30688,6 +31962,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Vera Studio>",
@@ -30737,7 +32013,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -30800,6 +32084,8 @@
    "state": "handled",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Vera Studio>",
@@ -30846,7 +32132,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -30937,6 +32231,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Vera Studio>",
@@ -30983,7 +32279,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31060,6 +32364,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Vera Studio>",
@@ -31106,7 +32412,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31171,6 +32485,8 @@
    "state": "handled",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -31209,7 +32525,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31275,7 +32599,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "prospect.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31347,6 +32679,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -31379,7 +32713,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31452,6 +32794,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -31490,7 +32834,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31555,6 +32907,11 @@
    "state": "new",
    "urgent": false,
    "untrusted": true,
+   "standing": "suspicious",
+   "sender_warning": {
+    "label": "May not be from owner@agency.example",
+    "reason": "The signature from agency.example did not check out, so the email may have been changed or faked."
+   },
    "candidates": [],
    "messages": [
     {
@@ -31587,7 +32944,15 @@
       "reason": "provider: DKIM failed",
       "spf": "pass",
       "dkim": "fail",
-      "dmarc": "fail"
+      "dmarc": "fail",
+      "standing": "suspicious",
+      "signals": [
+       {
+        "code": "dkim_failed",
+        "text": "The signature from agency.example did not check out, so the email may have been changed or faked."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31638,6 +33003,8 @@
    "state": "handled",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -31670,7 +33037,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31765,6 +33140,8 @@
    "state": "handled",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -31800,7 +33177,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31872,6 +33257,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "unverified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -31904,7 +33291,15 @@
       "reason": "no authentication results we can rely on",
       "spf": null,
       "dkim": null,
-      "dmarc": null
+      "dmarc": null,
+      "standing": "unverified",
+      "signals": [
+       {
+        "code": "no_proof",
+        "text": "Nothing proved or disproved who sent it."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -31996,6 +33391,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<ids.birch>",
@@ -32037,7 +33434,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "birchpartners.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -32117,7 +33522,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "birchpartners.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -32210,6 +33623,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<ids.acme>",
@@ -32257,7 +33672,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -32336,6 +33759,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -32368,7 +33793,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "oldco.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -32453,6 +33886,8 @@
    "state": "handled",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<ids.acme>",
@@ -32500,7 +33935,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -32593,6 +34036,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -32625,7 +34070,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "oldco.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -32698,6 +34151,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -32730,7 +34185,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "oldco.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -32803,6 +34266,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -32835,7 +34300,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "oldco.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -32896,6 +34369,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<ids.acme>",
@@ -32948,7 +34423,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33015,6 +34498,8 @@
    "state": "handled",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -33050,7 +34535,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33146,6 +34639,8 @@
    "state": "handled",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -33181,7 +34676,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33256,6 +34759,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -33291,7 +34796,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33366,7 +34879,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33438,6 +34959,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -33470,7 +34993,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "unknown-co.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33543,6 +35074,8 @@
    "state": "handled",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Cliff Builders>",
@@ -33604,7 +35137,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33681,6 +35222,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Vera Studio>",
@@ -33735,7 +35278,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33798,6 +35349,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Vera Studio>",
@@ -33847,7 +35400,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33908,7 +35469,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "verastudio.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -33985,6 +35554,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<project:Cliff Builders>",
@@ -34034,7 +35605,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -34085,6 +35664,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<ids.acme>",
@@ -34137,7 +35718,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -34204,6 +35793,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [],
    "messages": [
     {
@@ -34236,7 +35827,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "agency.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {
@@ -34287,6 +35886,8 @@
    "state": "new",
    "urgent": false,
    "untrusted": false,
+   "standing": "verified",
+   "sender_warning": null,
    "candidates": [
     {
      "project_id": "<ids.acme>",
@@ -34334,7 +35935,15 @@
       "reason": "provider: DKIM pass aligned with From",
       "spf": "pass",
       "dkim": "pass",
-      "dmarc": "pass"
+      "dmarc": "pass",
+      "standing": "verified",
+      "signals": [
+       {
+        "code": "verified",
+        "text": "acme-roofing.example vouched for this email."
+       }
+      ],
+      "check": null
      },
      "auto_mail_reason": null,
      "sorting": {

@@ -19,8 +19,9 @@ import type {
   InboxAttachment, InboxCandidate, InboxChannel, InboxMeeting, InboxMeetingSummary, InboxReminder, InboxSorting, TaskLinkRelation, InboxLinkedTask, InboxMessage, InboxPerson, InboxSummary, InboxTab,
   InboxLatestCode, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MessageStatus, ProjectSource, RememberableSender, RoutingBasis,
   SetThreadProjectRequest, SetThreadProjectResult, TaskSourceEmails, ThreadProject, TriageOutcome, TrustLevel,
-  InboxPlan, InboxPlanItem, InboxReplyPoint, InboxQuestion,
+  InboxPlan, InboxPlanItem, InboxReplyPoint, InboxQuestion, SenderWarning,
 } from './inbox-types';
+import { senderCheckOf, senderWarning, standingOf } from './sender-standing';
 import type { TriageCategory } from './outreach';
 import { comms } from '@/lib/communications/db';
 import { memberTriagesInbox, ownerColumnRead, ownersReadPersonalInboxes, readableInboxIdsFor } from './inbox-visibility';
@@ -377,6 +378,8 @@ interface ThreadEntry {
   flags: ThreadFlags;
   sender: { name: string; address: string } | null;
   senders: { name: string; address: string }[];
+  /** The red pill when a message in it is suspicious. */
+  warning: SenderWarning | null;
 }
 
 /** Every thread in the given inboxes with its messages' states, newest activity first. */
@@ -434,6 +437,7 @@ async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], pr
         outcome: triageRow?.outcome ?? null,
         urgent: triageRow?.urgent ?? false,
         trust: trustOf(message.auth),
+        standing: standingOf(message.auth).standing,
         kind: message.kind,
         topic: message.topic,
         category: triageRow?.category ?? null,
@@ -455,6 +459,8 @@ async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], pr
       }),
       sender: senderByMessage.get(list[list.length - 1].id) ?? null,
       senders: threadSenders,
+      // The outer From is what was checked, so it is the one named.
+      warning: senderWarning(list.map((message) => ({ sender: fromByMessage.get(message.id) ?? null, ...standingOf(message.auth) }))),
     });
   }
   return entries.sort((a, b) => (a.thread.last_message_at < b.thread.last_message_at ? 1 : a.thread.last_message_at > b.thread.last_message_at ? -1 : 0));
@@ -630,6 +636,8 @@ export async function listThreads(ctx: InboxContext, filters: ThreadListFilters)
       has_new: entry.flags.has_new,
       urgent: entry.flags.urgent,
       untrusted: entry.flags.untrusted,
+      standing: entry.flags.standing,
+      sender_warning: entry.warning,
       draft_ready: entry.flags.draft_ready,
       // A file a reply sent again (the same bytes) counts once.
       attachment_count: new Set(attachments.filter((row) => ids.has(row.message_id)).map((row) => row.sha256 ?? row.id)).size,
@@ -826,6 +834,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
       ...messages.map((row) => row.reviewed_by as string | null),
       ...messages.map((row) => row.forwarded_by_member_id as string | null),
       ...answerRows.map((row) => row.answered_by),
+      ...messages.map((row) => senderCheckOf(row.auth)?.by),
       meetingRow?.dismissed_by,
     ]),
     thread.project_address_id
@@ -852,11 +861,13 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
       outcome: (triageRow?.outcome as TriageOutcome | undefined) ?? null,
       urgent: Boolean(triageRow?.urgent),
       trust: trustOf(auth),
+      standing: standingOf(auth).standing,
       kind: (row.kind as MailKind | null) ?? null,
       topic: (row.topic as MailTopic | null) ?? null,
       category: (triageRow?.category as TriageCategory | null | undefined) ?? null,
       ever_work: everWork.has(id),
     });
+    const check = senderCheckOf(auth);
     const memberId = (triageRow?.member_id as string | null) ?? null;
     const reviewedBy = (row.reviewed_by as string | null) ?? null;
     const forwardedBy = (row.forwarded_by_member_id as string | null) ?? null;
@@ -883,6 +894,8 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
         spf: (auth.spf as string | null) ?? null,
         dkim: (auth.dkim as string | null) ?? null,
         dmarc: (auth.dmarc as string | null) ?? null,
+        ...standingOf(auth),
+        check: check ? { verdict: check.verdict, by: people.get(check.by) ?? 'Someone', at: check.at } : null,
       },
       auto_mail_reason: (row.auto_mail_reason as string | null) ?? null,
       sorting: row.kind ? {
@@ -1020,6 +1033,8 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
     state: flags.state,
     urgent: flags.urgent,
     untrusted: flags.untrusted,
+    standing: flags.standing,
+    sender_warning: senderWarning(presented.map((message) => ({ sender: message.from, ...standingOf(message.trust) }))),
     candidates: candidateList,
     messages: presented,
     // A teammate's forward offers the original sender, never the teammate.

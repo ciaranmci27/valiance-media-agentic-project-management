@@ -7,6 +7,7 @@
 
 import type { CandidateReason } from './mapping';
 import type { TriageCategory } from './outreach';
+import type { SenderStanding, SenderSignal } from './sender-standing';
 
 /**
  * Views (where a thread lives: Inbox, FYI, Updates, Codes, Filtered), then
@@ -46,6 +47,13 @@ export function isAgentChoice(source: ProjectSource | null | undefined): boolean
   return source === 'inferred' || source === 'guessed';
 }
 export type TrustLevel = 'trusted' | 'untrusted' | 'unknown';
+export type { SenderStanding, SenderSignal };
+
+/** A suspicious thread's red pill and why, in plain words: "May not be from Dana Lee". */
+export interface SenderWarning {
+  label: string;
+  reason: string;
+}
 /**
  * What decided a message's project candidates. sender: its From address.
  * The other two only for mail from a verified teammate: forwarded_original,
@@ -165,6 +173,10 @@ export interface InboxThreadSummary {
   has_new: boolean;
   urgent: boolean;
   untrusted: boolean;
+  /** The worst sender standing in it (sender-standing.ts). Left out by older servers. */
+  standing?: SenderStanding;
+  /** Set when that is suspicious: the only red sender state. */
+  sender_warning?: SenderWarning | null;
   /** The agent wrote a reply draft that nobody has copied yet: it keeps the thread in the Inbox. */
   draft_ready: boolean;
   attachment_count: number;
@@ -309,7 +321,14 @@ export interface InboxMessage {
   /** Who wrote the email a teammate forwarded (forwarded_original only); shown as the sender. */
   original_sender: { address: string; name: string } | null;
   /** The verdict on the outer message (From), whatever the routing basis. */
-  trust: { level: TrustLevel; reason: string | null; spf: string | null; dkim: string | null; dmarc: string | null };
+  trust: {
+    level: TrustLevel; reason: string | null; spf: string | null; dkim: string | null; dmarc: string | null;
+    /** Who the sender is to us, and why (sender-standing.ts). Left out by older servers and the demo: read from level. */
+    standing?: SenderStanding;
+    signals?: SenderSignal[];
+    /** A person's word on it: "This is really them" (real) or "Report as fake" (fake). */
+    check?: { verdict: 'real' | 'fake'; by: string; at: string } | null;
+  };
   auto_mail_reason: string | null;
   /** How it was sorted on arrival; null for mail from before sorting. */
   sorting: InboxSorting | null;
@@ -434,6 +453,8 @@ export interface InboxThreadDetail {
   state: ThreadState;
   urgent: boolean;
   untrusted: boolean;
+  standing?: SenderStanding;
+  sender_warning?: SenderWarning | null;
   candidates: InboxCandidate[];
   messages: InboxMessage[];
   senders: RememberableSender[];

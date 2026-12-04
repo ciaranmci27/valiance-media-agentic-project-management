@@ -171,6 +171,8 @@ export class FakeStorage {
   /** Called with each delete request's paths before it is applied. */
   onRemove?: (paths: string[]) => Promise<void>;
   listCalls = 0;
+  /** createSignedUrls calls (one per many links). */
+  signCalls = 0;
 
   handler = async (request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> => {
     if (!url.pathname.startsWith('/storage/v1/')) return false;
@@ -180,6 +182,15 @@ export class FakeStorage {
     };
     const path = decodeURIComponent(url.pathname.slice('/storage/v1/'.length));
     let match: RegExpExecArray | null;
+    if ((match = /^object\/sign\/([^/]+)$/.exec(path)) && request.method === 'POST') {
+      // Many signed links in one call (createSignedUrls).
+      const { paths } = JSON.parse((await readBody(request)).toString() || '{}') as { paths: string[] };
+      this.signCalls++;
+      send(200, paths.map((name) => (this.objects.has(`${match![1]}/${name}`)
+        ? { path: name, signedURL: `/object/sign/${match![1]}/${name}?token=signed-${Date.now()}`, error: null }
+        : { path: name, signedURL: null, error: 'Either the object does not exist or you do not have access to it' })));
+      return true;
+    }
     if ((match = /^object\/sign\/([^/]+)\/(.+)$/.exec(path)) && request.method === 'POST') {
       const key = `${match[1]}/${match[2]}`;
       if (!this.objects.has(key)) { send(400, { statusCode: '404', error: 'not_found', message: 'Object not found' }); return true; }
@@ -249,6 +260,12 @@ export class FakeStorage {
         this.objects.set(key, { bytes: await readBody(request), contentType: String(request.headers['content-type'] ?? '') });
         this.uploads++;
         send(200, { Key: key, Id: key });
+        return true;
+      }
+      if (request.method === 'HEAD') {
+        // exists(): a bare status.
+        response.writeHead(this.objects.has(key) ? 200 : 404);
+        response.end();
         return true;
       }
       if (request.method === 'GET') {

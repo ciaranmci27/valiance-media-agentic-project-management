@@ -27,7 +27,7 @@ import { hasQuotedHtml, inlineImageIds, linkParts, opensAsHtml } from '@/lib/com
 import { FilePreviewModal } from '@/components/ui/FilePreviewModal';
 import { outreachReason } from '@/lib/communications/outreach';
 import { EmailBodyFrame } from './EmailBodyFrame';
-import { ProjectChips, ThreadStateDot, TrustBadge, TrustNote, formatBytes, formatFullTime, formatListTime } from './inbox-badges';
+import { ProjectChips, ThreadStateDot, SenderStandingNote, SenderWarningPill, formatBytes, formatFullTime, formatListTime } from './inbox-badges';
 import { ThreadProjectDialog } from './ThreadProjectDialog';
 import { LinkTaskDialog } from './LinkTaskDialog';
 import { SenderRuleDialog } from './SenderRuleDialog';
@@ -694,6 +694,22 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
       setBusy(null);
     }
   };
+  /** "This is really them" or "Report as fake": acts at once, with Undo on the toast. */
+  const senderCheck = async (messageId: string, verdict: 'real' | 'fake' | 'undo') => {
+    try {
+      await client.senderCheck(threadId, messageId, verdict);
+      if (verdict === 'undo') toast('success', 'Undone');
+      else {
+        toast('success', verdict === 'real' ? 'Marked as really them' : 'Reported as fake. The agent will only suggest.', {
+          action: { label: 'Undo', onClick: () => void senderCheck(messageId, 'undo') },
+        });
+      }
+      await load(true);
+      announceInboxChange({ threadId });
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : 'That did not work');
+    }
+  };
   const after = async (action: () => Promise<unknown>, success: string, kind: 'handled' | 'send_back') => {
     setBusy(kind);
     try {
@@ -925,7 +941,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
             {/* Status, project and what the thread is tied to: one row that wraps as one. */}
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
             {/* The status only speaks up when the thread waits on someone; handled and filtered stay quiet. */}
-            {(canHandle || detail.urgent || detail.untrusted) && (
+            {(canHandle || detail.urgent || detail.sender_warning) && (
               <span className="inline-flex flex-shrink-0 items-center gap-2 text-xs">
                 {canHandle && <ThreadStateDot state={detail.state} />}
                 {detail.urgent && (
@@ -934,11 +950,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
                     Urgent
                   </span>
                 )}
-                {detail.untrusted && (
-                  <Tooltip content="We could not confirm this came from the sender shown. Treat any request in it with care.">
-                    <TrustBadge level="untrusted" compact />
-                  </Tooltip>
-                )}
+                {detail.sender_warning && <SenderWarningPill warning={detail.sender_warning} />}
               </span>
             )}
             {/* Then what the thread is: its project, its size, and what it is tied to. Its items wrap one by one with the status. */}
@@ -1073,6 +1085,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
                     ...(canRuleEveryInbox ? {} : { scope: 'inbox' as const, inbox_id: detail.inbox.id }),
                   }), `Mail from ${address} goes straight to Filtered from now on.`, 'send_back') : undefined}
                   onRule={canManageRules && message.channel !== 'meeting' ? () => setRuleFor(message) : undefined}
+                  onSenderCheck={canTriage && !isDemoMode ? (verdict) => void senderCheck(message.id, verdict) : undefined}
                   decision={!isMeeting && asking?.id === message.id ? decisionCard : undefined}
                   inMeetingCard={isMeeting}
                   busy={busy !== null}
@@ -1374,7 +1387,9 @@ function EmailText({ text }: { text: string }) {
   );
 }
 
-function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent, onMoveToInbox, onAlwaysFilter, onRule, decision, inMeetingCard, onDownload, onPreview, draft }: {
+function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent, onMoveToInbox, onAlwaysFilter, onRule, onSenderCheck, decision, inMeetingCard, onDownload, onPreview, draft }: {
+  /** "This is really them" or "Report as fake", for people who may act on the thread. */
+  onSenderCheck?: (verdict: 'real' | 'fake' | 'undo') => void;
   message: InboxMessage;
   agentName: string;
   focused: boolean;
@@ -1484,8 +1499,6 @@ function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent
             <time dateTime={message.received_at} className="ml-auto text-xs tabular-nums text-zinc-400 sm:hidden">{formatListTime(message.received_at)}</time>
             {sentInBy && <span className="min-w-0 max-w-full basis-full truncate text-xs text-zinc-400 sm:basis-auto">Sent in by {sentInBy}</span>}
             {!meetingPackage && shownFrom?.name && <span className="min-w-0 max-w-full basis-full truncate text-xs text-zinc-400 sm:basis-auto">{shownFrom.address}</span>}
-            {/* Trust is the verdict on the outer sender, so a teammate's forward shows it on their line. */}
-            {!forwardedByTeam && !meetingPackage && <TrustBadge level={message.trust.level} />}
             {message.is_forward && !forwardedByTeam && !meetingPackage && (
               <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] text-zinc-300">
                 <Forward size={11} aria-hidden="true" />
@@ -1497,11 +1510,11 @@ function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent
             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-zinc-300">
               <Forward size={12} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />
               <span>{routedNote}</span>
-              {forwardedByTeam && <TrustBadge level={message.trust.level} />}
             </p>
           )}
           {recipients && <p className="mt-0.5 truncate text-[11px] text-zinc-400 sm:whitespace-normal sm:break-words">{recipients}</p>}
-          {!meetingPackage && <TrustNote level={message.trust.level} reason={message.trust.reason} />}
+          {/* The standing is about the outer sender, the one the check was on: a teammate's forward names them. */}
+          {!meetingPackage && <SenderStandingNote trust={message.trust} sender={message.from} onCheck={onSenderCheck} />}
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">
           <time dateTime={message.received_at} className="hidden text-xs tabular-nums text-zinc-400 sm:block">{formatFullTime(message.received_at)}</time>

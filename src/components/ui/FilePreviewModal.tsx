@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Download, Pencil } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Pencil } from 'lucide-react';
+import { IconButton } from '@/components/ui/IconButton';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import Modal from '@/components/ui/Modal';
@@ -49,6 +50,8 @@ interface FilePreviewModalProps {
   onClose: () => void;
   file: { name: string; file_url: string; mime_type: string } | null;
   onEdit?: (file: { name: string; file_url: string; mime_type: string }) => void;
+  /** One of several (a chat message's photos): "2 of 4" with previous and next, also on the arrow keys. */
+  position?: { index: number; count: number; onPrev: () => void; onNext: () => void };
 }
 
 const TEXT_EXTENSIONS = ['.js', '.ts', '.jsx', '.tsx', '.css', '.scss', '.py', '.rb', '.go', '.rs', '.java', '.c', '.cpp', '.h', '.sh', '.bash', '.yml', '.yaml', '.toml', '.ini', '.env', '.sql', '.graphql', '.vue', '.svelte', '.md', '.txt', '.csv', '.json', '.xml', '.html', '.htm'];
@@ -153,7 +156,7 @@ function SpreadsheetTable({ rows }: { rows: string[][] }) {
   );
 }
 
-export function FilePreviewModal({ isOpen, onClose, file, onEdit }: FilePreviewModalProps) {
+export function FilePreviewModal({ isOpen, onClose, file, onEdit, position }: FilePreviewModalProps) {
   const [content, setContent] = useState<string | null>(null);
   // The page's script nonce: an HTML preview's own scripts run only with it (srcdoc takes the page's policy).
   const nonce = useScriptNonce();
@@ -213,6 +216,20 @@ export function FilePreviewModal({ isOpen, onClose, file, onEdit }: FilePreviewM
         .finally(() => setLoading(false));
     }
   }, [isOpen, file]);
+
+  const onPrev = position?.onPrev;
+  const onNext = position?.onNext;
+  const several = !!position && position.count > 1;
+  useEffect(() => {
+    if (!isOpen || !several) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === 'ArrowLeft') { event.preventDefault(); onPrev?.(); }
+      if (event.key === 'ArrowRight') { event.preventDefault(); onNext?.(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, several, onPrev, onNext]);
 
   if (!file) return null;
 
@@ -353,6 +370,13 @@ export function FilePreviewModal({ isOpen, onClose, file, onEdit }: FilePreviewM
 
       {/* Footer actions */}
       <div className="flex items-center justify-end gap-2 mt-4 pt-4 border-t border-white/[0.08]">
+        {several && position && (
+          <div className="mr-auto flex items-center gap-1">
+            <IconButton icon={<ChevronLeft />} label="Previous" onClick={position.onPrev} disabled={position.index === 0} />
+            <span className="text-xs tabular-nums text-zinc-400">{position.index + 1} of {position.count}</span>
+            <IconButton icon={<ChevronRight />} label="Next" onClick={position.onNext} disabled={position.index === position.count - 1} />
+          </div>
+        )}
         {canEdit && (
           <button
             onClick={() => onEdit!(file)}

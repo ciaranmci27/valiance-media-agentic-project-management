@@ -4,7 +4,8 @@ import { useSyncExternalStore } from 'react';
 import { invalidateTables, setReadData, peekRead } from '@/lib/query-cache';
 import { appChatThreadRead, appChatUnreadRead, appChatsRead, APP_CHAT_TABLES } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
-import type { AppChatContext, AppChatMessageView, AppChatSendInput, AppChatThread } from './app-chat';
+import type { AppChatContext, AppChatMessageView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread } from './app-chat';
+import type { AppChatFileInput, AppChatFileView } from './app-files-shared';
 
 /**
  * In-app chat in the browser: opening the Ask panel from anywhere, and the
@@ -39,9 +40,18 @@ export interface OutboxItem {
   agentId: string;
   text: string;
   context: AppChatContext | null;
+  /** What it points at (@-mentions and the page chip), shown on it at once. */
+  refs: AppChatRef[];
+  /** The message it quotes. */
+  quoteOf: string | null;
   at: string;
   state: 'sending' | 'failed';
   error?: string;
+  /** Files uploaded for it, and how they look until it is saved (local previews). */
+  files?: AppChatFileInput[];
+  previews?: AppChatFileView[];
+  /** Try again on a message with files: that message, whose stored files go again. */
+  retryOf?: string;
 }
 
 let outbox: OutboxItem[] = [];
@@ -69,11 +79,17 @@ function placeSaved(agentId: string, message: AppChatMessageView) {
 async function deliver(item: OutboxItem): Promise<void> {
   const body: AppChatSendInput = {
     agent_id: item.agentId, text: item.text, client_id: item.clientId,
-    ...(item.context ? { context: item.context.kind === 'task' ? { task_id: item.context.id } : { project_id: item.context.id } } : {}),
+    // With refs, the server takes the first task or project as the context too; old callers send context alone.
+    ...(item.refs.length
+      ? { refs: item.refs.map((ref) => ({ kind: ref.kind, id: ref.id })) }
+      : item.context ? { context: item.context.kind === 'task' ? { task_id: item.context.id } : { project_id: item.context.id } } : {}),
+    ...(item.quoteOf ? { quote_of: item.quoteOf } : {}),
+    ...(item.files?.length ? { files: item.files } : item.retryOf ? { retry_of: item.retryOf } : {}),
   };
   try {
     const sent = await workspaceApi<{ message: AppChatMessageView }>('/api/workspace/app-chat/messages', { method: 'POST', body });
-    placeSaved(item.agentId, sent.message);
+    // Its photos keep their local previews until the thread brings their links.
+    placeSaved(item.agentId, { ...sent.message, attachments: sent.message.attachments.map((file) => (file.url ? file : { ...file, url: item.previews?.[file.index]?.url ?? null })) });
     outbox = outbox.filter((entry) => entry.clientId !== item.clientId);
     emit();
     invalidateTables([...APP_CHAT_TABLES]);
@@ -86,8 +102,14 @@ async function deliver(item: OutboxItem): Promise<void> {
 }
 
 /** Sends a message: it shows at once (Sending), then as saved, or Not sent with Retry. */
-export function sendAppChat(agentId: string, text: string, context: AppChatContext | null): void {
-  const item: OutboxItem = { clientId: newClientId(), agentId, text, context, at: new Date().toISOString(), state: 'sending' };
+export function sendAppChat(agentId: string, text: string, context: AppChatContext | null, extra: { refs?: AppChatRef[]; quoteOf?: string | null; files?: AppChatFileInput[]; previews?: AppChatFileView[]; retryOf?: string } = {}): void {
+  const refs = extra.refs ?? [];
+  // The context shown on it at once: the first task or project it points at, else the one given.
+  const first = refs.find((ref) => ref.kind === 'task' || ref.kind === 'project');
+  const shown: AppChatContext | null = first ? { kind: first.kind as 'task' | 'project', id: first.id, name: first.name, path: first.path } : context;
+  const item: OutboxItem = { clientId: newClientId(), agentId, text, context: shown, refs, quoteOf: extra.quoteOf ?? null, at: new Date().toISOString(), state: 'sending',
+    ...(extra.files?.length ? { files: extra.files, previews: extra.previews ?? [] } : {}),
+    ...(extra.retryOf ? { retryOf: extra.retryOf, previews: extra.previews ?? [] } : {}) };
   outbox = [...outbox, item];
   emit();
   void deliver(item);
@@ -126,4 +148,55 @@ export async function markAppChatRead(agentId: string, seenOnly = false): Promis
   } catch {
     // Read state is a convenience: the next refresh puts it right.
   }
+}
+
+// ── Things to point at ───────────────────────────────────────────────────
+
+/** Searches what the person may point a message at (q empty: recent ones); with agentId, each says whether that agent may open it. */
+export async function searchChatRefs(q: string, agentId: string | null): Promise<AppChatRefItem[]> {
+  const params = new URLSearchParams({ q });
+  if (agentId) params.set('agent_id', agentId);
+  const data = await workspaceApi<{ results: AppChatRefItem[] }>(`/api/workspace/app-chat/refs?${params}`);
+  return data.results;
+}
+
+/**
+ * The records answers point at, for the cards under them: one read for every
+ * id on screen not looked up yet (20 at a time), remembered for the session.
+ * An id the person cannot open (or that is not a record) stays null: no card.
+ */
+const refItems = new Map<string, AppChatRefItem | null>();
+const refPending = new Set<string>();
+const refListeners = new Set<() => void>();
+let refVersion = 0;
+const refEmit = () => { refVersion++; refListeners.forEach((listener) => listener()); };
+
+export function useChatRefItems(ids: readonly string[]): Map<string, AppChatRefItem | null> {
+  useSyncExternalStore((listener) => { refListeners.add(listener); return () => { refListeners.delete(listener); }; }, () => refVersion, () => refVersion);
+  const missing = ids.filter((id) => !refItems.has(id) && !refPending.has(id));
+  if (missing.length && typeof window !== 'undefined') {
+    missing.forEach((id) => refPending.add(id));
+    queueMicrotask(() => {
+      for (let i = 0; i < missing.length; i += 20) {
+        const chunk = missing.slice(i, i + 20);
+        workspaceApi<{ results: AppChatRefItem[] }>(`/api/workspace/app-chat/refs?ids=${chunk.join(',')}`)
+          .then((data) => {
+            const byId = new Map(data.results.map((item) => [item.id.toLowerCase(), item]));
+            for (const id of chunk) refItems.set(id, byId.get(id) ?? null);
+          })
+          .catch(() => { for (const id of chunk) refItems.set(id, null); })
+          .finally(() => { chunk.forEach((id) => refPending.delete(id)); refEmit(); });
+      }
+    });
+  }
+  return refItems;
+}
+
+/** These records as the person may open them now, each with whether the agent may (a chip from the page, a restored draft); the rest are left out. */
+export async function checkChatRefs(ids: readonly string[], agentId: string | null): Promise<AppChatRefItem[]> {
+  if (!ids.length) return [];
+  const params = new URLSearchParams({ ids: ids.slice(0, 20).join(',') });
+  if (agentId) params.set('agent_id', agentId);
+  const data = await workspaceApi<{ results: AppChatRefItem[] }>(`/api/workspace/app-chat/refs?${params}`);
+  return data.results;
 }

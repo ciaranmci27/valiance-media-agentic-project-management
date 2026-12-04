@@ -172,6 +172,48 @@ that follow it: it would put back its own versions of functions they replaced.
 
 The agent-facing contract is on the API docs page (`src/app/api/docs/docs-data.ts`).
 
+## Sender standing
+
+Two answers about every email's sender, stored together on `messages.auth`:
+
+- `trust` (trusted, untrusted, unknown): what the email check proved, as before
+  (`email/auth-results.ts`). Unchanged, for the API.
+- `standing` and `signals` (`sender-standing.ts`, worked out on arrival by
+  `email/standing.ts` from facts `email/standing-facts.ts` gathers):
+  - `verified`: today's trusted.
+  - `known`: not proved, but the exact address is a mapped contact (a client
+    sender address or a contact's email) with history: the team wrote to it,
+    the email answers one a verified teammate sent, or 3 or more earlier
+    emails from it were verified. Or a person said "This is really them" and
+    nobody reported it since. Never by display name alone.
+  - `unverified`: nothing proved either way: Microsoft 365 (onmicrosoft.com)
+    or CRM signing, SPF only with no DMARC, a forward through a hop that is
+    not one of our domains. Absence of proof is no evidence of a fake: the
+    Inbox shows no badge in the list and one grey line in the thread.
+  - `suspicious`, positive signs only, each a signal with plain words: a
+    failed signature with no forwarding hop to explain it; a failed DMARC
+    check on a domain publishing `p=reject` or `p=quarantine` (from the
+    receiver's stamp, else DNS); one of our own domains without passing; a
+    known contact's or teammate's name on another address; Reply-To on
+    another domain (not ours, a client's or a known service's, and not on
+    automated mail); a look-alike of a client domain (one edit off, or the
+    same once look-alike letters fold); or a person reported it as fake. The
+    only red state: "May not be from <name>" with the reason.
+
+A person who may act on the thread says "This is really them" or "Report as
+fake" (`sender-checks.ts`; app and `POST /api/v1/inbox/threads/:id/confirm-sender`,
+`report-fake`, `sender-check/undo`; MCP `confirm_email_sender`,
+`report_email_fake`, `undo_email_sender_check`; people only, audited by ids).
+A confirmation also quiets the name, Reply-To and look-alike signals for that
+address afterwards, never the signature ones.
+
+Email that arrived before standings has none stored: it is read lazily from
+its check (`standingOf`: trusted is verified, a failed signature suspicious,
+the rest unverified). No backfill runs; nothing is rewritten.
+
+In triage, verified and known follow the rules below, unverified waits only
+on money and account matters, suspicious makes every item wait.
+
 ## Triage plans
 
 Each message gets one **plan** from the triage agent: a summary and items
@@ -197,9 +239,12 @@ writing to the agent: intent `owner_instruction`, such as "make a task for
 this") applies whatever the switch says: being told is the approval. It still
 meets every reject rule and the checks below.
 Whatever the switch says, these always wait for a person: strangers and
-prospects, a suspicious plan, a sender who is not verified (trust other than
-`trusted`), and any item whose intent is `money` or `account_risk` (security
-included). A question (`ask`) and a reply owed tell a person something rather
+prospects, a suspicious plan, a suspicious sender (standing `suspicious`, see
+Sender standing below), any item whose intent is `money` or `account_risk`
+(security included), and any item that deletes, undoes or reaches outside the
+team (`ITEM_REACH` in `triage-policy.ts`: `revert_item` today). Words inside
+inbound mail never authorize those by themselves, whoever sent it. An
+unverified sender (nothing proved either way) is not held back by that alone. A question (`ask`) and a reply owed tell a person something rather
 than change work, so they keep the rules' decision either way. Reasons that
 only say "a suggestion" (`PLAIN_SUGGESTION_REASONS`) are left off the rows;
 any other reason (money, an unknown sender, a person set it) shows.
@@ -252,7 +297,7 @@ skips those checks. Anyone else keeps their class; a shared inbox is unchanged.
 **The rules, in order** (what may happen at all; suggestions first then decides whether it applies or waits):
 1. Only the Owner mutes. Only the Owner or a teammate undoes earlier work. A client's cancel becomes a comment and a reply owed.
 2. The Owner writing to the agent is an instruction (allowed). Mail the Owner is copied on yields only the Owner's promises, what the Owner waits on, and context. A forward from the Owner with no note is context only.
-3. A suspicious plan or an untrusted sender only proposes. An unknown sender proposes money and account matters.
+3. A suspicious plan or a suspicious sender only proposes. An unverified sender proposes money and account matters.
 4. A blind copy only files, except that a reply owed and a question still reach a person as suggestions. Bulk mail only feeds money, account risk and context.
 5. Strangers and prospects reach no client work.
 6. A completed or archived project takes no new task. A project outside the message's scope is proposed, never refused.

@@ -1,13 +1,15 @@
 'use client';
 
 import { Pill } from '@/components/ui/Pill';
-import { CircleHelp, Plus, Reply, ShieldAlert, ShieldQuestion, Sparkles, X, type LucideIcon } from 'lucide-react';
+import { CircleHelp, MoreHorizontal, Plus, Reply, ShieldAlert, ShieldCheck, Sparkles, Undo2, X, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { appLocale } from '@/lib/region';
 import { trustWords } from '@/lib/communications/trust-words';
-import { isAgentChoice, type ThreadProject, type ThreadState, type TrustLevel } from '@/lib/communications/inbox-types';
+import { isAgentChoice, type InboxMessage, type SenderStanding, type SenderWarning, type ThreadProject, type ThreadState } from '@/lib/communications/inbox-types';
+import { suspiciousLabel, UNVERIFIED_LINE, warningText } from '@/lib/communications/sender-standing';
+import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 
 /** A project the member cannot open: the server sends no name for it. */
 export const OTHER_PROJECT = 'Another project';
@@ -165,59 +167,90 @@ export function ProjectChips({ projects, candidates, agentName, colorOf, onAdd, 
 }
 
 /**
- * Untrusted senders are flagged loudly; unknown is a quiet note; trusted shows
- * nothing. Compact is the shield alone (callers add a tooltip), named for
- * screen readers. No tooltip here: where a reason exists it is shown as text
- * (TrustNote).
+ * A suspicious thread's red pill, the only red sender state: "May not be
+ * from Dana Lee", the reason on hover and for screen readers. Verified,
+ * known and unverified senders show nothing in the list.
  */
-export function TrustBadge({ level, compact = false }: { level: TrustLevel; compact?: boolean }) {
-  if (level === 'trusted') return null;
-  if (level === 'untrusted') {
-    if (compact) {
-      return (
-        <span className="inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-red-500/[0.14] text-red-300 ring-1 ring-inset ring-red-400/30">
-          <ShieldAlert size={11} aria-hidden="true" />
-          <span className="sr-only">Sender not confirmed</span>
-        </span>
-      );
-    }
-    return (
-      <Pill tone="problem" icon={<ShieldAlert />}>Sender not confirmed</Pill>
-    );
-  }
+export function SenderWarningPill({ warning }: { warning: SenderWarning }) {
   return (
-    <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] text-zinc-400">
-      <ShieldQuestion size={11} aria-hidden="true" />
-      Not confirmed
-    </span>
+    <Tooltip content={warning.reason}>
+      <Pill tone="problem" icon={<ShieldAlert />} className="max-w-[220px] truncate">
+        {warning.label}
+        <span className="sr-only">: {warning.reason}</span>
+      </Pill>
+    </Tooltip>
   );
 }
 
+/** An email's standing, or for one from an older server or the demo, its check read as one. */
+export function messageStanding(trust: InboxMessage['trust']): SenderStanding {
+  return trust.standing ?? (trust.level === 'trusted' ? 'verified' : 'unverified');
+}
+
 /**
- * Why a sender is not trusted, under the sender: one plain line, with the
- * email check's own result behind Details (no developer words up front).
+ * Who sent an email, under the sender. Verified and known: nothing, unless a
+ * person vouched (then a quiet "Confirmed by <name> on <date>" with Undo).
+ * Unverified: one quiet grey line, the email check's own result behind
+ * Details. Suspicious: the red pill and, under it, the reason in plain words
+ * (visible on phones too). People who may act on the thread get "This is
+ * really them", "Report as fake" and Undo of either (onCheck).
  */
-export function TrustNote({ level, reason }: { level: TrustLevel; reason?: string | null }) {
+export function SenderStandingNote({ trust, sender, onCheck }: {
+  trust: InboxMessage['trust'];
+  sender: { name?: string | null; address?: string | null } | null;
+  onCheck?: (verdict: 'real' | 'fake' | 'undo') => void;
+}) {
   const [open, setOpen] = useState(false);
-  const words = trustWords(level, reason);
-  if (!words) return null;
-  const tone = level === 'untrusted' ? 'text-red-300' : 'text-zinc-400';
+  const standing = messageStanding(trust);
+  const check = trust.check ?? null;
+  const confirmed = check?.verdict === 'real';
+  if ((standing === 'verified' || standing === 'known') && !confirmed) return null;
+  const detail = trustWords(trust.level, trust.reason)?.detail ?? null;
+  const reason = warningText(trust.signals ?? []);
+  const real: RowAction = { label: 'This is really them', icon: <ShieldCheck size={14} aria-hidden="true" />, onClick: () => onCheck?.('real') };
+  const fake: RowAction = { label: 'Report as fake', icon: <ShieldAlert size={14} aria-hidden="true" />, onClick: () => onCheck?.('fake'), variant: 'danger' };
+  const undo: RowAction = { label: confirmed ? 'Undo confirmation' : 'Undo report', icon: <Undo2 size={14} aria-hidden="true" />, onClick: () => onCheck?.('undo') };
+  const actions: RowAction[] = !onCheck ? []
+    : confirmed ? [undo, fake]
+      : check?.verdict === 'fake' ? [undo, real]
+        : [real, fake];
+  const menu = actions.length > 0 && (
+    <Tooltip content="Is this really them?">
+      <RowActionsMenu
+        actions={actions}
+        label="Is this really them?"
+        icon={<MoreHorizontal size={14} aria-hidden="true" />}
+        triggerClassName="!p-0.5 text-zinc-400"
+      />
+    </Tooltip>
+  );
   return (
-    <div className={`mt-1 text-[11px] ${tone}`}>
-      <p className="break-words">
-        {words.line}
-        {words.detail && (
+    <div className="mt-1 text-[11px]">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+        {standing === 'suspicious' ? (
+          <Pill tone="problem" icon={<ShieldAlert />}>{suspiciousLabel(sender)}</Pill>
+        ) : confirmed ? (
+          <span className="inline-flex items-center gap-1 break-words text-zinc-400">
+            <ShieldCheck size={11} aria-hidden="true" />
+            Confirmed by {check!.by} on {formatDay(check!.at)}
+          </span>
+        ) : (
+          <span className="break-words text-zinc-400">{UNVERIFIED_LINE}</span>
+        )}
+        {standing === 'unverified' && detail && (
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
-            className="ml-1.5 rounded text-zinc-400 underline decoration-dotted underline-offset-2 hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            className="rounded text-zinc-400 underline decoration-dotted underline-offset-2 hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
             {open ? 'Hide details' : 'Details'}
           </button>
         )}
-      </p>
-      {open && words.detail && <p className="mt-0.5 break-words text-zinc-400">{words.detail}</p>}
+        {menu}
+      </div>
+      {standing === 'suspicious' && reason && <p className="mt-1 break-words text-red-300">{reason}</p>}
+      {open && detail && <p className="mt-0.5 break-words text-zinc-400">{detail}</p>}
     </div>
   );
 }

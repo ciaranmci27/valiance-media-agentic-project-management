@@ -165,6 +165,8 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
     // Who is speaking and how it reached us, as the app worked it out.
     speaker: facts.speaker,
     trust: facts.trust,
+    // Who the sender is to us (verified, known, unverified, suspicious); its signals are on message.auth.
+    standing: facts.standing ?? 'unverified',
     delivery: facts.delivery,
     addressed_to_agent: facts.addressedToAgent,
     owner_forward_without_note: facts.ownerForwardWithoutNote ?? false,

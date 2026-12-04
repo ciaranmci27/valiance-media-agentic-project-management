@@ -146,7 +146,7 @@ function providerVerdict(auth: ProviderAuth): { trust: Trust; reason: string } {
 
 // The receiving provider's own stamp. Resend receives on Amazon SES, which
 // puts its Authentication-Results above every header it was handed.
-const PROVIDER_RECEIVER_IDS = ['amazonses.com'];
+export const PROVIDER_RECEIVER_IDS = ['amazonses.com'];
 
 function tags(value: string): Record<string, string> {
   const out: Record<string, string> = {};

@@ -14,6 +14,7 @@ import { outreachPlacement } from '@/lib/communications/outreach';
 import { messageFacts } from '@/lib/communications/speaker';
 import { requeuedSince } from '@/lib/communications/requeued';
 import type { MailTopic, SortAction } from '@/lib/communications/sorting';
+import { standingOf } from '@/lib/communications/sender-standing';
 
 export const dynamic = 'force-dynamic';
 
@@ -156,7 +157,7 @@ async function filtersAsOutreach(
 /**
  * Records a triage (history is kept; the newest wins) and sets the email's
  * status: ignored (Filtered) when it is outreach no guardrail keeps;
- * needs_human when the outcome is needs_human, or the sender is untrusted
+ * needs_human when the outcome is needs_human, or the sender is suspicious
  * and it is not a notification left alone; otherwise handled.
  * A triage files the email on every project it names (project_ids, or the
  * older project_id) and on every linked task's project, each within the
@@ -226,14 +227,15 @@ export const POST = withApi<TriageRequest, { id: string }>(async ({ supabase, pa
     }
   }
 
-  // An unverified sender is never acted on unchecked: a person's email, or
-  // any email that touched a task, waits for a person. An unverified
-  // notification read and left alone does not.
-  const trust = ((row.auth ?? {}) as { trust?: string }).trust;
+  // A suspicious sender is never acted on unchecked: a person's email, or
+  // any email that touched a task, waits for a person. A suspicious
+  // notification read and left alone does not. An unverified sender (nothing
+  // proved either way) follows the outcome, as a verified one does.
+  const suspicious = standingOf(row.auth).standing === 'suspicious';
   const machine = row.kind === 'notification' || row.kind === 'marketing';
   const status = await filtersAsOutreach(supabase, message, row as { topic: MailTopic | null; sort_action: SortAction | null }, body)
     ? 'ignored'
-    : body.outcome === 'needs_human' || (trust === 'untrusted' && (!machine || links.length > 0)) ? 'needs_human' : 'handled';
+    : body.outcome === 'needs_human' || (suspicious && (!machine || links.length > 0)) ? 'needs_human' : 'handled';
   const { data, error } = await comms(supabase).rpc('record_triage', {
     p_message_id: message.id,
     p_member_id: teamMemberId,

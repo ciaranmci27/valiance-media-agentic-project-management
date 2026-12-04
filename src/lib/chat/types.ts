@@ -424,6 +424,10 @@ export interface AssistantChatMessage {
   claim?: { agent_id: string; instance_id: string | null; claimed_at: string | null; expires_at: string } | null;
   /** Sent from the app about a task or project the person could open: which one (also said at the end of text). Absent otherwise. */
   context?: { kind: 'task' | 'project'; id: string; name: string; path: string };
+  /** Sent from the app pointing at records (@-mentions): each with its kind, name, where it opens and whether you (the agent) may open it; also listed at the end of text. Absent otherwise. */
+  refs?: { kind: 'task' | 'project' | 'initiative' | 'person'; id: string; name: string; path: string; agent_can_open: boolean }[];
+  /** The earlier message in this conversation it quotes (the quoted words are in text). Absent otherwise. */
+  quote_of?: string;
 }
 
 /** The words the app sends on its own. Plain and short; the link is the one-time link. */

@@ -6,6 +6,7 @@ import {
   Settings as SettingsIcon, Sun, Trash2, CheckCircle2, Clock, AlertTriangle,
 } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
+import { MessageFiles } from '@/components/chat/Attachments';
 import { Button } from '@/components/ui/Button';
 import { Card, CardRow } from '@/components/ui/Card';
 import Modal, { ModalAdvanced } from '@/components/ui/Modal';
@@ -46,6 +47,9 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { ProviderPicker } from '@/components/ui/ProviderPicker';
 import { AI_PROVIDER_CHOICES, LOGO_IDS, LOGOS, LOGO_BADGES, LOGO_BADGE_WORDS } from '@/lib/logos';
 import { formatAgo, formatDay, formatElapsed, formatFull } from '@/lib/time-format';
+import { ActionSheet, HoverActions, messageActions } from '@/components/chat/MessageActions';
+import { RefChip, SuggestedChip } from '@/components/chat/RefPicker';
+import { RefCard } from '@/components/chat/RefCard';
 
 /**
  * The live pattern page: every pattern DESIGN.md's Rules (binding) name, drawn
@@ -150,6 +154,8 @@ export default function DesignPatternsPage() {
           <FlowBlock />
           <TimeBlock now={now} />
           <FormBlock />
+          <ChatBlock />
+          <ChatFilesBlock />
         </div>
       </div>
     </div>
@@ -1020,6 +1026,79 @@ function FormBlock() {
             <Checkbox label="Add to every project" checked onChange={() => {}} />
           </div>
         </div>
+      </div>
+    </Block>
+  );
+}
+
+/** The chat patterns: the hover action bar, the long-press action sheet, the drag-to-close sheet, and what a message points at. */
+function ChatBlock() {
+  const [sheet, setSheet] = useState(false);
+  const [panel, setPanel] = useState(false);
+  const actions = messageActions({ onCopy: () => toast('success', 'Message copied'), onQuote: () => toast('info', 'Quoted in the message box') });
+  const text = 'The redirects are fixed on staging. Want me to open a task for the production switch?';
+  return (
+    <Block title="Chat" components="HoverActions, ActionSheet, TaskPanelShell sheet, RefChip, RefCard" rule="Rules 21, 22 and 23">
+      <CardRow>
+        <Card fill title="A message and its actions" icon={<ICONS.chats />}>
+          <div className="space-y-4">
+            <div className="group/bubble flex items-center gap-2">
+              <div tabIndex={0} className="max-w-[80%] rounded-2xl rounded-bl-md bg-white/[0.05] px-3.5 py-2 text-sm text-zinc-200 ring-1 ring-inset ring-white/[0.07] outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{text}</div>
+              <HoverActions actions={actions} mine={false} />
+            </div>
+            <p className="text-xs text-zinc-400">Hover or tab to the message for Copy and Quote. On a phone, press and hold it instead.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setSheet(true)}>Open the action sheet</Button>
+              <Button size="sm" variant="secondary" onClick={() => setPanel(true)}>Open a sheet</Button>
+            </div>
+          </div>
+        </Card>
+        <Card fill title="What a message points at" icon={<ICONS.task />}>
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-1.5">
+              <RefChip item={{ kind: 'task', id: 't1', name: 'Fix the redirects', path: '', agent_can_open: true }} agentName="Nova" onRemove={() => toast('info', 'Removed')} />
+              <RefChip item={{ kind: 'project', id: 'p1', name: 'Board pack', path: '', agent_can_open: false }} agentName="Nova" onRemove={() => toast('info', 'Removed')} />
+              <SuggestedChip item={{ kind: 'project', id: 'p2', name: 'Website relaunch', path: '', agent_can_open: true }} onAdd={() => toast('info', 'Added')} />
+            </div>
+            <RefCard item={{ kind: 'task', id: 't1', name: 'Fix the redirects', path: '/design', meta: 'Website relaunch', status: 'in_progress', assignee: { id: 'p-ana', name: 'Ana Silva', avatar: null }, due_date: '2026-12-09', avatar: null, agent_can_open: true }} />
+          </div>
+        </Card>
+      </CardRow>
+      {sheet && <ActionSheet text={text} actions={actions} onClose={() => setSheet(false)} />}
+      {panel && (
+        <TaskPanelShell
+          sheet
+          labelledBy="design-sheet-title"
+          onClose={() => setPanel(false)}
+          header={<PanelHeader id="design-sheet-title" title="Ask" onClose={() => setPanel(false)} />}
+        >
+          <p className="p-5 text-sm text-zinc-400">Under 640px this is a full-height sheet: drag the handle down past 120px to close it.</p>
+        </TaskPanelShell>
+      )}
+    </Block>
+  );
+}
+
+/** Three small gradient PNGs, as photos in the sample. */
+const SAMPLE_SHOTS = [
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAIElEQVR4nGOI7uryL690Ts40D4hggLO0bTwY4Cx5TXMA/DMLlay7VYEAAAAASUVORK5CYII=',
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAIElEQVR4nGPYUWw8PdGw1F8vxEaHAc4y0tJkgLMEJdQB5tsKFRvwIAQAAAAASUVORK5CYII=',
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAIElEQVR4nGMwdgy1Dkhwjsvyzi1lgLOCq+sZ4Kzori4A7qENUR0qRyAAAAAASUVORK5CYII=',
+];
+
+/** Files in chat: a message's photos as a grid that opens the preview (previous and next), other files one row each. */
+function ChatFilesBlock() {
+  const files = [
+    ...SAMPLE_SHOTS.map((url, index) => ({ index, kind: 'photo', name: `Screen ${index + 1}.png`, mime_type: 'image/png', size: 180_000, url })),
+    { index: 3, kind: 'document', name: 'quarterly-hours-report-final.csv', mime_type: 'text/csv', size: 2048, url: null },
+  ];
+  return (
+    <Block title="Files in chat" components="AttachButton, AttachTray, ChatDropZone, MessageFiles, FilePreviewModal" rule="Rules 11 and 13">
+      <div className="glass-card space-y-3 rounded-xl p-4 lg:p-5">
+        <MessageFiles messageId={null} files={files} mine />
+        <p className="text-xs text-zinc-400">
+          Attach with the paperclip, paste an image, or drop files on the conversation (it says &quot;Drop to attach to Nova&quot;). Each file uploads as it is added, in a tray above the message box with Remove, and Retry when it failed; Send waits for them. SVG, HTML and HEIC are always downloads.
+        </p>
       </div>
     </Block>
   );

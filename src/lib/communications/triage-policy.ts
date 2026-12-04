@@ -1,3 +1,5 @@
+import type { SenderStanding } from './sender-standing';
+
 /**
  * The triage policy: for each item of an agent's plan, whether the app
  * applies it, proposes it (a suggestion that waits for a person) or rejects
@@ -9,9 +11,13 @@
  * say what may happen at all. What they allow is still only a suggestion
  * unless the inbox has Apply automatically on, or the person wrote to the
  * agent telling it to (intent owner_instruction: being told is the
- * approval); even then, strangers and
- * prospects, a suspicious message, a sender who is not verified, and
- * anything about money or the account always wait for a person. A question
+ * approval); even then, strangers and prospects, a suspicious message or
+ * sender (standing suspicious), and anything about money or the account
+ * always wait for a person. Outside content never authorizes deleting,
+ * undoing or reaching outside the team (ITEM_REACH) by itself: only the Owner
+ * or a teammate, verified, may instruct those. A sender who is only
+ * unverified (nothing proved either way) applies only what is internal and
+ * undoable (UNVERIFIED_APPLIES); the rest waits. A question
  * (ask) and a reply owed tell a person something rather than change work, so
  * they keep the rules' decision whatever the setting.
  *
@@ -71,9 +77,47 @@ export type Decision = 'apply' | 'apply_unsure' | 'propose' | 'reject';
 /** What decideItem returns. */
 export type PolicyOutcome = Exclude<Decision, 'apply_unsure'>;
 
+/** The message's standing, or for an older caller its trust read as one. */
+export function standingFor(message: Pick<PolicyMessage, 'trust' | 'standing'>): SenderStanding {
+  if (message.standing) return message.standing;
+  return message.trust === 'trusted' ? 'verified' : message.trust === 'untrusted' ? 'suspicious' : 'unverified';
+}
+
+/**
+ * What an item can do beyond the team's own work. Every type says, so a new
+ * one must choose: internal (tasks, comments, reminders, filing, notes),
+ * outward (reaches someone outside the team) or destructive (deletes or
+ * undoes work). Outside content (anyone but a verified Owner or teammate)
+ * never authorizes an outward or destructive item by itself, as nothing in
+ * mail authorizes money or access (alwaysWaits): those wait for a person.
+ */
+export const ITEM_REACH: Record<PlanItemType, 'internal' | 'outward' | 'destructive'> = {
+  create_task: 'internal', update_task: 'internal', comment: 'internal', attach_file: 'internal',
+  add_reminder: 'internal', update_reminder: 'internal', complete_reminder: 'internal',
+  link_task: 'internal', file_project: 'internal', reply_owed: 'internal', revert_item: 'destructive', mute_conversation: 'internal',
+  add_context: 'internal', propose_mapping: 'internal', create_lead: 'internal', log_interaction: 'internal', ask: 'internal',
+};
+
+/**
+ * What an unverified sender's email may still apply on its own (with Apply
+ * automatically on): internal, undoable work with no effect a client sees. A
+ * task, a reminder, filing on a project, a comment on a task. Everything
+ * else waits, and on a project with a guest member (guests may be the
+ * client's people) a task or comment waits too.
+ */
+export const UNVERIFIED_APPLIES: readonly PlanItemType[] = ['create_task', 'add_reminder', 'file_project', 'comment'];
+/** What a project's guests see: on a project with a guest, these wait too when the sender is unverified. */
+const GUEST_VISIBLE: readonly PlanItemType[] = ['create_task', 'comment'];
+
 export interface PolicyMessage {
   speaker: Speaker;
   trust: Trust;
+  /**
+   * Who the sender is to us (sender-standing.ts). Left out by older callers:
+   * then read from trust (trusted verified, untrusted suspicious, unknown
+   * unverified), exactly as before standings.
+   */
+  standing?: SenderStanding;
   delivery: Delivery | null;
   /** The agent's address is a main recipient, or the agent is named. */
   addressedToAgent: boolean;
@@ -105,6 +149,8 @@ export interface PolicyItem {
   /** How the message may touch that project (scope_source), null when it may not. */
   projectSource: string | null;
   projectStatus?: 'active' | 'completed' | 'archived' | null;
+  /** The item's project has a guest member: guests may be the client's own people, who would see its tasks and comments. */
+  projectHasGuests?: boolean;
   /** update_task: the fields it changes. */
   changes?: string[];
   /** update_task: a person (not an agent) set a field it changes. */
@@ -132,6 +178,7 @@ interface RuleDecision {
 
 /** Why an allowed item waits when Apply automatically is off. The thread leaves this reason out: every suggestion has it. */
 export const ASK_FIRST_REASON = 'A suggestion: nothing happens until you add it.';
+const SUSPICIOUS_SENDER_REASON = 'This email may not be from who it says, so nothing happens without your OK.';
 const MEETING_REASON = 'A meeting suggests; you add what you want.';
 const MAILED_NOTES_REASON = 'Meeting notes suggest; you add what you want.';
 /** Reasons that only say "this is a suggestion": the card leaves them out, since every suggestion row is one. */
@@ -166,16 +213,35 @@ const outcome = (decision: PolicyOutcome, reason: string): PolicyDecision => ({ 
 /** Items that tell a person something rather than change work: they keep the rules' decision. */
 const NOTICE_TYPES: PlanItemType[] = ['ask', 'reply_owed'];
 
-/** Why an item always waits for a person, whatever the setting; null when it may apply. */
+/**
+ * Why an item always waits for a person, whatever the setting; null when it
+ * may apply. A suspicious sender makes everything wait; an unverified one
+ * everything but internal, undoable work (UNVERIFIED_APPLIES).
+ */
 function alwaysWaits(message: PolicyMessage, item: PolicyItem): string | null {
   if (message.suspicious) return 'This message looks suspicious, so nothing happens without your OK.';
   if (message.speaker === 'stranger') return 'From someone you have not worked with, so it waits for your OK.';
   if (message.speaker === 'prospect') return 'From a prospect, not a client yet, so it waits for your OK.';
-  if (message.trust !== 'trusted') return 'The sender could not be verified, so it waits for your OK.';
+  if (standingFor(message) === 'suspicious') return SUSPICIOUS_SENDER_REASON;
+  // The Owner and teammates are known by a passing check: one that did not pass is not them speaking.
+  if ((message.speaker === 'owner' || message.speaker === 'teammate') && !['verified', 'known'].includes(standingFor(message))) {
+    return 'The sender could not be verified, so it waits for your OK.';
+  }
   if (item.intent === 'money') return 'Money always waits for your OK.';
   if (item.intent === 'account_risk') return 'Account and access matters always wait for your OK.';
+  // The Owner or a teammate (verified above) instructing the agent follows the rules; outside content does not reach this far.
+  const insider = message.speaker === 'owner' || message.speaker === 'teammate';
+  if (!insider && ITEM_REACH[item.type] === 'destructive') return 'Undoing or deleting work from an email always waits for your OK.';
+  if (!insider && ITEM_REACH[item.type] === 'outward') return 'Anything that reaches outside the team from an email waits for your OK.';
+  if (standingFor(message) === 'unverified' && !UNVERIFIED_APPLIES.includes(item.type)) {
+    return 'We could not check who sent this, so only tasks, reminders, filing and comments apply on their own: this waits for your OK.';
+  }
+  if (standingFor(message) === 'unverified' && item.projectHasGuests && GUEST_VISIBLE.includes(item.type)) {
+    return 'We could not check who sent this, and guests on this project would see it, so it waits for your OK.';
+  }
   return null;
 }
+
 
 export function decideItem(message: PolicyMessage, item: PolicyItem): PolicyDecision {
   let ruled = decideByRules(message, item);
@@ -228,7 +294,7 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): RuleDecision {
   // fake, so the trust checks come first; then they only suggest, like a meeting.
   if (message.mailedMeetingNotes) {
     if (message.suspicious) return decided('propose', 'This message looks suspicious, so nothing happens without your OK.');
-    if (message.trust === 'untrusted') return decided('propose', 'The sender could not be verified, so nothing happens without your OK.');
+    if (standingFor(message) === 'suspicious') return decided('propose', SUSPICIOUS_SENDER_REASON);
     return FILING_TYPES.includes(item.type)
       ? decided('apply', 'The meeting notes are linked and filed.')
       : decided('propose', MAILED_NOTES_REASON);
@@ -249,8 +315,8 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): RuleDecision {
 
   // 3. Trust.
   if (message.suspicious) return decided('propose', 'This message looks suspicious, so nothing happens without your OK.');
-  if (message.trust === 'untrusted') return decided('propose', 'The sender could not be verified, so nothing happens without your OK.');
-  if (message.trust === 'unknown' && SENSITIVE_INTENTS.includes(item.intent) && message.speaker !== 'machine') {
+  if (standingFor(message) === 'suspicious') return decided('propose', SUSPICIOUS_SENDER_REASON);
+  if (standingFor(message) === 'unverified' && SENSITIVE_INTENTS.includes(item.intent) && message.speaker !== 'machine') {
     return decided('propose', 'Money or account matters from an unverified sender wait for your OK.');
   }
 

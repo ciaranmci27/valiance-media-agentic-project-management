@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
   return workspaceRoute(request, async ({ service, access, memberId }) => {
     requireAgentsEnabled(access);
-    return searchAppChat(service, { id: memberId, access, channel: 'app' }, new URL(request.url).searchParams.get('q') ?? '');
+    const params = new URL(request.url).searchParams;
+    return searchAppChat(service, { id: memberId, access, channel: 'app' }, params.get('q') ?? '', { agentId: params.get('agent_id') });
   }, { noStore: true });
 }

@@ -104,6 +104,8 @@ interface Lookups {
   people: Map<string, string>;
   channels: Map<string, Row>;
   identities: Map<string, Row>;
+  /** Contexts stored without agent_can_open that the message's agent may open today ("agentId:kind:id"). */
+  openContexts: Set<string>;
 }
 
 async function lookups(service: SupabaseClient, rows: Row[]): Promise<Lookups> {
@@ -118,13 +120,20 @@ async function lookups(service: SupabaseClient, rows: Row[]): Promise<Lookups> {
 async function lookupsWithThreads(service: SupabaseClient, rows: Row[], threads: boolean): Promise<{ found: Lookups; threads: ThreadItem[][] }> {
   const connections = await connectionsOf(service, [...new Set(rows.map((row) => row.connection_id as string))]);
   const actFor = rows.filter((row) => connections.get(row.connection_id)?.kind === 'company' && row.identity_id && row.member_id && row.is_request !== false);
-  const [people, channels, identities, threadList] = await Promise.all([
+  // Contexts from before they carried agent_can_open: checked with the agent's access now, never assumed.
+  const unflagged = rows.flatMap((row) => {
+    const value = row.app_context as Row | null | undefined;
+    return value && typeof value === 'object' && typeof value.agent_can_open !== 'boolean' && (value.kind === 'task' || value.kind === 'project')
+      && typeof value.id === 'string' && typeof row.agent_id === 'string' ? [{ agentId: row.agent_id as string, kind: value.kind as 'task' | 'project', id: value.id as string }] : [];
+  });
+  const [people, channels, identities, threadList, openContexts] = await Promise.all([
     peopleOf(service, [...new Set(rows.map((row) => row.member_id).filter(Boolean) as string[])]),
     channelsOf(service, rows, connections),
     identitiesOf(service, [...new Set(actFor.map((row) => row.identity_id as string))]),
     threads ? Promise.all(rows.map((row) => threadBefore(service, row, connections.get(row.connection_id)?.kind ?? 'personal'))) : Promise.resolve([]),
+    unflagged.length ? import('./app').then(({ agentOpensRecords }) => agentOpensRecords(service, unflagged)) : Promise.resolve(new Set<string>()),
   ]);
-  return { found: { connections, people, channels, identities }, threads: threadList };
+  return { found: { connections, people, channels, identities, openContexts }, threads: threadList };
 }
 
 function channelInfo(row: Row, kind: ChatConnectionKind, channels: Map<string, Row>): ChatChannelInfo {
@@ -166,12 +175,12 @@ export function attachmentViews(row: Row): ChatAttachmentView[] {
 function present(row: Row, found: Lookups): AssistantChatMessage {
   const connection = found.connections.get(row.connection_id);
   const kind = connection?.kind ?? 'personal';
-  const context = appContextOf(row);
+  const context = appContextOf(row, found.openContexts);
   return {
     id: row.id,
     status: row.status,
     // What an in-app message is about goes with its words, so a harness that reads only text knows it too.
-    text: context ? `${row.text}\n\n[${context.line}]` : row.text,
+    text: context?.line ? `${row.text}\n\n[${context.line}]` : row.text,
     created_at: row.created_at,
     provider: connection?.provider ?? 'unknown',
     connection_id: row.connection_id,
@@ -191,16 +200,49 @@ function present(row: Row, found: Lookups): AssistantChatMessage {
     in_reply_to: row.direction === 'inbound' ? row.reply_to_id ?? null : null,
     chat_conversation_id: row.chat_conversation_id ?? null,
     claim: messageLease(row),
-    ...(context ? { context: context.view } : {}),
+    ...(context?.view ? { context: context.view } : {}),
+    ...(context?.refs.length ? { refs: context.refs } : {}),
+    ...(context?.quoteOf ? { quote_of: context.quoteOf } : {}),
   };
 }
 
-/** What an in-app message is about, as the agent reads it: the task or project, its id and name, where it opens. */
-function appContextOf(row: Row): { view: NonNullable<AssistantChatMessage['context']>; line: string } | null {
+type RefView = NonNullable<AssistantChatMessage['refs']>[number];
+const REF_KINDS = new Set(['task', 'project', 'initiative', 'person']);
+
+/**
+ * What an in-app message is about, as the agent reads it: the task or project
+ * (context, as before), every record it points at (refs, each saying whether
+ * this agent may open it) and the message it quotes. The line at the end of
+ * its text: exactly as before for a single context; with refs, every one.
+ */
+/** What an agent reads for something the person pointed at that it can't open, in place of its name. */
+const CANNOT_OPEN = "(an item you can't open)";
+
+function appContextOf(row: Row, openContexts: Set<string>): { view: NonNullable<AssistantChatMessage['context']> | null; refs: RefView[]; quoteOf: string | null; line: string | null } | null {
   const value = row.app_context as Row | null | undefined;
-  if (!value || (value.kind !== 'task' && value.kind !== 'project') || typeof value.id !== 'string') return null;
-  const view = { kind: value.kind as 'task' | 'project', id: value.id as string, name: String(value.name ?? ''), path: String(value.path ?? '') };
-  return { view, line: `About the ${view.kind} "${view.name}" (id ${view.id})` };
+  if (!value || typeof value !== 'object') return null;
+  const view = (value.kind === 'task' || value.kind === 'project') && typeof value.id === 'string'
+    ? { kind: value.kind as 'task' | 'project', id: value.id as string, name: String(value.name ?? ''), path: String(value.path ?? '') }
+    : null;
+  const refs: RefView[] = (Array.isArray(value.refs) ? value.refs as Row[] : [])
+    .filter((ref) => ref && REF_KINDS.has(ref.kind) && typeof ref.id === 'string')
+    // One the agent can't open goes as its kind and id only: never its name or where it opens.
+    .map((ref) => (ref.agent_can_open === true
+      ? { kind: ref.kind, id: ref.id, name: String(ref.name ?? ''), path: String(ref.path ?? ''), agent_can_open: true }
+      : { kind: ref.kind, id: ref.id, name: CANNOT_OPEN, path: '', agent_can_open: false }));
+  const closed = new Set(refs.filter((ref) => !ref.agent_can_open).map((ref) => ref.id));
+  // The context, the same way: shown only when stored as openable, or (stored before the flag) the agent can open it now.
+  const contextOpen = !!view && (typeof value.agent_can_open === 'boolean' ? value.agent_can_open : openContexts.has(`${row.agent_id}:${view.kind}:${view.id}`));
+  if (view && !contextOpen) {
+    closed.add(view.id);
+    Object.assign(view, { name: CANNOT_OPEN, path: '' });
+  }
+  const quoteOf = typeof value.quote_of === 'string' ? value.quote_of : null;
+  if (!view && !refs.length && !quoteOf) return null;
+  const line = refs.length
+    ? `About: ${refs.map((ref) => (ref.agent_can_open ? `${ref.kind} "${ref.name}" (id ${ref.id})` : `${ref.kind} (id ${ref.id}) ${CANNOT_OPEN}`)).join(', ')}`
+    : view ? (closed.has(view.id) ? `About the ${view.kind} (id ${view.id}) ${CANNOT_OPEN}` : `About the ${view.kind} "${view.name}" (id ${view.id})`) : null;
+  return { view, refs, quoteOf, line };
 }
 
 /** Rows recorded before the update get their conversation on first read (requests only). */

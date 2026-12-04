@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { appChatFilesSchema, type AppChatFileView } from './app-files-shared';
 
 /**
  * In-app chat's vocabulary: a person talks to their own assistant and the
@@ -51,14 +52,40 @@ export const appChatContextSchema = z.union([
 ]);
 export type AppChatContextInput = z.infer<typeof appChatContextSchema>;
 
+/** What a person can point a message at with @: a task, project, initiative or person they can open. */
+export const APP_CHAT_REF_KINDS = ['task', 'project', 'initiative', 'person'] as const;
+export type AppChatRefKind = typeof APP_CHAT_REF_KINDS[number];
+
+/** At most this many things one message points at. */
+export const APP_CHAT_REFS_MAX = 5;
+
+/** A name as stored with a message is cut to this many characters (app_context stays small). */
+export const APP_CHAT_REF_NAME_MAX = 120;
+
+export const appChatRefSchema = z.object({
+  kind: z.enum(APP_CHAT_REF_KINDS, 'kind is task, project, initiative or person'),
+  id: z.uuid('id is the record\'s id'),
+}).strict();
+export type AppChatRefInput = z.infer<typeof appChatRefSchema>;
+
 /** POST /api/v1/chat/app/messages: a person writes to an agent from the app. */
 export const appChatSendSchema = z.object({
   agent_id: z.uuid('agent_id is the agent you write to'),
-  text: z.string().trim().min(1, 'Write a message').max(APP_CHAT_TEXT_MAX, `At most ${APP_CHAT_TEXT_MAX} characters`),
+  text: z.string().trim().max(APP_CHAT_TEXT_MAX, `At most ${APP_CHAT_TEXT_MAX} characters`).default(''),
   context: appChatContextSchema.optional(),
+  /** What it points at (@-mentions), each one the sender can open; the first task or project is also its context when context is left out. */
+  refs: z.array(appChatRefSchema).max(APP_CHAT_REFS_MAX, `At most ${APP_CHAT_REFS_MAX} things per message`).optional(),
+  /** The message in this conversation it quotes (the quoted words are in text too). */
+  quote_of: z.uuid('quote_of is a message id').optional(),
   /** The sender's own id for this message: a retry with the same id is the same message, never a second one. */
   client_id: z.string().trim().regex(/^[A-Za-z0-9_-]{8,64}$/, 'client_id is 8 to 64 letters, digits, _ or -').optional(),
-}).strict();
+  /** Files uploaded to links from POST /chat/app/uploads, at most 10: text may be empty with them. */
+  files: appChatFilesSchema.optional(),
+  /** Try again: your earlier message to this agent whose files go again with this one (still stored, or 409 files_gone). */
+  retry_of: z.uuid('retry_of is a message id').optional(),
+}).strict()
+  .refine((body) => body.text.length > 0 || (body.files?.length ?? 0) > 0 || !!body.retry_of, { message: 'Write a message or attach a file', path: ['text'] })
+  .refine((body) => !(body.retry_of && body.files?.length), { message: 'Send files or retry_of, not both', path: ['files'] });
 export type AppChatSendInput = z.infer<typeof appChatSendSchema>;
 
 /** PATCH /api/v1/chat/app/settings. */
@@ -80,6 +107,40 @@ export interface AppChatContext {
   name: string;
   /** Where it opens in the app. */
   path: string;
+}
+
+/** One thing a message points at, as it is stored and shown: the name the person saw, where it opens, and whether the agent may open it. */
+export interface AppChatRef {
+  kind: AppChatRefKind;
+  id: string;
+  name: string;
+  path: string;
+  /** The agent's own access reaches it (it can read it); false: the agent sees only the name. */
+  agent_can_open: boolean;
+}
+
+/**
+ * A record a person may point at, as the picker and the cards under an
+ * answer show it (GET /api/v1/chat/app/refs): only ever one the caller can open.
+ */
+export interface AppChatRefItem {
+  kind: AppChatRefKind;
+  id: string;
+  name: string;
+  /** Where it opens: a task in the project's side panel, a project, an initiative, a person's page. */
+  path: string;
+  /** A few words under the name: the task's project, the initiative's project, the person's role. */
+  meta: string | null;
+  /** The record's status key (task: backlog, todo, in_progress, in_review, done; project: active, completed, archived; initiative: planned, active, paused, done), or null for a person. */
+  status: string | null;
+  /** A task's first assignee, or null. */
+  assignee: { id: string; name: string; avatar: string | null } | null;
+  /** A task's due date (YYYY-MM-DD) or an initiative's target date, or null. */
+  due_date: string | null;
+  /** A person's picture, or null. */
+  avatar: string | null;
+  /** With agent_id: whether that agent may open it; null without one. */
+  agent_can_open: boolean | null;
 }
 
 /** An agent a person may talk to in the app. */
@@ -126,14 +187,18 @@ export interface AppChatMessageView {
    */
   hold: 'held' | 'approval' | null;
   context: AppChatContext | null;
+  /** What your message pointed at (@-mentions), in order; empty when none. */
+  refs: AppChatRef[];
+  /** The message yours quotes, or null. */
+  quote_of: string | null;
   /** For a line the app said: where it points in the app ({ label, path }), the path on the text's last line; the app shows this link in its place. */
   link?: { label: string; path: string } | null;
   /** For an answer: the message it answers. */
   reply_to: string | null;
   /** The sender's own id, when it sent one: an optimistic message is matched to its saved copy by it. */
   client_id: string | null;
-  /** Files with the message, by kind and name only. */
-  attachments: { kind: string; name: string | null }[];
+  /** Files with the message: kind, name, mime_type, size and url (a signed link for an hour, or the person's file route). */
+  attachments: AppChatFileView[];
 }
 
 /** A person's timeline with one agent. */
@@ -147,6 +212,12 @@ export interface AppChatThread {
   working_until: string | null;
   /** Example questions to start with (the agent's template examples, else by its kind). */
   examples: string[];
+}
+
+/** A page of the timeline around one message (around=): the message, a few before it, and those after it. */
+export interface AppChatAroundPage extends AppChatThread {
+  /** Newer messages exist after the last one here (the page does not reach the newest). */
+  has_newer: boolean;
 }
 
 export interface AppChatSearchHit {

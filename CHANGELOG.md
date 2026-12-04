@@ -9,6 +9,23 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.83 (2026-12-04)
+
+### Added
+
+- Chat composer: type @ to mention a task, project, person or file, quote a message, keep a draft per chat, and use quick actions. Messages can be copied, quoted and searched, mentions show as cards, and on a phone the chat opens as a sheet.
+- Attach files and images to chat messages. Uploads that never sent are cleaned up, and Try again re-sends the files too.
+- Email senders read as Verified, Known, Unverified or Suspicious. Only real spoofing signs turn red, so a real client is never shown as untrusted. Confirm a sender or report a fake from the thread, and undo either.
+
+### Changed
+
+- Agents never see the names or paths of items the person chatting can't open.
+- Mail from an unverified sender only applies small internal items (a task, a reminder, filing to a project, a comment); anything a client could see waits for review. A familiar address only counts when the mail passes SPF for the sender's own domain.
+
+### Database
+
+- `supabase/migrations/20261205500000_chat_files.sql`
+
 ## 2.0.82 (2026-12-04)
 
 ### Added

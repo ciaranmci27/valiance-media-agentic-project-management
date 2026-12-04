@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext } from '@/lib/access-control';
-import { accessAllows, accessAllowsEntity, resolveMemberAccess } from '@/lib/api/access';
+import { accessAllows, accessAllowsEntity, accessAllowsProject, resolveMemberAccess } from '@/lib/api/access';
 import { afterResponse } from '@/lib/api/after-response';
 import { gateAgentWork, loadAgentAccess, memberMayUseAgent, missingHierarchy } from '@/lib/api/agent-access';
 import { findPersonalAgent, missingAssistantSchema, readAssistantSettings, readPreferences, statesOf } from '@/lib/api/assistant';
@@ -10,10 +10,12 @@ import { assertPersonCaller } from '@/lib/api/people-only';
 import { companyQuietWords, deliver, deliverHeldChat, quietWords } from './inbound';
 import { chatAdapter } from './providers';
 import { notRespondingAgents } from './unanswered';
+import { appChatFileViews, claimAppChatFiles, reuseAppChatFiles, signAppChatFiles } from './app-files';
+import { filesPreview } from './app-files-shared';
 import { chatProviderLabel, type ChatConnectionKind } from './types';
 import {
-  APP_CHAT_AWAY_HOURLY_LIMIT, APP_CHAT_AWAY_MS, APP_CHAT_DEFAULT_EXAMPLES, APP_CHAT_PAGE, APP_CHAT_PROVIDER, APP_CHAT_WORDS, APP_TYPING_LASTS_SECONDS,
-  type AppChatAgent, type AppChatContext, type AppChatMessageView, type AppChatSearchHit, type AppChatSendInput, type AppChatSettingsView,
+  APP_CHAT_AWAY_HOURLY_LIMIT, APP_CHAT_AWAY_MS, APP_CHAT_DEFAULT_EXAMPLES, APP_CHAT_PAGE, APP_CHAT_PROVIDER, APP_CHAT_REF_KINDS, APP_CHAT_REF_NAME_MAX, APP_CHAT_WORDS, APP_TYPING_LASTS_SECONDS,
+  type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchHit, type AppChatSendInput, type AppChatSettingsView,
   type AppChatSummary, type AppChatThread, noticeParts,
 } from './app-chat';
 
@@ -367,7 +369,6 @@ function presentMessage(row: Row, connections: Map<string, { provider: string; k
           : row.status === 'unanswered' ? 'unanswered'
             : 'waiting';
   const clientId = mine && typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith('app:c:') ? row.dedupe_key.split(':').slice(3).join(':') : null;
-  const stored = Array.isArray(row.attachments) ? row.attachments as Row[] : [];
   return {
     id: row.id,
     from: notice ? 'app' : mine ? 'me' : 'agent',
@@ -379,13 +380,290 @@ function presentMessage(row: Row, connections: Map<string, { provider: string; k
     status,
     hold: !mine || row.status !== 'unrouted' ? null : !row.handled_at ? 'held' : asked.has(row.id) ? 'approval' : null,
     context: readContext(row.app_context),
+    refs: readRefs(row.app_context),
+    quote_of: readQuoteOf(row.app_context),
     reply_to: !mine ? row.reply_to_id ?? null : null,
     client_id: clientId,
-    attachments: stored.map((item) => ({ kind: typeof item?.kind === 'string' ? item.kind : 'document', name: typeof item?.name === 'string' ? item.name : null })),
+    attachments: appChatFileViews(row),
   };
 }
 
 const ROW_COLUMNS = 'id, connection_id, direction, status, text, created_at, member_id, agent_id, is_request, is_direct, reply_to_id, handled_at, dedupe_key, attachments, app_context';
+
+// ── What a message points at (@-mentions) ────────────────────────────────
+
+/** app_context stays under this many characters as JSON. */
+const APP_CHAT_CONTEXT_MAX = 2000;
+const PERSON_COLUMNS = 'id, name, avatar, role, status, title';
+const missingInitiatives = (error: { code?: string; message?: string } | null | undefined) =>
+  !!error && (error.code === '42P01' || error.code === 'PGRST205' || /initiatives/.test(error.message ?? ''));
+const refKey = (kind: string, id: string) => `${kind}:${id}`;
+const sentence = (word: string) => (word ? word[0].toUpperCase() + word.slice(1).replace(/_/g, ' ') : word);
+
+/** One record a message may point at, as read for the checks and the cards. */
+interface RefRecord {
+  kind: AppChatRefKind;
+  id: string;
+  name: string;
+  path: string;
+  /** The project it lives in (a task, an initiative, the project itself); null for a person. */
+  projectId: string | null;
+  /** It and its project are live (not in Trash); a person: active and not an agent. */
+  live: boolean;
+  meta: string | null;
+  status: string | null;
+  dueDate: string | null;
+  avatar: string | null;
+}
+
+/**
+ * Reads these records (tasks, projects, initiatives, people) in a few batched
+ * queries, keyed kind:id. What does not exist is simply missing.
+ */
+async function loadRefRecords(service: SupabaseClient, wanted: readonly AppChatRefInput[]): Promise<Map<string, RefRecord>> {
+  const ids = (kind: AppChatRefKind) => [...new Set(wanted.filter((ref) => ref.kind === kind && UUID.test(ref.id)).map((ref) => ref.id))];
+  const taskIds = ids('task');
+  const initiativeIds = ids('initiative');
+  const personIds = ids('person');
+  const [tasks, initiatives, people] = await Promise.all([
+    taskIds.length ? service.from('tasks').select('id, title, project_id, status, due_date, deleted_at').in('id', taskIds) : Promise.resolve({ data: [], error: null }),
+    initiativeIds.length ? service.from('initiatives').select('id, name, project_id, status, target_date, deleted_at').in('id', initiativeIds) : Promise.resolve({ data: [], error: null }),
+    personIds.length ? service.from('team_members').select(PERSON_COLUMNS).in('id', personIds) : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (tasks.error) fail(tasks.error);
+  if (initiatives.error && !missingInitiatives(initiatives.error)) fail(initiatives.error);
+  if (people.error) fail(people.error);
+  const taskRows = (tasks.data ?? []) as Row[];
+  const initiativeRows = (initiatives.error ? [] : initiatives.data ?? []) as Row[];
+  const projectIds = [...new Set([...ids('project'), ...taskRows.map((row) => row.project_id), ...initiativeRows.map((row) => row.project_id)].filter(Boolean))];
+  const { data: projects, error } = projectIds.length
+    ? await service.from('projects').select('id, name, status, deleted_at').in('id', projectIds)
+    : { data: [], error: null };
+  if (error) fail(error);
+  const projectById = new Map(((projects ?? []) as Row[]).map((row) => [row.id as string, row]));
+  const projectLive = (id: string) => { const p = projectById.get(id); return !!p && !p.deleted_at; };
+  const out = new Map<string, RefRecord>();
+  for (const project of projectById.values()) {
+    out.set(refKey('project', project.id), {
+      kind: 'project', id: project.id, name: String(project.name ?? ''), path: `/projects/${project.id}`, projectId: project.id,
+      live: !project.deleted_at, meta: null, status: project.status ?? null, dueDate: null, avatar: null,
+    });
+  }
+  for (const task of taskRows) {
+    out.set(refKey('task', task.id), {
+      kind: 'task', id: task.id, name: String(task.title ?? ''), path: `/projects/${task.project_id}?task=${task.id}`, projectId: task.project_id,
+      live: !task.deleted_at && projectLive(task.project_id), meta: projectById.get(task.project_id)?.name ?? null,
+      status: task.status ?? null, dueDate: task.due_date ?? null, avatar: null,
+    });
+  }
+  for (const initiative of initiativeRows) {
+    out.set(refKey('initiative', initiative.id), {
+      kind: 'initiative', id: initiative.id, name: String(initiative.name ?? ''), path: `/projects/${initiative.project_id}/initiatives/${initiative.id}`,
+      projectId: initiative.project_id, live: !initiative.deleted_at && projectLive(initiative.project_id),
+      meta: projectById.get(initiative.project_id)?.name ?? null, status: initiative.status ?? null, dueDate: initiative.target_date ?? null, avatar: null,
+    });
+  }
+  for (const person of (people.data ?? []) as Row[]) {
+    out.set(refKey('person', person.id), {
+      kind: 'person', id: person.id, name: String(person.name ?? ''), path: `/team/${person.id}`, projectId: null,
+      live: person.role !== 'agent' && person.status !== 'suspended',
+      meta: (typeof person.title === 'string' && person.title.trim()) || sentence(String(person.role ?? '')) || null,
+      status: null, dueDate: null, avatar: person.avatar || null,
+    });
+  }
+  return out;
+}
+
+/** Whether this access opens the record: a live task, project or initiative in a project it reaches; a person, with team.read. */
+function opensRef(access: AccessContext | null, channel: 'app' | 'api', record: RefRecord | undefined): boolean {
+  if (!access || !record || !record.live) return false;
+  if (record.kind === 'person') return accessAllows(access, 'team.read', channel);
+  return !!record.projectId && accessAllowsProject(access, record.projectId, channel);
+}
+
+/**
+ * Which of these tasks and projects each agent may open now, with its own
+ * access (keys "agentId:kind:id"). For contexts stored before they carried
+ * agent_can_open: they are shown to the agent only when this says so.
+ */
+export async function agentOpensRecords(service: SupabaseClient, wanted: readonly { agentId: string; kind: 'task' | 'project'; id: string }[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!wanted.length) return out;
+  const agents = [...new Set(wanted.map((item) => item.agentId))];
+  const [records, accesses] = await Promise.all([
+    loadRefRecords(service, wanted.map((item) => ({ kind: item.kind, id: item.id }))),
+    Promise.all(agents.map((id) => resolveMemberAccess(service, id).catch(() => null))),
+  ]);
+  const accessOf = new Map(agents.map((id, i) => [id, accesses[i]]));
+  for (const item of wanted) {
+    if (opensRef(accessOf.get(item.agentId) ?? null, 'api', records.get(refKey(item.kind, item.id)))) out.add(`${item.agentId}:${item.kind}:${item.id}`);
+  }
+  return out;
+}
+
+const REF_MISSING: Record<AppChatRefKind, string> = { task: 'Task', project: 'Project', initiative: 'Initiative', person: 'Person' };
+
+/**
+ * What a message points at, checked: the sender must open each one (404 of
+ * its kind otherwise, so nobody learns what exists); whether the agent may
+ * open it is read with the agent's own access (a personal agent's already
+ * meets its person's). Duplicates go; the order stays.
+ */
+async function resolveRefs(service: SupabaseClient, person: AppChatPerson, refs: readonly AppChatRefInput[] | undefined, agentId: string): Promise<AppChatRef[]> {
+  if (!refs?.length) return [];
+  const seen = new Set<string>();
+  const unique = refs.filter((ref) => { const key = refKey(ref.kind, ref.id); if (seen.has(key)) return false; seen.add(key); return true; });
+  const [records, agentAccess] = await Promise.all([loadRefRecords(service, unique), resolveMemberAccess(service, agentId)]);
+  return unique.map((ref) => {
+    const record = records.get(refKey(ref.kind, ref.id));
+    if (!opensRef(person.access, person.channel, record)) throw notFound(REF_MISSING[ref.kind]);
+    return {
+      kind: ref.kind, id: ref.id, name: record!.name.slice(0, APP_CHAT_REF_NAME_MAX), path: record!.path,
+      agent_can_open: opensRef(agentAccess, 'api', record),
+    };
+  });
+}
+
+/** What is stored on the message (app_context): the legacy context fields, then refs and quote_of; kept under 2000 characters. */
+function appContextValue(context: (AppChatContext & { agent_can_open: boolean }) | null, refs: AppChatRef[], quoteOf: string | null): Row | null {
+  if (!context && !refs.length && !quoteOf) return null;
+  // The legacy context carries whether the agent may open it, so an agent never reads a name it can't open.
+  const legacy = context ?? (() => {
+    const first = refs.find((ref) => ref.kind === 'task' || ref.kind === 'project');
+    return first ? { kind: first.kind as 'task' | 'project', id: first.id, name: first.name, path: first.path, agent_can_open: first.agent_can_open } : null;
+  })();
+  let max = APP_CHAT_REF_NAME_MAX;
+  for (;;) {
+    const value: Row = {
+      ...(legacy ? { ...legacy, name: legacy.name.slice(0, Math.max(max, 40)) } : {}),
+      ...(refs.length ? { refs: refs.map((ref) => ({ ...ref, name: ref.name.slice(0, max) })) } : {}),
+      ...(quoteOf ? { quote_of: quoteOf } : {}),
+    };
+    if (JSON.stringify(value).length < APP_CHAT_CONTEXT_MAX || max <= 10) return value;
+    max = Math.floor(max / 2);
+  }
+}
+
+function readRefs(value: unknown): AppChatRef[] {
+  const list = value && typeof value === 'object' ? (value as Row).refs : null;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((item: unknown) => {
+    const v = item as Row | null;
+    if (!v || typeof v !== 'object' || !(APP_CHAT_REF_KINDS as readonly string[]).includes(v.kind) || typeof v.id !== 'string') return [];
+    return [{ kind: v.kind as AppChatRefKind, id: v.id, name: typeof v.name === 'string' ? v.name : '', path: typeof v.path === 'string' ? v.path : '', agent_can_open: v.agent_can_open === true }];
+  });
+}
+
+const readQuoteOf = (value: unknown): string | null => {
+  const quote = value && typeof value === 'object' ? (value as Row).quote_of : null;
+  return typeof quote === 'string' && UUID.test(quote) ? quote : null;
+};
+
+/** The ids of the projects this access opens, live; null for every project (projects.read_all). */
+async function openableProjects(service: SupabaseClient, access: AccessContext, channel: 'app' | 'api'): Promise<string[] | null> {
+  if (accessAllows(access, 'projects.read_all', channel)) return null;
+  if (!accessAllows(access, 'projects.read', channel) || access.project_ids.length === 0) return [];
+  return access.project_ids;
+}
+
+const REF_RECENT = { task: 5, project: 5, initiative: 3, person: 0 } as const;
+const REF_FOUND = { task: 6, project: 5, initiative: 5, person: 5 } as const;
+
+/**
+ * Records a person may point a message at, only ever ones they can open:
+ * with q, those whose name matches (tasks, projects, initiatives, people);
+ * without, their recent ones (tasks assigned to them that are not done, their
+ * projects, initiatives in them); with ids, those records (tasks, projects,
+ * initiatives, people). With agentId (an agent they write to), each says whether
+ * that agent may open it.
+ */
+export async function listAppChatRefs(service: SupabaseClient, person: AppChatPerson, options: { q?: string | null; agentId?: string | null; ids?: string | null } = {}): Promise<{ results: AppChatRefItem[] }> {
+  assertAppPerson(person);
+  let agentAccess: AccessContext | null = null;
+  if (options.agentId) {
+    await agentFor(service, person.id, options.agentId).catch(async (error) => {
+      // An agent no longer reachable, with history: still named.
+      if (!(error instanceof ApiError) || error.statusCode !== 403) throw error;
+      const { data: any } = await service.from('chat_messages').select('id').eq('member_id', person.id).eq('agent_id', options.agentId!).limit(1);
+      if (!(any ?? []).length) throw notFound('Agent');
+    });
+    agentAccess = await resolveMemberAccess(service, options.agentId);
+  }
+
+  let wanted: AppChatRefInput[] = [];
+  if (options.ids != null && options.ids !== '') {
+    const ids = [...new Set(options.ids.split(',').map((id) => id.trim().toLowerCase()).filter((id) => UUID.test(id)))].slice(0, 20);
+    wanted = ids.flatMap((id) => APP_CHAT_REF_KINDS.map((kind) => ({ kind, id })));
+  } else {
+    const projects = await openableProjects(service, person.access, person.channel);
+    const term = (options.q ?? '').trim().slice(0, 100);
+    const pattern = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- one filter over several tables' builders
+    const inProjects = (query: any) => (projects ? query.in('project_id', projects) : query);
+    const none = Promise.resolve({ data: [] as Row[], error: null });
+    const projectQuery = () => {
+      let query = service.from('projects').select('id').is('deleted_at', null);
+      if (projects) query = query.in('id', projects);
+      return query;
+    };
+    if (projects && projects.length === 0 && !accessAllows(person.access, 'team.read', person.channel)) return { results: [] };
+    const canTeam = accessAllows(person.access, 'team.read', person.channel);
+    const [tasks, projectRows, initiatives, people] = term ? await Promise.all([
+      projects?.length === 0 ? none : inProjects(service.from('tasks').select('id').is('deleted_at', null).ilike('title', pattern)).order('updated_at', { ascending: false }).limit(REF_FOUND.task * 3),
+      projects?.length === 0 ? none : projectQuery().ilike('name', pattern).order('updated_at', { ascending: false }).limit(REF_FOUND.project),
+      projects?.length === 0 ? none : inProjects(service.from('initiatives').select('id').is('deleted_at', null).ilike('name', pattern)).order('updated_at', { ascending: false }).limit(REF_FOUND.initiative * 3),
+      canTeam ? service.from('team_members').select('id').neq('role', 'agent').eq('status', 'active').ilike('name', pattern).order('name').limit(REF_FOUND.person) : none,
+    ]) : await Promise.all([
+      (async () => {
+        const { data: assigned, error } = await service.from('task_assignees').select('task_id').eq('member_id', person.id).limit(500);
+        if (error) fail(error);
+        const ids = ((assigned ?? []) as Row[]).map((row) => row.task_id as string);
+        if (!ids.length || projects?.length === 0) return { data: [] as Row[], error: null };
+        return inProjects(service.from('tasks').select('id').in('id', ids).is('deleted_at', null).neq('status', 'done')).order('updated_at', { ascending: false }).limit(REF_RECENT.task * 3);
+      })(),
+      projects?.length === 0 ? none : projectQuery().eq('status', 'active').order('updated_at', { ascending: false }).limit(REF_RECENT.project),
+      projects?.length === 0 ? none : inProjects(service.from('initiatives').select('id').is('deleted_at', null)).order('updated_at', { ascending: false }).limit(REF_RECENT.initiative * 3),
+      none,
+    ]);
+    for (const [result, kind] of [[tasks, 'task'], [projectRows, 'project'], [initiatives, 'initiative'], [people, 'person']] as const) {
+      if (result.error && !(kind === 'initiative' && missingInitiatives(result.error))) fail(result.error);
+      if (result.error) continue;
+      for (const row of (result.data ?? []) as Row[]) wanted.push({ kind, id: row.id as string });
+    }
+  }
+
+  const records = await loadRefRecords(service, wanted);
+  const caps: Record<AppChatRefKind, number> = options.ids ? { task: 20, project: 20, initiative: 20, person: 20 } : (options.q ?? '').trim() ? REF_FOUND : REF_RECENT;
+  const counts: Record<string, number> = {};
+  const open = wanted.map((ref) => records.get(refKey(ref.kind, ref.id))).filter((record): record is RefRecord => {
+    if (!record || !opensRef(person.access, person.channel, record)) return false;
+    counts[record.kind] = (counts[record.kind] ?? 0) + 1;
+    return counts[record.kind] <= caps[record.kind];
+  });
+
+  // A task's first assignee, for its card.
+  const taskIds = open.filter((record) => record.kind === 'task').map((record) => record.id);
+  const assignees = new Map<string, { id: string; name: string; avatar: string | null }>();
+  if (taskIds.length) {
+    const { data: links, error } = await service.from('task_assignees').select('task_id, member_id').in('task_id', taskIds);
+    if (error) fail(error);
+    const memberIds = [...new Set(((links ?? []) as Row[]).map((row) => row.member_id as string))];
+    const { data: members } = memberIds.length ? await service.from('team_members').select('id, name, avatar').in('id', memberIds) : { data: [] };
+    const byId = new Map(((members ?? []) as Row[]).map((row) => [row.id as string, row]));
+    for (const link of (links ?? []) as Row[]) {
+      const member = byId.get(link.member_id);
+      if (member && !assignees.has(link.task_id)) assignees.set(link.task_id, { id: member.id, name: member.name ?? '', avatar: member.avatar || null });
+    }
+  }
+
+  return {
+    results: open.map((record) => ({
+      kind: record.kind, id: record.id, name: record.name, path: record.path, meta: record.meta, status: record.status,
+      assignee: assignees.get(record.id) ?? null, due_date: record.dueDate, avatar: record.avatar,
+      agent_can_open: options.agentId ? opensRef(agentAccess, 'api', record) : null,
+    })),
+  };
+}
 
 // ── Reads ────────────────────────────────────────────────────────────────
 
@@ -417,7 +695,7 @@ export async function listAppChats(service: SupabaseClient, person: AppChatPerso
     const message = last.get(agent.id);
     return {
       agent,
-      last_message: message ? { text: message.text.slice(0, 200), from: message.from === 'me' ? 'me' : 'agent', at: message.at, provider: message.provider, status: message.status } : null,
+      last_message: message ? { text: (message.text || filesPreview(message.attachments)).slice(0, 200), from: message.from === 'me' ? 'me' : 'agent', at: message.at, provider: message.provider, status: message.status } : null,
       unread: unread.get(agent.id) ?? 0,
       read_at: timelines.get(agent.id)?.read_at ?? null,
     };
@@ -485,7 +763,7 @@ function examplesFor(row: Row, kind: 'assistant' | 'company'): string[] {
 }
 
 /** One timeline: the person's messages with an agent across channels, newest page first (before: a message id to page back from). */
-export async function getAppThread(service: SupabaseClient, person: AppChatPerson, agentId: string, options: { before?: string | null; limit?: number } = {}): Promise<AppChatThread> {
+export async function getAppThread(service: SupabaseClient, person: AppChatPerson, agentId: string, options: { before?: string | null; limit?: number; around?: string | null } = {}): Promise<AppChatThread | AppChatAroundPage> {
   assertAppPerson(person);
   const [target, reachable, timelines, appIds, connections] = await Promise.all([
     agentFor(service, person.id, agentId).catch(async (error) => {
@@ -501,6 +779,7 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
     const { data: any } = await service.from('chat_messages').select('id').eq('member_id', person.id).eq('agent_id', agentId).limit(1);
     if (!(any ?? []).length) throw notFound('Agent');
   }
+  if (options.around) return aroundPage(service, person, agentId, options.around, { target, timelines, appIds, connections });
   const limit = Math.min(Math.max(options.limit ?? APP_CHAT_PAGE, 1), 100);
   let query = service.from('chat_messages').select(ROW_COLUMNS).eq('member_id', person.id).eq('agent_id', agentId);
   if (options.before) {
@@ -518,9 +797,11 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   const asked = askedIn(rows);
   const working = await workingUntil(service, person.id, [agentId], appIds, timelines);
   const [agent] = await presentAgents(service, [target], working);
+  const messages = page.reverse().map((row) => presentMessage(row, connections, asked));
+  await signAppChatFiles(service, person, page, messages);
   return {
     agent,
-    messages: page.reverse().map((row) => presentMessage(row, connections, asked)),
+    messages,
     has_more: rows.length > limit || (data ?? []).length > limit * 2,
     read_at: timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
@@ -528,14 +809,62 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   };
 }
 
+/** Timeline messages before a message (AROUND_BEFORE) and after it (AROUND_AFTER) on an around= page. */
+const AROUND_BEFORE = 10;
+const AROUND_AFTER = 100;
+
+/**
+ * The timeline around one of this person's messages with the agent (a search
+ * hit): a few before it, it, and up to AROUND_AFTER after it, oldest first.
+ */
+async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentId: string, messageId: string, at: {
+  target: { row: Row; kind: 'assistant' | 'company' }; timelines: Map<string, Row>; appIds: string[]; connections: Map<string, { provider: string; kind: ChatConnectionKind }>;
+}): Promise<AppChatAroundPage> {
+  if (!UUID.test(messageId)) throw notFound('Message');
+  const { data: anchorData, error: anchorError } = await service.from('chat_messages').select(ROW_COLUMNS).eq('id', messageId).maybeSingle();
+  if (anchorError) fail(anchorError);
+  const anchor = anchorData as Row | null;
+  if (!anchor || anchor.member_id !== person.id || anchor.agent_id !== agentId) throw notFound('Message');
+  const base = () => service.from('chat_messages').select(ROW_COLUMNS).eq('member_id', person.id).eq('agent_id', agentId);
+  const [older, newer] = await Promise.all([
+    base().lt('created_at', anchor.created_at).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(AROUND_BEFORE * 2 + 1),
+    base().gte('created_at', anchor.created_at).neq('id', anchor.id).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(AROUND_AFTER * 2 + 1),
+  ]);
+  if (older.error) fail(older.error);
+  if (newer.error) fail(newer.error);
+  const all = [...((older.data ?? []) as Row[]), anchor, ...((newer.data ?? []) as Row[])];
+  const direct = await directRequestsOf(service, all, at.connections);
+  const keep = (row: Row) => inTimeline(row, at.connections, direct);
+  const before = ((older.data ?? []) as Row[]).filter(keep);
+  const after = ((newer.data ?? []) as Row[]).filter(keep);
+  const rows = [...before.slice(0, AROUND_BEFORE).reverse(), anchor, ...after.slice(0, AROUND_AFTER)];
+  const asked = askedIn(all);
+  const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines);
+  const [agent] = await presentAgents(service, [at.target], working);
+  const messages = rows.map((row) => presentMessage(row, at.connections, asked));
+  await signAppChatFiles(service, person, rows, messages);
+  return {
+    agent,
+    messages,
+    has_more: before.length > AROUND_BEFORE || (older.data ?? []).length > AROUND_BEFORE * 2,
+    has_newer: after.length > AROUND_AFTER || (newer.data ?? []).length > AROUND_AFTER * 2,
+    read_at: at.timelines.get(agentId)?.read_at ?? null,
+    working_until: working.get(agentId) ?? null,
+    examples: examplesFor(at.target.row, at.target.kind),
+  };
+}
+
 /** Searches the person's own messages and the answers to them, across agents and channels, newest first. */
-export async function searchAppChat(service: SupabaseClient, person: AppChatPerson, q: string): Promise<{ results: AppChatSearchHit[] }> {
+export async function searchAppChat(service: SupabaseClient, person: AppChatPerson, q: string, options: { agentId?: string | null } = {}): Promise<{ results: AppChatSearchHit[] }> {
   assertAppPerson(person);
   const term = q.trim().slice(0, 100);
   if (term.length < 2) return { results: [] };
+  if (options.agentId && !UUID.test(options.agentId)) return { results: [] };
   const pattern = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const connections = await allConnections(service);
-  const { data, error } = await service.from('chat_messages').select(ROW_COLUMNS).eq('member_id', person.id).not('agent_id', 'is', null)
+  let query = service.from('chat_messages').select(ROW_COLUMNS).eq('member_id', person.id);
+  query = options.agentId ? query.eq('agent_id', options.agentId) : query.not('agent_id', 'is', null);
+  const { data, error } = await query
     .ilike('text', pattern).order('created_at', { ascending: false }).limit(60);
   if (error) fail(error);
   const direct = await directRequestsOf(service, (data ?? []) as Row[], connections);
@@ -601,6 +930,17 @@ async function resolveContext(service: SupabaseClient, person: AppChatPerson, in
   return { kind: 'project', id: project.id, name: String(project.name ?? '').slice(0, 200), path: `/projects/${project.id}` };
 }
 
+/** The message a new one quotes: one of this person's conversation with this agent; 404 otherwise. */
+async function resolveQuote(service: SupabaseClient, person: AppChatPerson, agentId: string, quoteOf: string | undefined): Promise<string | null> {
+  if (!quoteOf) return null;
+  if (!UUID.test(quoteOf)) throw notFound('Message');
+  const { data, error } = await service.from('chat_messages').select('id, member_id, agent_id').eq('id', quoteOf).maybeSingle();
+  if (error) fail(error);
+  const row = data as Row | null;
+  if (!row || row.member_id !== person.id || row.agent_id !== agentId) throw notFound('Message');
+  return row.id as string;
+}
+
 async function personName(service: SupabaseClient, id: string): Promise<string> {
   const { data } = await service.from('team_members').select('name').eq('id', id).maybeSingle();
   return String((data as Row | null)?.name ?? '').trim() || 'Someone';
@@ -633,7 +973,15 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   assertAppPerson(person);
   const target = await agentFor(service, person.id, input.agent_id);
   const kind: ChatConnectionKind = target.kind === 'assistant' ? 'personal' : 'company';
-  const [connection, context, modules] = await Promise.all([appConnection(service, kind), resolveContext(service, person, input.context), enabledModuleSet(service)]);
+  const [connection, context, refs, quoteOf, modules] = await Promise.all([
+    appConnection(service, kind), resolveContext(service, person, input.context), resolveRefs(service, person, input.refs, target.row.id),
+    resolveQuote(service, person, target.row.id, input.quote_of), enabledModuleSet(service),
+  ]);
+  // The context as the agent may read it: the same check as each ref (a ref of the same record already says).
+  const contextOpen = !context ? false
+    : refs.find((ref) => ref.kind === context.kind && ref.id === context.id)?.agent_can_open
+      ?? (await agentOpensRecords(service, [{ agentId: target.row.id, kind: context.kind, id: context.id }])).has(`${target.row.id}:${context.kind}:${context.id}`);
+  const appContext = appContextValue(context ? { ...context, agent_can_open: contextOpen } : null, refs, quoteOf);
   const conversationId = appConversationId(kind, person.id, target.row.id);
   const connections = await allConnections(service);
   const dedupe = input.client_id ? `app:c:${person.id}:${input.client_id}` : null;
@@ -650,10 +998,15 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
     }
   }
 
+  // Files are taken into the app's storage before the message exists, so the agent hears it with them.
+  // Try again holds the earlier message's stored files instead.
+  const files = input.retry_of ? await reuseAppChatFiles(service, person.id, target.row.id, input.retry_of) : await claimAppChatFiles(service, person.id, input.files);
+  if (!input.text && files.length === 0) throw new ApiError(422, 'VALIDATION_ERROR', 'Write a message or attach a file', { reason: 'empty' });
   const base: Row = {
+    ...(files.length ? { attachments: files } : {}),
     connection_id: connection.id, direction: 'inbound', conversation_id: conversationId, thread_id: null,
     external_user_id: person.id, member_id: person.id, agent_id: target.row.id, is_direct: true, is_request: true,
-    route: kind === 'company' ? 'direct' : null, text: input.text, dedupe_key: dedupe, ...(context ? { app_context: context } : {}),
+    route: kind === 'company' ? 'direct' : null, text: input.text, dedupe_key: dedupe, ...(appContext ? { app_context: appContext } : {}),
   };
   const record = async (fields: Row): Promise<Row> => {
     const { data, error } = await service.from('chat_messages').insert({ ...base, ...fields }).select(ROW_COLUMNS).single();

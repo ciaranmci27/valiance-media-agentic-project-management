@@ -2,6 +2,7 @@ import type { InboxTab, InboxTabCounts, MessageStatus, ThreadState, TriageOutcom
 import type { MailKind, MailTopic } from './sorting';
 import type { TriageCategory } from './outreach';
 import { INBOX_TABS } from './inbox-types';
+import { worstStanding, type SenderStanding } from './sender-standing';
 
 /**
  * How a thread reads in the Inbox, from its messages. Pure, so the session
@@ -35,6 +36,8 @@ export interface MessageState {
   outcome: TriageOutcome | null;
   urgent: boolean;
   trust: TrustLevel;
+  /** Who the sender is to us; left out (demo, older callers): verified when trusted, else unverified. */
+  standing?: SenderStanding;
   /** How sorting saw it; absent or null for mail from before sorting. */
   kind?: MailKind | null;
   topic?: MailTopic | null;
@@ -57,6 +60,8 @@ export interface ThreadFlags {
   has_new: boolean;
   urgent: boolean;
   untrusted: boolean;
+  /** The worst sender standing among its messages. */
+  standing: SenderStanding;
   /** Only machine mail that asks nothing of anyone: the Updates view. */
   update: boolean;
   /** A conversation the agent read as needing nothing: the FYI view. */
@@ -100,6 +105,7 @@ export function threadFlags(messages: readonly MessageState[], extras: ThreadExt
     // Urgent only while it waits on a person.
     urgent,
     untrusted: messages.some((message) => message.trust === 'untrusted'),
+    standing: worstStanding(messages.map((message) => message.standing ?? (message.trust === 'trusted' ? 'verified' : 'unverified'))),
     update,
     fyi,
     code: messages.length > 0 && messages.every((message) => message.topic === 'code'),

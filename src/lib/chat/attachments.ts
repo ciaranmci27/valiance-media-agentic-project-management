@@ -3,6 +3,9 @@ import { ApiError, notFound } from '@/lib/api/errors';
 import { loadConnection, openCredentials } from './connections';
 import { loadOwn, requireCaller, type ChatCaller } from './messages';
 import { chatAdapter, ChatProviderError } from './providers';
+import { pmStorage } from '@/lib/supabase/storage';
+import { BUCKETS } from '@/lib/supabase/schema';
+import { APP_CHAT_PROVIDER } from './app-chat';
 import type { InboundAttachment } from './providers/adapter';
 import { CHAT_ATTACHMENT_KINDS, CHAT_ATTACHMENT_MAX_BYTES } from './types';
 
@@ -61,14 +64,34 @@ const tooLarge = () => new ApiError(413, 'PAYLOAD_TOO_LARGE', `The file is large
 export async function fetchChatAttachment(service: SupabaseClient, caller: ChatCaller, messageId: string, n: string): Promise<Response> {
   await requireCaller(service, caller);
   if (!/^\d{1,2}$/.test(n)) throw notFound('Attachment');
-  const index = Number(n);
   const message = await loadOwn(service, caller.memberId, messageId);
+  return streamChatAttachment(service, message, Number(n));
+}
+
+/**
+ * One file of a chat message, as bytes with its name and a safe type: a file
+ * sent from the app (ref 'app:<path>') read from the app's own bucket, any
+ * other fetched from its provider now. The caller has already checked the
+ * reader may open the message (the agent it was routed to, or its person).
+ */
+export async function streamChatAttachment(service: SupabaseClient, message: Row, index: number): Promise<Response> {
   const attachment = storedAttachment(message, index);
   if (!attachment) throw notFound('Attachment');
   if (attachment.size !== null && attachment.size > CHAT_ATTACHMENT_MAX_BYTES) throw tooLarge();
 
   const connection = await loadConnection(service, message.connection_id);
   if (!connection) throw new ApiError(409, 'CONFLICT', 'This chat connection was removed', { reason: 'connection_off' });
+
+  const appPath = attachment.ref.startsWith('app:') ? attachment.ref.slice(4) : null;
+  if (connection.provider === APP_CHAT_PROVIDER || appPath !== null) {
+    // Only the app's own channel stores files, and only in the folder of the person who sent them.
+    if (connection.provider !== APP_CHAT_PROVIDER || appPath === null || !message.member_id || !appPath.startsWith(`${message.member_id}/`)) throw notFound('Attachment');
+    const { data, error } = await pmStorage(service).from(BUCKETS.chatFiles).download(appPath);
+    if (error || !data) throw notFound('Attachment');
+    const bytes = await data.arrayBuffer();
+    return new Response(bytes, { status: 200, headers: fileHeaders(attachment, index, bytes.byteLength) });
+  }
+
   const adapter = chatAdapter(connection.provider);
   if (!adapter) throw new ApiError(501, 'NOT_IMPLEMENTED', `${connection.provider} has no adapter yet`, { reason: 'no_adapter' });
   const credentials = openCredentials(connection as { id: string; credentials: string });
@@ -82,12 +105,16 @@ export async function fetchChatAttachment(service: SupabaseClient, caller: ChatC
     // The provider's words and code only: never an address, which may hold the token.
     throw new ApiError(502, 'BAD_GATEWAY', error.message, { reason: 'provider_refused', provider: error.provider, code: error.code });
   }
+  return new Response(fetched.body, { status: 200, headers: fileHeaders({ ...attachment, mime_type: attachment.mime_type ?? fetched.mimeType }, index, fetched.size) });
+}
+
+function fileHeaders(attachment: Pick<InboundAttachment, 'name' | 'mime_type'>, index: number, size: number | null): Headers {
   const headers = new Headers({
-    'Content-Type': safeContentType(attachment.mime_type ?? fetched.mimeType),
+    'Content-Type': safeContentType(attachment.mime_type),
     'Content-Disposition': disposition(attachment.name, index),
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   });
-  if (fetched.size !== null) headers.set('Content-Length', String(fetched.size));
-  return new Response(fetched.body, { status: 200, headers });
+  if (size !== null) headers.set('Content-Length', String(size));
+  return headers;
 }

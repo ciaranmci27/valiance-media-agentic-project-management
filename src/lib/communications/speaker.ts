@@ -20,6 +20,7 @@
 import { UNSUBSCRIBE_FOOTER_REASON } from './email/auto-mail';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { comms } from './db';
+import { standingOf } from './sender-standing';
 import { forwardNote } from './email/forwarded';
 import { inboxHandlerRows } from './inbox-handlers';
 import type { Delivery, PolicyMessage, Speaker, Trust } from './triage-policy';
@@ -107,6 +108,7 @@ export async function messageFacts(supabase: SupabaseClient, messageId: string):
   return {
     speaker,
     trust: ((((row.auth ?? {}) as { trust?: string }).trust) ?? 'unknown') as Trust,
+    standing: standingOf(row.auth).standing,
     delivery: (row.delivery as Delivery | null) ?? null,
     addressedToAgent,
     suspicious: false,

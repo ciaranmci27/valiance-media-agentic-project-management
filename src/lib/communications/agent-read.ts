@@ -12,6 +12,7 @@ import type { AccessContext } from '@/lib/access-control';
 import { actingForOf } from './inbox-visibility';
 import { inboxHandling, isMissingSchema } from './inbox-handlers';
 import { readPage } from '@/lib/api/pagination';
+import { senderCheckOf, standingOf } from './sender-standing';
 
 /**
  * What the agent API returns. Reads are plain queries joined here (no
@@ -85,6 +86,7 @@ async function rows<T extends Row>(query: PromiseLike<{ data: unknown; error: un
 
 function authSummary(auth: unknown) {
   const value = (auth ?? {}) as Row;
+  const check = senderCheckOf(value);
   const trust = value.trust === 'trusted' || value.trust === 'untrusted' ? value.trust : 'unknown';
   return {
     trust,
@@ -94,6 +96,11 @@ function authSummary(auth: unknown) {
     dkim: (value.dkim as string | null) ?? null,
     dmarc: (value.dmarc as string | null) ?? null,
     reason: (value.reason as string | null) ?? null,
+    // Who the sender is to us, beside what the check proved (sender-standing.ts): verified, known,
+    // unverified or suspicious, with signals ({ code, text }) saying why. Older email reads it from its check.
+    ...standingOf(value),
+    // A person's word on it: real ("This is really them") or fake ("Report as fake").
+    sender_check: check ? { verdict: check.verdict, at: check.at } : null,
   };
 }
 
@@ -290,6 +297,7 @@ export async function listMessages(
         is_forward: message.is_forward,
         ...routing(message, forwarders),
         trust: authSummary(message.auth).trust,
+        standing: standingOf(message.auth).standing,
         auto_mail_reason: message.auto_mail_reason,
         sorting: sortingOf(message),
         // The strongest of its projects, as older readers know it.
@@ -621,16 +629,22 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
    * start of its text instead. The current email's entry carries no text: it
    * is at the top level.
    */
+  // Earlier messages keep their standing; its signals (the reasons in words) are read on the message itself.
+  const threadPresent = (row: Row) => {
+    const shown = present(row);
+    const { signals: _signals, ...auth } = shown.auth;
+    return { ...shown, auth };
+  };
   const threadEntry = (row: Row) => {
     if (row.id === message.id) {
-      return { ...present(row), is_current: true, new_text: null, new_text_truncated: false, text: null, text_truncated: false, text_omitted: true, html_text: null, html_text_truncated: false, html_text_omitted: true };
+      return { ...threadPresent(row), is_current: true, new_text: null, new_text_truncated: false, text: null, text_truncated: false, text_omitted: true, html_text: null, html_text_truncated: false, html_text_omitted: true };
     }
     const own = compactLinks(row.new_text as string | null);
     if (filled(own)) {
-      return { ...present(row), is_current: false, new_text: own, new_text_truncated: false, text: null, text_truncated: false, text_omitted: true, html_text: null, html_text_truncated: false, html_text_omitted: true };
+      return { ...threadPresent(row), is_current: false, new_text: own, new_text_truncated: false, text: null, text_truncated: false, text_omitted: true, html_text: null, html_text_truncated: false, html_text_omitted: true };
     }
     const fallback = cap(filled(plainText(row)) ? plainText(row) : htmlAsText(row), THREAD_FALLBACK_CAP);
-    return { ...present(row), is_current: false, new_text: own, new_text_truncated: false, text: fallback.value, text_truncated: fallback.truncated, text_omitted: false, html_text: null, html_text_truncated: false, html_text_omitted: true };
+    return { ...threadPresent(row), is_current: false, new_text: own, new_text_truncated: false, text: fallback.value, text_truncated: fallback.truncated, text_omitted: false, html_text: null, html_text_truncated: false, html_text_omitted: true };
   };
 
   const currentRow = threadMessages.find((row) => row.id === message.id);

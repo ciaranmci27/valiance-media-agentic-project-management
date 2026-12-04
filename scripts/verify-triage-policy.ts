@@ -44,7 +44,17 @@ const cases: [string, PolicyMessage, PolicyItem, PolicyOutcome][] = [
   ['an untrusted sender only proposes', { ...client, trust: 'untrusted' }, item(), 'propose'],
   ['a suspicious message only proposes', { ...client, suspicious: true }, item(), 'propose'],
   ['an unknown sender\'s money matter waits for Morgan', { ...client, trust: 'unknown' }, item({ type: 'add_reminder', intent: 'money' }), 'propose'],
-  ['an unverified sender\'s plain request waits, even with Apply automatically', { ...client, trust: 'unknown' }, item(), 'propose'],
+  // Unverified is no sign of a fake (owner decision 2026-12-04): internal, undoable work applies; the rest waits.
+  ['an unverified sender\'s plain task applies with Apply automatically', { ...client, trust: 'unknown' }, item(), 'apply'],
+  ['an unverified standing (an untrusted check, no warning) applies a task too', { ...client, trust: 'untrusted', standing: 'unverified' }, item(), 'apply'],
+  ['an unverified sender\'s attachment waits', { ...client, trust: 'unknown' }, item({ type: 'attach_file' }), 'propose'],
+  ['an unverified sender\'s task change waits', { ...client, trust: 'unknown' }, item({ type: 'update_task', changes: ['due_date'] }), 'propose'],
+  ['an unverified sender\'s money item waits', { ...client, trust: 'unknown' }, item({ type: 'add_reminder', intent: 'money' }), 'propose'],
+  ['a suspicious sender\'s plain request waits, even with Apply automatically', { ...client, trust: 'untrusted', standing: 'suspicious' }, item(), 'propose'],
+  ['a suspicious sender waits even with a passing check (a look-alike domain signs its own mail)', { ...client, trust: 'trusted', standing: 'suspicious' }, item(), 'propose'],
+  ['a known sender (mapped contact with history) follows the rules', { ...client, trust: 'untrusted', standing: 'known' }, item(), 'apply'],
+  // Words inside inbound mail never authorize deletion by themselves, whoever sends them.
+  ['a client asking to undo through a reply owed still reaches a person', client, item({ type: 'reply_owed', intent: 'reply_owed' }), 'apply'],
   ['account-risk machine mail suggests its reminder, never sets it', { ...client, speaker: 'machine', trust: 'unknown', delivery: 'broadcast' },
     item({ type: 'add_reminder', intent: 'account_risk', hasProject: false, projectSource: null }), 'propose'],
   ['a verified account-risk alert still waits for a person', { ...client, speaker: 'machine', delivery: 'broadcast' },

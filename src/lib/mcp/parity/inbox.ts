@@ -252,6 +252,44 @@ export const INBOX_TOOLS: PmTool[] = [
     request: ({ thread_id, ...body }) => ({ params: { threadId: thread_id }, body }),
   }),
 
+  // Who sent it
+  routeTool({
+    name: 'confirm_email_sender',
+    lead: 'Say an email is really from who it says.',
+    detail: `"This is really them": the email (message_id, or the conversation's newest) and the address's other unconfirmed emails in it become known, not unverified or suspicious, and later email from the address reads as known. Answers { message_ids, standing, verdict }; undo_email_sender_check takes it back. ${PERSON_ONLY}`,
+    input: z.object({ thread_id: threadId, message_id: id('message_id').optional() }).strict(),
+    permission: 'inbound_email.triage',
+    peopleOnly: true,
+    method: 'POST',
+    path: '/api/v1/inbox/threads/{threadId}/confirm-sender',
+    idempotent: true,
+    request: ({ thread_id, ...body }) => ({ params: { threadId: thread_id }, body }),
+  }),
+  routeTool({
+    name: 'report_email_fake',
+    lead: 'Report an email as fake.',
+    detail: `"Report as fake": the email (message_id, or the conversation's newest) becomes suspicious, so the agent's plans for it only propose and nothing applies on its own. Answers { message_ids, standing, verdict }; undo_email_sender_check takes it back. ${PERSON_ONLY}`,
+    input: z.object({ thread_id: threadId, message_id: id('message_id').optional() }).strict(),
+    permission: 'inbound_email.triage',
+    peopleOnly: true,
+    method: 'POST',
+    path: '/api/v1/inbox/threads/{threadId}/report-fake',
+    idempotent: true,
+    request: ({ thread_id, ...body }) => ({ params: { threadId: thread_id }, body }),
+  }),
+  routeTool({
+    name: 'undo_email_sender_check',
+    lead: 'Undo confirming or reporting a sender.',
+    detail: `The emails confirm_email_sender or report_email_fake changed go back to the standing they had before. Answers { message_ids, standing, verdict: null }. ${PERSON_ONLY}`,
+    input: z.object({ thread_id: threadId, message_id: id('message_id').optional() }).strict(),
+    permission: 'inbound_email.triage',
+    peopleOnly: true,
+    method: 'POST',
+    path: '/api/v1/inbox/threads/{threadId}/sender-check/undo',
+    idempotent: true,
+    request: ({ thread_id, ...body }) => ({ params: { threadId: thread_id }, body }),
+  }),
+
   // The agent's plans
   routeTool({
     name: 'accept_plan_item',

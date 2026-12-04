@@ -2,6 +2,7 @@ import { normalizeAddress, validateClientSenderAddress } from './email/addresses
 import { mergeClientSenders, type ProjectContactAddress } from './mapping';
 import { isPublicEmailDomain, validateClientDomain } from './email/public-domains';
 import { attentionCounts, draftWaiting, matchesSearch, snippetOf, tabCounts, threadFlags, threadInTab, type InboxAttention, type MessageState, type ThreadExtras } from './inbox-view';
+import { senderWarning, type SenderStanding } from './sender-standing';
 import type {
   ClientEmailDomain, ClientSenderAddress, ClientSenderAddressList, InboxMessage, InboxReplyDraft, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxSummary, InboxTab,
   MyInboxInput, MyInboxList, PersonalInboxHealth, InboxMember, InboxMemberList, InboxMembershipList,
@@ -36,8 +37,15 @@ const INBOX_SCOUT: InboxSummary = { id: '9e9e9e9e-0001-4000-8000-000000000001', 
 const INBOX_BILLING: InboxSummary = { id: '9e9e9e9e-0002-4000-8000-000000000002', name: 'Billing', address: 'billing@example.com', enabled: true, handler: ATLAS, owner: null };
 
 const TRUSTED = { level: 'trusted' as const, reason: 'DKIM pass aligned with the From domain', spf: 'pass', dkim: 'pass', dmarc: 'pass' };
-const UNKNOWN = { level: 'unknown' as const, reason: 'No authentication results to rely on', spf: null, dkim: null, dmarc: null };
-const UNTRUSTED = { level: 'untrusted' as const, reason: 'DKIM failed for the From domain', spf: 'softfail', dkim: 'fail', dmarc: 'fail' };
+const UNKNOWN = {
+  level: 'unknown' as const, reason: 'No authentication results to rely on', spf: null, dkim: null, dmarc: null,
+  standing: 'unverified' as const, signals: [{ code: 'no_proof' as const, text: 'Nothing proved or disproved who sent it.' }],
+};
+const UNTRUSTED = {
+  level: 'untrusted' as const, reason: 'DKIM failed for the From domain', spf: 'softfail', dkim: 'fail', dmarc: 'fail',
+  standing: 'suspicious' as const,
+  signals: [{ code: 'lookalike_domain' as const, text: 'crestfinancial-billing.com looks like crestfinancial.com, a domain you work with, but it is a different one.' }],
+};
 
 let counter = 0;
 const id = (prefix: string) => `${prefix}-${String(++counter).padStart(4, '0')}-4000-8000-${String(counter).padStart(12, '0')}`;
@@ -363,12 +371,15 @@ function withSenders(detail: InboxThreadDetail): InboxThreadDetail {
   });
   const states = detail.messages.map(stateOf);
   const flags = threadFlags(states, extrasOf(detail));
-  return { ...detail, senders, state: flags.state, urgent: flags.urgent, untrusted: flags.untrusted };
+  return {
+    ...detail, senders, state: flags.state, urgent: flags.urgent, untrusted: flags.untrusted, standing: flags.standing,
+    sender_warning: senderWarning(detail.messages.map((m) => ({ sender: m.from, standing: messageStanding(m), signals: m.trust.signals ?? [] }))),
+  };
 }
 
 function stateOf(m: InboxMessage): MessageState {
   return {
-    status: m.status, reviewed_at: m.reviewed_at, outcome: m.triage?.outcome ?? null, urgent: m.triage?.urgent ?? false, trust: m.trust.level,
+    status: m.status, reviewed_at: m.reviewed_at, outcome: m.triage?.outcome ?? null, urgent: m.triage?.urgent ?? false, trust: m.trust.level, standing: messageStanding(m),
     kind: m.sorting?.kind ?? null, topic: m.sorting?.topic ?? null, category: m.triage?.category ?? null,
     ever_work: m.triage?.category === 'work',
   };
@@ -463,6 +474,8 @@ function summary(detail: InboxThreadDetail): InboxThreadSummary {
     has_new: flags.has_new,
     urgent: flags.urgent,
     untrusted: flags.untrusted,
+    standing: flags.standing,
+    sender_warning: senderWarning(detail.messages.map((m) => ({ sender: m.from, standing: messageStanding(m), signals: m.trust.signals ?? [] }))),
     draft_ready: flags.draft_ready,
     attachment_count: detail.messages.reduce((total, m) => total + m.attachments.length, 0),
     task_count: new Set(detail.messages.flatMap((m) => m.linked_tasks.map((task) => task.task_id))).size,
@@ -1104,4 +1117,9 @@ function fromProjectRow(row: ProjectEmailAddress): YourAddress {
 
 function allYourAddresses(): YourAddress[] {
   return [...demoAddresses.map(fromProjectRow), ...demoForwarders];
+}
+
+/** The demo's email standing: its own, else read from its check level. */
+function messageStanding(m: InboxMessage): SenderStanding {
+  return m.trust.standing ?? (m.trust.level === 'trusted' ? 'verified' : 'unverified');
 }
