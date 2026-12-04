@@ -530,10 +530,11 @@ async function pageDetails(ctx: InboxContext, page: ThreadEntry[]) {
     })(),
     // The open reminders these emails set, the same ones the thread shows.
     emailReminders(ctx, pageMessageIds, true),
-    // Suggestions still waiting on a person, as the thread lists them (a question is not one).
+    // Suggestions still waiting on a person, as the thread lists them: a question is not one, and
+    // neither is a reply the agent noted is owed, which the thread never shows as a suggestion.
     readIn<{ id: string; conversation_id: string }>(page.map((entry) => entry.thread.id), (chunk, from, to, count) =>
       ctxSelect(comms(ctx.service), 'plan_items', 'id, conversation_id', count).in('conversation_id', chunk)
-        .eq('mode', 'live').in('state', ['pending', 'accepting']).neq('type', 'ask').order('id').range(from, to)),
+        .eq('mode', 'live').in('state', ['pending', 'accepting']).not('type', 'in', '(ask,reply_owed)').order('id').range(from, to)),
   ]);
   const suggestions = new Map<string, number>();
   for (const item of waiting) suggestions.set(item.conversation_id, (suggestions.get(item.conversation_id) ?? 0) + 1);

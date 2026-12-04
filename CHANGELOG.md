@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.77 (2026-12-04)
+
+### Changed
+
+- The Inbox list's "to review" count only counts suggestions the email shows. A reply the agent noted is owed is no longer counted, so the list and the email always agree.
+
 ## 2.0.76 (2026-12-03)
 
 ### Added

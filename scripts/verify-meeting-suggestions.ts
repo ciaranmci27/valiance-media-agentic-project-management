@@ -127,6 +127,8 @@ async function seed(db: PGlite) {
   // An email with a suggestion of its own.
   await plan(ids.emailPlan, ids.emailMessage, ids.email);
   await item(ids.emailTask, ids.emailPlan, 0, ids.email, { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Swap the hero image' });
+  // A reply the agent noted is owed: the thread never shows it as a suggestion, so the list never counts it.
+  await item(id(99), ids.emailPlan, 1, ids.email, { type: 'reply_owed', intent: 'reply_owed', project_id: ids.acme });
 }
 
 async function main() {
@@ -171,7 +173,7 @@ async function main() {
       && waiting.find((i) => i.id === ids.task)?.title === 'Send the proposal' && waiting.find((i) => i.id === ids.reminder)?.title === 'Chase Dana for the logo',
     waiting.map((i) => [i.id, i.type, i.title]));
     const listed = await inbox.listThreads(owner, { inboxId: null, projectId: null, tab: 'everything', search: '', limit: 25, offset: 0 });
-    check('list: a row counts the suggestions waiting on it, not its question (a meeting checklist, an email proposal)',
+    check('list: a row counts the suggestions waiting on it, not its question or an owed reply (a meeting checklist, an email proposal)',
       listed.threads.find((thread) => thread.id === ids.weekly)?.suggestion_count === waiting.length
         && listed.threads.find((thread) => thread.id === ids.email)?.suggestion_count === 1,
       listed.threads.map((thread) => [thread.subject, thread.suggestion_count]));
