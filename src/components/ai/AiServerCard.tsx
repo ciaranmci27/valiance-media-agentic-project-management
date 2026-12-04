@@ -6,7 +6,6 @@ import { demoBlocked } from '@/components/settings/assistants/demo';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
@@ -14,9 +13,14 @@ import { toast } from '@/components/ui/Toast';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { useDemo } from '@/lib/demo-context';
 import { keyPauseAction } from '@/lib/developers-settings';
-import { hostKeyExpiry, hostServesSummary, nextHostKeyName, workingHostKeys } from '@/lib/host-keys-ui';
+import { hostKeyExpiry, hostRunsLine, nextHostKeyName, workingHostKeys } from '@/lib/host-keys-ui';
 import { useRead } from '@/lib/query-cache';
-import { hostKeyAgentsRead } from '@/lib/reads';
+import { assistantSettingsReadFor, hostKeyAgentsRead } from '@/lib/reads';
+import { isModuleEnabled } from '@/lib/access-control';
+import { useAuth } from '@/lib/auth-context';
+import { AssistantsConnection } from '@/components/settings/assistants/AssistantsConnection';
+import { ASSISTANT_SERVICE_ANCHOR } from '@/lib/assistant';
+import { AiServerLine, type AiServerStatus } from './AiServerLine';
 import { useApp } from '@/lib/store';
 import { formatAgo, formatDay } from '@/lib/time-format';
 import type { ApiKey } from '@/lib/types';
@@ -24,19 +28,28 @@ import { AgentServerDialog } from './AgentServerDialog';
 import { HostAgentsModal } from './HostAgentsModal';
 
 /**
- * AI > Company AI > Agents, under the org chart (Owners): the agent server,
- * the computer that runs the company's agents' workers. "Set up agent
- * server" (then "Add another server") opens AgentServerDialog: tick the
- * agents, Make key, copy the key once. Each working server key is a row: the
- * agents it runs (PUT /api/workspace/api-keys/{id}/agents, the app's PUT
+ * The AI server (Owners): the server that runs your agents and assistants,
+ * one concept on one card, in AI > Setup (and on Company AI > Agents while
+ * company agents have none). This app keeps their work and settings; the AI
+ * server runs the AI. Two connections, one status line each, because each
+ * is its own key today: company agents (agents.host keys) and assistants
+ * (the assistants.provision key, AssistantsConnection).
+ *
+ * Company agents: "Set up AI server" (then "Add another server") opens
+ * AgentServerDialog: tick the agents (or every assistant), Make key, copy
+ * the key once. Each working server key is a row: what it runs (PUT
+ * /api/workspace/api-keys/{id}/agents, the app's PUT
  * /api/v1/api-keys/{id}/agents), when it was last used and when it expires,
  * Tick agents on a key that runs none, and Edit agents, Pause or Resume, and
  * Revoke. Settings > Developers shows the same on the key.
  */
-export function AgentServerCard() {
+export function AiServerCard() {
   const { apiKeys, team, setApiKeyPaused, revokeApiKey } = useApp();
+  const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const keys = useMemo(() => workingHostKeys(apiKeys, team), [apiKeys, team]);
+  const assistantSettings = useRead(assistantSettingsReadFor(isDemoMode)).data;
+  const assistantsOn = isModuleEnabled(access, 'agents') && assistantSettings?.enabled === true;
   const [shown, setShown] = useState(SHOW_MORE_STEP);
 
   // Fixed when the dialog opens, so its title and key name stay put once the new key lists.
@@ -49,7 +62,7 @@ export function AgentServerCard() {
 
   const setUp = () => {
     if (demoBlocked(isDemoMode)) return;
-    setSettingUp({ title: keys.length ? 'Add another server' : 'Set up agent server', keyName: nextHostKeyName(keys) });
+    setSettingUp({ title: keys.length ? 'Add another server' : 'Set up AI server', keyName: nextHostKeyName(keys) });
   };
   const edit = (key: ApiKey) => { if (!demoBlocked(isDemoMode)) setEditing(key); };
 
@@ -89,17 +102,21 @@ export function AgentServerCard() {
     <Button size="sm" variant={variant} icon={<Plus size={14} aria-hidden="true" />} onClick={setUp}>{label}</Button>
   );
 
-  let body;
-  if (keys.length === 0) {
-    body = (
-      <EmptyState compact icon={<Server />} title="No agent server yet"
-        description="Tick the agents it runs and make its key. One key covers every agent on that computer."
-        action={setUpButton('primary', 'Set up agent server')} />
-    );
-  } else {
-    body = (
-      <>
-        <ul aria-label="Agent server keys" className="divide-y divide-white/[0.06]">
+  // Connected once a working key has been used; a key never used waits for its server.
+  const agentsStatus: AiServerStatus = keys.length === 0 ? 'none' : keys.some((k) => k.last_used_at && !k.paused_at) ? 'connected' : 'waiting';
+  const agentsLine = keys.length === 0
+    ? 'Tick the agents it runs and make its key. One key covers every agent on that server.'
+    : `${keys.length} server ${keys.length === 1 ? 'key' : 'keys'}. Each runs the agents ticked on it.`;
+
+  const companyAgents = (
+    <>
+      <div className="px-4 py-3 lg:px-5">
+        <AiServerLine headingId="ai-server-agents" title="Company agents" status={agentsStatus} line={agentsLine}
+          action={keys.length === 0 ? setUpButton('primary', 'Set up AI server') : setUpButton('secondary', 'Add another server')} />
+      </div>
+      {keys.length > 0 && (
+        <>
+        <ul aria-labelledby="ai-server-agents" className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
           {keys.slice(0, shown).map((key) => (
             <HostKeyRow key={key.id} apiKey={key} actions={actionsFor(key)} onTickAgents={() => edit(key)}
               notice={pausedHere === key.id && key.paused_at
@@ -108,25 +125,30 @@ export function AgentServerCard() {
           ))}
         </ul>
         <ShowMore shown={Math.min(shown, keys.length)} total={keys.length} onMore={() => setShown(shown + SHOW_MORE_STEP)} noun="keys" className="border-t border-white/[0.06]" />
-      </>
-    );
-  }
+        </>
+      )}
+    </>
+  );
 
   return (
     <>
       <Card
-        title="Agent server"
+        title="AI server"
         icon={<Server />}
-        id="agent-server"
-        description="The computer that runs your agents. Give it one key, then tick the agents it runs."
-        action={keys.length > 0 ? setUpButton('secondary', 'Add another server') : undefined}
+        id="ai-server"
+        description="The server that runs your agents and assistants. This app keeps their work and settings; your AI server runs the AI."
         bodyClassName="pb-1"
       >
-        {body}
+        <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+          <div>{companyAgents}</div>
+          <div id={ASSISTANT_SERVICE_ANCHOR} className="scroll-mt-6 px-4 py-3 lg:px-5">
+            <AssistantsConnection assistantsOn={assistantsOn} />
+          </div>
+        </div>
       </Card>
 
       <AgentServerDialog isOpen={!!settingUp} onClose={() => setSettingUp(null)}
-        title={settingUp?.title ?? 'Set up agent server'} keyName={settingUp?.keyName ?? nextHostKeyName(keys)} />
+        title={settingUp?.title ?? 'Set up AI server'} keyName={settingUp?.keyName ?? nextHostKeyName(keys)} />
 
       <HostAgentsModal apiKey={editing} onClose={() => setEditing(null)} />
 
@@ -140,7 +162,7 @@ export function AgentServerCard() {
           setRevoking(null);
         }}
         title="Revoke this key?"
-        message={revoking ? `"${revoking.name}" stops working at once, and its server stops running your agents until it gets a new key.` : ''}
+        message={revoking ? `"${revoking.name}" stops working at once, and your AI server stops running those agents until it gets a new key.` : ''}
         confirmLabel="Revoke"
         variant="danger"
       />
@@ -171,7 +193,7 @@ function HostKeyRow({ apiKey, actions, notice, onTickAgents }: { apiKey: ApiKey;
         ) : !read.data ? (
           <span className="mt-1.5 block h-3 w-40 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" aria-hidden="true" />
         ) : (
-          <p className="mt-0.5 text-xs text-zinc-300">{hostServesSummary(read.data.agents)}</p>
+          <p className="mt-0.5 text-xs text-zinc-300">{hostRunsLine(read.data)}</p>
         )}
         <p className="mt-0.5 text-xs text-zinc-500">
           {apiKey.last_used_at ? `Last used ${formatAgo(apiKey.last_used_at, { midSentence: true })}` : 'Not used yet'}
@@ -181,7 +203,7 @@ function HostKeyRow({ apiKey, actions, notice, onTickAgents }: { apiKey: ApiKey;
       </div>
       <div className="flex flex-shrink-0 items-center gap-2">
         {/* A server with nothing to run: the next step, right on its row. */}
-        {read.data && running === 0 && <Button size="sm" variant="secondary" onClick={onTickAgents}>Tick agents</Button>}
+        {read.data && running === 0 && !read.data.all_assistants && <Button size="sm" variant="secondary" onClick={onTickAgents}>Tick agents</Button>}
         <RowActionsMenu actions={actions} label={`Actions for ${apiKey.name}`} />
       </div>
     </li>

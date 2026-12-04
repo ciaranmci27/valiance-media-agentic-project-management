@@ -296,18 +296,18 @@ export const reasonWords = (reason: AssistantReason): string =>
 /** Where an Owner turns assistants on or off: AI > Setup. */
 export const ASSISTANTS_SETUP_HREF = '/ai?tab=setup';
 
-/** Where an admin fixes a broken assistant: its agent service, on Settings > Assistants. */
+/** Where an admin fixes a broken assistant: its AI server, on Settings > Assistants. */
 export const ASSISTANT_SERVICE_ANCHOR = 'assistant-service';
 export const ASSISTANT_SERVICE_HREF = `/ai?tab=setup#${ASSISTANT_SERVICE_ANCHOR}`;
 
-/** The published guide to assistants and their agent service. */
+/** The published guide to assistants and their AI server. */
 export const ASSISTANTS_DOCS_URL = 'https://github.com/ciaranmci27/valiance-media-agentic-project-management/blob/main/docs/agents/assistants.md';
 
-/** The key scopes the agent service always needs besides its templates' own: collecting keys, and one webhook per setup. */
+/** The key scopes the AI server always needs besides its templates' own: collecting keys, and one webhook per setup. */
 export const ASSISTANT_SERVICE_SCOPES = ['assistants.provision', 'webhooks.manage'] as const;
 
 /**
- * The agent service, as Settings > Assistants shows it:
+ * The AI server, as Settings > Assistants shows it:
  * - none: no live key carries assistants.provision.
  * - waiting: a key exists, but no assistant's key was collected with it yet.
  * - connected: it collected at least one assistant's key.

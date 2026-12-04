@@ -240,7 +240,7 @@ export async function assistantFixer(service: SupabaseClient, agentId: string, p
 /**
  * Once a day per admin per assistant: the bell says whose assistant is not
  * working and why, or that it is on hold with its host not responding. An
- * Owner's bell opens the agent service step in Settings > Assistants; any
+ * Owner's bell opens the AI server card in Settings > Assistants; any
  * other admin's opens the agent's own page (Settings > Assistants is the
  * Owners'). Never fails the caller.
  */
@@ -630,18 +630,18 @@ export async function assistantStatusList(service: SupabaseClient, access: Acces
   }).sort((a, b) => rank(a) - rank(b) || a.person.name.localeCompare(b.person.name));
 }
 
-// ── The agent service ───────────────────────────────────────────────────
+// ── The AI server ───────────────────────────────────────────────────
 
 const liveKey = (key: Row) => !key.revoked_at && !(key.expires_at && new Date(key.expires_at).getTime() <= Date.now());
 
 /**
- * The agent service that runs everyone's assistants, as Settings >
+ * The AI server that runs everyone's assistants, as Settings >
  * Assistants shows it: none until a live key carries assistants.provision,
  * waiting until that key collects its first assistant's key, then
  * connected. Owner only. Never a secret.
  */
 export async function assistantServiceView(service: SupabaseClient, access: AccessContext): Promise<AssistantServiceView> {
-  requireOwner(access, 'connects the agent service');
+  requireOwner(access, 'connects the AI server');
   const live = (await readAll<Row>((from, to) => service.from('api_keys').select('id, name, key_prefix, scopes, created_at, last_used_at, expires_at, revoked_at')
     .is('revoked_at', null).order('created_at').order('id').range(from, to))).filter(liveKey);
   const keys = live.filter((key) => Array.isArray(key.scopes) && key.scopes.includes('assistants.provision'));
@@ -657,14 +657,14 @@ export async function assistantServiceView(service: SupabaseClient, access: Acce
 }
 
 /**
- * The key the agent service runs on, made by the signed-in Owner and shown
+ * The key the AI server runs on, made by the signed-in Owner and shown
  * once: assistants.provision and webhooks.manage, plus every scope the
  * assistants' templates carry (each key it collects is narrowed to what this
  * key carries), all within what the Owner holds. It lasts as long as the
  * workspace's personal key lifetime says, as any key made in Settings.
  */
 export async function makeAssistantServiceKey(service: SupabaseClient, access: AccessContext, memberId: string): Promise<{ key: Row; secret: string; scopes: string[] }> {
-  requireOwner(access, 'connects the agent service');
+  requireOwner(access, 'connects the AI server');
   if (!isModuleEnabled(access, 'agents')) throw forbidden('Turn on AI agents first', { reason: 'agents_off' });
   const templates = await agentTemplateRegistry(service);
   const { data: setups } = await service.from('assistant_setups').select('template_key');
@@ -673,7 +673,7 @@ export async function makeAssistantServiceKey(service: SupabaseClient, access: A
   for (const key of templateKeys) for (const scope of findAgentTemplate(key, templates)?.scopes ?? []) wanted.add(scope);
   const scopes = [...wanted].filter((scope) => API_ENDPOINT_PERMISSION_SET.has(scope as PermissionKey) && accessAllows(access, scope as PermissionKey, 'api')).sort();
   const expiresAt = await newKeyExpiry(service, memberId, undefined, access);
-  const made = await insertApiKey(service, { name: 'Agent service', memberId, createdBy: memberId, createdByKeyId: null, scopes, permissions: 'scoped', expiresAt });
+  const made = await insertApiKey(service, { name: 'AI server: assistants', memberId, createdBy: memberId, createdByKeyId: null, scopes, permissions: 'scoped', expiresAt });
   const { error } = await insertAuditRows(service, {
     method: 'POST', endpoint: '/api/workspace/assistants/service', entity_type: 'api_key', entity_id: made.key.id, team_member_id: memberId,
     request_body: { scopes }, after_snapshot: made.key, status_code: 201, via: 'app',

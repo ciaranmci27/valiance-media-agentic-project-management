@@ -29,6 +29,7 @@ import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { ConnectSnippets, CopyButton, SecretOnce } from '@/components/agent/ConnectPanel';
 import { toast } from '@/components/ui/Toast';
 import { formatDay, formatTime } from '@/lib/time-format';
+import { AI_SECTION_HREFS } from '@/lib/ai-home';
 
 /**
  * Hire an agent > Set it up with AI. Three parts on one page:
@@ -47,7 +48,8 @@ const STEPS = [
   { key: 'ask', label: 'Ask it' },
   { key: 'review', label: 'Review' },
 ] as const;
-const CONNECT_AI_HREF = '/settings/account#connect-ai';
+/** Connect AI lives on AI > Your assistant now (AI_SECTION_HREFS). */
+const CONNECT_AI_HREF = AI_SECTION_HREFS['connect-ai'];
 const POLL_MS = 5000;
 
 const timeOf = (iso: string) => formatTime(iso);

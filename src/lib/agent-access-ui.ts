@@ -208,8 +208,6 @@ export function worksForWords(agentName: string, orchestratorName: string | null
 
 // ── Hire ────────────────────────────────────────────────────────────────
 
-export type HireKind = 'company' | 'personal';
-
 export const COMPANY_HIRE_STEPS = [
   { key: 'template', label: 'Template' },
   { key: 'identity', label: 'Identity' },
@@ -222,16 +220,6 @@ export const COMPANY_HIRE_STEPS = [
   { key: 'done', label: 'Done' },
 ] as const;
 
-export const PERSONAL_HIRE_STEPS = [
-  { key: 'person', label: 'For whom' },
-  { key: 'chat', label: 'Connect chat' },
-  { key: 'done', label: 'Try it' },
-] as const;
-
-export function hireStepsFor(kind: HireKind) {
-  return kind === 'personal' ? PERSONAL_HIRE_STEPS : COMPANY_HIRE_STEPS;
-}
-
 /**
  * The gentle line the hire screen shows when hiring a second company agent
  * and no agent works under an orchestrator yet: null when it does not apply.
@@ -241,14 +229,6 @@ export function orchestratorSuggestion(companyAgents: readonly { orchestrator_id
   if (companyAgents.length < 1) return null;
   const hasTeam = companyAgents.some((agent) => agent.orchestrator_id || (agent.report_count ?? 0) > 0 || agent.role === 'orchestrator' || agent.template_key === 'orchestrator');
   return hasTeam ? null : 'Tip: with more than one agent, add an orchestrator first. It takes the work, hands it to the right agent and brings you only real decisions.';
-}
-
-/** Who a personal assistant is for: the person, whether they already have one, and the words for it. */
-export function personalHireState(personId: string | null, personName: string | null, existing: readonly { delegate_of: string; name: string; id: string }[]): { ready: boolean; existing: { id: string; name: string } | null; words: string } {
-  if (!personId) return { ready: false, existing: null, words: 'Pick who it is for.' };
-  const theirs = existing.find((agent) => agent.delegate_of === personId) ?? null;
-  if (theirs) return { ready: false, existing: { id: theirs.id, name: theirs.name }, words: `${personName ?? 'They'} already ${personName ? 'has' : 'have'} ${theirs.name}.` };
-  return { ready: true, existing: null, words: `${personName ?? 'They'} get${personName ? 's' : ''} a personal assistant that works only for them.` };
 }
 
 // ── Settings > Developers tabs ──────────────────────────────────────────

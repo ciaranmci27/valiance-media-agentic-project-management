@@ -77,7 +77,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       'mail-rules': EMAIL_PAGES.rules,
     },
   },
-  // Assistants, chat apps and the agent service moved to AI > Setup; Connect AI and chat accounts to AI > Your assistant (AI_SECTION_HREFS).
+  // Assistants, chat apps and the AI server moved to AI > Setup; Connect AI and chat accounts to AI > Your assistant (AI_SECTION_HREFS).
   // Developers: one API keys section for every member but a guest (their own keys; Owners and whoever manages every key also get People and Agents),
   // then key lifetimes, webhooks and the addresses for Owners, key managers and webhook managers.
   { key: 'developers', href: '/settings/developers', label: 'Developers', icon: Code2, sectionIds: ['my-keys', 'api-keys', 'key-lifetimes', 'webhooks', 'webhook-retries', 'developer-docs'] },

@@ -1,5 +1,5 @@
 import type { AgentNeedsYou } from '@/lib/agents-tab';
-import type { AssistantDraft } from '@/lib/assistant';
+import type { AssistantDraft, AssistantReason, AssistantState } from '@/lib/assistant';
 import type { Presence } from '@/lib/agents-ui';
 import type { PillTone } from '@/components/ui/Pill';
 import { formatElapsed } from '@/lib/time-format';
@@ -81,6 +81,9 @@ export function agentPageOpens(viewer: { agentsOn: boolean; manageAgents: boolea
   return viewer.agentsOn && (viewer.manageAgents || viewer.isOwner === true);
 }
 
+/** What an agent's page says to someone who reached it but does not manage agents or own this one. */
+export const AGENT_NO_MANAGE_TITLE = 'Only people who manage agents can change this agent.';
+
 /**
  * Where a member's name links. A person: their Team profile. An agent: its
  * own page in AI for who manages agents; anyone else gets its read-only
@@ -132,6 +135,123 @@ export function aiHomeAccess(viewer: AiHomeViewer): AiHomeAccess {
   const companyAgents = company && viewer.manageAgents;
   const setup = viewer.role === 'owner';
   return { entry: assistant || company || setup, assistant, assistantContent: viewer.assistantsOn, company, companyAgents, setup };
+}
+
+// ── Where this person stands with AI ────────────────────────────────────
+
+/** What aiHomeState reads; each fact null while unknown (not loaded, or not this person's to read). */
+export interface AiHomeStateInput extends AiHomeViewer {
+  /** team.manage: an Owner who also manages the team hires. */
+  manageTeam: boolean;
+  /** The demo workspace: nothing is hired for real. */
+  isDemo?: boolean;
+  /** The person's own assistant, from their assistant read. */
+  assistant?: { state: AssistantState; reason: AssistantReason | null } | null;
+  /** The chat bots the person can talk to their assistant through (their assistant read). */
+  personalBots?: number | null;
+  /** The person's own chat accounts (verified or not). */
+  identities?: readonly { verified: boolean }[] | null;
+  /** Every chat connection (an Owner's read). */
+  chatConnections?: readonly { kind: 'personal' | 'company'; enabled: boolean }[] | null;
+  /** The company agents in the chart (retired ones are left out here). */
+  companyAgents?: readonly { retired_at?: string | null }[] | null;
+  /** The working AI server keys (an Owner's). */
+  hostKeys?: readonly { last_used_at: string | null; paused_at?: string | null }[] | null;
+  /** The assistants' service connection (an Owner's). */
+  assistantService?: { state: 'none' | 'waiting' | 'connected' } | null;
+  /** Every agent paused at once (the kill switch). */
+  pausedAt?: string | null;
+}
+
+/** How far a person's own assistant is set up: it exists, its AI server runs it, they can reach it from a chat app. */
+export interface AssistantSetupProgress {
+  steps: { key: 'made' | 'running' | 'chat'; done: boolean }[];
+  done: number;
+  total: number;
+  /** The first step not done, or null when it is all set up. */
+  next: 'running' | 'chat' | null;
+}
+
+export interface AiHomeState {
+  role: 'owner' | 'admin' | 'member' | 'guest' | null;
+  isGuest: boolean;
+  agentsOn: boolean;
+  assistantsOn: boolean;
+  manageAgents: boolean;
+  /** Hires company agents: an Owner who manages the team, outside the demo. */
+  canHire: boolean;
+  hasAssistant: boolean;
+  assistantSetup: AssistantSetupProgress | null;
+  /** Each kind of chat bot connected and on: null while unknown to this person. */
+  chatAppsConnected: { company: boolean | null; personal: boolean | null };
+  /** The person linked a chat account their assistant knows them by. */
+  myChatLinked: boolean | null;
+  companyAgentCount: number | null;
+  /** Any AI server checked in: a working AI server key that has been used, or the assistants' connection. */
+  agentServerConnected: boolean | null;
+  /** Each AI server connection on its own: company agents (AI server keys) and assistants (the service key). */
+  aiServer: { agents: boolean | null; assistants: boolean | null };
+  agentsPaused: boolean;
+  access: AiHomeAccess;
+}
+
+const KNOWN_ROLES = ['owner', 'admin', 'member', 'guest'] as const;
+
+/**
+ * Where this person stands with AI, worked out from the reads the AI screens
+ * share (useAiHomeState): who they are, what is on, what they have set up and
+ * what is missing. Screens read this instead of each deciding alone, so they
+ * guide a person to the next step rather than hide what is not ready. A fact
+ * this person cannot read stays null (unknown), never false.
+ */
+export function aiHomeState(input: AiHomeStateInput): AiHomeState {
+  const access = aiHomeAccess(input);
+  const role = (KNOWN_ROLES as readonly string[]).includes(input.role ?? '') ? input.role as AiHomeState['role'] : null;
+  const isGuest = role === 'guest';
+  const assistantsOn = input.agentsOn && input.assistantsOn;
+  const assistant = assistantsOn ? input.assistant ?? null : null;
+  const hasAssistant = !!assistant;
+  const myChatLinked = input.identities == null ? null : input.identities.some((i) => i.verified);
+
+  const connections = input.chatConnections;
+  const enabledKind = (kind: 'personal' | 'company') => connections!.some((c) => c.kind === kind && c.enabled);
+  const chatAppsConnected = connections
+    ? { company: enabledKind('company'), personal: enabledKind('personal') }
+    : { company: null, personal: input.personalBots == null ? null : input.personalBots > 0 };
+
+  const hostLive = companyServerConnected(input.hostKeys ?? null);
+  const serviceLive = input.assistantService == null ? null : input.assistantService.state === 'connected';
+  const agentServerConnected = hostLive === true || serviceLive === true ? true : hostLive === null && serviceLive === null ? null : false;
+
+  let assistantSetup: AssistantSetupProgress | null = null;
+  if (assistant) {
+    const running = assistant.state !== 'getting_ready' && !(assistant.state === 'broken' && (assistant.reason === 'no_key' || assistant.reason === 'offline'));
+    const steps: AssistantSetupProgress['steps'] = [
+      { key: 'made', done: true },
+      { key: 'running', done: running },
+      { key: 'chat', done: myChatLinked === true },
+    ];
+    const next = steps.find((s) => !s.done)?.key ?? null;
+    assistantSetup = { steps, done: steps.filter((s) => s.done).length, total: steps.length, next: next === 'made' ? null : next };
+  }
+
+  return {
+    role,
+    isGuest,
+    agentsOn: input.agentsOn,
+    assistantsOn,
+    manageAgents: input.manageAgents && !isGuest,
+    canHire: input.agentsOn && role === 'owner' && input.manageTeam && !input.isDemo,
+    hasAssistant,
+    assistantSetup,
+    chatAppsConnected,
+    myChatLinked,
+    companyAgentCount: input.companyAgents == null ? null : input.companyAgents.filter((a) => !a.retired_at).length,
+    agentServerConnected,
+    aiServer: { agents: hostLive, assistants: serviceLive },
+    agentsPaused: !!input.pausedAt,
+    access,
+  };
 }
 
 /** The name of the first part: the workspace's word for an assistant while they are on, "Your AI" while they are off. */
@@ -198,8 +318,18 @@ export function legacyAgentProfileRedirect(agentId: string, params: URLSearchPar
   return `/ai/agents/${encodeURIComponent(agentId)}${search ? `?${search}` : ''}`;
 }
 
-/** /agent/new?… (hiring) to its new address, ?project= and ?mode= kept. */
+/**
+ * Hire makes company agents only. A link into the old personal path
+ * (?kind=personal) goes to Your assistant instead (null: stay on Hire).
+ */
+export function personalHireRedirect(params: URLSearchParams): string | null {
+  return params.get('kind') === 'personal' ? aiHomeHref('assistant') : null;
+}
+
+/** /agent/new?… (hiring) to its new address, ?project= and ?mode= kept; the old personal path to Your assistant. */
 export function legacyHireRedirect(params: URLSearchParams): string {
+  const personal = personalHireRedirect(params);
+  if (personal) return personal;
   const search = params.toString();
   return `${HIRE_HREF}${search ? `?${search}` : ''}`;
 }
@@ -378,14 +508,50 @@ export function aiBadgeLabel(needs: number, updates: number): string {
 
 // ── The org chart ───────────────────────────────────────────────────────
 
-/** How a node says what the agent is doing: "3 working now" when several runs are going. */
-export function orgPresence(presence: Presence, runningCount: number): { label: string; tone: PillTone } {
-  if (presence === 'paused' || presence === 'suspended') return { label: presence === 'paused' ? 'Paused' : 'Suspended', tone: 'neutral' };
+/** What a quiet company agent reads while it shows no sign of running and no AI server runs company agents. */
+export const NO_AI_SERVER_LABEL = 'Not running: no AI server';
+
+/**
+ * Whether an agent has shown it runs somewhere of its own: telemetry or a
+ * health report ever seen, its own key used, or it is an external agent.
+ * Such an agent never reads "Not running: no AI server" (a fleet that runs
+ * each agent on its own key needs no AI server).
+ */
+export function runsOnItsOwn(signs: { lastSeenAt?: number | null; hasHealth?: boolean; ownKeyUsed?: boolean; external?: boolean }): boolean {
+  return !!signs.lastSeenAt || !!signs.hasHealth || !!signs.ownKeyUsed || !!signs.external;
+}
+
+/**
+ * How a node says what the agent is doing: "3 working now" when several runs
+ * are going. While every agent is paused each reads Paused, as the banner
+ * says. With no AI server for company agents, an idle agent that has never
+ * shown it runs on its own (runsOnItsOwn) reads "Not running: no AI server"
+ * rather than Idle. Offline is never replaced: it stays a problem.
+ */
+export function orgPresence(presence: Presence, runningCount: number, context: { agentsPaused?: boolean; agentServerConnected?: boolean | null; runsOnItsOwn?: boolean } = {}): { label: string; tone: PillTone } {
+  if (presence === 'suspended') return { label: 'Suspended', tone: 'neutral' };
+  if (presence === 'paused' || context.agentsPaused) return { label: 'Paused', tone: 'neutral' };
   if (runningCount > 1) return { label: `${runningCount} working now`, tone: 'good' };
   if (runningCount === 1 || presence === 'working' || presence === 'reviewing') return { label: 'Working', tone: 'good' };
   if (presence === 'blocked') return { label: 'Waiting on a person', tone: 'waiting' };
   if (presence === 'offline') return { label: 'Offline', tone: 'problem' };
+  if (presence === 'idle' && context.agentServerConnected === false && context.runsOnItsOwn === false) return { label: NO_AI_SERVER_LABEL, tone: 'waiting' };
   return { label: 'Idle', tone: 'neutral' };
+}
+
+/**
+ * The working AI server keys for company agents as far as this person knows
+ * them: null while unknown (not an Owner, the demo, the keys still loading
+ * or failed to load), so nothing reads "not connected" before it is known.
+ */
+export function knownHostKeys<K extends { last_used_at: string | null; paused_at?: string | null }>(working: () => K[], state: { owner: boolean; demo: boolean; loading: boolean; failed: boolean }): K[] | null {
+  if (!state.owner || state.demo || state.loading || state.failed) return null;
+  return working();
+}
+
+/** Whether any AI server runs company agents: a working key that has been used and is not paused; null while unknown. */
+export function companyServerConnected(keys: readonly { last_used_at: string | null; paused_at?: string | null }[] | null): boolean | null {
+  return keys === null ? null : keys.some((k) => !!k.last_used_at && !k.paused_at);
 }
 
 export interface OrgNode {

@@ -18,6 +18,7 @@ import { workspaceApi, type AgentDetail } from '@/lib/agent-workspace';
 import type { AgentAccessView } from '@/lib/api/agent-hierarchy';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { ModalAdvanced } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { SaveBar } from '@/components/ui/SaveBar';
@@ -42,6 +43,9 @@ import { AccessControlModal } from '@/components/team/AccessControlModal';
  * powers and its keys' scopes as ONE list, edited in the side panel) and its
  * keys. Reads GET /api/workspace/agents/{id}/access and /powers; writes PUT
  * on the same. A personal assistant shows who it works for and its keys only.
+ * The main path is plain words; the technical parts (which MCP tools it
+ * sees, the connection snippets, its AGENTS.md) sit under one Advanced line
+ * at the foot (DESIGN.md Rule 18), open when a link asked for them.
  */
 
 const ROLE_OPTIONS = [
@@ -56,7 +60,7 @@ function demoStops(isDemoMode: boolean): boolean {
   return isDemoMode;
 }
 
-export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, reads }: {
+export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, reads, advancedOpen = false }: {
   detail: AgentDetail;
   keyPowers: KeyPowers;
   suspended: boolean;
@@ -66,6 +70,8 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
   connect?: ReactNode;
   /** What it reads (its AGENTS.md), full width below both columns. */
   reads?: ReactNode;
+  /** Open Advanced at once (an old ?tab=connect link). */
+  advancedOpen?: boolean;
 }) {
   const { isDemoMode } = useDemo();
   const agentId = detail.agent.id;
@@ -110,12 +116,11 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
         side={(
           <>
             <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} held={[]} />
-            <ToolProfileCard agentId={agentId} name={name} />
             {permissionsCard}
-            {connect}
           </>
         )}
-        reads={reads}
+        advanced={<><ToolProfileCard agentId={agentId} name={name} />{connect}{reads}</>}
+        advancedOpen={advancedOpen}
       >
         {permissionsModal}
       </AccessLayout>
@@ -157,17 +162,12 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
               )}
             </Card>
           )}
-          <ToolProfileCard agentId={agentId} name={name} />
           {permissionsCard}
         </>
       )}
-      side={(
-        <>
-          <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} held={held} />
-          {connect}
-        </>
-      )}
-      reads={reads}
+      side={<AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} held={held} />}
+      advanced={<><ToolProfileCard agentId={agentId} name={name} />{connect}{reads}</>}
+      advancedOpen={advancedOpen}
     >
       {editingPowers && powers.data && (
         <AgentPowersPanel agentId={agentId} agentName={name} powers={powers.data} onClose={() => setEditingPowers(false)} />
@@ -180,17 +180,19 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
 /**
  * The tab's one width (DESIGN.md Rule 9): on wide screens who it works for,
  * who can use it, who manages it and what it may do sit on the left, its keys
- * and how its host connects on the right, and what it reads spans both below.
- * Stacked on phones, in that order.
+ * on the right, and one Advanced line spans both below (which tools it sees,
+ * how its host connects, what it reads). Stacked on phones, in that order.
  */
-function AccessLayout({ main, side, reads, children }: { main: ReactNode; side: ReactNode; reads?: ReactNode; children?: ReactNode }) {
+function AccessLayout({ main, side, advanced, advancedOpen, children }: { main: ReactNode; side: ReactNode; advanced: ReactNode; advancedOpen: boolean; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-6">
       <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
         <div className="flex min-w-0 flex-col gap-6">{main}</div>
         <div className="flex min-w-0 flex-col gap-6">{side}</div>
       </div>
-      {reads}
+      <ModalAdvanced label="Advanced: tools, connection and what it reads" defaultOpen={advancedOpen}>
+        <div className="flex flex-col gap-6">{advanced}</div>
+      </ModalAdvanced>
       {children}
     </div>
   );

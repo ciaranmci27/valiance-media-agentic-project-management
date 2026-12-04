@@ -38,7 +38,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'retire_agent',
     lead: 'Retire a company agent: it stops, its history stays.',
-    detail: `It leaves AI Agents and pickers; its time, comments, runs, activity and audit stay. In one step it is suspended, its keys and delegations are revoked, it leaves agent server keys, inbox handling (an inbox it handled falls back to none) and the org chart, its open questions are withdrawn, its runs stopped, its task claims and chat leases freed and its timers finished now. 409 orchestrates_agents (naming them) while it directs agents: move them first. 422 personal_agent for a personal assistant. Retiring it again changes nothing (already_retired true). ${PEOPLE_OWNER} Answers { agent, already_retired, retired_at, keys_revoked, delegations_revoked, host_key_ids, inbox_ids, questions_withdrawn, run_ids, released_task_ids, chat_leases_released, time_entry_ids }.`,
+    detail: `It leaves AI Agents and pickers; its time, comments, runs, activity and audit stay. In one step it is suspended, its keys and delegations are revoked, it leaves AI server keys, inbox handling (an inbox it handled falls back to none) and the org chart, its open questions are withdrawn, its runs stopped, its task claims and chat leases freed and its timers finished now. 409 orchestrates_agents (naming them) while it directs agents: move them first. 422 personal_agent for a personal assistant. Retiring it again changes nothing (already_retired true). ${PEOPLE_OWNER} Answers { agent, already_retired, retired_at, keys_revoked, delegations_revoked, host_key_ids, inbox_ids, questions_withdrawn, run_ids, released_task_ids, chat_leases_released, time_entry_ids }.`,
     input: z.object({ agent_id: id('agent_id') }).strict(),
     peopleOnly: true,
     permission: 'team.manage',
@@ -52,7 +52,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'restore_agent',
     lead: 'Bring a retired agent back.',
-    detail: `It is active again, in AI Agents and pickers. Its keys stay revoked (make new ones with create_api_key), and it is not put back on agent server keys, inboxes or under an orchestrator. 409 not_retired for an agent that is not retired. ${PEOPLE_OWNER} Answers { agent }.`,
+    detail: `It is active again, in AI Agents and pickers. Its keys stay revoked (make new ones with create_api_key), and it is not put back on AI server keys, inboxes or under an orchestrator. 409 not_retired for an agent that is not retired. ${PEOPLE_OWNER} Answers { agent }.`,
     input: z.object({ agent_id: id('agent_id') }).strict(),
     peopleOnly: true,
     permission: 'team.manage',

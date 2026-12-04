@@ -49,6 +49,9 @@ export function AgentUpdatesCard() {
     toast('success', 'Marked done', { action: { label: 'Undo', onClick: () => void updates.setDone(n.id, false) } });
   };
 
+  // Nothing to show: no card at all (DESIGN.md Rule 5: never an empty card for a list that only fills on its own).
+  if (!updates.loading && !updates.failed && listed === 0) return null;
+
   const showMore = async () => {
     const next = shown + STEP;
     if (next > listed && updates.hasMore) await updates.loadMore();
@@ -72,8 +75,6 @@ export function AgentUpdatesCard() {
         <p className="px-4 pb-4 text-xs text-zinc-500 lg:px-5">Loading</p>
       ) : updates.failed ? (
         <EmptyState compact variant="error" title="Could not load agent updates" description="Check your connection, then try again." onRetry={updates.reload} className="pb-4" />
-      ) : listed === 0 ? (
-        <EmptyState compact icon={<Bell />} title="No agent updates" description="When an agent goes offline, spends its budget or sends you a note, it shows here." className="pb-4" />
       ) : (
         <>
           <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">

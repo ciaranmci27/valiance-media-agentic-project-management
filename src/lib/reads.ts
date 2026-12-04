@@ -1558,7 +1558,7 @@ export const assistantSetupsRead: Read<AssistantSetupView[]> = {
   load: async () => (await workspaceApi<{ setups: AssistantSetupView[] }>('/api/workspace/assistants/setups')).setups ?? [],
 };
 
-/** The agents an agent server key runs (Owner): AI > Company AI > Agents and Settings > Developers. */
+/** The agents an AI server key runs (Owner): AI > Company AI > Agents and Settings > Developers. */
 export function hostKeyAgentsRead(keyId: string): Read<HostKeyAgents> {
   return {
     key: `host-key-agents:${keyId}`,
@@ -1568,7 +1568,7 @@ export function hostKeyAgentsRead(keyId: string): Read<HostKeyAgents> {
   };
 }
 
-/** Settings > Assistants: the agent service that runs everyone's assistants (Owner). */
+/** Settings > Assistants: the AI server that runs everyone's assistants (Owner). */
 export const assistantServiceRead: Read<AssistantServiceView> = {
   key: 'assistant-service',
   tables: ['api_keys'],

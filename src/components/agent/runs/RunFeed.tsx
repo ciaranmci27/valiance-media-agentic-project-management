@@ -8,7 +8,7 @@ import { useAuth } from '@/lib/auth-context';
 import { profileTimeZone } from '@/lib/time-zone';
 import { dateInZone } from '@/lib/schedules';
 import { loadRead, useRead } from '@/lib/query-cache';
-import { agentRunFeedRead } from '@/lib/reads';
+import { agentRunFeedRead, agentsPauseDemoRead, agentsPauseRead } from '@/lib/reads';
 import {
   RUN_FILTER_STATUSES, type AgentRunSummary, type RunDisplayStatus,
 } from '@/lib/agent-runs';
@@ -74,6 +74,8 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
   const { teamMemberId } = useAuth();
   // Days are the profile zone's, the same as Analytics, so a range there lists the same runs here.
   const timeZone = profileTimeZone(team.find((m) => m.id === teamMemberId));
+  // While every agent is paused, no run starts: the empty state says so, as the banner does.
+  const agentsPaused = !!useRead(isDemoMode ? agentsPauseDemoRead : agentsPauseRead).data?.paused_at;
   const firstRead = agentRunFeedRead(filters, null, isDemoMode, RUNS_PAGE_SIZE, timeZone);
   const feed = useRead(firstRead);
   // Pages read past the first, for this filter set only (a new filter starts again from the top).
@@ -264,10 +266,12 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
           <EmptyState
             framed
             icon={<PlayCircle />}
-            title="No runs yet"
-            description={lockAgent
-              ? 'A run shows here each time this agent works. If none come, check its Connect steps on Access.'
-              : 'A run shows here each time an agent works. If none come, open an agent and check its Connect steps on Access.'}
+            title={agentsPaused ? 'Every agent is paused' : 'No runs yet'}
+            description={agentsPaused
+              ? 'No run starts while they are paused. Resume from the banner and runs show here again.'
+              : lockAgent
+              ? 'A run shows here each time this agent works. If none come, check AI > Setup > AI server, or Advanced on its Access tab for a host you connect by hand.'
+              : 'A run shows here each time an agent works. If none come, check AI > Setup > AI server, or Advanced on an agent\'s Access tab for a host you connect by hand.'}
           />
         )
       ) : (

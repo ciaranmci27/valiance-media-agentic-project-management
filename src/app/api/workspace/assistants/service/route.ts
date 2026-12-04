@@ -4,7 +4,7 @@ import { workspaceRoute } from '@/lib/api/workspace-route';
 export const dynamic = 'force-dynamic';
 
 /**
- * The agent service that runs everyone's assistants: none (no key carries
+ * The AI server that runs everyone's assistants: none (no key carries
  * assistants.provision), waiting (a key exists, nothing collected with it
  * yet) or connected, with its live keys (never a secret). Owner only.
  */
@@ -13,7 +13,7 @@ export async function GET(request: Request) {
 }
 
 /**
- * Makes the agent service's key for the signed-in Owner, shown once:
+ * Makes the AI server's key for the signed-in Owner, shown once:
  * assistants.provision and webhooks.manage, plus the scopes the assistants'
  * templates carry. Answers { key, secret, scopes }.
  */

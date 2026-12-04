@@ -48,7 +48,7 @@ import { PARITY_TOOLS } from './parity';
  * file: credentials (list, reveal, write; who one is shared with is a tool,
  * share_credential, since it never touches a value), pasting a chat bot token or signing
  * secret, revealing a webhook signing secret (rotating answers a new one once,
- * as creating does), integration secrets, the agent service key, a key's
+ * as creating does), integration secrets, the AI server key, a key's
  * collection by the assistant host, binary uploads (a logo, a picture, a
  * photo: parity/settings.ts), changing your own sign-in email (it takes your
  * password), an invite link itself (resend_invite emails it, never answers
@@ -2757,7 +2757,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_host_key_agents',
     lead: 'List the agents a host key serves.',
-    detail: "An Owner's only. A host key carries agents.host alone and is an Owner's: the server that runs some agents' workers reads their events and holds their leases with it.",
+    detail: "An Owner's only. A host key carries agents.host alone and is an Owner's: the server that runs some agents' workers reads their events and holds their leases with it. agent_ids is the list set; all_assistants whether it also serves every assistant; agents everyone it serves now.",
     input: z.object({ key_id: id('key_id') }).strict(),
     permission: 'api_keys.manage_all',
     module: 'agents',
@@ -2768,8 +2768,12 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_host_key_agents',
     lead: 'Bind a host key to the agents it serves.',
-    detail: "An Owner's only. Replaces the list ([] serves none); active agents only, at most 200; the key must carry agents.host and be an Owner's. With it, the host reads those agents' events (get_events with agents) and claims, extends and releases their tasks and chat in their names. It never replies, marks anything handled, reads content beyond the feed or acts for anyone.",
-    input: z.object({ key_id: id('key_id'), agent_ids: z.array(id('agent_id')).max(200) }).strict(),
+    detail: "An Owner's only. Replaces the list ([] serves none); active agents only, at most 200; the key must carry agents.host and be an Owner's. all_assistants: true also serves every active assistant, including ones made later, with no re-bind (the AI server that runs your agents runs everyone's assistants too). With it, the host reads those agents' events (get_events with agents) and claims, extends and releases their tasks and chat in their names. It never replies, marks anything handled, reads content beyond the feed or acts for anyone.",
+    input: z.object({
+      key_id: id('key_id'),
+      agent_ids: z.array(id('agent_id')).max(200),
+      all_assistants: z.boolean().optional().describe('Also serve every active assistant (personal agent), including ones made later; left out, unchanged'),
+    }).strict(),
     permission: 'api_keys.manage_all',
     module: 'agents',
     method: 'PUT',

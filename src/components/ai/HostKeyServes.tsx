@@ -5,9 +5,9 @@ import { hostKeyAgentsRead } from '@/lib/reads';
 import { hostServesSummary } from '@/lib/host-keys-ui';
 
 /**
- * Under an agent server key in Settings > Developers (Owners): "Serves
+ * Under an AI server key in Settings > Developers (Owners): "Serves
  * Alexa, Jeff and John", read from GET /api/workspace/api-keys/{id}/agents.
- * Edit agents in the key's menu opens the same checklist as AI > Agent server.
+ * Edit agents in the key's menu opens the same checklist as AI > Setup > AI server.
  */
 export function HostKeyServes({ keyId }: { keyId: string }) {
   const read = useRead(hostKeyAgentsRead(keyId));

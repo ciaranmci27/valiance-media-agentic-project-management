@@ -96,7 +96,7 @@ export function AssistantSetupsSection() {
     }
     setPreview(null);
     const gave = given.size === 0 ? 'Nobody new got one.' : `Gave ${given.size} ${given.size === 1 ? 'person' : 'people'} their assistant.`;
-    setResult(failed.size > 0 ? `${gave} ${failed.size} couldn't be given one: try again, or check the agent service.` : given.size === 0 ? 'Everyone already has theirs.' : gave);
+    setResult(failed.size > 0 ? `${gave} ${failed.size} couldn't be given one: try again, or check the AI server.` : given.size === 0 ? 'Everyone already has theirs.' : gave);
     invalidateTables(['team_members', 'api_keys']);
   });
 
@@ -182,7 +182,7 @@ export function AssistantSetupsSection() {
                     {preview.total_missing > Math.min(PREVIEW_NAMES, preview.agents.length) ? ` and ${preview.total_missing - Math.min(PREVIEW_NAMES, preview.agents.length)} more` : ''}
                   </span>
                 </p>
-                <p className="mt-1 text-xs text-zinc-500">Each one starts working once your agent service (above) collects its key. Nothing is sent to anyone.</p>
+                <p className="mt-1 text-xs text-zinc-500">Each one starts working once your AI server (above) collects its key. Nothing is sent to anyone.</p>
               </>
             )}
             <div className="mt-3 flex flex-wrap gap-2">

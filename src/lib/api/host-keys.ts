@@ -19,6 +19,12 @@ import { ApiError, badRequest, forbidden, moduleOff, notFound } from './errors';
  * key everywhere agents.host does not open (host_key_only), and here every
  * lease is checked as the agent itself would be (its project reach, its
  * pause, its rules). Server only.
+ *
+ * One key can also serve every assistant (api_keys.host_all_assistants,
+ * 20261204900000_ai_server.sql): every active personal agent, including
+ * ones made later, besides the agents in the list. Every check below reads
+ * the agents a key serves through hostAgentIds, so the feed, the leases and
+ * agent_not_bound all follow it.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field
@@ -36,14 +42,43 @@ function pending(): ApiError {
   return new ApiError(503, 'SERVICE_UNAVAILABLE', 'Host keys work once the database update 20261127002000_agent_runtime.sql is applied', { reason: 'migration_pending' });
 }
 
-/** The agents a host key serves (empty when none are bound). */
-export async function hostAgentIds(db: SupabaseClient, apiKeyId: string): Promise<string[]> {
-  const { data, error } = await db.from('api_keys').select('host_agent_ids').eq('id', apiKeyId).maybeSingle();
+const missingAllAssistants = (error: { code?: string; message?: string } | null) =>
+  !!error && (['42703', 'PGRST204'].includes(error.code ?? '') || /host_all_assistants/.test(error.message ?? ''));
+
+function allAssistantsPending(): ApiError {
+  return new ApiError(503, 'SERVICE_UNAVAILABLE', 'Serving every assistant works once the database update 20261204900000_ai_server.sql is applied', { reason: 'migration_pending' });
+}
+
+/** A host key's own settings: the agents listed, and whether it serves every assistant too (false before 20261204900000). */
+async function hostKeyBinding(db: SupabaseClient, apiKeyId: string): Promise<{ listed: string[]; allAssistants: boolean }> {
+  let { data, error } = await db.from('api_keys').select('host_agent_ids, host_all_assistants').eq('id', apiKeyId).maybeSingle();
+  if (error && missingAllAssistants(error) && !/host_agent_ids/.test(error.message ?? '')) {
+    ({ data, error } = await db.from('api_keys').select('host_agent_ids').eq('id', apiKeyId).maybeSingle());
+  }
   if (error) {
     if (missing(error)) throw pending();
     throw error;
   }
-  return Array.isArray((data as Row | null)?.host_agent_ids) ? (data as Row).host_agent_ids as string[] : [];
+  const row = data as Row | null;
+  return { listed: Array.isArray(row?.host_agent_ids) ? row!.host_agent_ids as string[] : [], allAssistants: row?.host_all_assistants === true };
+}
+
+/** Every active personal agent (an assistant: an agent with delegate_of), oldest first. */
+async function activeAssistantIds(db: SupabaseClient): Promise<string[]> {
+  const { data, error } = await db.from('team_members').select('id').eq('role', 'agent').eq('status', 'active').not('delegate_of', 'is', null).order('created_at', { ascending: true });
+  if (error) throw error;
+  return ((data ?? []) as Row[]).map((row) => row.id as string);
+}
+
+/**
+ * The agents a host key serves (empty when none are bound): the agents
+ * listed, and, while it serves every assistant, every active personal agent
+ * as of now (a new one is served on the next call, with no re-bind).
+ */
+export async function hostAgentIds(db: SupabaseClient, apiKeyId: string): Promise<string[]> {
+  const { listed, allAssistants } = await hostKeyBinding(db, apiKeyId);
+  if (!allAssistants) return listed;
+  return [...new Set([...listed, ...await activeAssistantIds(db)])];
 }
 
 /**
@@ -108,18 +143,26 @@ export async function hostTaskActor(db: SupabaseClient, apiKeyId: string, agentI
 
 export const setHostAgentsSchema = z.object({
   agent_ids: z.array(z.uuid('agent_ids holds agent ids')).max(HOST_KEY_AGENTS_MAX, `A host key serves at most ${HOST_KEY_AGENTS_MAX} agents`),
+  /** Also serve every active assistant, including ones made later. Left out: unchanged. */
+  all_assistants: z.boolean().optional(),
 }).strict();
 export type SetHostAgents = z.infer<typeof setHostAgentsSchema>;
 
-/** A host key's agents, named. */
+/**
+ * A host key's agents, named: agent_ids the list an Owner set, all_assistants
+ * whether it also serves every assistant, and agents everyone it serves now
+ * (the list, plus every active assistant while all_assistants is on).
+ */
 export async function hostKeyView(db: SupabaseClient, keyId: string) {
-  const ids = await hostAgentIds(db, keyId);
+  const { listed, allAssistants } = await hostKeyBinding(db, keyId);
+  const ids = allAssistants ? [...new Set([...listed, ...await activeAssistantIds(db)])] : listed;
   const { data, error } = ids.length ? await db.from('team_members').select('id, name, status').in('id', ids) : { data: [], error: null };
   if (error) throw error;
   const byId = new Map(((data ?? []) as Row[]).map((row) => [row.id, row]));
   return {
     key_id: keyId,
-    agent_ids: ids,
+    agent_ids: listed,
+    all_assistants: allAssistants,
     agents: ids.map((id) => ({ id, name: byId.get(id)?.name ?? '', status: byId.get(id)?.status ?? 'active' })),
   };
 }
@@ -134,7 +177,8 @@ async function loadHostKey(db: SupabaseClient, keyId: string): Promise<Row> {
 /**
  * Reads or binds a host key's agents. Only an Owner, and only for a live
  * key that carries agents.host and belongs to an Owner. Every agent must be
- * an active agent (company or personal). Replaces the list.
+ * an active agent (company or personal). Replaces the list; all_assistants,
+ * when sent, sets whether it also serves every assistant (left out: kept).
  */
 export async function setHostKeyAgents(db: SupabaseClient, caller: { access: AccessContext }, keyId: string, body: SetHostAgents) {
   await assertHostKeyOwner(db, caller, keyId);
@@ -146,8 +190,11 @@ export async function setHostKeyAgents(db: SupabaseClient, caller: { access: Acc
     const refused = ids.filter((id) => !agents.has(id));
     if (refused.length) throw new ApiError(422, 'VALIDATION_ERROR', 'Every id must be an active agent', { reason: 'not_an_agent', agent_ids: refused });
   }
-  const { error } = await db.from('api_keys').update({ host_agent_ids: ids }).eq('id', keyId);
+  const update: Row = { host_agent_ids: ids };
+  if (body.all_assistants !== undefined) update.host_all_assistants = body.all_assistants;
+  const { error } = await db.from('api_keys').update(update).eq('id', keyId);
   if (error) {
+    if (body.all_assistants !== undefined && missingAllAssistants(error) && !/host_agent_ids/.test(error.message ?? '')) throw allAssistantsPending();
     if (missing(error)) throw pending();
     throw error;
   }
@@ -171,7 +218,7 @@ export async function assertHostKeyOwner(db: SupabaseClient, caller: { access: A
 
 const KEY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** A signed-in member acting from the app (AI > Agent server, Settings > Developers). */
+/** A signed-in member acting from the app (AI > Setup > AI server, Settings > Developers). */
 export interface HostKeyAppCaller {
   memberId: string;
   access: AccessContext;

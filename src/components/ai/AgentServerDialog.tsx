@@ -18,7 +18,7 @@ const STEPS: readonly FlowStep[] = [
 ];
 
 /**
- * Set up an agent server, as New key is set up: tick the agents it runs
+ * Set up an AI server for company agents, as New key is set up: tick the agents it runs
  * (none is fine), then Make key makes one key that carries only agents.host
  * (it never expires: HOST_KEY_EXPIRES_IN_DAYS) and binds them. The secret
  * shows once on the last step, and only Done closes it: Escape, the X and a
@@ -41,6 +41,7 @@ export function AgentServerDialog({ isOpen, onClose, title, keyName }: { isOpen:
 function AgentServerFlow({ keyName, onClose, onHoldOpen }: { keyName: string; onClose: () => void; onHoldOpen: (hold: boolean) => void }) {
   const { createApiKey } = useApp();
   const [ticked, setTicked] = useState<string[]>([]);
+  const [allAssistants, setAllAssistants] = useState(false);
   const [making, setMaking] = useState(false);
   const [made, setMade] = useState<MadeHostKey | null>(null);
 
@@ -53,7 +54,7 @@ function AgentServerFlow({ keyName, onClose, onHoldOpen }: { keyName: string; on
       result = await makeHostKey(ticked, {
         create: () => createApiKey(keyName, [HOST_SCOPE], HOST_KEY_EXPIRES_IN_DAYS),
         bind: saveHostAgents,
-      });
+      }, allAssistants);
       setMade(result);
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not make the key. Try again.');
@@ -66,19 +67,19 @@ function AgentServerFlow({ keyName, onClose, onHoldOpen }: { keyName: string; on
 
   return (
     <div className="space-y-6">
-      <Stepper steps={STEPS} current={made ? 1 : 0} reached={made ? 1 : 0} label="Agent server setup progress" />
+      <Stepper steps={STEPS} current={made ? 1 : 0} reached={made ? 1 : 0} label="AI server setup progress" />
 
       {!made && (
         <StepPanel stepKey="server-agents" title="Tick the agents it runs"
           description="The server hears their work and hands it to their workers. It never replies, reads messages or acts for anyone. You can change this later.">
-          <HostAgentsChecklist selected={ticked} onChange={setTicked} disabled={making} />
+          <HostAgentsChecklist selected={ticked} onChange={setTicked} disabled={making} allAssistants={allAssistants} onAllAssistants={setAllAssistants} />
           <StepFooter onNext={() => void make()} nextLabel="Make key" busy={making} busyLabel="Making the key" />
         </StepPanel>
       )}
 
       {made && (
         <StepPanel stepKey="server-key" title={`${made.name} is ready`}
-          description="Give it to the computer that runs your agents as its API key. It never expires; revoke it here if the computer is lost.">
+          description="Give it to your AI server as its API key. It never expires; revoke it here if the computer is lost.">
           {made.bindError && (
             <div role="alert" className="mb-4 flex items-start gap-2.5 rounded-lg bg-amber-500/[0.10] px-4 py-3 text-sm text-zinc-100">
               <AlertTriangle size={15} className="mt-0.5 flex-shrink-0 text-amber-300" aria-hidden="true" />

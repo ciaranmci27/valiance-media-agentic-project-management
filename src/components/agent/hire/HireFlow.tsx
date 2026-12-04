@@ -23,7 +23,7 @@ import {
   type HireDraft, type HireRefusal, type HireStep,
 } from '@/lib/agents-ui';
 import {
-  audienceFromLists, COMPANY_HIRE_STEPS, orchestratorSuggestion, pickIncludes, type HireKind,
+  audienceFromLists, COMPANY_HIRE_STEPS, orchestratorSuggestion, pickIncludes,
 } from '@/lib/agent-access-ui';
 import { agentTreeRead } from '@/lib/agent-access-reads';
 import type { GrantLimits } from '@/lib/permission-grid';
@@ -41,20 +41,26 @@ import { Toggle } from '@/components/ui/inputs/Toggle';
 import { NumberInput } from '@/components/ui/inputs/NumberInput';
 import { AvatarUpload } from '@/components/ui/AvatarUpload';
 import { ChoiceCard, ChoiceGroup, FlowShell, StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
+import { HIRE_HREF, aiHomeHref } from '@/lib/ai-home';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { InstructionsField, SettingsForm } from '@/components/agent/SettingsForm';
 import { RulesFields } from '@/components/agent/PowersFields';
 import { ConnectSnippets, downloadText, SecretOnce } from '@/components/agent/ConnectPanel';
 import { toast } from '@/components/ui/Toast';
-import { HireStart, STRUCTURE_DOC_HREF, type HireMode } from './HireStart';
-import { PersonalHireFlow } from './PersonalHireFlow';
 import { AiSetupFlow } from './AiSetupFlow';
 
+/** How a hire is set up: with AI (your AI tool does it), or step by step. */
+export type HireMode = 'ai' | 'manual';
+
+/** How to lay out an agent team, for anyone unsure which to pick. */
+export const STRUCTURE_DOC_HREF = 'https://github.com/ciaranmci27/valiance-media-agentic-project-management/blob/main/docs/agents/structure-your-team.md';
+
 /**
- * Hire: first "Personal assistant or company agent?" (HireStart). The
- * personal path is PersonalHireFlow. A company agent is a full page in nine
- * steps: template (or blank; the Orchestrator template first), identity,
+ * Hire: always a company agent (a person's own assistant is set up from Your
+ * assistant and Setup, never here; an old ?kind=personal link goes to Your
+ * assistant, see personalHireRedirect). A full page in nine steps, starting
+ * at the template, where "Set it up with AI" is the other way in: template (or blank; the Orchestrator template first), identity,
  * who it works for (its orchestrator), who can use it, projects with each
  * project's settings form and instructions, what it may do (the permission
  * grid, rules as switches), review (everything together
@@ -103,26 +109,15 @@ export function HireFlow() {
   const isOwner = access?.role === 'owner' && hasPermission(access, 'team.manage');
   const mayAddWebhook = hasPermission(access, 'webhooks.manage');
 
-  // The first screen asks how to set it up: with AI, or step by step (?mode= keeps the choice).
-  const modeParam = searchParams.get('mode');
-  const [mode, setMode] = useState<HireMode | null>(modeParam === 'ai' || modeParam === 'manual' ? modeParam : null);
-  // First: personal assistant or company agent (?kind= keeps it). A link that already picked a mode is a company hire.
-  const kindParam = searchParams.get('kind');
-  const [kind, setKind] = useState<HireKind | null>(kindParam === 'company' || kindParam === 'personal' ? kindParam : modeParam ? 'company' : null);
-  const pickKind = (next: HireKind | null) => {
-    setKind(next);
-    const params = new URLSearchParams(searchParams.toString());
-    if (next) params.set('kind', next); else { params.delete('kind'); params.delete('mode'); }
-    router.replace(`/ai/agents/new${params.toString() ? `?${params.toString()}` : ''}`, { scroll: false });
-    window.scrollTo({ top: 0 });
-  };
+  // Step by step unless set up with AI (?mode=ai keeps that choice).
+  const [mode, setMode] = useState<HireMode>(searchParams.get('mode') === 'ai' ? 'ai' : 'manual');
   const tree = useRead(agentTreeRead(isDemoMode));
   const [teamDraft, setTeamDraft] = useState<TeamDraft>({ orchestratorId: null, include: [], exclude: [], touched: false });
   const pickMode = (next: HireMode) => {
     setMode(next);
     const params = new URLSearchParams(searchParams.toString());
-    params.set('mode', next);
-    params.set('kind', 'company');
+    if (next === 'ai') params.set('mode', next); else params.delete('mode');
+    params.delete('kind');
     router.replace(`/ai/agents/new?${params.toString()}`, { scroll: false });
     window.scrollTo({ top: 0 });
   };
@@ -199,8 +194,6 @@ export function HireFlow() {
     const linked = fromProject ? openProjects.find((p) => p.id === fromProject)?.name ?? null : null;
     return <AiSetupFlow exitHref={AGENTS_HREF} onManual={() => pickMode('manual')} projectName={linked} />;
   }
-  if (kind === null) return <HireStart exitHref={AGENTS_HREF} onPick={pickKind} onAi={() => pickMode('ai')} isDemo={isDemoMode} />;
-  if (kind === 'personal') return <PersonalHireFlow exitHref={AGENTS_HREF} onBack={() => pickKind(null)} />;
 
   const go = (index: number) => {
     setErrors({});
@@ -424,7 +417,14 @@ export function HireFlow() {
             </div>
           )}
           <TemplateStep templates={templates} selected={draft.templateKey} onPick={pickTemplate} error={errors.template} />
-          <StepFooter onBack={() => pickKind(null)} onNext={next} />
+          <p className="mt-4 text-xs text-zinc-400">
+            Not sure how to lay out your agents?{' '}
+            <a href={STRUCTURE_DOC_HREF} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-300 underline-offset-2 hover:underline">How to structure your agent team</a>
+          </p>
+          <StepFooter
+            onNext={next}
+            extra={<Button variant="ghost" icon={<Sparkles size={14} aria-hidden="true" />} onClick={() => pickMode('ai')}>Set it up with AI</Button>}
+          />
         </StepPanel>
       )}
 
@@ -664,7 +664,7 @@ export function HireFlow() {
       )}
 
       {step === 'done' && hired && (
-        <StepPanel key="done" stepKey="done" title="It works, try it" description={`${hired.agent.name} shows as Idle until its host connects. Give it a first task: it shows Working within a minute. Its questions land in Needs you.`}>
+        <StepPanel key="done" stepKey="done" title="It works, try it" description={`${hired.agent.name} shows as Idle once your AI server runs it. Give it a first task: it shows Working within a minute. Its questions land in Needs you.`}>
           <div className="flex flex-col items-start gap-6 rounded-2xl bg-white/[0.025] p-6 ring-1 ring-inset ring-white/[0.06] sm:flex-row sm:items-center">
             <AgentAvatar id={hired.agent.id} name={hired.agent.name} src={picture?.url ?? null} presence="idle" size="xl" />
             <div className="min-w-0 flex-1">
@@ -680,7 +680,7 @@ export function HireFlow() {
               ? <Button href={`/projects/${draft.projectIds[0]}?tab=tasks`} icon={<ArrowRight size={15} aria-hidden="true" />}>Give it a first task</Button>
               : !isDemoMode && <Button href={`/ai/agents/${hired.agent.id}`} icon={<ArrowRight size={15} aria-hidden="true" />}>Open its page</Button>}
             {draft.projectIds[0] && !isDemoMode && <Button variant="secondary" href={`/ai/agents/${hired.agent.id}`}>Open its page</Button>}
-            <Button variant="ghost" icon={<Plus size={15} aria-hidden="true" />} onClick={() => window.location.assign('/ai/agents/new?kind=company')}>Hire another</Button>
+            <Button variant="ghost" icon={<Plus size={15} aria-hidden="true" />} onClick={() => window.location.assign(HIRE_HREF)}>Hire another</Button>
           </div>
         </StepPanel>
       )}
@@ -809,7 +809,7 @@ function TemplateStep({ templates, selected, onPick, error }: {
 }) {
   const [q, setQ] = useState('');
   const { isDemoMode } = useDemo();
-  // With assistants off, a personal assistant is not offered anywhere in Hire.
+  // A personal assistant is never hired here: while assistants are on, the template list points to Your assistant.
   const assistantsOn = useRead(assistantSettingsReadFor(isDemoMode)).data?.enabled === true;
   if (templates.loading && !templates.data) {
     return (
@@ -862,13 +862,13 @@ function TemplateStep({ templates, selected, onPick, error }: {
       </ChoiceGroup>
       {hidesAssistant && (
         <Link
-          href="/ai/agents/new?kind=personal"
+          href={aiHomeHref('assistant')}
           className="group flex items-center gap-4 rounded-2xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06] transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 group-hover:text-white" aria-hidden="true"><Sparkles size={18} /></span>
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold text-white">Looking for a personal assistant?</span>
-            <span className="mt-0.5 block text-sm text-zinc-400">Give someone their own assistant instead.</span>
+            <span className="mt-0.5 block text-sm text-zinc-400">Each person&apos;s own assistant is set up in Your assistant, not hired here.</span>
           </span>
           <ArrowRight size={15} className="flex-shrink-0 text-zinc-500 group-hover:text-zinc-300" aria-hidden="true" />
         </Link>

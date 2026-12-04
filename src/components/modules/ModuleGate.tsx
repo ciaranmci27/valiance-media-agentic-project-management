@@ -22,11 +22,17 @@ export function ModuleGate({ module, children }: { module: ModuleId; children: R
  * person must hold at least one of `anyOf`. Otherwise it says which of the two
  * it is, in plain words, instead of an empty page.
  */
-export function ModulePage({ module, anyOf, children }: { module: ModuleId; anyOf?: PermissionKey[]; children: ReactNode }) {
+export function ModulePage({ module, anyOf, noAccess, children }: {
+  module: ModuleId;
+  anyOf?: PermissionKey[];
+  /** What to say instead of the general no-access words, for a page that knows who can open it. */
+  noAccess?: { title: string; body: string; action?: ReactNode };
+  children: ReactNode;
+}) {
   const { access, loading } = useAuth();
   if (loading || !access) return null;
   if (!isModuleEnabled(access, module)) return <ModuleOffState module={module} />;
-  if (anyOf && !anyOf.some((permission) => hasPermission(access, permission))) return <NoAccessState module={module} />;
+  if (anyOf && !anyOf.some((permission) => hasPermission(access, permission))) return <NoAccessState module={module} {...noAccess} />;
   return <>{children}</>;
 }
 
@@ -48,14 +54,14 @@ export function ModuleOffState({ module }: { module: ModuleId }) {
   );
 }
 
-/** The module is on, but this person may not open it. */
-export function NoAccessState({ module }: { module: ModuleId }) {
+/** The module is on, but this person may not open it (or this part of it: then title, body and action say which). */
+export function NoAccessState({ module, title, body, action = null }: { module: ModuleId; title?: string; body?: string; action?: ReactNode }) {
   return (
     <FeatureState
       icon={<Lock size={20} aria-hidden="true" />}
-      title={`You don't have access to ${MODULES[module].label}`}
-      body="Ask an Owner or Admin to give you access."
-      action={null}
+      title={title ?? `You don't have access to ${MODULES[module].label}`}
+      body={body ?? 'Ask an Owner or Admin to give you access.'}
+      action={action}
     />
   );
 }

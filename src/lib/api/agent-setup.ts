@@ -112,7 +112,7 @@ export async function checkKeyGrant(
   if (target.role === 'agent' && target.delegateOf && !ownPersonalAgent && !input.harness) {
     throw forbidden("Only the person a personal agent works for, or the harness that runs personal agents, gets it a key", {
       reason: 'personal_agent_owner_only',
-      hint: 'The agent service collects it with assistants.provision: an Owner connects that service in Settings > Assistants.',
+      hint: 'The AI server collects it with assistants.provision: an Owner connects it in AI > Setup > AI server.',
     });
   }
   if (!target.self && !ownPersonalAgent) {

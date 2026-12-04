@@ -84,7 +84,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
   const [revokeTarget, setRevokeTarget] = useState<ApiKey | null>(null);
   const [editTarget, setEditTarget] = useState<ApiKey | null>(null);
   const [rotateTarget, setRotateTarget] = useState<ApiKey | null>(null);
-  // An agent server key whose agents are being edited (Owners: lib/host-keys-ui.ts).
+  // An AI server key whose agents are being edited (Owners: lib/host-keys-ui.ts).
   const [hostTarget, setHostTarget] = useState<ApiKey | null>(null);
   const [tab, setTab] = useState<KeyTab>('active');
   const [revokingUnused, setRevokingUnused] = useState(false);
@@ -152,7 +152,7 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
   const pauseNotice = (key: ApiKey) => (pausedHere?.id === key.id && key.paused_at
     ? <UndoLine className="mt-2" onUndo={() => void undoPause()} busy={undoing}>Paused {pausedHere.name}.</UndoLine>
     : undefined);
-  // An agent server key (agents.host, an Owner's): only an Owner reads or binds its agents.
+  // An AI server key (agents.host, an Owner's): only an Owner reads or binds its agents.
   const servesAgents = (key: ApiKey) => isOwner && !isDemoMode && isHostKeyRow(key) && !!key.team_member_id && memberOf(key.team_member_id)?.role === 'owner';
   const rowNotice = (key: ApiKey) => {
     const paused = pauseNotice(key);

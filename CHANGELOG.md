@@ -9,6 +9,25 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.78 (2026-12-04)
+
+### Added
+
+- An AI server key can serve every assistant, including ones made later (`all_assistants` on `PUT /api/v1/api-keys/{id}/agents` and `set_host_key_agents`, Owners only), so a new person's assistant hears its chat without a re-bind.
+
+### Changed
+
+- AI Agents reads each person's role and what is set up, so its screens can guide instead of hide.
+- Hiring makes company agents only and opens on the templates, with Set it up with AI beside Next. Old links to the personal hire go to Your AI.
+- The agent server and the agent service read as one AI server, with one line for company agents and one for assistants.
+- An agent's Access tab keeps tools, connection snippets and scopes under Advanced. People who do not manage agents read "Only people who manage agents can change this agent."
+- Paused agents say Paused across the org chart and Runs. A company agent that has never run anywhere reads "Not running: no AI server"; an offline one stays Offline.
+- The Agent updates card is hidden while empty; guests get one clear empty state.
+
+### Database
+
+- `supabase/migrations/20261204900000_ai_server.sql`
+
 ## 2.0.77 (2026-12-04)
 
 ### Changed

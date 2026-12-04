@@ -11,18 +11,18 @@ import type { HostKeyAgents } from '@/lib/host-keys-ui';
 import type { ApiKey } from '@/lib/types';
 import { HostAgentsChecklist } from './HostAgentsChecklist';
 
-/** Saves the agents an agent server key runs (replaces the list) and refreshes every read of it. */
-export async function saveHostAgents(keyId: string, agentIds: string[]): Promise<HostKeyAgents> {
+/** Saves the agents an AI server key runs (replaces the list; allAssistants left out keeps that switch) and refreshes every read of it. */
+export async function saveHostAgents(keyId: string, agentIds: string[], allAssistants?: boolean): Promise<HostKeyAgents> {
   const saved = await workspaceApi<HostKeyAgents>(`/api/workspace/api-keys/${encodeURIComponent(keyId)}/agents`, {
-    method: 'PUT', body: { agent_ids: agentIds },
+    method: 'PUT', body: { agent_ids: agentIds, ...(allAssistants === undefined ? {} : { all_assistants: allAssistants }) },
   });
   invalidateTables(['api_keys']);
   return saved;
 }
 
 /**
- * Edit which agents an agent server key runs: the same checklist as the
- * Agent server card, in a short dialog (as Edit on a key). Owners only.
+ * Edit which agents an AI server key runs: the same checklist as the AI
+ * server card, in a short dialog (as Edit on a key). Owners only.
  */
 export function HostAgentsModal({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: () => void }) {
   // Keyed by the key, so each one opens with its own ticks.
@@ -32,15 +32,19 @@ export function HostAgentsModal({ apiKey, onClose }: { apiKey: ApiKey | null; on
 function HostAgentsDialog({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => void }) {
   const read = useRead(hostKeyAgentsRead(apiKey.id));
   const [picked, setPicked] = useState<string[] | null>(null);
+  const [allPicked, setAllPicked] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const selected = picked ?? read.data?.agent_ids ?? [];
+  const allAssistants = allPicked ?? read.data?.all_assistants ?? false;
+  // The agents ticked by name (an assistant it runs only through Every assistant is not one of them).
+  const listed = (read.data?.agents ?? []).filter((a) => (read.data?.agent_ids ?? []).includes(a.id));
 
   const save = async () => {
     setSaving(true);
     try {
       // A suspended agent cannot be served: it drops off (the checklist does not show it).
       const inactive = new Set((read.data?.agents ?? []).filter((a) => a.status !== 'active').map((a) => a.id));
-      await saveHostAgents(apiKey.id, selected.filter((id) => !inactive.has(id)));
+      await saveHostAgents(apiKey.id, selected.filter((id) => !inactive.has(id)), allPicked ?? undefined);
       toast('success', `Saved the agents ${apiKey.name} runs`);
       onClose();
     } catch (error) {
@@ -56,7 +60,7 @@ function HostAgentsDialog({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => 
       onClose={onClose}
       title="Agents it runs"
       size="lg"
-      primaryAction={{ label: 'Save', onClick: () => void save(), busy: saving, disabled: !read.data || picked === null }}
+      primaryAction={{ label: 'Save', onClick: () => void save(), busy: saving, disabled: !read.data || (picked === null && allPicked === null) }}
     >
       <div className="space-y-4">
         <p className="text-sm text-zinc-300">
@@ -65,7 +69,8 @@ function HostAgentsDialog({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => 
         {read.failed && !read.data ? (
           <EmptyState variant="error" compact title="Could not read its agents" description="Check your connection and try again." onRetry={read.reload} />
         ) : (
-          <HostAgentsChecklist selected={selected} onChange={setPicked} bound={read.data?.agents} loading={!read.data} disabled={saving} />
+          <HostAgentsChecklist selected={selected} onChange={setPicked} bound={listed} loading={!read.data} disabled={saving}
+            allAssistants={allAssistants} onAllAssistants={setAllPicked} />
         )}
       </div>
     </Modal>

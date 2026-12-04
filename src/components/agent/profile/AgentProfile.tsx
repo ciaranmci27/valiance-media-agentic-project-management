@@ -1,5 +1,7 @@
 'use client';
 
+import { NO_AI_SERVER_LABEL, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
+import { useCompanyServerConnected } from '@/lib/use-ai-hub';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -144,6 +146,8 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const isWorkspaceOwner = access?.role === 'owner';
   const member = team.find((m) => m.id === agentId && m.role === 'agent');
   const live = entries.find((e) => e.id === agentId) ?? null;
+  // Whether any AI server runs company agents (null while unknown): a quiet company agent with none reads "Not running", as on the org chart.
+  const companyServer = useCompanyServerConnected();
   const agentNeeds = useMemo(() => needsForAgent(needs, agentId), [needs, agentId]);
   const owners = data?.owners ?? live?.owners ?? [];
   const ownerGroups = data?.owner_groups ?? [];
@@ -360,7 +364,14 @@ export function AgentProfile({ agentId }: { agentId: string }) {
             <AgentAvatar id={agentId} name={name} src={data?.agent.avatar_url ?? member?.avatar ?? null} presence={presence} label={sentence} size="xl" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {presence && <PresencePill presence={presence}>{retiredAt ? 'Retired' : undefined}</PresencePill>}
+                {presence && (
+                  <PresencePill presence={presence}>
+                    {retiredAt ? 'Retired' : data && live && !data.agent.delegate_of && orgPresence(presence, 0, {
+                      agentServerConnected: companyServer,
+                      runsOnItsOwn: runsOnItsOwn({ lastSeenAt: live.lastSeenAt, hasHealth: live.hasHealth, ownKeyUsed: (data.keys ?? []).some((k) => !!k.last_used_at), external: data.template_key === 'external-agent' }),
+                    }).label === NO_AI_SERVER_LABEL ? NO_AI_SERVER_LABEL : undefined}
+                  </PresencePill>
+                )}
                 <p className="min-w-0 text-sm text-zinc-300">{subtitle}</p>
               </div>
               {data ? (
@@ -491,6 +502,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
               detail={data}
               connect={<ConnectHostCard detail={data} />}
               reads={<WhatItReadsCard agentId={data.agent.id} />}
+              advancedOpen={wanted.anchor === 'cn-host'}
               keyPowers={keyPowers}
               suspended={suspended}
               managedBy={(
@@ -535,7 +547,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         onClose={() => setConfirming(null)}
         onConfirm={() => void lifecycle('retire')}
         title={`Retire ${name}?`}
-        message={`${name} stops now and leaves AI Agents and every picker. Its keys are revoked, it comes off agent servers, shared inboxes and the org chart, its running work stops and its timers end now. Its time, comments, runs and activity stay. An Owner can restore it later, but not its keys.`}
+        message={`${name} stops now and leaves AI Agents and every picker. Its keys are revoked, it comes off AI servers, shared inboxes and the org chart, its running work stops and its timers end now. Its time, comments, runs and activity stay. An Owner can restore it later, but not its keys.`}
         confirmLabel="Retire"
         variant="danger"
       />
@@ -544,7 +556,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         onClose={() => setConfirming(null)}
         onConfirm={() => void lifecycle('restore')}
         title={`Restore ${name}?`}
-        message={`${name} comes back to AI Agents and can be given work again. Its old keys stay revoked: make it a new key on Access to connect it. It is not put back on agent servers, inboxes or under an orchestrator.`}
+        message={`${name} comes back to AI Agents and can be given work again. Its old keys stay revoked: make it a new key on Access to connect it. It is not put back on AI servers, inboxes or under an orchestrator.`}
         confirmLabel="Restore"
         variant="default"
       />
@@ -1306,7 +1318,7 @@ function ConnectHostCard({ detail }: { detail: AgentDetail }) {
   const name = detail.agent.name;
   const hasWorkingKey = activeKeys(detail.keys ?? [], now).length > 0;
   return (
-    <Card title="Connect its host" icon={<Plug />} id="cn-host" className="scroll-mt-6">
+    <Card title="Connect its host by hand" icon={<Plug />} id="cn-host" className="scroll-mt-6" description="For a host other than your AI server: the snippets that carry its key.">
       <div className="space-y-4">
         {!hasWorkingKey && detail.keys !== undefined && (
           <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-sm text-zinc-300">{name} needs a key first. Make one under Keys, then paste a snippet below.</p>

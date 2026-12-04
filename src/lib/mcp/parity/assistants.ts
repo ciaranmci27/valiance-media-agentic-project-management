@@ -48,7 +48,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_assistant_status',
     lead: "List every person's assistant and whether it works.",
-    detail: "An Owner's key with team.manage, as Settings > Assistants > Status. Each with its person, state (working, paused, on_hold, getting_ready, broken), reason, host_down and created_at; broken ones first, then on hold with the host down. Fix a broken one from its agent or the agent service.",
+    detail: "An Owner's key with team.manage, as Settings > Assistants > Status. Each with its person, state (working, paused, on_hold, getting_ready, broken), reason, host_down and created_at; broken ones first, then on hold with the host down. Fix a broken one from its agent or the AI server.",
     input: z.object({}).strict(),
     permission: 'team.manage',
     module: 'agents',

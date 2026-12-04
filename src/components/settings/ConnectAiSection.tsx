@@ -35,7 +35,11 @@ const connectedOn = (iso: string) => new Date(iso).toLocaleDateString(appLocale(
  * a personal key instead, with the same access ticked. Plain words only:
  * no scopes, headers or tokens unless the person opens the key fallback.
  */
-export function ConnectAiSection({ canMakeKeys }: { canMakeKeys: boolean }) {
+export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false }: {
+  canMakeKeys: boolean;
+  /** Show nothing unless this person can connect a tool now (a guest never sees a path they cannot use). */
+  onlyWhenUsable?: boolean;
+}) {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const read = useRead(myConnectionsRead(isDemoMode));
@@ -90,6 +94,8 @@ export function ConnectAiSection({ canMakeKeys }: { canMakeKeys: boolean }) {
       : !view.enabled ? 'off'
         : !view.api_enabled ? 'api_off'
           : view.scopes.length === 0 ? 'no_access' : null;
+
+  if (onlyWhenUsable && (!view || blocked)) return null;
 
   return (
     <section id="connect-ai" className="glass-card scroll-mt-6 rounded-xl p-4 lg:p-5" aria-labelledby="connect-ai-heading">

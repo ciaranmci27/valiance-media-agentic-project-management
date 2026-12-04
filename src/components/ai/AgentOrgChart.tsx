@@ -6,7 +6,8 @@ import { ChevronRight, Network, Search } from 'lucide-react';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import { agentTreeRead, runningAgentRunsRead, useAgentWarmer } from '@/lib/reads';
-import { agentPageHref, orgChartRows, orgChartSplit, orgPresence } from '@/lib/ai-home';
+import { agentPageHref, orgChartRows, orgChartSplit, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
+import { useApp } from '@/lib/store';
 import { splitRetired } from '@/lib/agent-retire-ui';
 import type { AgentTreeNode } from '@/lib/api/agent-hierarchy';
 import { useAgentRoster } from '@/components/agent/AgentRoster';
@@ -39,13 +40,24 @@ const INDENT = 28;
  * (4)"), unless one still heads an active team; a search still finds them.
  * Retired agents are left out, search included, until "Show retired" (the
  * filter, shown once there is one) lists them on their own at the end.
+ * While every agent is paused each row reads Paused, as the banner says; with
+ * no AI server connected for company agents, a quiet agent reads "Not
+ * running: no AI server" instead of Idle (aiHomeState).
  */
-export function AgentOrgChart({ onHire }: { onHire?: () => void }) {
+export function AgentOrgChart({ onHire, agentsPaused = false, agentServerConnected = null }: {
+  onHire?: () => void;
+  agentsPaused?: boolean;
+  /** Whether any AI server runs company agents: null while unknown (not an Owner, or the demo). */
+  agentServerConnected?: boolean | null;
+}) {
   const { isDemoMode } = useDemo();
   const tree = useRead(agentTreeRead(isDemoMode));
   const running = useRead(runningAgentRunsRead(isDemoMode));
   const { entries } = useAgentRoster();
   const warmAgent = useAgentWarmer();
+  const { apiKeys } = useApp();
+  // Agents whose own key has been used: they run somewhere of their own.
+  const usedKeyOwners = useMemo(() => new Set(apiKeys.filter((k) => k.last_used_at && !k.revoked_at && k.team_member_id).map((k) => k.team_member_id!)), [apiKeys]);
   const [tops, setTops] = useState(TOPS);
   const [q, setQ] = useState('');
   const [showSuspended, setShowSuspended] = useState(false);
@@ -118,7 +130,9 @@ export function AgentOrgChart({ onHire }: { onHire?: () => void }) {
   } else if (nodes.length === 0) {
     body = (
       <EmptyState compact icon={<Network />} title="No company agents yet"
-        description="Hire one to take on work for the team. Start with an orchestrator: it hands work to the agents you add under it."
+        description={agentsPaused
+          ? 'Every agent is paused, so a new one starts paused too. Resume from the banner when you are ready.'
+          : 'Hire one to take on work for the team. Start with an orchestrator: it hands work to the agents you add under it.'}
         action={onHire ? <Button size="sm" onClick={onHire}>Hire an agent</Button> : undefined} />
     );
   } else if (rows.length === 0) {
@@ -155,9 +169,11 @@ export function AgentOrgChart({ onHire }: { onHire?: () => void }) {
     const runs = runsBy.get(node.id) ?? 0;
     // An agent the roster has not loaded reads from the chart's own status.
     const known = node.retired_at ? 'suspended' : entry?.presence ?? (node.status === 'suspended' ? 'suspended' : 'idle');
-    const presence = node.retired_at ? { label: 'Retired', tone: 'neutral' as const } : orgPresence(known, runs);
+    // An agent that has shown it runs on its own (telemetry, health, its own key used, external) never waits on the AI server; unknown until the roster loads.
+    const ownRuntime = entry ? runsOnItsOwn({ lastSeenAt: entry.lastSeenAt, hasHealth: entry.hasHealth, ownKeyUsed: usedKeyOwners.has(node.id), external: entry.templateKey === 'external-agent' }) : undefined;
+    const presence = node.retired_at ? { label: 'Retired', tone: 'neutral' as const } : orgPresence(known, runs, { agentsPaused, agentServerConnected, runsOnItsOwn: ownRuntime });
     // The face's dot agrees with the words: running work reads as working.
-    const dot = known === 'paused' || known === 'suspended' ? known : runs > 0 ? 'working' : known;
+    const dot = known === 'suspended' ? known : known === 'paused' || (agentsPaused && !node.retired_at) ? 'paused' : runs > 0 ? 'working' : known;
     const reports = node.report_ids.map((id) => names.get(id)).filter(Boolean) as string[];
     return (
       <li key={node.id}>

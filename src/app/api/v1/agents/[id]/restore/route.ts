@@ -6,7 +6,7 @@ import { restoreAgent } from '@/lib/api/agent-retire';
 
 /**
  * Brings a retired agent back: active again, in AI Agents and pickers. Its
- * keys stay revoked (make new ones), and it is not put back on agent server
+ * keys stay revoked (make new ones), and it is not put back on AI server
  * keys, inboxes or under an orchestrator. 409 not_retired for an agent that
  * is not retired. Answers { agent }.
  *

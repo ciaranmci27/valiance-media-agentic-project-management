@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 type Params = { params: Promise<{ id: string }> };
 
 /**
- * The agents a host key serves, for AI > Agent server and Settings >
+ * The agents a host key serves, for AI > Setup > AI server and Settings >
  * Developers: the app's GET /api/v1/api-keys/{id}/agents, same rules
  * (lib/api/host-keys.ts). Answers { data: { key_id, agent_ids, agents } }.
  */

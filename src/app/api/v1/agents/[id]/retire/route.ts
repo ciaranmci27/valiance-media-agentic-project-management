@@ -7,7 +7,7 @@ import { retireAgent } from '@/lib/api/agent-retire';
 /**
  * Retires a company agent: it leaves AI Agents and pickers, and its history
  * (time, comments, runs, activity, audit) stays. In one step it is
- * suspended, its keys and delegations are revoked, it leaves agent server
+ * suspended, its keys and delegations are revoked, it leaves AI server
  * keys, inbox handling and the org chart, its open questions are withdrawn,
  * its runs stopped, its claims and chat leases freed and its timers
  * finished now. 409 orchestrates_agents while it still directs agents

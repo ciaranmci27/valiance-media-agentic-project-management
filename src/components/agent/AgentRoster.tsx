@@ -37,6 +37,8 @@ import { AgentAvatar, OwnerStack } from '@/components/agent/AgentAvatar';
 
 export interface RosterEntry extends RosterFacts {
   avatar: string | null;
+  /** A health report has been seen for it (its own runtime reports in). */
+  hasHealth: boolean;
   suspended: boolean;
   sentence: string;
   statusNote: string | null;
@@ -115,6 +117,7 @@ export function useAgentRoster(): { entries: RosterEntry[]; ready: boolean } {
           projectsCapped: onProjects.capped,
           presence: presenceOf(status?.mood ?? null, suspended, paused),
           lastSeenAt: trace.seenAt,
+          hasHealth: !!agentHealth,
           currentRunTitle: run?.title ?? null,
           avatar: agent.avatar || more?.avatar_url || null,
           suspended,

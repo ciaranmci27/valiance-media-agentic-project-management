@@ -16,7 +16,8 @@ export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, a
 
 /**
  * Binds a host key to the agents it serves (replaces the list; [] serves
- * none). Only an Owner (403 owner_only), only for a live key that carries
+ * none). all_assistants: true also serves every active assistant, including
+ * ones made later (left out, unchanged). Only an Owner (403 owner_only), only for a live key that carries
  * agents.host and is an Owner's (422 not_a_host_key, host_key_not_owner),
  * and only active agents (422 not_an_agent), at most 200. With it, the
  * host reads those agents' events (GET /api/v1/events?agents=) and claims,

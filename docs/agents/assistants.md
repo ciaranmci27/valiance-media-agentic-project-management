@@ -6,7 +6,7 @@ For admins. Give every person their own AI assistant: it keeps their tasks and r
 
 - Each assistant is a **personal agent** bound to one person. It sees and does only what that person may, and everything it does records them. Details: [Identity and access](identity-and-access.md#personal-agents).
 - The app holds the assistant's identity, settings, switches, chat and audit trail.
-- **Your agent service runs the AI.** This is the harness that runs personal agents: it collects each assistant's key, receives its chat messages and work events, calls your model and answers. The app does not run a model itself. Until a service connects an assistant, it reads "Getting ready". AI > Setup opens with an **Agent service** step that makes the service's key and shows whether it is connected.
+- **Your AI server runs the AI.** The AI server is the server that runs your agents and assistants. For assistants it is the harness that runs personal agents: it collects each assistant's key, receives its chat messages and work events, calls your model and answers. The app does not run a model itself. Until the AI server connects an assistant, it reads "Getting ready". AI > Setup has one **AI server** card with a status line for company agents and one for assistants, each showing whether it is connected.
 
 ## Set up
 
@@ -26,11 +26,13 @@ Turning assistants off puts every assistant on hold: its writes answer `423 assi
 
 Removing a role or group later leaves the assistants it gave with their people. A setup whose template is gone, or whose feature is off, says so on its row and in the preview. **Give everyone** reports how many people got one and how many could not.
 
-### 3. Connect your agent service
+### 3. Connect your AI server
 
-AI > Setup > **Agent service** > **Make the service key** makes it for you and shows it once: `assistants.provision`, `webhooks.manage` and the scopes your assistants' templates carry (each key the service collects is narrowed to what this key carries). The step reads **Waiting for your service** until the service collects its first assistant's key, then **Connected**. Status rows that need the service link here.
+AI > Setup > **AI server** > Assistants > **Make the assistants key** makes it for you and shows it once: `assistants.provision`, `webhooks.manage` and the scopes your assistants' templates carry (each key the service collects is narrowed to what this key carries). The line reads **Waiting for your AI server** until the server collects its first assistant's key, then **Connected**. Status rows that need the service link here.
 
-The service needs that API key, made by an Owner, carrying `assistants.provision`. With it, it:
+Today the assistants connection is its own key (`assistants.provision`), beside the company agents' key (`agents.host`); one server can hold both. A server that already runs company agents on an `agents.host` key can also serve every assistant's events and leases on that key: tick **Every assistant, including new ones** in its agent picker ([Events](events-and-webhooks.md#pools-of-workers-and-host-keys)). It still needs the assistants key to collect each assistant's own key.
+
+The server needs that API key, made by an Owner, carrying `assistants.provision`. With it, it:
 
 1. Lists assistants without a key: `GET /api/v1/assistants?needs_key=true` (MCP `list_assistants`).
 2. Collects each key once: `POST /api/v1/assistants/{id}/key`. No person ever handles these keys.
@@ -151,16 +153,16 @@ The server enforces each one. The assistant is also told in words, so it does no
 - **Chat text stays with the person's assistant.** The webhook carries ids only. Only that assistant's key can read the text (404 for any other agent's key; on the older `/api/v1/assistant` routes, `403 not_a_personal_agent` for a key that is not a personal agent's). Message text never reaches the app's logs.
 - **Disconnecting a chat** deletes its chat history in the app. People's chat accounts stay, so connecting again picks up where it left off.
 - **Personal memory belongs to the person.** Only they and their own assistant (while "Remember things for me" is on) see it. Owners are never shown it in the app. Whoever runs the assistant host holds its key and so could read it; that access is recorded in the audit log. Deleting an entry deletes it for good.
-- **Leaving cleans up.** Suspending a person pauses their assistant and revokes its keys and pending links. Reactivating them un-pauses it; the agent service then collects a new key.
+- **Leaving cleans up.** Suspending a person pauses their assistant and revokes its keys and pending links. Reactivating them un-pauses it; the AI server then collects a new key.
 
 ## Troubleshooting "paused"
 
-AI > Setup > **Status** lists every assistant. Each one that needs you says why; **Fix** opens the Agent service step at the top of the page. The person sees "Not working" with the reason and who fixes it ("Your admin has been told" only when someone was; an Owner, or someone nobody else could be told about, reads "Fix it in AI > Setup"). The admin gets a notification, at most once a day: an Owner's opens the Agent service step, another admin's opens the agent's page.
+AI > Setup > **Status** lists every assistant. Each one that needs you says why; **Fix** opens the AI server card's Assistants line. The person sees "Not working" with the reason and who fixes it ("Your admin has been told" only when someone was; an Owner, or someone nobody else could be told about, reads "Fix it in AI > Setup"). The admin gets a notification, at most once a day: an Owner's opens the AI server card, another admin's opens the agent's page.
 
 | Status | Why | Fix |
 |---|---|---|
-| Getting ready | Just made. The agent service has not collected its key yet (it has 15 minutes). | Check the service is running and polling `needs_key=true`. |
-| Needs you: "It was never connected to the service that runs it." | No key after 15 minutes. | Connect the agent service (AI > Setup > Agent service). |
+| Getting ready | Just made. The AI server has not collected its key yet (it has 15 minutes). | Check the service is running and polling `needs_key=true`. |
+| Needs you: "It was never connected to the service that runs it." | No key after 15 minutes. | Connect the AI server (AI > Setup > AI server). |
 | Needs you: "Its key expired or was revoked." | It had a key, and it ran out or was revoked (or its person was suspended and is back). | Have the service collect a new key (`POST /api/v1/assistants/{id}/key`). If one exists but is expiring, rotate it instead. |
 | Needs you: "The service that runs it stopped reporting." | Its last heartbeat is older than three of its promised intervals. | Restart the service. Check it beats for this assistant. |
 | Paused by them | The person pressed Pause. | Only they resume it, from their page. |

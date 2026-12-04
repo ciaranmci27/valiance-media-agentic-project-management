@@ -28,7 +28,7 @@ export const DEMO_ASSISTANT_SETTINGS = { enabled: true, label: 'Assistant', cust
 
 export const DEMO_ASSISTANT_SERVICE: AssistantServiceView = {
   state: 'connected',
-  keys: [{ id: 'a5a5a5a5-1001-4000-8000-000000000001', name: 'Agent service', prefix: 'pk_live_8f2c1a', created_at: daysAgo(21), last_used_at: minutesAgo(3) }],
+  keys: [{ id: 'a5a5a5a5-1001-4000-8000-000000000001', name: 'AI server: assistants', prefix: 'pk_live_8f2c1a', created_at: daysAgo(21), last_used_at: minutesAgo(3) }],
   first_collected_at: daysAgo(21),
   collected: 3,
 };

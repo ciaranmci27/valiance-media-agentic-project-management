@@ -1,7 +1,6 @@
 'use client';
 
 import { KeyRound } from 'lucide-react';
-import { AssistantServiceSection } from '@/components/settings/assistants/AssistantServiceSection';
 import { AssistantsSwitchSection } from '@/components/settings/assistants/AssistantsSwitchSection';
 import { AssistantSetupsSection } from '@/components/settings/assistants/AssistantSetupsSection';
 import { AssistantStatusSection } from '@/components/settings/assistants/AssistantStatusSection';
@@ -15,14 +14,15 @@ import { useDemo } from '@/lib/demo-context';
 import { isModuleEnabled } from '@/lib/access-control';
 import { useRead } from '@/lib/query-cache';
 import { assistantSettingsReadFor } from '@/lib/reads';
-import { ASSISTANT_SERVICE_ANCHOR } from '@/lib/assistant';
 import { assistantTabLabel } from '@/lib/ai-home';
+import { AiServerCard } from './AiServerCard';
 
 /**
  * AI > Setup (Owners): everything that sets up AI for the whole company, in
  * the order it is done. Assistants on or off first; while off, that one card
- * is all there is about assistants. While on: who gets one, how each is
- * doing, and the agent service that runs them. Then the chat apps people
+ * is all there is about assistants. While on: who gets one and how each is
+ * doing. Then the AI server, the server that runs your agents and
+ * assistants (one card, a line for each). Then the chat apps people
  * message (company bots), and where everyone's keys live (Settings >
  * Developers, for Owners and key managers; each person's own are in the
  * first tab too).
@@ -51,11 +51,9 @@ export function SetupTab() {
           <div id="assistant-status" className="scroll-mt-6">
             <AssistantStatusSection />
           </div>
-          <div id={ASSISTANT_SERVICE_ANCHOR} className="scroll-mt-6">
-            <AssistantServiceSection />
-          </div>
         </>
       )}
+      {agentsOn && <AiServerCard />}
       {agentsOn && (
         <div id="chat-connections" className="scroll-mt-6">
           <ChatConnectionsSection />

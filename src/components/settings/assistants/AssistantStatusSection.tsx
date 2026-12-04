@@ -23,7 +23,7 @@ const STATE_PILL: Record<AssistantState, { label: string; className: string }> =
 const WINDOW = 24;
 
 /**
- * Where a row's fix lives: the agent service step on this page for one that
+ * Where a row's fix lives: the AI server card on this page for one that
  * is not working or whose host is down (it has no key, its key lapsed, or
  * its service stopped: the agent's own page cannot fix any of those), its
  * agent page for one paused there or by an admin, nowhere for the rest.
@@ -36,7 +36,7 @@ function fixFor(row: AssistantStatusRow): { label: string; href: string } | null
 
 /**
  * Who has an assistant and how each one is: those that need you first, with
- * why in plain words and where to fix it (the agent service step above, or
+ * why in plain words and where to fix it (the AI server card above, or
  * the agent's page for one paused there). Searchable and windowed, so a
  * hundred people stay one calm list.
  */
@@ -94,7 +94,7 @@ export function AssistantStatusSection() {
                     if (!fix) return null;
                     const className = `rounded-md px-2 py-1 text-xs font-medium hover:bg-white/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${fix.label === 'Fix' ? 'text-brand-300' : 'text-zinc-400 hover:text-zinc-200'}`;
                     return fix.href.startsWith('#')
-                      ? <a href={fix.href} className={className} aria-label={`Fix ${row.person.name}'s assistant: connect the agent service`}>{fix.label}</a>
+                      ? <a href={fix.href} className={className} aria-label={`Fix ${row.person.name}'s assistant: connect the AI server`}>{fix.label}</a>
                       : <Link href={fix.href} className={className} aria-label={`Open ${row.name}`}>{fix.label}</Link>;
                   })()}
                 </div>

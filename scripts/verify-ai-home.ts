@@ -15,11 +15,11 @@ import { buildAgentNeedsYou } from '@/lib/agents-tab';
 import {
   AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
   hubOrder, legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
-  myHubItems, orgChartRows, orgChartSplit, orgPresence, type AiHomeViewer, type HubItem,
+  myHubItems, orgChartRows, orgChartSplit, orgPresence, aiHomeState, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer, type HubItem,
 } from '@/lib/ai-home';
 import type { QuestionView } from '@/lib/questions';
 import { SETTINGS_GROUPS, movedSectionHref, settingsHrefForSection } from '@/components/settings/settings-groups';
-import { HOST_KEY_EXPIRES_IN_DAYS, hostKeyExpiry, hostServesSummary, makeHostKey } from '@/lib/host-keys-ui';
+import { HOST_KEY_EXPIRES_IN_DAYS, hostKeyExpiry, hostRunsLine, hostServesSummary, makeHostKey } from '@/lib/host-keys-ui';
 import type { Comment, Project, Task, TeamMember } from '@/lib/types';
 
 let passed = 0;
@@ -319,7 +319,88 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   ];
   check('agent server: a suspended agent is named as not served', hostServesSummary(agents) === 'Runs Alexa and Jeff. Scout is suspended, not served', hostServesSummary(agents));
   check('agent server: Serves wording for Settings', hostServesSummary(agents.slice(0, 2), 'Serves') === 'Serves Alexa and Jeff');
+  check('ai server: every assistant joins the line', hostRunsLine({ agent_ids: ['a'], all_assistants: true, agents: [agents[0], { id: 'p1', name: 'Nova', status: 'active' }] }) === 'Runs Alexa and every assistant',
+    hostRunsLine({ agent_ids: ['a'], all_assistants: true, agents: [agents[0], { id: 'p1', name: 'Nova', status: 'active' }] }));
+  check('ai server: only assistants', hostRunsLine({ agent_ids: [], all_assistants: true, agents: [{ id: 'p1', name: 'Nova', status: 'active' }] }) === 'Runs every assistant');
+  check('ai server: off, the ticked agents alone', hostRunsLine({ agent_ids: [agents[0].id], all_assistants: false, agents: [agents[0], { id: 'p1', name: 'Nova', status: 'active' }] }) === hostServesSummary([agents[0]]));
   check('agent server: only suspended ones', hostServesSummary([agents[2]]) === 'Runs no agents yet. Scout is suspended, not served', hostServesSummary([agents[2]]));
+}
+
+
+// ── Where a person stands with AI (aiHomeState) ─────────────────────────
+{
+  const base: AiHomeStateInput = { role: 'member', agentsOn: true, assistantsOn: true, manageAgents: false, manageTeam: false };
+  const member = aiHomeState(base);
+  check('state: a member with nothing loaded knows nothing yet (null, never false)', member.role === 'member' && !member.isGuest && !member.canHire
+    && member.chatAppsConnected.company === null && member.chatAppsConnected.personal === null && member.myChatLinked === null
+    && member.companyAgentCount === null && member.agentServerConnected === null && member.aiServer.agents === null && !member.hasAssistant && member.assistantSetup === null, member);
+  const owner = aiHomeState({ ...base, role: 'owner', manageAgents: true, manageTeam: true, chatConnections: [], companyAgents: [], hostKeys: [], assistantService: { state: 'none' } });
+  check('state: an Owner who manages the team hires', owner.canHire && owner.manageAgents, owner);
+  check('state: an Owner with nothing set up reads every gap as false', owner.chatAppsConnected.company === false && owner.chatAppsConnected.personal === false
+    && owner.companyAgentCount === 0 && owner.agentServerConnected === false && owner.aiServer.agents === false && owner.aiServer.assistants === false, owner);
+  check('state: an Owner without team.manage does not hire', !aiHomeState({ ...base, role: 'owner', manageAgents: true }).canHire);
+  check('state: nobody hires in the demo', !aiHomeState({ ...base, role: 'owner', manageAgents: true, manageTeam: true, isDemo: true }).canHire);
+  check('state: an admin who manages agents does not hire', !aiHomeState({ ...base, role: 'admin', manageAgents: true, manageTeam: true }).canHire);
+  const guest = aiHomeState({ ...base, role: 'guest', manageAgents: true });
+  check('state: a guest is a guest, never managing agents', guest.isGuest && !guest.manageAgents && !guest.canHire && !guest.access.company, guest);
+  check('state: with AI agents off, assistants are off too', !aiHomeState({ ...base, agentsOn: false }).assistantsOn);
+
+  const chat = aiHomeState({ ...owner, ...{ role: 'owner', manageAgents: true, manageTeam: true }, chatConnections: [{ kind: 'company', enabled: true }, { kind: 'personal', enabled: false }] });
+  check('state: chat apps by kind, a switched-off bot not counted', chat.chatAppsConnected.company === true && chat.chatAppsConnected.personal === false, chat.chatAppsConnected);
+  check('state: a member knows only their personal bots', aiHomeState({ ...base, personalBots: 2 }).chatAppsConnected.personal === true
+    && aiHomeState({ ...base, personalBots: 2 }).chatAppsConnected.company === null);
+
+  const keyUsed = { last_used_at: '2026-12-01T00:00:00Z', paused_at: null };
+  check('state: a used agent server key is connected', aiHomeState({ ...base, hostKeys: [keyUsed] }).agentServerConnected === true);
+  check('state: a key never used is not connected yet', aiHomeState({ ...base, hostKeys: [{ last_used_at: null }] }).agentServerConnected === false);
+  check('state: a paused key is not connected', aiHomeState({ ...base, hostKeys: [{ ...keyUsed, paused_at: '2026-12-02T00:00:00Z' }] }).agentServerConnected === false);
+  const serviceOnly = aiHomeState({ ...base, hostKeys: [], assistantService: { state: 'connected' } });
+  check('state: the assistants connection alone counts as an AI server, and says which', serviceOnly.agentServerConnected === true && serviceOnly.aiServer.agents === false && serviceOnly.aiServer.assistants === true, serviceOnly);
+
+  check('state: retired agents are not counted', aiHomeState({ ...base, companyAgents: [{}, { retired_at: '2026-11-01T00:00:00Z' }, { retired_at: null }] }).companyAgentCount === 2);
+  check('state: every agent paused', aiHomeState({ ...base, pausedAt: '2026-12-01T00:00:00Z' }).agentsPaused && !member.agentsPaused);
+
+  const fresh = aiHomeState({ ...base, assistant: { state: 'getting_ready', reason: null }, identities: [] });
+  check('state: a new assistant is made, not yet running, chat not linked', fresh.hasAssistant && fresh.assistantSetup?.done === 1 && fresh.assistantSetup.total === 3 && fresh.assistantSetup.next === 'running', fresh.assistantSetup);
+  const running = aiHomeState({ ...base, assistant: { state: 'working', reason: null }, identities: [{ verified: false }] });
+  check('state: running, an unverified chat account is not linked yet', running.assistantSetup?.next === 'chat' && running.myChatLinked === false, running.assistantSetup);
+  const all = aiHomeState({ ...base, assistant: { state: 'paused', reason: 'paused_by_admin' }, identities: [{ verified: true }] });
+  check('state: all set up, paused or not', all.assistantSetup?.done === 3 && all.assistantSetup.next === null && all.myChatLinked === true, all.assistantSetup);
+  check('state: never connected reads as not running', aiHomeState({ ...base, assistant: { state: 'broken', reason: 'no_key' } }).assistantSetup?.next === 'running');
+  check('state: with assistants off there is no assistant to set up', !aiHomeState({ ...base, assistantsOn: false, assistant: { state: 'working', reason: null } }).hasAssistant);
+
+  // The org chart's words in each state.
+  check('org: every agent paused reads Paused, whatever it was doing', orgPresence('idle', 0, { agentsPaused: true }).label === 'Paused' && orgPresence('working', 2, { agentsPaused: true }).label === 'Paused');
+  check('org: suspended stays Suspended while paused', orgPresence('suspended', 0, { agentsPaused: true }).label === 'Suspended');
+  const quiet = { agentServerConnected: false, runsOnItsOwn: false } as const;
+  check('org: no AI server and no sign of its own runtime, an idle agent is not running', orgPresence('idle', 0, quiet).label === NO_AI_SERVER_LABEL);
+  check('org: offline stays Offline, a problem, never replaced', orgPresence('offline', 0, quiet).label === 'Offline' && orgPresence('offline', 0, quiet).tone === 'problem');
+  check('org: unknown server state keeps Idle', orgPresence('idle', 0, { agentServerConnected: null, runsOnItsOwn: false }).label === 'Idle');
+  check('org: unknown own runtime (roster not loaded) keeps Idle', orgPresence('idle', 0, { agentServerConnected: false }).label === 'Idle');
+  check('org: an agent that runs on its own is left Idle', orgPresence('idle', 0, { agentServerConnected: false, runsOnItsOwn: true }).label === 'Idle');
+  check('own runtime: a heartbeat or telemetry ever seen counts', runsOnItsOwn({ lastSeenAt: 1_700_000_000_000 }) && runsOnItsOwn({ hasHealth: true }));
+  check('own runtime: its own key used counts, and an external agent', runsOnItsOwn({ ownKeyUsed: true }) && runsOnItsOwn({ external: true }));
+  check('own runtime: nothing seen and no key used is none', !runsOnItsOwn({ lastSeenAt: 0, hasHealth: false, ownKeyUsed: false, external: false }));
+  // The keys behind "Not running" are known only to an Owner, once they have loaded.
+  const used = [{ last_used_at: '2026-12-01T00:00:00Z', paused_at: null }];
+  const known = (state: Partial<{ owner: boolean; demo: boolean; loading: boolean; failed: boolean }>) => knownHostKeys(() => used, { owner: true, demo: false, loading: false, failed: false, ...state });
+  check('server keys: unknown while the keys load (no flash of Not connected)', known({ loading: true }) === null && companyServerConnected(known({ loading: true })) === null);
+  check('server keys: unknown when they failed to load, for anyone but an Owner, and in the demo', known({ failed: true }) === null && known({ owner: false }) === null && known({ demo: true }) === null);
+  check('server keys: an Owner with loaded keys knows', companyServerConnected(known({})) === true && companyServerConnected(knownHostKeys(() => [], { owner: true, demo: false, loading: false, failed: false })) === false);
+  check('org: a working agent is Working even with no server read', orgPresence('idle', 1, { agentServerConnected: false }).label === 'Working');
+
+  const aiSetup = readFileSync(join(process.cwd(), 'src', 'components', 'agent', 'hire', 'AiSetupFlow.tsx'), 'utf8');
+  check('Set it up with AI links Connect AI where it lives now, never Settings > Account', !aiSetup.includes('/settings/account') && aiSetup.includes("AI_SECTION_HREFS['connect-ai']"));
+  const layout = readFileSync(join(process.cwd(), 'src', 'app', '(protected)', 'ai', 'agents', 'layout.tsx'), 'utf8');
+  check('an agent page tells someone who cannot manage it who can', layout.includes('AGENT_NO_MANAGE_TITLE') && AGENT_NO_MANAGE_TITLE === 'Only people who manage agents can change this agent.');
+  // Hire is company agents only: the old personal path goes to Your assistant.
+  check('hire: ?kind=personal goes to Your assistant', personalHireRedirect(new URLSearchParams('kind=personal')) === '/ai?tab=assistant');
+  check('hire: a company or plain hire stays', personalHireRedirect(new URLSearchParams('kind=company')) === null && personalHireRedirect(new URLSearchParams('')) === null);
+  check('hire: the old /agent/new?kind=personal goes to Your assistant', legacyHireRedirect(new URLSearchParams('kind=personal')) === '/ai?tab=assistant');
+  const hireLayout = readFileSync(join(process.cwd(), 'src', 'app', '(protected)', 'ai', 'agents', 'layout.tsx'), 'utf8');
+  check('hire: its layout forwards the personal path, before the hire gate', hireLayout.includes('personalHireRedirect') && hireLayout.indexOf('if (forward) return null') < hireLayout.indexOf("anyOf={['agents.manage']}"));
+  check('hire: no personal-or-company first screen', !existsSync(join(process.cwd(), 'src', 'components', 'agent', 'hire', 'HireStart.tsx'))
+    && !existsSync(join(process.cwd(), 'src', 'components', 'agent', 'hire', 'PersonalHireFlow.tsx')));
 }
 
 // ── Agent server: make the key, then bind it (the setup dialog) ────────
@@ -332,6 +413,9 @@ const setupChecks = (async () => {
   check('setup: nothing ticked makes the key and binds nothing', none?.secret === 'pk_live_x' && none.bindError === null && none.bound === null, none);
   const failed = await makeHostKey(['a'], { create: async () => made, bind: async () => { throw new Error('Every id must be an active agent'); } });
   check('setup: a failed bind keeps the secret and says so', failed?.secret === 'pk_live_x' && failed.bindError === 'Every id must be an active agent', failed);
+  const allBinds: [string[], boolean | undefined][] = [];
+  const everyAssistant = await makeHostKey([], { create: async () => made, bind: async (_id, ids, all) => { allBinds.push([ids, all]); return { key_id: 'k1', agent_ids: ids, all_assistants: all, agents: [] }; } }, true);
+  check('setup: every assistant alone still binds, with the switch on', everyAssistant?.bound?.all_assistants === true && allBinds[0]?.[1] === true && allBinds[0][0].length === 0, allBinds);
   const notMade = await makeHostKey(['a'], { create: async () => undefined, bind: async () => { throw new Error('no'); } });
   check('setup: no key made, nothing to show', notMade === null, notMade);
 })();

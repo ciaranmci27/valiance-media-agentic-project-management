@@ -6,9 +6,8 @@ import { Plus } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { hasPermission } from '@/lib/access-control';
 import { useTaskUrlParam } from '@/lib/use-task-url';
-import { useAiHub } from '@/lib/use-ai-hub';
+import { useAiHomeState, useAiHub } from '@/lib/use-ai-hub';
 import {
   AI_TABS, COMPANY_VIEW_LABELS, COMPANY_VIEW_PARAMS, HIRE_HREF,
   agentUpdatesTab, aiBadgeLabel, aiTabFrom, assistantTabLabel, companyViewFrom, companyViewsFor, type AiTab, type CompanyView,
@@ -25,7 +24,7 @@ import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { AgentAnalytics } from '@/components/agent/analytics/AgentAnalytics';
 import { AgentOrgChart } from './AgentOrgChart';
 import { AgentUpdatesCard } from './AgentUpdatesCard';
-import { AgentServerCard } from './AgentServerCard';
+import { AiServerCard } from './AiServerCard';
 import { CompanyKnowledge } from './CompanyKnowledge';
 import { SetupTab } from './SetupTab';
 import { YourAssistantTab } from './YourAssistantTab';
@@ -36,7 +35,7 @@ const KNOWLEDGE_SUBTITLE = 'What everyone here, people and agents, should know.'
 const SUBTITLES: Record<AiTab, string> = {
   assistant: 'Your own AI: what it needs from you, and the tools you connect.',
   company: 'The company\'s agents, who they work for, and what they need from people.',
-  setup: 'Turn on assistants, connect chat apps and run the agent service.',
+  setup: 'Turn on assistants, connect your AI server and chat apps.',
 };
 
 function runFiltersFrom(params: URLSearchParams): RunFeedFilters {
@@ -67,6 +66,7 @@ export function AiHomePage() {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const hub = useAiHub();
+  const state = useAiHomeState(hub);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -75,7 +75,7 @@ export function AiHomePage() {
   const companyViews = companyViewsFor(hub.access);
   const view = companyViewFrom(searchParams.get('view'), hub.access);
   const manageCompany = hub.access.companyAgents;
-  const canHire = access?.role === 'owner' && hasPermission(access, 'team.manage') && !isDemoMode;
+  const canHire = state.canHire;
   const assistantsOn = hub.access.assistantContent;
 
   const trashTask = async (id: string) => {
@@ -195,9 +195,10 @@ export function AiHomePage() {
             )}
             {viewPanel('agents', (
               <div className="space-y-6">
-                <AgentOrgChart onHire={canHire ? () => router.push(HIRE_HREF) : undefined} />
-                {/* The computer that runs the agents' workers: one key for it, an Owner's. */}
-                {access?.role === 'owner' && <AgentServerCard />}
+                <AgentOrgChart onHire={canHire ? () => router.push(HIRE_HREF) : undefined}
+                  agentsPaused={state.agentsPaused} agentServerConnected={state.aiServer.agents} />
+                {/* The AI server lives in Setup; while company agents have none connected, it is the next step, so it shows here too (Owners). */}
+                {access?.role === 'owner' && !isDemoMode && state.aiServer.agents === false && <AiServerCard />}
               </div>
             ))}
             {viewPanel('runs', <RunFeed filters={runFilters} onChange={setRunFeed} onOpenTask={openTask} />)}

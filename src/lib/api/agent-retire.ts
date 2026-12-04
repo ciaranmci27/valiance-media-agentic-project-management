@@ -9,7 +9,7 @@ import { requireAgentsEnabled } from './agents';
  * anything (20261204600000_retire_agent.sql). Owner decision 2026-12-03:
  * "Retire, and hard delete if unused". A member is never deleted while
  * anything it did is on record, so removing an agent retires it: suspended,
- * its keys revoked, off agent server keys, inbox handling and the org
+ * its keys revoked, off AI server keys, inbox handling and the org
  * chart, its runs stopped, claims freed and timers finished. Its history
  * stays. Only an agent with no history at all can be deleted for good.
  *

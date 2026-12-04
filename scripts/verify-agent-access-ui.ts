@@ -29,8 +29,8 @@ import type { PGlite } from '@electric-sql/pglite';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import {
-  audienceFromLists, audienceLists, COMPANY_HIRE_STEPS, hireStepsFor, isLivePowerKey, liveKeyOf, mergedPowers, orchestratorChoices, orchestratorSuggestion,
-  keyTabOf, personalHireState, pickIncludes, powersCountWords, powersOutOfStep, powersPlan, REPLACE_OVERLAP_HOURS, unusedKeys, unusedReason, worksForWords,
+  audienceFromLists, audienceLists, COMPANY_HIRE_STEPS, isLivePowerKey, liveKeyOf, mergedPowers, orchestratorChoices, orchestratorSuggestion,
+  keyTabOf, pickIncludes, powersCountWords, powersOutOfStep, powersPlan, REPLACE_OVERLAP_HOURS, unusedKeys, unusedReason, worksForWords,
 } from '../src/lib/agent-access-ui';
 import { CORE_AGENT_TEMPLATES } from '../src/lib/agent-templates';
 
@@ -125,13 +125,10 @@ function pureChecks() {
   // Hire branches.
   check('hire: company path is template, works for, who can use it, what it may do, connect, try it',
     ['template', 'team', 'audience', 'powers', 'connect', 'done'].every((key) => COMPANY_HIRE_STEPS.some((s) => s.key === key)) && COMPANY_HIRE_STEPS.at(-1)?.key === 'done');
-  check('hire: personal path is for whom, connect chat, try it', hireStepsFor('personal').map((s) => s.key).join() === 'person,chat,done');
   check('hire: second company agent and nobody under an orchestrator: suggest one', !!orchestratorSuggestion([{ orchestrator_id: null }], 'builder'));
   check('hire: no suggestion for the first agent', orchestratorSuggestion([], 'builder') === null);
   check('hire: no suggestion once a team exists', orchestratorSuggestion([{ orchestrator_id: null, report_count: 1 }, { orchestrator_id: 'x' }], 'builder') === null);
   check('hire: no suggestion while hiring the orchestrator', orchestratorSuggestion([{ orchestrator_id: null }], 'orchestrator') === null);
-  check('hire: personal, already has one', personalHireState('p1', 'Ana', [{ delegate_of: 'p1', name: "Ana's Assistant", id: 'x' }]).existing?.id === 'x');
-  check('hire: personal, ready', personalHireState('p2', 'Ben', [{ delegate_of: 'p1', name: "Ana's Assistant", id: 'x' }]).ready);
 
   // The orchestrator template.
   const orchestrator = CORE_AGENT_TEMPLATES.find((t) => t.key === 'orchestrator');

@@ -5,13 +5,18 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useRead } from '@/lib/query-cache';
-import { myAssistantActivityRead, myAssistantRead, unreadAgentSubjectsRead, unreadNotificationsRead } from '@/lib/reads';
+import { useApp } from '@/lib/store';
+import { workingHostKeys } from '@/lib/host-keys-ui';
+import {
+  agentTreeRead, agentsPauseDemoRead, agentsPauseRead, assistantServiceReadFor, chatConnectionsReadFor, myAssistantActivityRead, myAssistantRead, myIdentitiesRead,
+  unreadAgentSubjectsRead, unreadNotificationsRead,
+} from '@/lib/reads';
 import { useNeedsYou } from '@/lib/use-needs-you';
 import type { AgentNeedsYou } from '@/lib/agents-tab';
 import type { AssistantDraft, MyAssistantView } from '@/lib/assistant';
 import {
-  aiHomeAccess, companyHubItems, hubCount, hubOrder, myHubItems, myNeeds, unreadAgentUpdates,
-  type AiHomeAccess, type HubItem,
+  aiHomeAccess, aiHomeState, companyHubItems, companyServerConnected, knownHostKeys, hubCount, hubOrder, myHubItems, myNeeds, unreadAgentUpdates,
+  type AiHomeAccess, type AiHomeState, type HubItem,
 } from '@/lib/ai-home';
 
 export interface AiHub {
@@ -82,4 +87,65 @@ export function useAiHub(): AiHub {
       badge: hubCount(companyItems, mineItems) + unread,
     };
   }, [homeAccess, teamMemberId, needsYou.agents, drafts, myAssistantId, assistant, updates, subjects]);
+}
+
+/**
+ * Where this person stands with AI (aiHomeState), for the AI screens: built
+ * on the hub (the same assistant read the sidebar shares) plus the shared
+ * reads each fact needs, loaded only for the people who may read them (an
+ * Owner's connections, keys and service; the chart for people who manage
+ * agents). Every screen reads the same cache entries, so nothing is fetched
+ * twice. Not for the sidebar: it needs only useAiHub.
+ */
+export function useAiHomeState(hub: AiHub): AiHomeState {
+  const { access } = useAuth();
+  const { isDemoMode } = useDemo();
+  const role = access?.role ?? null;
+  const owner = role === 'owner';
+  const agentsOn = hub.access.entry;
+  const manageAgents = hasPermission(access, 'agents.manage');
+  const hasAssistant = hub.access.assistantContent && !!hub.assistant?.assistant;
+  const identities = useRead(hasAssistant ? myIdentitiesRead(isDemoMode) : null).data ?? null;
+  const connections = useRead(agentsOn && owner ? chatConnectionsReadFor(isDemoMode) : null).data ?? null;
+  const tree = useRead(agentsOn && hub.access.companyAgents ? agentTreeRead(isDemoMode) : null).data ?? null;
+  const service = useRead(agentsOn && owner && hub.access.assistantContent ? assistantServiceReadFor(isDemoMode) : null).data ?? null;
+  const pause = useRead(agentsOn && role !== 'guest' ? (isDemoMode ? agentsPauseDemoRead : agentsPauseRead) : null).data ?? null;
+  const hostKeys = useKnownHostKeys(agentsOn);
+
+  return useMemo(() => aiHomeState({
+    role,
+    agentsOn,
+    assistantsOn: hub.access.assistantContent,
+    manageAgents,
+    manageTeam: hasPermission(access, 'team.manage'),
+    isDemo: isDemoMode,
+    assistant: hub.assistant?.assistant ? { state: hub.assistant.assistant.state, reason: hub.assistant.assistant.reason } : null,
+    personalBots: hub.assistant ? hub.assistant.connections.length : null,
+    identities,
+    chatConnections: connections,
+    companyAgents: tree?.agents ?? null,
+    hostKeys,
+    assistantService: service,
+    pausedAt: pause?.paused_at ?? null,
+  }), [role, agentsOn, hub.access.assistantContent, manageAgents, access, isDemoMode, hub.assistant, identities, connections, tree, hostKeys, service, pause]);
+}
+
+/**
+ * The working AI server keys for company agents, from the store, as far as
+ * this person knows them (knownHostKeys): null for anyone but an Owner, in
+ * the demo (its agents read as running), and while the keys load or failed.
+ */
+function useKnownHostKeys(agentsOn = true) {
+  const { access } = useAuth();
+  const { isDemoMode } = useDemo();
+  const { apiKeys, team, loading, loadErrors } = useApp();
+  const owner = access?.role === 'owner' && agentsOn;
+  const failed = loadErrors.includes('apiKeys');
+  return useMemo(() => knownHostKeys(() => workingHostKeys(apiKeys, team), { owner, demo: isDemoMode, loading, failed }),
+    [apiKeys, team, owner, isDemoMode, loading, failed]);
+}
+
+/** Whether any AI server runs company agents (null while unknown): the one fact an agent's page needs, without the whole AI state. */
+export function useCompanyServerConnected(): boolean | null {
+  return companyServerConnected(useKnownHostKeys());
 }
