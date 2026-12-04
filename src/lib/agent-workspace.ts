@@ -1,3 +1,4 @@
+import type { AgentCopiesState } from '@/lib/api/agent-copies';
 import type { AgentLimits, AgentUsage } from '@/lib/agent-limits';
 import type { AgentRules } from '@/lib/agent-rules';
 import type { AgentRunSummary } from '@/lib/agent-runs';
@@ -96,6 +97,8 @@ export interface AgentDetail {
     paused_at?: string | null;
     /** A personal agent's person (team_members.delegate_of); null for a shared agent. */
     delegate_of?: string | null;
+    /** Copies of it that may hold work at once. */
+    max_copies?: number;
   };
   /** A personal agent's person, and when they paused it on My Assistant; null for a shared agent. */
   person?: { id: string; name: string; status: 'active' | 'suspended'; paused_at: string | null } | null;
@@ -108,6 +111,8 @@ export interface AgentDetail {
   health: unknown;
   /** Its workers when it runs several on one key: live ones, and how many work now. */
   live_instances?: { count: number; working: number } | null;
+  /** Its copies holding work now against max_copies; null on a database before the setting. */
+  copies?: AgentCopiesState | null;
   current_run: AgentRunSummary | null;
   projects: ProjectAgentAssignment[];
   /** Every assignment the viewer reaches; projects holds the first 100. */

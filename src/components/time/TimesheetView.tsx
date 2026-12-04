@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/Button';
 import { LivePulse } from '@/components/ui/LivePulse';
 import { PayrollPanel } from '@/components/finances/PayrollPanel';
 import type { Project, TeamMember, TimeEntry } from '@/lib/types';
+import { memberPageHref } from '@/lib/ai-home';
 import {
   addDays,
   dayKey,
@@ -589,12 +590,15 @@ const ROLE_LABELS: Record<TeamMember['role'], string> = {
 };
 
 function PersonCell({ member }: { member: TeamMember }) {
+  // An agent's name opens its page for who can open it; anyone else gets its Team profile.
+  const { access } = useAuth();
+  const href = memberPageHref(member, { agentsOn: isModuleEnabled(access, 'agents'), manageAgents: hasPermission(access, 'agents.manage') });
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       <Avatar name={member.name} src={member.avatar} size="sm" />
       <span className="min-w-0">
         <Link
-          href={`/team/${member.id}`}
+          href={href}
           className="block truncate text-sm font-medium text-zinc-100 hover:text-white hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400 rounded-sm"
         >
           {member.name}

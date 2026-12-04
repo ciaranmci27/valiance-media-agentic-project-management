@@ -54,6 +54,8 @@ import { readAll } from './read-all';
 import { ApiError, forbidden, notFound } from './errors';
 import { capSetupScopes, recordSetupConfirm, unrecordedConfirm, type NeedsOwnerConfirm } from './ai-setup-guard';
 import { readPage } from './pagination';
+import { assertPersonCaller } from './people-only';
+import { loadCopiesState } from './agent-copies';
 
 /**
  * The agents as people manage them: the list, one agent's profile, edits,
@@ -401,6 +403,8 @@ function agentView(row: Row) {
     created_at: row.created_at as string,
     /** When it was paused (reads, heartbeats and telemetry only); null while it works. */
     paused_at: (row.agent_paused_at as string | null | undefined) ?? null,
+    /** Copies of it that may hold work at once (1 on a database before the setting). */
+    max_copies: Number(row.agent_max_copies ?? 1) || 1,
   };
 }
 
@@ -465,7 +469,7 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     audienceSummaries(service, [agentId]),
   ]);
   // Its workers (a pool on one key): distinct live instances, and how many work now.
-  const pool = await liveInstances(service, agentId);
+  const [pool, copies] = await Promise.all([liveInstances(service, agentId), loadCopiesState(service, agentId)]);
   return {
     agent: { ...agentView(row), delegate_of: delegateId },
     // A personal agent's person, and whether they paused it on My Assistant.
@@ -483,6 +487,8 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     usage: limitState?.usage ?? null,
     health,
     live_instances: pool,
+    // Its copies holding work now against max_copies (null on a database before the setting).
+    copies,
     current_run: run && (await runsVisibleTo(service, viewer, [run], canManage ? new Set([agentId]) : undefined)).has(run.id) ? run : null,
     projects: assignments.rows,
     projects_total: assignments.total,
@@ -526,6 +532,15 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
   const before = await loadAgentRow(service, agentId);
   const touchesProfile = ['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'paused'].some((field) => (body as Row)[field] !== undefined);
   if (touchesProfile) await requireManageAgent(service, caller, agentId);
+  // Copies at once: a person who may manage it, never an agent (not even its
+  // orchestrator): how many of itself an agent runs is a person's decision.
+  if (body.max_copies !== undefined) {
+    assertPersonCaller(caller.access);
+    if (!touchesProfile) await requireManageAgent(service, caller, agentId);
+    if (!('agent_max_copies' in before)) {
+      throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Copies at once works once the database update 20261204100000_agent_parallel_billing.sql is applied', { reason: 'migration_pending' });
+    }
+  }
   // Limits spend money and set how hard it may run: a workspace Owner's to set.
   if (body.limits !== undefined && caller.access.role !== 'owner') {
     throw forbidden("Only a workspace Owner sets an agent's limits", { reason: 'owner_only' });
@@ -541,6 +556,7 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
     // Pausing again keeps when and by whom it was first paused.
     ...(body.paused === true && !before.agent_paused_at ? { agent_paused_at: new Date().toISOString(), agent_paused_by: caller.memberId } : {}),
     ...(body.paused === false && before.agent_paused_at ? { agent_paused_at: null, agent_paused_by: null } : {}),
+    ...(body.max_copies !== undefined ? { agent_max_copies: body.max_copies } : {}),
   };
   // Owners are checked (and refused) before anything changes.
   let owners: { added: string[]; removed: string[] } | null = null;

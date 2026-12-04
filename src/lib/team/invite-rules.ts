@@ -33,3 +33,17 @@ export const PERSONAL_AGENT_NO_SIGN_IN = 'A personal agent never signs in: it wo
 
 /** A login PM did not make (another app's user): PM never changes its email, password or links. */
 export const NOT_OUR_LOGIN = 'This person signs in with an account from another app, so it is managed there.';
+
+/**
+ * A person never becomes an agent, and an agent never becomes a person: Team
+ * holds people, AI Agents holds agents, and each kind's settings, keys and
+ * history only make sense for that kind. Hire a new agent, or invite the
+ * person, instead. Answers why a role change is refused, or null when it may go
+ * ahead; both the screens' route and the v1 route ask.
+ */
+export function agentRoleChangeProblem(fromRole: string, toRole: string): string | null {
+  if (fromRole === toRole) return null;
+  if (toRole === 'agent') return 'A person can never become an agent. Hire an agent in AI Agents instead.';
+  if (fromRole === 'agent') return 'An agent stays an agent and cannot become a person. Invite the person to Team instead.';
+  return null;
+}

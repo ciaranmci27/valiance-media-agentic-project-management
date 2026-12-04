@@ -115,6 +115,8 @@ export const patchAgentSchema = z.object({
   limits: agentLimitsPatchSchema.optional(),
   /** Pause or resume it (whoever may manage it): reads, heartbeats and telemetry go on, other writes stop. */
   paused: z.boolean().optional(),
+  /** Copies of it that may hold work at once, 1 to 100 (a person who may manage it). */
+  max_copies: z.number().int().min(1).max(100).optional(),
 }).strict().refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one field to change');
 export type PatchAgent = z.infer<typeof patchAgentSchema>;
 

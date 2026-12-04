@@ -130,7 +130,9 @@ function pureChecks() {
     && out.config.nested[1].bot_token === REDACTED && out.config.tokens_in === 5 && out.config.cleared_token === null && out.authorization === REDACTED, out);
   check('redaction: free text cut short, other long strings capped', out.body.length < 400 && /truncated, 5000 characters/.test(out.body) && out.other.length < 2100 && /truncated, 3000/.test(out.other));
   check('limits in words: none set says so, 120 per key', limitsInWords(null, null).join(' ').includes('No limit on runs') && limitsInWords(null, null).join(' ').includes('120 API requests a minute per key'));
-  check('limits in words: a budget names the 402', /402 budget_exceeded/.test(limitsInWords(agentLimitsOf({ budget_usd: 5 }), null).join(' ')));
+  check('limits in words: copies at once name max_copies and the 409', /3 copies of you at once.*409 copies_limit_reached/.test(limitsInWords(null, null, 3).join(' ')) && /1 copy of you at once/.test(limitsInWords(null, null, 1).join(' ')), limitsInWords(null, null, 3));
+  check('limits in words: no copies line on a database before the setting', !/copies_limit_reached/.test(limitsInWords(null, null).join(' ')));
+  check('limits in words: a budget names the 402',/402 budget_exceeded/.test(limitsInWords(agentLimitsOf({ budget_usd: 5 }), null).join(' ')));
   check('pause: heartbeat, telemetry, run finish and claim release go on', pauseExempt('/api/v1/agents/heartbeat', 'POST') && pauseExempt('/api/v1/agent-activities', 'POST')
     && pauseExempt('/api/v1/agents/runs/abc/finish', 'POST') && pauseExempt('/api/v1/agents/runs/abc', 'PATCH') && pauseExempt('/api/v1/tasks/t/claim', 'DELETE'));
   check('pause: starting a run, claiming and creating are not exempt', !pauseExempt('/api/v1/agents/runs', 'POST') && !pauseExempt('/api/v1/tasks/t/claim', 'POST') && !pauseExempt('/api/v1/tasks', 'POST'));

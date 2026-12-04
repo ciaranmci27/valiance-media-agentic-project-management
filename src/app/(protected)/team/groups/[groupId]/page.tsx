@@ -7,7 +7,7 @@ import { BookOpen, Bot, ChevronLeft, Inbox, MessageCircleQuestion, Pencil, Refre
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { hasPermission } from '@/lib/access-control';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { invalidateTables, useRead, type Read } from '@/lib/query-cache';
 import { groupMembersRead, groupRead, GROUP_TABLES, GROUPS_PAGE_SIZE } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
@@ -28,6 +28,7 @@ import { Pill } from '@/components/ui/Pill';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { Header } from '@/components/layout/Header';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { memberPageHref } from '@/lib/ai-home';
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -66,6 +67,7 @@ export default function GroupPage() {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const canManage = access?.role === 'owner' || hasPermission(access, 'groups.manage');
+  const agentLinks = { agentsOn: isModuleEnabled(access, 'agents'), manageAgents: hasPermission(access, 'agents.manage') };
   const group = useRead(groupId ? (isDemoMode ? demoGroupRead(groupId) : groupRead(groupId)) : null);
   const usage = useRead(groupId ? (isDemoMode ? demoGroupUsageRead(groupId) : groupUsageRead(groupId)) : null);
   const [query, setQuery] = useState('');
@@ -191,7 +193,7 @@ export default function GroupPage() {
       <Avatar name={m.name} src={m.avatar_url || undefined} size="md" />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <Link href={`/team/${m.member_id}`} className="truncate rounded text-sm font-semibold text-white transition-colors hover:text-brand-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+          <Link href={memberPageHref({ id: m.member_id, role: m.team_role }, agentLinks)} className="truncate rounded text-sm font-semibold text-white transition-colors hover:text-brand-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
             {m.name}
           </Link>
           {m.role === 'lead' && <Pill tone="info">Lead</Pill>}

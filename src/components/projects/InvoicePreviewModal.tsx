@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useBrand } from '@/lib/brand/context';
-import { buildInvoiceData } from '@/lib/invoice-pdf/buildInvoiceData';
+import { buildInvoiceData, showTaskLinesFor } from '@/lib/invoice-pdf/buildInvoiceData';
 import { InvoicePdfIntegrityError } from '@/lib/invoice-pdf/resolveInvoicePdfBilling';
 import { DEFAULT_INVOICE_PDF_OPTIONS, type InvoicePdfOptions } from '@/lib/invoice-pdf/types';
 import { InvoicePreviewModalView } from '@/components/invoice-pdf/InvoicePreviewModalView';
@@ -17,7 +17,7 @@ interface InvoicePreviewModalProps {
 export function InvoicePreviewModal({ invoiceId, onClose }: InvoicePreviewModalProps) {
   const {
     projectInvoices, getProject, getPrimaryClient, getContact, getPortalSettings,
-    businessSettings, updateProject, team, getTimeEntriesByProject,
+    businessSettings, updateProject, team, getTimeEntriesByProject, tasks,
   } = useApp();
   const brand = useBrand();
   const { teamMemberId } = useAuth();
@@ -40,15 +40,25 @@ export function InvoicePreviewModal({ invoiceId, onClose }: InvoicePreviewModalP
   // Toggles live on the project so each client/project can have its own
   // invoice presentation. Falls back to defaults for projects predating the
   // column or for missing keys.
-  const options = useMemo<InvoicePdfOptions>(() => ({
+  const stored = useMemo<InvoicePdfOptions>(() => ({
     ...DEFAULT_INVOICE_PDF_OPTIONS,
     ...(project?.invoice_pdf_options ?? {}),
   }), [project?.invoice_pdf_options]);
+  // Work by task, left unset on the project, follows each invoice: on for
+  // invoices made since it existed, off for older ones (as they looked).
+  const invoiceDefaults = useMemo<InvoicePdfOptions>(() => ({
+    ...DEFAULT_INVOICE_PDF_OPTIONS,
+    showTaskLines: invoice ? showTaskLinesFor(invoice) : false,
+  }), [invoice]);
+  const options = useMemo<InvoicePdfOptions>(() => ({
+    ...stored,
+    showTaskLines: invoice ? showTaskLinesFor(invoice, stored) : false,
+  }), [stored, invoice]);
 
   const toggleOption = (key: keyof InvoicePdfOptions) => {
     if (!project) return;
     updateProject(project.id, {
-      invoice_pdf_options: { ...options, [key]: !options[key] },
+      invoice_pdf_options: { ...stored, [key]: !options[key] },
     });
   };
 
@@ -82,6 +92,7 @@ export function InvoicePreviewModal({ invoiceId, onClose }: InvoicePreviewModalP
           timeEntries,
           projectInvoices: projectInvoiceRows,
           team,
+          tasks,
         }),
         error: null,
       };
@@ -93,7 +104,7 @@ export function InvoicePreviewModal({ invoiceId, onClose }: InvoicePreviewModalP
           : 'The PDF could not be verified against the invoice billing data.',
       };
     }
-  }, [invoice, project, primaryContact, businessSettings, senderName, options, brand, portalUrl, timeEntries, projectInvoiceRows, team]);
+  }, [invoice, project, primaryContact, businessSettings, senderName, options, brand, portalUrl, timeEntries, projectInvoiceRows, team, tasks]);
   const pdfData = pdfResult.data;
 
   const clientLabel = pdfData?.billTo.company || pdfData?.billTo.name || 'Client';
@@ -107,7 +118,7 @@ export function InvoicePreviewModal({ invoiceId, onClose }: InvoicePreviewModalP
       invoiceNumber={invoice?.invoice_number ?? ''}
       clientLabel={clientLabel}
       invoiceDate={invoice?.date ?? ''}
-      customizer={{ options, toggleOption, resetOptions }}
+      customizer={{ options, defaults: invoiceDefaults, toggleOption, resetOptions }}
     />
   );
 }

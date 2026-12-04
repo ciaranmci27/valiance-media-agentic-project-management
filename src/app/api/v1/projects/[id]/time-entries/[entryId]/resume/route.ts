@@ -5,6 +5,7 @@ import { logAudit } from '@/lib/api/audit';
 import { isStalePause } from '@/lib/time-entry-utils';
 import type { TimeSegment } from '@/lib/types';
 import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
+import { enforceCopiesLimit } from '@/lib/api/agent-copies';
 
 export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, access, scopes }) => {
   const { id, entryId } = params as any;
@@ -65,6 +66,10 @@ export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, a
     return success(sanitizeTimeEntryForAccess(finalized, access, 'api'));
   }
 
+  // A paused copy's timer holds no place: resuming it past the agent's
+  // copies at once is refused like a new one (409 copies_limit_reached).
+  const releaseCopy = before.instance_id ? await enforceCopiesLimit(supabase, before.member_id, before.instance_id, 'timer') : async () => {};
+
   const resumedAt = new Date().toISOString();
   const newSegments = [...segments, { start: resumedAt, end: null }];
 
@@ -78,6 +83,7 @@ export const POST = withApi(async ({ supabase, params, apiKeyId, teamMemberId, a
     .single();
 
   if (error) throw error;
+  await releaseCopy();
 
   logAudit(supabase, {
     method: 'POST',

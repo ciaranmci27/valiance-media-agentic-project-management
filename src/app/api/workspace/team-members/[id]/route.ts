@@ -7,6 +7,7 @@ import { agentRulesColumns } from '@/lib/api/agent-rules';
 import { ApiError } from '@/lib/api/errors';
 import { provisionForPeople } from '@/lib/api/personal-agents';
 import { checkMemberName, isValidTimeZone } from '@/lib/member-profile';
+import { agentRoleChangeProblem } from '@/lib/team/invite-rules';
 import { readJsonBody } from '@/lib/api/body-limit';
 import { profileFieldProblem } from '@/lib/schemas/profile';
 import { plainDbError } from '@/lib/api/plain-error';
@@ -86,6 +87,8 @@ export async function PATCH(
     if (!isOwner || (isSelf && target.role === 'owner')) {
       return NextResponse.json({ error: 'Only an Owner can assign roles, and an Owner cannot change their own role' }, { status: 403 });
     }
+    const kindProblem = agentRoleChangeProblem(target.role, String(updates.role));
+    if (kindProblem) return NextResponse.json({ error: kindProblem }, { status: 422 });
   }
   // A name is required: an empty one left a nameless row on Team. Checked first for the plainest reason.
   if ('name' in updates) {
@@ -120,6 +123,8 @@ export async function PATCH(
   // an agent's worked time converts into the billed session at timer stop.
   // Gated on billing.manage and restricted to agent members, where it has
   // effect. Applies to future sessions only (each session snapshots it).
+  // The screens now set it on the agent's Billing tab (/api/v1/agents/{id}/billing);
+  // this stays for callers that still send it.
   if ('billing_multiplier' in body) {
     if (!accessAllows(access, 'billing.manage', 'app')) {
       return NextResponse.json({ error: 'Billing management permission required to change the billing multiplier' }, { status: 403 });
@@ -139,9 +144,8 @@ export async function PATCH(
     if (!isOwner) {
       return NextResponse.json({ error: 'Only the Owner can change an agent profile' }, { status: 403 });
     }
-    // The role this save leaves them with, so one save can make someone an
-    // agent and pick their profile.
-    if ((updates.role ?? target.role) !== 'agent') {
+    // Nobody becomes an agent by a role change (agentRoleChangeProblem), so the target must be one already.
+    if (target.role !== 'agent') {
       return NextResponse.json({ error: 'Agent profiles apply only to agent members' }, { status: 422 });
     }
     if (typeof body.agent_profile !== 'string' || !(await resolveAgentProfile(service, body.agent_profile))) {

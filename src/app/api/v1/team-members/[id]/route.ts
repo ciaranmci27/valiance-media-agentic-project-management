@@ -7,6 +7,7 @@ import { accessAllows } from '@/lib/api/access';
 import { agentRulesColumns } from '@/lib/api/agent-rules';
 import { provisionForPeople } from '@/lib/api/personal-agents';
 import { AGENT_RULE_FIELDS, type AgentRulesUpdate } from '@/lib/agent-rules';
+import { agentRoleChangeProblem } from '@/lib/team/invite-rules';
 
 export const GET = withApi(async ({ supabase, params, access }) => {
   const selection = accessAllows(access, 'team.manage', 'api')
@@ -41,6 +42,9 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   if (requested.role === 'owner') {
     throw forbidden('An API key cannot make anyone an Owner', { reason: 'owner_protected' });
   }
+  // A person never becomes an agent, nor an agent a person (the screens' rule too).
+  const kindProblem = 'role' in requested ? agentRoleChangeProblem(before.role, String(requested.role)) : null;
+  if (kindProblem) throw new ApiError(422, 'VALIDATION_ERROR', kindProblem, { reason: 'agent_role_fixed' });
   // A role label is for agents only (the role this save leaves them with).
   if (requested.agent_role && ((requested.role as string | undefined) ?? before.role) !== 'agent') {
     throw new ApiError(422, 'VALIDATION_ERROR', 'A role label is for agent members only', { reason: 'agents_only' });

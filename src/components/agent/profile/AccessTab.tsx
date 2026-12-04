@@ -2,10 +2,11 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { KeyRound, Network, ShieldCheck, Users } from 'lucide-react';
+import { KeyRound, Network, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
 import { useApp } from '@/lib/store';
+import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { permissionLabel } from '@/lib/access-control';
+import { hasPermission, permissionLabel } from '@/lib/access-control';
 import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
 import { allGroupsRead } from '@/lib/reads';
 import { agentAccessRead, agentPowersRead, agentTreeRead } from '@/lib/agent-access-reads';
@@ -29,6 +30,8 @@ import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
 import { AgentKeysCard, type KeyPowers } from '@/components/agent/profile/AgentKeysCard';
 import { AgentPowersPanel } from '@/components/agent/profile/AgentPowersPanel';
+import { ToolProfileCard } from '@/components/agent/profile/ToolProfileCard';
+import { AccessControlModal } from '@/components/team/AccessControlModal';
 
 /**
  * An agent's Access tab: one place that shows and changes, in plain words,
@@ -70,8 +73,29 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
   const access = useRead(agentAccessRead(agentId, isDemoMode));
   const powers = useRead(detail.keys !== undefined && !detail.agent.delegate_of ? agentPowersRead(agentId, isDemoMode) : null);
   const [editingPowers, setEditingPowers] = useState(false);
+  const { team } = useApp();
+  const { access: viewer } = useAuth();
+  // Exceptions (Deny too) and what every agent gets by default: the Roles & permissions editor for agents, for who manages access (the server's rule).
+  const canManageAccess = !isDemoMode && (viewer?.role === 'owner' || hasPermission(viewer, 'access.manage'));
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
   const person = detail.agent.delegate_of ? detail.person ?? null : null;
   const held = powers.data?.scopes ?? [];
+  // On its own, not inside "What it may do": that card needs its keys, this needs only the right to manage access.
+  const permissionsCard = canManageAccess ? (
+    <Card
+      title="Agent permissions"
+      icon={<SlidersHorizontal />}
+      id="access-permissions"
+      description={`Deny ${name} something, or change what every agent gets by default.`}
+      action={<Button size="sm" variant="secondary" onClick={() => setPermissionsOpen(true)}>Open</Button>}
+      bodyClassName="pb-1"
+    >
+      {null}
+    </Card>
+  ) : null;
+  const permissionsModal = canManageAccess ? (
+    <AccessControlModal kind="agents" isOpen={permissionsOpen} onClose={() => setPermissionsOpen(false)} team={team} initialMemberId={agentId} />
+  ) : null;
 
   if (person) {
     return (
@@ -86,11 +110,15 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
         side={(
           <>
             <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} held={[]} />
+            <ToolProfileCard agentId={agentId} name={name} />
+            {permissionsCard}
             {connect}
           </>
         )}
         reads={reads}
-      />
+      >
+        {permissionsModal}
+      </AccessLayout>
     );
   }
 
@@ -129,6 +157,8 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
               )}
             </Card>
           )}
+          <ToolProfileCard agentId={agentId} name={name} />
+          {permissionsCard}
         </>
       )}
       side={(
@@ -142,6 +172,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
       {editingPowers && powers.data && (
         <AgentPowersPanel agentId={agentId} agentName={name} powers={powers.data} onClose={() => setEditingPowers(false)} />
       )}
+      {permissionsModal}
     </AccessLayout>
   );
 }

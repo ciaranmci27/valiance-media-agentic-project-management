@@ -26,7 +26,14 @@ type AccessData = {
   role_permissions: RolePermission[];
   member_permissions: TeamMemberPermission[];
 };
-const EDITABLE_ROLES: TeamRole[] = ['admin', 'member', 'guest', 'agent'];
+/**
+ * Whose access this edits. Team edits people's (Admins, Members, Guests); an
+ * agent's page (Access, "What it may do") opens the same editor for agents:
+ * the defaults every agent gets and one agent's exceptions. A person never
+ * shows among agents, nor an agent among people.
+ */
+export type AccessKind = 'people' | 'agents';
+const EDITABLE_ROLES: Record<AccessKind, TeamRole[]> = { people: ['admin', 'member', 'guest'], agents: ['agent'] };
 
 // Presentational check box that matches the app Checkbox (sm) look. The permission
 // rows are whole-row <button>s, so the indicator itself is non-interactive.
@@ -57,12 +64,15 @@ export function AccessControlModal({
   onClose,
   team,
   initialMemberId = null,
+  kind = 'people',
 }: {
   isOpen: boolean;
   onClose: () => void;
   team: TeamMember[];
   initialMemberId?: string | null;
+  kind?: AccessKind;
 }) {
+  const editableRoles = EDITABLE_ROLES[kind];
   const [data, setData] = useState<AccessData>({ role_permissions: [], member_permissions: [] });
   // Permissions of a switched-off module are held by nobody, so the editor
   // leaves them out. Each row saves on its own, so a stored grant or exception
@@ -74,12 +84,16 @@ export function AccessControlModal({
   };
   const someModulesOff = MODULE_IDS.some((mod) => !isModuleEnabled(access, mod));
   const [targetType, setTargetType] = useState<'role' | 'member'>('role');
-  const [role, setRole] = useState<TeamRole>('member');
+  const [role, setRole] = useState<TeamRole>(editableRoles.includes('member') ? 'member' : editableRoles[0]);
   const [memberId, setMemberId] = useState('');
   const [channel, setChannel] = useState<AccessChannel>('app');
   const [loading, setLoading] = useState(false);
 
-  const members = useMemo(() => team.filter((member) => member.role !== 'owner'), [team]);
+  // Every agent, personal assistants too (marked), so an Owner sees and sets their exceptions as Team let them.
+  const members = useMemo(() => team.filter((member) => (kind === 'agents'
+    ? member.role === 'agent'
+    : member.role !== 'owner' && member.role !== 'agent')), [team, kind]);
+  const personOf = (member: TeamMember) => (member.delegate_of ? team.find((m) => m.id === member.delegate_of)?.name ?? null : null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -221,7 +235,7 @@ export function AccessControlModal({
   }, [shownChannel, channel]);
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Roles & permissions" size="4xl">
+    <Modal isOpen={isOpen} onClose={onClose} title={kind === 'agents' ? 'Agent permissions' : 'Roles & permissions'} size="4xl">
       <div className="space-y-5">
         <div className="seg-track flex w-full">
           <button
@@ -229,36 +243,39 @@ export function AccessControlModal({
             className={`seg-item flex-1 ${targetType === 'role' ? 'is-active' : ''}`}
             onClick={() => setTargetType('role')}
           >
-            Role defaults
+            {kind === 'agents' ? 'Every agent' : 'Role defaults'}
           </button>
           <button
             type="button"
             className={`seg-item flex-1 ${targetType === 'member' ? 'is-active' : ''}`}
             onClick={() => setTargetType('member')}
           >
-            Individual access
+            {kind === 'agents' ? 'One agent' : 'Individual access'}
           </button>
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-48 flex-1">
-            {targetType === 'role' ? (
+            {targetType === 'role' && editableRoles.length === 1 ? (
+              <p className="flex h-[38px] items-center text-sm text-zinc-300">What every agent may do unless one is given an exception</p>
+            ) : targetType === 'role' ? (
               <Select
                 label="Role"
                 value={role}
                 onChange={(value) => setRole(value as TeamRole)}
-                options={EDITABLE_ROLES.map((item) => ({
+                options={editableRoles.map((item) => ({
                   value: item,
                   label: item[0].toUpperCase() + item.slice(1),
                 }))}
               />
             ) : (
               <Select
-                label="Team member"
+                label={kind === 'agents' ? 'Agent' : 'Team member'}
                 value={memberId}
                 onChange={setMemberId}
                 options={members.map((member) => ({
                   value: member.id,
-                  label: `${member.name} · ${member.role}`,
+                  label: kind !== 'agents' ? `${member.name} · ${member.role}`
+                    : member.delegate_of ? `${member.name} · ${personOf(member) ? `${personOf(member)}'s assistant` : 'personal assistant'}` : member.name,
                   icon: <Avatar name={member.name} src={member.avatar} size="xs" />,
                 }))}
               />
@@ -296,12 +313,14 @@ export function AccessControlModal({
         </p>
         {targetType === 'role' ? (
           <p className="text-xs text-zinc-400">
-            These defaults apply to everyone with the selected role. Owners always have full access.
+            {kind === 'agents'
+              ? 'These defaults apply to every agent. An agent also does only what its key allows.'
+              : 'These defaults apply to everyone with the selected role. Owners always have full access.'}
           </p>
         ) : (
           <p className="text-xs text-zinc-400">
             Exceptions for {selectedMember?.name || 'this member'}. A dashed box follows the{' '}
-            {selectedMember?.role || 'role'} default. Click a row to cycle Inherit, Allow and Deny.
+            {kind === 'agents' ? 'every-agent' : selectedMember?.role || 'role'} default. Click a row to cycle Inherit, Allow and Deny.
           </p>
         )}
         {loading ? (

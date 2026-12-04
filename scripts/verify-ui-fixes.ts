@@ -254,6 +254,20 @@ async function main() {
     const trimmed = await patchMember(s.owner, { name: '  Morgan  Hale ' });
     check('Settings: a padded name is saved trimmed', trimmed.status === 200 && (await row(s.owner)).name === 'Morgan Hale', [trimmed.status, await row(s.owner)]);
 
+    // --- 1b. A person never becomes an agent, nor an agent a person ------------------------
+    const roleOf = async (id: string) => (await s.q<{ role: string }>('SELECT role FROM pm.team_members WHERE id = $1', [id]))[0].role;
+    const toAgent = await patchMember(s.sam, { role: 'agent' });
+    check('roles: an Owner making a person an agent is refused (422) and they stay a member', toAgent.status === 422
+      && /never become an agent/i.test(toAgent.body?.error ?? '') && await roleOf(s.sam) === 'member', [toAgent, await roleOf(s.sam)]);
+    const toPerson = await patchMember(s.forge, { role: 'member' });
+    check('roles: an Owner making an agent a person is refused (422) and it stays an agent', toPerson.status === 422
+      && /stays an agent/i.test(toPerson.body?.error ?? '') && await roleOf(s.forge) === 'agent', [toPerson, await roleOf(s.forge)]);
+    const sameAgent = await patchMember(s.forge, { role: 'agent', title: 'Builder' });
+    check('roles: an agent\'s own role echoed back with an edit still saves', sameAgent.status === 200, sameAgent);
+    const personRole = await patchMember(s.sam, { role: 'guest' });
+    check('roles: a person still moves between people\'s roles', personRole.status === 200 && await roleOf(s.sam) === 'guest', [personRole, await roleOf(s.sam)]);
+    await s.q("UPDATE pm.team_members SET role = 'member' WHERE id = $1", [s.sam]);
+
     // --- 8. Time zones --------------------------------------------------------------------
     check('zone: every profile starts unset (the default UTC)', (await row(s.sam)).timezone === 'UTC' && (await row(s.sam)).timezone_set === false, await row(s.sam));
     signedIn = LOGINS.member;

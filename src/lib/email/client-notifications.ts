@@ -13,6 +13,7 @@
  * plus the automation evaluators used by time-entry and project PATCH hooks.
  */
 
+import { withInvoiceTaskContext } from '@/lib/api/invoice-task-lines';
 import { getBrand } from '@/lib/brand/server';
 import { getRegion } from '@/lib/region/server';
 import { excludedNote, totalInCurrency } from '@/lib/format';
@@ -562,6 +563,8 @@ async function loadInvoicePdfData(
 
   if ('error' in project) return project;
   if ('error' in invoice) return invoice;
+  // Task links and titles for this invoice's per-task lines; never fails the email.
+  const taskContext = await withInvoiceTaskContext(getServiceClient(), timeEntries, [invoice]);
 
   try {
     const portalInvoiceUrl = portal
@@ -582,7 +585,8 @@ async function loadInvoicePdfData(
       brand,
       region,
       portalUrl: portalInvoiceUrl,
-      timeEntries,
+      timeEntries: taskContext.entries,
+      tasks: taskContext.tasks,
       projectInvoices,
       team,
     });

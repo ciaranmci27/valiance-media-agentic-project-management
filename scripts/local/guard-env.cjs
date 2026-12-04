@@ -6,7 +6,8 @@
  *    including again whenever the file changes; here every .env* file in the app
  *    reads as missing, so the only settings are the ones dev.mjs passed in.
  * 2. The process stops at once unless the Supabase URL and the database URL are
- *    this machine's.
+ *    this machine's. A preview (dev.mjs --public-host) may point the Supabase
+ *    URL at that host instead, and only at a private or Tailscale address.
  * 3. fetch refuses any hosted Supabase address (*.supabase.co, *.supabase.com),
  *    and with PM_E2E=1 (the end-to-end suite's server) any chat provider.
  * 4. Next builds into .next-local, apart from the app's usual dev server.
@@ -16,6 +17,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { isPreviewHost } = require('./preview-host.cjs');
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
 const ROOT_DIR = path.resolve(APP_DIR, '..');
@@ -34,10 +36,13 @@ function hostOf(value) {
   }
 }
 
-// 2. Only this machine's Supabase and database.
+// 2. Only this machine's Supabase and database (or the preview host's Supabase).
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const previewHost = (process.env.PM_LOCAL_PUBLIC_HOST || '').toLowerCase();
 if (process.env.PM_LOCAL_STACK !== '1') fail('Start the local app with npm run local:dev (PM_LOCAL_STACK is not set).');
-if (!LOCAL_HOSTS.has(hostOf(supabaseUrl) || '')) fail(`NEXT_PUBLIC_SUPABASE_URL is not local (${hostOf(supabaseUrl) || 'unset'}). Refusing to start.`);
+if (previewHost && !isPreviewHost(previewHost)) fail(`PM_LOCAL_PUBLIC_HOST is not a private or Tailscale address (${previewHost}). Refusing to start.`);
+const supabaseHost = hostOf(supabaseUrl) || '';
+if (!LOCAL_HOSTS.has(supabaseHost) && !(previewHost && supabaseHost === previewHost)) fail(`NEXT_PUBLIC_SUPABASE_URL is not local (${hostOf(supabaseUrl) || 'unset'}). Refusing to start.`);
 for (const name of ['DATABASE_URL', 'SUPABASE_DB_URL']) {
   const value = process.env[name];
   if (value && !LOCAL_HOSTS.has(hostOf(value) || '')) fail(`${name} is not local. Refusing to start.`);

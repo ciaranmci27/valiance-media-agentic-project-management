@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { withInvoiceTaskContext } from '@/lib/api/invoice-task-lines';
 import { NextRequest, NextResponse } from 'next/server';
 import type { PortalData, PortalSectionKey, ProjectInvoice, InvoicePayment, TimeEntry, BusinessSettings, Contact, Project } from '@/lib/types';
 import type { InvoicePdfData, InvoicePdfOptions } from '@/lib/invoice-pdf/types';
@@ -235,6 +236,7 @@ export async function GET(
   let portalTimeEntries: TimeEntry[] = [];
   let billableTimeEntries: TimeEntry[] = [];
   let portalTeam: { id: string; name: string }[] = [];
+  let portalTasks: { id: string; title: string }[] = [];
   if (needsHours) {
     const { data: stoppedEntries } = await supabase
       .from('project_time_entries')
@@ -244,7 +246,11 @@ export async function GET(
       .is('deleted_at', null)
       .order('start_time', { ascending: false });
 
-    portalTimeEntries = (stoppedEntries ?? []) as unknown as TimeEntry[];
+    // Task links and titles name the invoices' per-task lines: read for the
+    // entries those invoices billed only, and never failing the portal.
+    const taskContext = await withInvoiceTaskContext(supabase, (stoppedEntries ?? []) as unknown as TimeEntry[], showInvoices ? allInvoices : []);
+    portalTimeEntries = taskContext.entries;
+    portalTasks = taskContext.tasks;
     billableTimeEntries = portalTimeEntries.filter(isClientBillable);
     const timeEntries = billableTimeEntries;
 
@@ -377,6 +383,7 @@ export async function GET(
           timeEntries: portalTimeEntries,
           projectInvoices: allInvoices,
           team: portalTeam,
+          tasks: portalTasks,
         });
       } catch (error) {
         invoice_pdf_errors[inv.id] = error instanceof InvoicePdfIntegrityError

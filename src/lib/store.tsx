@@ -4651,7 +4651,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const addInvoice = async (invoice: Omit<ProjectInvoice, 'id' | 'created_at' | 'updated_at'>): Promise<ProjectInvoice | undefined> => {
     const optimisticId = crypto.randomUUID();
     const now = new Date().toISOString();
-    const optimistic: ProjectInvoice = { ...invoice, id: optimisticId, created_at: now, updated_at: now };
+    // A new invoice shows Work by task by default, as the database makes it.
+    const optimistic: ProjectInvoice = { show_task_lines: true, ...invoice, id: optimisticId, created_at: now, updated_at: now };
     setProjectInvoices(prev => [optimistic, ...prev]);
     if (skipSupabase) return optimistic;
 

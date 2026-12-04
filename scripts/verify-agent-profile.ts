@@ -165,7 +165,7 @@ async function serverOwners() {
   check('one worker or none says nothing', instancesLine({ count: 1, working: 1 }) === null && instancesLine({ count: 0, working: 0 }) === null && instancesLine(null) === null);
   check('three working is "3 working now"', instancesLine({ count: 3, working: 3 }) === '3 working now', instancesLine({ count: 3, working: 3 }));
   check('some idle are counted apart', instancesLine({ count: 3, working: 1 }) === '3 running, 1 working now', instancesLine({ count: 3, working: 1 }));
-  check('five tabs at most', PROFILE_TABS.length === 5, PROFILE_TABS);
+  check('six tabs at most (Billing shows only while Client invoicing is on)', PROFILE_TABS.length === 6, PROFILE_TABS);
   check('an old Activity link lands on Overview', profileTabOf('activity').tab === 'overview' && profileTabOf('activity').anchor === 'ov-activity');
   check('an old Agent notes link lands on Rules', profileTabOf('notes').tab === 'rules' && profileTabOf('notes').anchor === 'rp-notes');
   check('an old Connect link lands on Access', profileTabOf('connect').tab === 'access' && profileTabOf('connect').anchor === 'cn-host');

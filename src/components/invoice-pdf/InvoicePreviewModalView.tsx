@@ -20,6 +20,8 @@ type PreviewModule = typeof import('@/components/invoice-pdf/PdfPagesPreview');
 
 interface CustomizerProps {
   options: InvoicePdfOptions;
+  /** What each toggle reads when untouched (Work by task differs by invoice). Left out: DEFAULT_INVOICE_PDF_OPTIONS. */
+  defaults?: InvoicePdfOptions;
   toggleOption: (key: keyof InvoicePdfOptions) => void;
   resetOptions: () => void;
 }
@@ -128,6 +130,7 @@ const TOGGLE_DEFINITIONS: { key: keyof InvoicePdfOptions; label: string; descrip
   { key: 'showNotes',               label: 'Notes',                description: 'Per-invoice notes block.' },
   { key: 'showPaymentInstructions', label: 'Payment instructions', description: 'Payment instructions from Settings > Billing.' },
   { key: 'showFooter',              label: 'Footer',               description: 'Page numbers, business name, and generated date.' },
+  { key: 'showTaskLines',           label: 'Work by task',         description: 'The hourly work one line per task, grouped by project, noting copies of an agent that worked in parallel.' },
   { key: 'showTimeLogs',            label: 'Time log page',        description: 'Append a second page listing the time entries that back the hourly line items.' },
 ];
 
@@ -348,7 +351,7 @@ export function InvoicePreviewModalView({
   // values like showTimeLogs (default off): a fresh project would otherwise
   // always show "1" without the user having touched anything.
   const hiddenCount = customizer
-    ? TOGGLE_DEFINITIONS.filter(t => customizer.options[t.key] !== DEFAULT_INVOICE_PDF_OPTIONS[t.key]).length
+    ? TOGGLE_DEFINITIONS.filter(t => !!customizer.options[t.key] !== !!(customizer.defaults ?? DEFAULT_INVOICE_PDF_OPTIONS)[t.key]).length
     : 0;
 
   if (!isOpen) return null;
@@ -481,7 +484,7 @@ export function InvoicePreviewModalView({
             </div>
             <div className="max-h-[360px] overflow-y-auto py-1">
               {TOGGLE_DEFINITIONS.map(({ key, label, description }) => {
-                const enabled = customizer.options[key];
+                const enabled = !!customizer.options[key];
                 return (
                   <button
                     key={key}

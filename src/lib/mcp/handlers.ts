@@ -71,6 +71,7 @@ import * as myStatus from '@/app/api/v1/agents/me/status/route';
 import * as agentTemplates from '@/app/api/v1/agent-templates/route';
 import * as agentOne from '@/app/api/v1/agents/[id]/route';
 import * as agentAccess from '@/app/api/v1/agents/[id]/access/route';
+import * as agentBilling from '@/app/api/v1/agents/[id]/billing/route';
 import * as agentTree from '@/app/api/v1/agents/tree/route';
 import * as myProjects from '@/app/api/v1/agents/me/projects/route';
 import * as projectAgents from '@/app/api/v1/projects/[id]/agents/route';
@@ -222,6 +223,7 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/agents': agents,
   '/api/v1/agents/{id}/setup': agentSetup,
   '/api/v1/agents/{id}/access': agentAccess,
+  '/api/v1/agents/{id}/billing': agentBilling,
   '/api/v1/agents/tree': agentTree,
   '/api/v1/agents/{id}/projects': agentProjects,
   '/api/v1/agents/{id}/context': agentContext,

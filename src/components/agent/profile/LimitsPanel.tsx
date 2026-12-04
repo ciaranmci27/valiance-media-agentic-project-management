@@ -14,6 +14,7 @@ import {
   type BudgetPeriod,
 } from '@/lib/agent-limits';
 import { workspaceApi } from '@/lib/agent-workspace';
+import type { AgentCopiesState } from '@/lib/api/agent-copies';
 import { periodWords } from '@/lib/agent-profile';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables } from '@/lib/query-cache';
@@ -101,8 +102,10 @@ export function useAgentPause(agentId: string, agentName: string) {
   return { busy, setPaused };
 }
 
-export function LimitsPanel({ agentName, limits, usage, pausedAt, canEditLimits, draft, onDraft }: {
+export function LimitsPanel({ agentName, limits, usage, pausedAt, canEditLimits, copies, draft, onDraft }: {
   agentName: string;
+  /** Copies at once: whoever may manage the agent changes it (not only an Owner). */
+  copies?: { value: number | ''; onChange: (value: number | '') => void; canEdit: boolean; live: AgentCopiesState | null };
   limits: AgentLimits | null | undefined;
   usage: AgentUsage | null | undefined;
   pausedAt: string | null;
@@ -129,6 +132,9 @@ export function LimitsPanel({ agentName, limits, usage, pausedAt, canEditLimits,
           </p>
         )}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {copies && (
+            <NumberInput label="Copies at once" description={copies.canEdit ? 'Copies of it working at the same time, each with its own timer.' : 'Copies of it working at the same time. Who manages it changes this.'} value={copies.value} onChange={copies.onChange} min={1} max={100} step={1} disabled={!copies.canEdit} placeholder="1" />
+          )}
           <NumberInput label={LIMIT_LABELS.max_concurrent_runs} description={hint('Runs and claimed tasks at once.')} value={draft.max_concurrent_runs} onChange={set('max_concurrent_runs')} min={1} max={1000} step={1} disabled={!canEditLimits} placeholder="No limit" />
           <NumberInput label={LIMIT_LABELS.rate_per_minute} description={hint('Across all its keys.', '120 a minute per key')} value={draft.rate_per_minute} onChange={set('rate_per_minute')} min={1} max={10000} step={1} disabled={!canEditLimits} placeholder="120 a minute per key" />
           <NumberInput label={LIMIT_LABELS.budget_usd} description={hint('Spend before its writes stop.')} value={draft.budget_usd} onChange={set('budget_usd')} min={0.01} step={1} precision={2} prefix="$" disabled={!canEditLimits} placeholder="No budget" />
@@ -149,7 +155,7 @@ export function LimitsPanel({ agentName, limits, usage, pausedAt, canEditLimits,
           <div>
             <p className="text-sm font-medium text-zinc-300">Now</p>
             <p className={`mt-1.5 text-sm ${spent ? 'text-amber-300' : 'text-zinc-400'}`}>
-              {usage.running_runs} running, {usage.live_claims} claimed. Spent {formatUsd(usage.spent_usd)} and {usage.spent_tokens.toLocaleString('en-US')} tokens {periodWords(agentLimitsOf(limits ?? null).budget_period)}.
+              {copies?.live ? `${copies.live.live_copies} of ${copies.live.max_copies} cop${copies.live.max_copies === 1 ? 'y' : 'ies'} working. ` : ''}{usage.running_runs} running, {usage.live_claims} claimed. Spent {formatUsd(usage.spent_usd)} and {usage.spent_tokens.toLocaleString('en-US')} tokens {periodWords(agentLimitsOf(limits ?? null).budget_period)}.
               {spent ? ' Its budget is spent: its writes are refused until it resets.' : ''}
             </p>
           </div>

@@ -250,7 +250,7 @@ export function instancesLine(pool: { count: number; working: number } | null | 
 }
 
 /** An agent page's sections, in order. */
-export const PROFILE_TABS = ['overview', 'runs', 'projects', 'rules', 'access'] as const;
+export const PROFILE_TABS = ['overview', 'runs', 'projects', 'rules', 'billing', 'access'] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
 
 /** Sections that moved into another tab: old ?tab= links land there, on the part they named. */

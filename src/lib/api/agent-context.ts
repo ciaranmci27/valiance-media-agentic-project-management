@@ -596,7 +596,7 @@ export async function buildContextPack(
       : paused.agent_paused_at
         ? ['You are paused right now: reads, heartbeats and telemetry work; other writes answer 423 agent_paused until a person resumes you.']
         : [];
-    limits = { ...l, usage: limitState.usage, paused, says: [...pausedSays, ...limitsInWords(limitState.limits, limitState.usage)] };
+    limits = { ...l, usage: limitState.usage, paused, says: [...pausedSays, ...limitsInWords(limitState.limits, limitState.usage, row.agent_max_copies == null ? null : Number(row.agent_max_copies) || 1)] };
   }
   // A personal agent knows whose it is, first.
   let worksFor: ContextPack['works_for'];

@@ -122,13 +122,20 @@ export function budgetSpent(limits: AgentLimits | null, usage: Pick<AgentUsage, 
     || (limits.budget_tokens !== null && usage.spent_tokens >= limits.budget_tokens);
 }
 
-/** The limits in plain words, for the context pack and the profile. */
-export function limitsInWords(limits: AgentLimits | null, usage: AgentUsage | null): string[] {
+/**
+ * The limits in plain words, for the context pack and the profile. maxCopies
+ * is the agent's copies at once (team_members.agent_max_copies); left out on a
+ * database before that setting.
+ */
+export function limitsInWords(limits: AgentLimits | null, usage: AgentUsage | null, maxCopies?: number | null): string[] {
   const l = limits ?? NO_LIMITS;
   const lines: string[] = [];
   lines.push(l.max_concurrent_runs !== null
     ? `At most ${l.max_concurrent_runs} run${l.max_concurrent_runs === 1 ? '' : 's'} at once and ${l.max_concurrent_runs} claimed task${l.max_concurrent_runs === 1 ? '' : 's'} at once: another start or claim is refused (409 limit_concurrent_runs, limit_concurrent_claims) until one finishes.`
     : 'No limit on runs or claimed tasks at once.');
+  if (maxCopies != null) {
+    lines.push(`Copies at once: up to ${maxCopies} ${maxCopies === 1 ? 'copy' : 'copies'} of you at once (max_copies), each holding work under its own instance_id (a run, a claim or a running timer). A new copy past that is refused (409 copies_limit_reached) until one finishes; a person who manages you can raise it.`);
+  }
   lines.push(l.rate_per_minute !== null
     ? `Up to ${l.rate_per_minute} API requests a minute across all your keys (429 after that).`
     : `Up to ${DEFAULT_RATE_PER_MINUTE} API requests a minute per key (429 after that).`);

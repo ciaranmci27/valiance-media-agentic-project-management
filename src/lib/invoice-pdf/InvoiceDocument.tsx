@@ -465,6 +465,40 @@ export function InvoiceDocument({ data, theme = 'dark' }: { data: InvoicePdfData
           </View>
         </View>
 
+        {/* ── Work by task: the hourly lines' hours, one line per task,
+            grouped by project (the same allocations, so they add up). ── */}
+        {opts.showTaskLines && data.taskLines.some((group) => group.lines.some((line) => line.task_ids.length > 0)) && (
+          <View style={styles.taskSection}>
+            <Text style={[styles.monoLabel, styles.sectionLabel]}>Work by task</Text>
+            <View style={styles.tableHeader}>
+              <Text style={[styles.th, styles.colDescription]}>Task</Text>
+              <Text style={[styles.th, styles.colRate]}>Hours</Text>
+              <Text style={[styles.th, styles.colAmount]}>Amount</Text>
+            </View>
+            {data.taskLines.map((group) => (
+              <View key={group.project_id}>
+                {data.taskLines.length > 1 && (
+                  <View style={styles.tr} wrap={false}>
+                    <Text style={[styles.tdDescription, styles.colDescription]}>{group.project_name}</Text>
+                    <Text style={[styles.tdMono, styles.colRate]}>{formatDecimalHours(group.hours, data.locale)}</Text>
+                    <Text style={[styles.tdMono, styles.colAmount]}>{formatMoney(group.amount, data)}</Text>
+                  </View>
+                )}
+                {group.lines.map((line) => (
+                  <View key={line.key} style={styles.tr} wrap={false}>
+                    <View style={styles.colDescription}>
+                      <Text style={styles.tdDescription}>{line.title}</Text>
+                      {line.note ? <Text style={styles.tdCaption}>{line.note}</Text> : null}
+                    </View>
+                    <Text style={[styles.tdMono, styles.colRate]}>{formatDecimalHours(line.hours, data.locale)}</Text>
+                    <Text style={[styles.tdMono, styles.colAmount]}>{formatMoney(line.amount, data)}</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        )}
+
         {/* ── Client portal ───────────────────────────────────────── */}
         {showPortal && (
           <View style={styles.callout} wrap={false}>
@@ -730,6 +764,7 @@ function createStyles(p: Palette) {
       borderBottomColor: p.row,
     },
     colDescription: { flex: 1, paddingRight: 12 },
+    taskSection: { marginTop: 22 },
     colQty: { width: 50, textAlign: 'right' },
     colRate: { width: 80, textAlign: 'right' },
     colAmount: { width: 90, textAlign: 'right' },

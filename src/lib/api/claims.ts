@@ -6,6 +6,7 @@ import { accessAllows } from './access';
 import { afterResponse } from './after-response';
 import { loadMemberRules } from './agent-rules';
 import { enforceClaimLimit } from './agent-limits';
+import { enforceCopiesLimit, recordClaimCopy } from './agent-copies';
 import { projectBlockers, workNeedsTimer } from './readiness';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
 
@@ -127,7 +128,7 @@ function recordClaimedEvent(actor: ClaimActor, task: Record<string, unknown>) {
  * Returns the task with its claim; throws 409 naming the holder when someone
  * else holds it.
  */
-export async function claimTask(actor: ClaimActor, taskId: string, leaseMinutes?: unknown) {
+export async function claimTask(actor: ClaimActor, taskId: string, leaseMinutes?: unknown, instanceId?: string | null) {
   const lease = leaseOf(leaseMinutes);
   const { supabase, memberId } = actor;
   const { data: task, error } = await supabase
@@ -178,6 +179,8 @@ export async function claimTask(actor: ClaimActor, taskId: string, leaseMinutes?
   // A new claim (not renewing one it holds) past the agent's limit: 409 limit_concurrent_claims.
   const renewing = task.claimed_by === memberId && !!task.claim_expires_at && new Date(task.claim_expires_at as string).getTime() > Date.now();
   if (!renewing && actor.access.role === 'agent') await enforceClaimLimit(supabase, memberId);
+  // A copy new to the agent's work, past its copies at once: 409 copies_limit_reached.
+  const releaseCopy = await enforceCopiesLimit(supabase, memberId, instanceId, 'claim');
 
   const result = await rpc(supabase, 'claim_task', { p_task_id: taskId, p_member_id: memberId, p_lease_minutes: lease, p_assign: assign });
   if (result.outcome === 'not_found') throw notFound('Task');
@@ -186,6 +189,9 @@ export async function claimTask(actor: ClaimActor, taskId: string, leaseMinutes?
     throw forbidden('This task was just assigned to someone else. Only the people on it can claim it.', { reason: 'assigned_to_others' });
   }
   const row = result.task ?? {};
+  // Which copy holds it (none: the agent itself).
+  await recordClaimCopy(supabase, taskId, memberId, instanceId);
+  await releaseCopy();
   if (result.outcome === 'claimed') recordClaimedEvent(actor, row);
   return {
     ...row,

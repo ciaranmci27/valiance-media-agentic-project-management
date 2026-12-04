@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useEffect } from 'react';
+import { useParams, useRouter } from 'next/navigation';
 import { ChevronLeft, Edit } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/ui/Button';
@@ -14,9 +15,12 @@ import { ProfileActivity } from '@/components/team/profile/ProfileActivity';
 import { ProfileError, ProfileNotFound, ProfileSkeleton } from '@/components/team/profile/ProfileStates';
 import { firstName } from '@/components/team/profile/format';
 import { useApp } from '@/lib/store';
+import { useAuth } from '@/lib/auth-context';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { agentPageHref, agentPageOpens } from '@/lib/ai-home';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { teamProfileRead, type TeamProfileResult } from '@/lib/reads';
+import { agentDetailRead, teamProfileRead, type TeamProfileResult } from '@/lib/reads';
 import { toLocalDateString } from '@/lib/date-utils';
 import type { ProfileMember, TeamProfile } from '@/lib/team/profile';
 import type { Project, Task, TeamMember } from '@/lib/types';
@@ -74,6 +78,21 @@ export default function TeamMemberProfilePage() {
   const read = useRead(isDemoMode ? null : teamProfileRead(memberId));
   const live = team.find((member) => member.id === memberId);
   const result = isDemoMode ? demoProfile(live, tasks, projects) : read.data;
+  // Team is people: an agent's page is in AI Agents, so a link to one here goes there for who can open it
+  // (agents.manage, or its owner once its read says so: the /ai/agents gate). Anyone else, and everyone
+  // while the module is off, keeps this read-only profile, with Suspend and Reactivate for team.manage.
+  const router = useRouter();
+  const { access } = useAuth();
+  const agentsOn = isModuleEnabled(access, 'agents');
+  const manageAgents = hasPermission(access, 'agents.manage');
+  const isAgent = (live?.role ?? (result?.found ? result.profile.member.role : null)) === 'agent';
+  const ownerCheck = useRead(isAgent && agentsOn && !manageAgents && !isDemoMode && access?.role !== 'guest' ? agentDetailRead(memberId) : null);
+  const goesToAgentPage = isAgent && agentPageOpens({ agentsOn, manageAgents, isOwner: ownerCheck.data?.is_owner });
+  // Its owner check is still on its way: hold the page rather than flash the profile first.
+  const holding = isAgent && agentsOn && !manageAgents && ownerCheck.loading;
+  useEffect(() => {
+    if (goesToAgentPage) router.replace(agentPageHref(memberId));
+  }, [goesToAgentPage, memberId, router]);
 
   const back = (
     <Link
@@ -85,6 +104,7 @@ export default function TeamMemberProfilePage() {
     </Link>
   );
 
+  if (goesToAgentPage || holding) return null;
   if (!result) {
     return (
       <div className="animate-fadeIn min-h-screen">

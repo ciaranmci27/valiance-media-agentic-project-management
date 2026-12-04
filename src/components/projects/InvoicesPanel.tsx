@@ -36,7 +36,7 @@ import { Bone, CardAction, EmptyCard, NoMatches, RailCard, RailLayout, Skeleton,
 import { StatStrip } from '@/components/ui/StatStrip';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { Button } from '@/components/ui/Button';
-import { computeInvoiceSummary } from '@/lib/invoice-summary';
+import { computeInvoiceSummary, hoursAtRatesNote } from '@/lib/invoice-summary';
 import {
   fetchInvoiceLineShares,
   fetchRetainerDuePeriods,
@@ -344,7 +344,6 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
     isHourly,
     hourlyRate,
     finalizedHourEntries,
-    totalHours,
     hasBudget,
     budgetType,
     budgetValue,
@@ -2157,7 +2156,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
               />
               <p className="mt-3 text-xs text-zinc-500">
                 {[
-                  isHourly ? `${formatHoursShort(totalHours)} at ${formatTotal(Math.round(hourlyRate))}/hr` : null,
+                  isHourly ? hoursAtRatesNote(finalizedHourEntries, hourlyRate, (rate) => formatTotal(Math.round(rate)), formatHoursShort) : null,
                   `${activeInvoiceCount} ${activeInvoiceCount === 1 ? 'invoice' : 'invoices'}`,
                   totalInvoiced > 0 ? `${paidShare}% of invoiced paid` : 'nothing invoiced yet',
                 ].filter(Boolean).join(' · ')}

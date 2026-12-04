@@ -37,6 +37,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'project_invoices', 'invoice_payments', 'invoice_time_entry_allocations',
       'project_billing_plans', 'project_billing_runs', 'billing_draft_notices', 'project_budget_history',
       'project_hourly_rates', 'project_retainers', 'project_retainer_amounts', 'project_retainer_periods',
+      // How an agent's time is billed (its Billing tab).
+      'agent_billing_settings', 'agent_billing_projects',
     ],
     rpcs: [
       'invoice_hours_draft', 'save_project_invoice_with_allocations', 'suggest_project_invoice_number',
@@ -53,6 +55,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'api/projects/[id]/budget-alerts',
       'api/internal/billing',
       '(protected)/finances/billing',
+      // An agent's Billing tab (also needs AI agents; the route checks).
+      'api/v1/agents/[id]/billing', 'api/workspace/agents/[id]/billing',
     ],
   },
   team_pay: {
@@ -132,6 +136,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
     tables: [
       'agent_health', 'agent_health_history', 'agent_activities', 'project_goals', 'task_suggestions',
       'agent_billing_gap_reviews', 'analytics_tracking_starts', 'task_reopens', 'agent_runs',
+      // Which copy of an agent holds a task's claim, and copies just let in (copies at once).
+      'task_claim_instances', 'agent_copy_reservations',
       'project_agents', 'agent_owners',
       // One hire per attempt (a request id claimed once).
       'agent_hire_requests',

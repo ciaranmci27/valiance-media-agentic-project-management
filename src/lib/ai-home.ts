@@ -72,6 +72,24 @@ export function agentPageHref(agentId: string, tab?: string): string {
   return `/ai/agents/${encodeURIComponent(agentId)}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`;
 }
 
+/**
+ * Whether the viewer can open an agent's page (the /ai/agents gate,
+ * agentProfileAccess): the AI agents module on, and agents.manage or being
+ * one of its owners (isOwner, from its profile read; unknown counts as no).
+ */
+export function agentPageOpens(viewer: { agentsOn: boolean; manageAgents: boolean; isOwner: boolean | null | undefined }): boolean {
+  return viewer.agentsOn && (viewer.manageAgents || viewer.isOwner === true);
+}
+
+/**
+ * Where a member's name links. A person: their Team profile. An agent: its
+ * own page in AI for who manages agents; anyone else gets its read-only
+ * Team profile, which sends its owners on once its read says they own it.
+ */
+export function memberPageHref(member: { id: string; role: string }, viewer: { agentsOn: boolean; manageAgents: boolean }): string {
+  return member.role === 'agent' && agentPageOpens({ ...viewer, isOwner: null }) ? agentPageHref(member.id) : `/team/${member.id}`;
+}
+
 // ── Who sees what ───────────────────────────────────────────────────────
 
 export interface AiHomeViewer {

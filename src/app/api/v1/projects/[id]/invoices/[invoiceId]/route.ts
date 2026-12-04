@@ -8,6 +8,7 @@ import { logAudit } from '@/lib/api/audit';
 import { trashForApi } from '@/lib/api/trash';
 import { runDispatch } from '@/lib/webhooks/dispatch';
 import { paymentRuleError } from '@/lib/api/invoice-payments';
+import { invoiceTaskLines } from '@/lib/api/invoice-task-lines';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 function assertInvoiceTotal(amount: number, lineItems: Array<{ amount: number }>) {
@@ -33,8 +34,13 @@ async function fetchInvoice(supabase: SupabaseClient, projectId: string, invoice
 export const GET = withApi(async ({ supabase, params }) => {
   const { invoice_time_entry_allocations, ...invoice } = await fetchInvoice(supabase, params.id, params.invoiceId);
   // A stored invoice PDF is private: download_url is a signed link that lasts an hour.
-  const [withLink] = await withDownloadUrls(supabase, [invoice], 3600);
-  return success({ ...withLink, time_allocations: invoice_time_entry_allocations || [] });
+  const allocations = invoice_time_entry_allocations || [];
+  const [[withLink], taskLines] = await Promise.all([
+    withDownloadUrls(supabase, [invoice], 3600),
+    // The hourly work one line per task, grouped by project: the PDF's "Work by task".
+    invoiceTaskLines(supabase, params.id, allocations),
+  ]);
+  return success({ ...withLink, time_allocations: allocations, task_lines: taskLines });
 }, { permission: 'invoices.read' });
 
 export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId }) => {

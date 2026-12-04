@@ -6,9 +6,6 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { MemberStatusChip, RoleChip } from '@/components/team/member-chips';
-import { AGENT_PROFILES } from '@/lib/mcp/profiles';
-import { useRead } from '@/lib/query-cache';
-import { agentProfilesRead } from '@/lib/reads';
 import { timeAgo } from '@/lib/task-times';
 import type { ProfileMember } from '@/lib/team/profile';
 import { formatDate, localClock } from './format';
@@ -59,10 +56,6 @@ export function ProfileIdentity({
   /** Present when the viewer may reactivate this person. */
   onReactivate?: () => void;
 }) {
-  const profiles = useRead(member.agent_profile && !AGENT_PROFILES.some((profile) => profile.value === member.agent_profile) ? agentProfilesRead : null).data;
-  const agentProfile = member.agent_profile
-    ? [...AGENT_PROFILES, ...(profiles ?? [])].find((profile) => profile.value === member.agent_profile)?.label ?? member.agent_profile
-    : null;
   const facts: { label: string; value: ReactNode }[] = [];
   if (member.email) {
     facts.push({
@@ -86,7 +79,7 @@ export function ProfileIdentity({
           <p className="flex-1 min-w-[200px] text-sm text-red-300">
             {isSelf ? 'Your account is suspended.' : 'Suspended'}
             {member.suspended_at ? ` since ${formatDate(member.suspended_at)}` : ''}
-            {isSelf ? '' : '. They cannot sign in or be assigned work, and their history stays.'}
+            {isSelf ? '' : member.role === 'agent' ? '. It cannot act or be assigned work, and its history stays.' : '. They cannot sign in or be assigned work, and their history stays.'}
           </p>
           {onReactivate && (
             <Button size="sm" variant="secondary" onClick={onReactivate}>
@@ -107,7 +100,6 @@ export function ProfileIdentity({
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <RoleChip role={member.role} />
               <MemberStatusChip status={member.status} />
-              {agentProfile && <Badge>{`${agentProfile} profile`}</Badge>}
               {isSelf && <Badge variant="info">You</Badge>}
             </div>
           </div>

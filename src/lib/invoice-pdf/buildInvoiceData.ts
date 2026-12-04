@@ -1,7 +1,8 @@
 import type {
   Project, ProjectInvoice, Contact, BusinessSettings,
-  TimeEntry, TeamMember, InvoiceLineItem, InvoiceTimeEntryAllocation,
+  TimeEntry, TeamMember, InvoiceLineItem, InvoiceTimeEntryAllocation, Task,
 } from '@/lib/types';
+import { buildInvoiceTaskLines } from '@/lib/invoice-task-lines';
 import {
   buildUnpaidHoursLineItem,
   ensureLineItems,
@@ -45,6 +46,10 @@ interface BuildInvoiceDataInput {
    *  Loosened to `id`/`name` so portal callers (which only fetch those columns)
    *  don't have to cast through full TeamMember rows. */
   team?: Pick<TeamMember, 'id' | 'name'>[];
+  /** The project's tasks (id and title; deleted_at marks one in Trash, named
+   *  "Removed task"), naming the per-task lines. Left out, time reads as
+   *  "Other work". */
+  tasks?: Array<Pick<Task, 'id' | 'title'> & { deleted_at?: string | null }>;
   /**
    * The workspace region (getRegion on the server, useRegion in the browser).
    * The invoice's own currency wins over the region's; left out, the active region.
@@ -57,6 +62,11 @@ interface BuildInvoiceDataInput {
  * Falls back gracefully so a fresh install with no business_settings or
  * project billing fields still produces a sensible PDF.
  */
+/** Whether an invoice shows Work by task: the project's option when set, else the invoice's own. */
+export function showTaskLinesFor(invoice: Pick<ProjectInvoice, 'show_task_lines'>, options?: Partial<InvoicePdfOptions> | null): boolean {
+  return typeof options?.showTaskLines === 'boolean' ? options.showTaskLines : invoice.show_task_lines === true;
+}
+
 export function buildInvoiceData({
   invoice,
   project,
@@ -69,6 +79,7 @@ export function buildInvoiceData({
   timeEntries,
   projectInvoices,
   team,
+  tasks,
   region,
 }: BuildInvoiceDataInput): InvoicePdfData {
   const workspace = region ?? activeRegion();
@@ -127,6 +138,17 @@ export function buildInvoiceData({
     allocations: billing.allocations,
     team: team ?? [],
   });
+  const taskLines = buildInvoiceTaskLines({
+    allocations: billing.allocations.map((allocation) => ({
+      time_entry_id: allocation.timeEntry.id,
+      allocated_hours: allocation.hours,
+      allocated_amount: allocation.amount,
+    })),
+    entries: billing.allocations.map((allocation) => allocation.timeEntry),
+    tasks: tasks ?? [],
+    projects: project ? [{ id: project.id, name: project.name }] : [],
+    fallbackProjectId: invoice.project_id,
+  });
 
   return {
     brandColor: brand.colors.brand[500],
@@ -151,8 +173,15 @@ export function buildInvoiceData({
     paymentInstructions,
     portalUrl: portalUrl ?? null,
     generatedAt: new Date().toISOString(),
-    options: { ...DEFAULT_INVOICE_PDF_OPTIONS, ...(options ?? {}) },
+    options: {
+      ...DEFAULT_INVOICE_PDF_OPTIONS,
+      ...(options ?? {}),
+      // The project's choice when it made one; otherwise the invoice's own
+      // (on for invoices made since Work by task existed, off for older ones).
+      showTaskLines: showTaskLinesFor(invoice, options),
+    },
     timeLogEntries,
+    taskLines,
   };
 }
 

@@ -567,6 +567,7 @@ export interface TimeEntry {
   rejection_reason?: string | null;
   description: string;
   task_ids?: string[];  // Tasks this session was spent on (one session can span several)
+  instance_id?: string | null;  // The copy of an agent whose timer this is; null: the member itself
   billing_multiplier?: number;  // Snapshot at session start; agent sessions are converted at approval
   billing_converted_at?: string | null;  // Stamped when the agent billing conversion ran (single-shot)
   raw_time_snapshot?: {  // Immutable raw clock data captured before agent billing conversion
@@ -659,6 +660,8 @@ export interface ProjectInvoice {
   /** ISO 4217, stamped from the workspace when it was made. Missing before 1.7.0's migration: the workspace currency. */
   currency?: string;
   created_by: string | null;
+  /** "Work by task" for this invoice unless the project's invoice options say otherwise. Null on invoices made before it existed (off). */
+  show_task_lines?: boolean | null;
   created_at: string;
   updated_at: string;
 }

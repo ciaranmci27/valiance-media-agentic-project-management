@@ -4,6 +4,32 @@ import { invoiceAmountPaid } from '@/lib/invoice-payments';
 import { getWorkedHours, isClientBillable } from '@/lib/time-entry-utils';
 
 /**
+ * The hours behind a project's billable total and the rates they bill at, in
+ * a few words: "7h at $150/hr" with one rate, "5h at $150/hr, 2h at $120/hr"
+ * with two (most hours first), "8h across 3 rates" with more. An entry with
+ * its own rate (an agent's, a rate schedule's) bills at that rate, not the
+ * project's, so the note never quotes one rate for hours billed at another.
+ */
+export function hoursAtRatesNote(
+  entries: { hours: number; hourly_rate?: number | null }[],
+  fallbackRate: number,
+  formatMoney: (amount: number) => string,
+  formatHours: (hours: number) => string,
+): string {
+  const byRate = new Map<number, number>();
+  for (const entry of entries) {
+    if (!(entry.hours > 0)) continue;
+    const rate = Math.round((entry.hourly_rate ?? fallbackRate) * 100) / 100;
+    byRate.set(rate, (byRate.get(rate) ?? 0) + entry.hours);
+  }
+  const total = [...byRate.values()].reduce((sum, hours) => sum + hours, 0);
+  const groups = [...byRate].sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+  if (groups.length === 0) return `${formatHours(0)} at ${formatMoney(fallbackRate)}/hr`;
+  if (groups.length > 2) return `${formatHours(total)} across ${groups.length} rates`;
+  return groups.map(([rate, hours]) => `${formatHours(hours)} at ${formatMoney(rate)}/hr`).join(', ');
+}
+
+/**
  * A project's billing totals: what the Billing tab's tiles show and what the
  * Overview quotes, computed in one place so the two never disagree.
  *

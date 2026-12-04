@@ -11,6 +11,12 @@ From the `app` folder, with Docker running:
 3. `npm run local:dev` (or the launch config `app-local`): the app at http://localhost:3010.
 4. Sign in at http://localhost:3010/login with an account below.
 
+### Preview on a phone or another computer
+
+`npm run local:dev -- --public-host <host>` serves the app to another device on your network or tailnet, for example `npm run local:dev -- --public-host 100.92.204.26`, then open `http://100.92.204.26:3010`. The browser gets the app and Supabase on that host instead of 127.0.0.1, so signing in works there. The app uses one Supabase URL on both sides, so the server also reaches the stack through that address (the stack listens on every interface). Only a private or Tailscale address (10/8, 172.16/12, 192.168/16, 100.64/10) or a `*.ts.net` name is accepted; anything else refuses to start. The host must also be in `allowedDevOrigins` in `next.config.ts`.
+
+Sign-in and password-reset links may return to those addresses on port 3010 (`additional_redirect_urls` in `supabase/config.jsonc`). A stack started before that setting picks it up after `npm run local:down` and `npm run local:up` (the data stays).
+
 After new code with new migrations, run `npm run local:up` again: it applies them, the way `npm run db:migrate` does (that command itself reads `.env.local`, so never run it for this stack).
 
 `npm run local:down` stops the stack and keeps its data. `npm run local:down -- --reset` deletes the data too; then run steps 1 and 2 again.

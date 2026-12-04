@@ -8,45 +8,44 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { createClient } from '@/lib/supabase/client';
-import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { hasPermission } from '@/lib/access-control';
 import { canChangeSignInEmail } from '@/lib/team/invite-rules';
-import { AGENT_PROFILES, type AgentProfile } from '@/lib/mcp/profiles';
-import { useRead } from '@/lib/query-cache';
-import { agentProfilesRead } from '@/lib/reads';
-import {
-  AGENT_RULE_LABELS, CLOSE_POLICY_OPTIONS, CREATE_POLICY_OPTIONS, ESCALATE_DEFAULT_LABEL, agentRulesOf,
-  type AgentClosePolicy, type AgentCreatePolicy, type AgentRules,
-} from '@/lib/agent-rules';
 import type { TeamMember } from '@/lib/types';
 import { AvatarUpload } from '@/components/ui/AvatarUpload';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/inputs/Select';
-import { NumberInput } from '@/components/ui/inputs/NumberInput';
-import { Toggle } from '@/components/ui/Toggle';
 import Modal, { ModalAdvanced } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
 import { pmStorage } from '@/lib/supabase/storage';
 import { BUCKETS } from '@/lib/supabase/schema';
 
-/** The escalation picker's choice for "no one named": the Owner. */
-const ESCALATE_DEFAULT = '__owner__';
+/** The roles a person can hold. A person never becomes an agent, nor an agent a person (the API refuses both). */
+const PERSON_ROLES = [
+  { value: 'owner', label: 'Owner' },
+  { value: 'admin', label: 'Admin' },
+  { value: 'member', label: 'Member' },
+  { value: 'guest', label: 'Guest' },
+];
 
 /**
- * Edit a team member: name, title, email, role (Owner only), account status
- * (team.manage, never yourself), agent settings and rules, and timezone. The Team page
- * and the member profile both open this one form, so the rules live once.
+ * Edit a person: name, title, email, role (Owner only), account status
+ * (team.manage, never yourself) and timezone. The Team page and the member
+ * profile both open this one form, so the rules live once. Team is people:
+ * an agent is edited on its own page in AI Agents (identity and rules on
+ * Rules, its tool profile and powers on Access, billing on Billing), so this
+ * form never opens for one.
  */
 export function EditMemberModal({ member, onClose }: { member: TeamMember | null; onClose: () => void }) {
   // Keyed by person, so the form always starts from the member it opened for.
-  return member ? <EditMemberForm key={member.id} member={member} onClose={onClose} /> : null;
+  return member && member.role !== 'agent' ? <EditMemberForm key={member.id} member={member} onClose={onClose} /> : null;
 }
 
 const isUploadedAvatar = (src: string | undefined | null): src is string =>
   !!src && (src.startsWith('http') || src.startsWith('blob:'));
 
 function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () => void }) {
-  const { updateTeamMember, team } = useApp();
+  const { updateTeamMember } = useApp();
   const { teamMemberId: currentTeamMemberId, access } = useAuth();
   const { isDemoMode } = useDemo();
   const supabase = createClient();
@@ -55,9 +54,6 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
   // Same rule as the server: someone else's sign-in email is Owner only.
   const canEditEmail = canChangeSignInEmail(access?.role ?? '', member.id === currentTeamMemberId);
   const canManageTeam = hasPermission(access, 'team.manage');
-  const canManageBilling = hasPermission(access, 'billing.manage');
-  // The agent role stays with agents off; only its agent-only settings go.
-  const isAgentsEnabled = isModuleEnabled(access, 'agents');
 
   const [avatar, setAvatar] = useState(member.avatar);
   const [avatarUploading, setAvatarUploading] = useState(false);
@@ -68,18 +64,6 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
   const [role, setRole] = useState<TeamMember['role']>(member.role);
   const [title, setTitle] = useState(member.title ?? '');
   const [memberStatus, setMemberStatus] = useState<'active' | 'suspended'>(member.status || 'active');
-  const [billingMultiplier, setBillingMultiplier] = useState<number | ''>(
-    member.role === 'agent' ? Number(member.billing_multiplier ?? 1) : '',
-  );
-  const [agentProfile, setAgentProfile] = useState<AgentProfile>(member.agent_profile ?? 'generic');
-  // Code's profiles at once; the workspace's own join them when the read lands. A stored value no registry knows still shows, as itself.
-  const profileRead = useRead(member.role === 'agent' ? agentProfilesRead : null);
-  const loadedProfiles = profileRead.data ?? AGENT_PROFILES;
-  const profileOptions = loadedProfiles.some((profile) => profile.value === agentProfile)
-    ? loadedProfiles
-    : [...loadedProfiles, { value: agentProfile, label: agentProfile, description: 'Not a profile any more: it sees only pm_guide until you pick another.' }];
-  const savedRules = agentRulesOf(member);
-  const [rules, setRules] = useState<AgentRules>(savedRules);
   const [memberTz, setMemberTz] = useState(member.timezone || 'UTC');
   const [tzSearch, setTzSearch] = useState('');
   const [tzOpen, setTzOpen] = useState(false);
@@ -210,41 +194,6 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
     }
   };
 
-  // The multiplier only travels when it is editable here (agent member,
-  // billing permission) and valid; the API enforces the same rules again.
-  const multiplierUpdate = (): { billing_multiplier?: number } => {
-    if (role !== 'agent' || !canManageBilling || billingMultiplier === '') return {};
-    if (!Number.isFinite(billingMultiplier) || billingMultiplier < 0.1 || billingMultiplier > 10)
-      return {};
-    return { billing_multiplier: billingMultiplier };
-  };
-
-  // Sent only when it changed, by the Owner, for an agent; the API checks
-  // the same and only the Owner may change it.
-  const profileUpdate = (): { agent_profile?: AgentProfile } => {
-    if (role !== 'agent' || !isOwner || !isAgentsEnabled) return {};
-    if (agentProfile === (member.agent_profile ?? 'generic')) return {};
-    return { agent_profile: agentProfile };
-  };
-
-  // Only the rules that changed travel, for an agent, from someone who
-  // manages the team; the API checks the same.
-  const rulesUpdate = (): Partial<AgentRules> => {
-    if (role !== 'agent' || !canManageTeam || !isAgentsEnabled) return {};
-    return Object.fromEntries(
-      (Object.keys(rules) as (keyof AgentRules)[])
-        .filter((field) => rules[field] !== savedRules[field])
-        .map((field) => [field, rules[field]]),
-    ) as Partial<AgentRules>;
-  };
-  // Who an agent can escalate to: anyone active but itself.
-  const escalationOptions = [
-    { value: ESCALATE_DEFAULT, label: ESCALATE_DEFAULT_LABEL, detail: 'The default' },
-    ...team
-      .filter((other) => other.id !== member.id && (other.status ?? 'active') === 'active')
-      .map((other) => ({ value: other.id, label: other.name, detail: other.title || undefined })),
-  ];
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -263,9 +212,6 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
       role,
       status: memberStatus,
       timezone: memberTz,
-      ...multiplierUpdate(),
-      ...profileUpdate(),
-      ...rulesUpdate(),
     });
     if (saved) toast('success', 'Team member updated');
   };
@@ -298,9 +244,6 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
         status: memberStatus,
         timezone: memberTz,
         email: email.trim().toLowerCase(),
-        ...multiplierUpdate(),
-        ...profileUpdate(),
-        ...rulesUpdate(),
       });
       if (saved) toast('success', 'Team member updated');
     } catch {
@@ -375,13 +318,7 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
             value={role}
             onChange={(value) => setRole(value as TeamMember['role'])}
             disabled={!isOwner || member.id === currentTeamMemberId}
-            options={[
-              { value: 'owner', label: 'Owner' },
-              { value: 'admin', label: 'Admin' },
-              { value: 'member', label: 'Member' },
-              { value: 'guest', label: 'Guest' },
-              { value: 'agent', label: 'Agent' },
-            ]}
+            options={PERSON_ROLES}
           />
 
           {canManageTeam && member.id !== currentTeamMemberId && (
@@ -397,66 +334,6 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
           )}
 
           <ModalAdvanced>
-          {role === 'agent' && isOwner && isAgentsEnabled && (
-            <Select
-              label="Agent profile"
-              description="Which MCP tools this agent sees. Its key and permissions still decide what each tool may do."
-              value={agentProfile}
-              onChange={(value) => setAgentProfile(value as AgentProfile)}
-              options={profileOptions.map((profile) => ({
-                value: profile.value,
-                label: profile.label,
-                detail: profile.description,
-              }))}
-            />
-          )}
-
-          {role === 'agent' && canManageTeam && isAgentsEnabled && (
-            <fieldset className="space-y-3 border-t border-white/[0.06] pt-4">
-              <legend className="text-sm font-medium text-zinc-200">Agent rules</legend>
-              <p className="-mt-1 text-xs text-zinc-400">
-                What this agent may do on its own. Which projects it works in and whether it can create tasks stay on its permissions.
-              </p>
-              <Toggle
-                label={AGENT_RULE_LABELS.agent_self_assign}
-                description="It can claim unassigned AI Ready work, which assigns the task to it."
-                checked={rules.agent_self_assign}
-                onChange={(checked) => setRules((current) => ({ ...current, agent_self_assign: checked }))}
-              />
-              <Select
-                label={AGENT_RULE_LABELS.agent_close_policy}
-                value={rules.agent_close_policy}
-                onChange={(value) => setRules((current) => ({ ...current, agent_close_policy: value as AgentClosePolicy }))}
-                options={CLOSE_POLICY_OPTIONS}
-              />
-              <Select
-                label={AGENT_RULE_LABELS.agent_create_policy}
-                value={rules.agent_create_policy}
-                onChange={(value) => setRules((current) => ({ ...current, agent_create_policy: value as AgentCreatePolicy }))}
-                options={CREATE_POLICY_OPTIONS}
-              />
-              <Select
-                label={AGENT_RULE_LABELS.agent_escalate_to}
-                value={rules.agent_escalate_to ?? ESCALATE_DEFAULT}
-                onChange={(value) => setRules((current) => ({ ...current, agent_escalate_to: value === ESCALATE_DEFAULT ? null : value }))}
-                options={escalationOptions}
-                searchable={escalationOptions.length > 8}
-              />
-            </fieldset>
-          )}
-
-          {role === 'agent' && canManageBilling && (
-            <NumberInput
-              label="Billing multiplier"
-              description="Scales the agent's worked time into the billed session when a timer stops (1.0 bills actual time). Applies to future sessions only; each session snapshots the value at start."
-              value={billingMultiplier}
-              onChange={setBillingMultiplier}
-              min={0.1}
-              max={10}
-              step={0.1}
-            />
-          )}
-
           <div>
             <label className="block text-sm font-medium text-zinc-300 mb-1.5">Timezone</label>
             <div className="relative" ref={tzTriggerRef}>

@@ -1,13 +1,15 @@
 import { withApi } from '@/lib/api/middleware';
 import { paginated, created } from '@/lib/api/response';
 import { createTimeEntrySchema, startTimerSchema } from '@/lib/schemas';
-import { notFound, badRequest, forbidden } from '@/lib/api/errors';
+import { ApiError, notFound, badRequest, forbidden } from '@/lib/api/errors';
+import { INSTANCE_ID_PATTERN } from '@/lib/agent-runs';
 import { logAudit } from '@/lib/api/audit';
 import { parsePagination, readPage } from '@/lib/api/pagination';
 import { z } from 'zod';
 import { fetchMemberBillingMultiplier, resolveProjectHourlyRate, TIME_ENTRY_SELECT, mapTimeEntryRow } from '@/lib/supabase/queries';
 import { assertTasksInProject, withLiveTaskIds } from '@/lib/api/task-guards';
 import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
+import { enforceCopiesLimit } from '@/lib/api/agent-copies';
 
 // POST body: either a manual entry (start_time + end_time) or a timer start (no end_time)
 const postSchema = z.union([createTimeEntrySchema, startTimerSchema]);
@@ -26,6 +28,9 @@ export const GET = withApi(async ({ supabase, params, searchParams, access, team
     ? requestedMemberId
     : teamMemberId;
   const running = searchParams.get('running'); // "true" = only running timers
+  // One copy's entries (an agent running several copies at once).
+  const instanceId = searchParams.get('instance_id');
+  if (instanceId !== null && !INSTANCE_ID_PATTERN.test(instanceId)) throw badRequest('instance_id is not a valid copy id', { reason: 'invalid_instance_id' });
 
   // Use !inner join when filtering by task so count is accurate.
   const taskId = searchParams.get('task_id');
@@ -41,6 +46,7 @@ export const GET = withApi(async ({ supabase, params, searchParams, access, team
   if (running === 'true') query = query.is('end_time', null);
   if (running === 'false') query = query.not('end_time', 'is', null);
   if (taskId) query = query.eq('time_entry_tasks.task_id', taskId);
+  if (instanceId) query = query.eq('instance_id', instanceId);
 
   const { data, count, error } = await readPage(query.order('id'), { offset, limit });
   if (error) throw error;
@@ -105,8 +111,15 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
   if (!(project as any).time_tracking_enabled && !project.hourly_tracking) {
     throw badRequest('Time tracking is not enabled for this project');
   }
-  const { data: targetMember } = await supabase.from('team_members').select('id, status').eq('id', entry.member_id).maybeSingle();
+  const { data: targetMember } = await supabase.from('team_members').select('id, status, role, name').eq('id', entry.member_id).maybeSingle();
   if (!targetMember || targetMember.status !== 'active') throw badRequest('Active team member not found');
+
+  // The copy of an agent whose timer this is; none: the member itself.
+  // Only an agent runs copies: a person's entry never names one.
+  const instance = (entry as { instance_id?: string }).instance_id ?? null;
+  if (instance && targetMember.role !== 'agent') {
+    throw new ApiError(422, 'VALIDATION_ERROR', `instance_id names a copy of an agent; ${targetMember.name ?? 'this member'} is a person. Leave it out.`, { reason: 'instance_id_agents_only' });
+  }
   if (entry.member_id !== teamMemberId) {
     const { data: assignment } = await supabase.from('project_members').select('project_id').eq('project_id', id).eq('member_id', entry.member_id).maybeSingle();
     if (!assignment) throw forbidden('Team member is not assigned to this project');
@@ -120,18 +133,28 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
 
   const isTimer = !('end_time' in entry) || !entry.end_time;
 
-  // If starting a timer, check no running timer exists for this member+project
+  // If starting a timer, check no running timer exists for this member,
+  // project and copy. Rows are read whole so a database before per-copy
+  // timers (no instance_id column) answers the same way.
+  let releaseCopy = async () => {};
   if (isTimer) {
-    const { data: existing } = await supabase
+    const { data: open, error: openError } = await supabase
       .from('project_time_entries')
-      .select('id')
+      .select('*')
       .eq('project_id', id)
       .eq('member_id', entry.member_id)
       .is('end_time', null)
-      .is('deleted_at', null)
-      .maybeSingle();
-
-    if (existing) throw badRequest('A timer is already running for this member on this project');
+      .is('deleted_at', null);
+    if (openError) throw openError;
+    const existing = (open ?? []).find((row) => ((row as { instance_id?: string | null }).instance_id ?? null) === instance);
+    if (existing) {
+      throw badRequest(instance
+        ? `A timer is already running for copy ${instance} on this project`
+        : 'A timer is already running for this member on this project', { reason: 'timer_running', entry_id: existing.id });
+    }
+    // A new copy's timer past the agent's copies at once: 409
+    // copies_limit_reached, as for its runs and claims.
+    if (instance) releaseCopy = await enforceCopiesLimit(supabase, entry.member_id, instance, 'timer');
   }
 
   // Resolve timezone: explicit request field → user's stored preference → no conversion
@@ -178,6 +201,8 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
     description: entry.description || '',
     work_type: entry.work_type || 'client',
     billing_multiplier: billingMultiplier,
+    // Only a copy's timer sends it, so a database before per-copy timers takes the rest as before.
+    ...(instance ? { instance_id: instance } : {}),
   };
 
   const { data: inserted, error } = await supabase
@@ -186,7 +211,16 @@ export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMembe
     .select()
     .single();
 
-  if (error) throw error;
+  if (error) {
+    if (instance && ['42703', 'PGRST204'].includes(error.code ?? '')) {
+      throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Per-copy timers work once the database update 20261204100000_agent_parallel_billing.sql is applied', { reason: 'migration_pending' });
+    }
+    // Two starts for one copy at once: the second finds the first running.
+    if (error.code === '23505' && isTimer) throw badRequest('A timer is already running for this member on this project', { reason: 'timer_running' });
+    throw error;
+  }
+
+  await releaseCopy();
 
   const uniqueTaskIds = [...new Set(taskIds)];
   if (uniqueTaskIds.length > 0) {

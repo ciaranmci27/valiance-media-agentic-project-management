@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { instanceIdSchema } from '@/lib/agent-runs';
 
 // A single worked interval within a time entry.
 export const timeSegmentSchema = z.object({
@@ -12,6 +13,8 @@ export const startTimerSchema = z.object({
   description: z.string().default(''),
   work_type: z.enum(['client', 'internal']).default('client'),
   task_ids: z.array(z.string().uuid('Invalid task')).optional(),
+  // The copy of an agent whose timer this is (its instance_id): each copy keeps its own.
+  instance_id: instanceIdSchema.optional(),
 });
 
 // Manual entry: log a past time range
@@ -23,6 +26,7 @@ export const createTimeEntrySchema = z.object({
   work_type: z.enum(['client', 'internal']).default('client'),
   timezone: z.string().optional(), // e.g. 'America/Phoenix'
   task_ids: z.array(z.string().uuid('Invalid task')).optional(),
+  instance_id: instanceIdSchema.optional(),
 });
 
 // Update an existing entry

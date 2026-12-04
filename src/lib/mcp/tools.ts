@@ -679,10 +679,11 @@ export const PM_TOOLS: PmTool[] = [
     name: 'claim_task',
     lead: 'Claim a task so no one else works on it.',
     detail:
-      'A work lease for lease_minutes (default 30, 1 to 240): extend_claim renews it while you work, release_task ends it, and setting the task to done ends it too. You can claim a task assigned to you, or an unassigned one you may pick up, which assigns it to you; if that claim runs out, another member may claim the task and the assignment moves to them. Claiming one you hold renews it. If someone else holds it the answer is 409 with who and until when: pick another task.',
+      'A work lease for lease_minutes (default 30, 1 to 240): extend_claim renews it while you work, release_task ends it, and setting the task to done ends it too. You can claim a task assigned to you, or an unassigned one you may pick up, which assigns it to you; if that claim runs out, another member may claim the task and the assignment moves to them. Claiming one you hold renews it. If someone else holds it the answer is 409 with who and until when: pick another task. Running several copies of yourself, send instance_id: a copy new to your work past your copies at once is refused (409 copies_limit_reached).',
     input: z.object({
       task_id: id('task_id'),
       lease_minutes: z.number().int().min(1).max(240).optional(),
+      instance_id: z.string().min(1).max(100).optional().describe('Which copy of you, when you run several at once (your instance_id)'),
     }).strict(),
     permission: 'tasks.manage_assigned',
     method: 'POST',
@@ -1260,6 +1261,7 @@ export const PM_TOOLS: PmTool[] = [
       running: z.boolean().optional(),
       task_id: id('task_id').optional(),
       member_id: id('member_id').optional().describe('Needs time.read_all; otherwise your own entries'),
+      instance_id: z.string().min(1).max(100).optional().describe('One copy\'s entries, when an agent runs several at once'),
       page, limit: limit(25),
     }).strict(),
     permission: ['time.manage_own', 'time.read_all', 'time.manage_all'],
@@ -1271,7 +1273,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'timer',
     lead: 'Start, pause, resume or stop your timer on a project.',
     detail:
-      'start opens a live timer (one per project at a time); pause, resume and stop need its entry_id; log records a finished block with start_time and end_time. A resume after a pause that crossed into another day closes the entry instead: check finalized in the answer.',
+      'start opens a live timer (one per project at a time, per copy of you when you send instance_id, so copies working in parallel each keep their own; instance_id is for agents only, 422 for a person; a new copy past your copies at once, on start or resume, is 409 copies_limit_reached); pause, resume and stop need its entry_id; log records a finished block with start_time and end_time. A resume after a pause that crossed into another day closes the entry instead: check finalized in the answer.',
     input: z.object({
       action: z.enum(['start', 'pause', 'resume', 'stop', 'log']),
       project_id: id('project_id'),
@@ -1282,6 +1284,7 @@ export const PM_TOOLS: PmTool[] = [
       start_time: z.string().min(1).optional().describe('log only: ISO time'),
       end_time: z.string().min(1).optional().describe('log only: ISO time'),
       timezone: z.string().min(1).max(100).optional().describe('log only: zone for times without an offset'),
+      instance_id: z.string().min(1).max(100).optional().describe('Which copy of you, when you run several at once (your instance_id); start and log'),
     }).strict().superRefine((args, ctx) => {
       const needsEntry = args.action === 'pause' || args.action === 'resume' || args.action === 'stop';
       if (needsEntry && !args.entry_id) ctx.addIssue({ code: 'custom', path: ['entry_id'], message: `${args.action} needs entry_id` });
@@ -1289,7 +1292,7 @@ export const PM_TOOLS: PmTool[] = [
       const timed = args.start_time !== undefined || args.end_time !== undefined || args.timezone !== undefined;
       if (args.action === 'log' && (!args.start_time || !args.end_time)) ctx.addIssue({ code: 'custom', path: ['start_time'], message: 'log needs start_time and end_time' });
       if (args.action !== 'log' && timed) ctx.addIssue({ code: 'custom', path: ['start_time'], message: 'start_time, end_time and timezone are for log only' });
-      const details = args.description !== undefined || args.work_type !== undefined || args.task_ids !== undefined;
+      const details = args.description !== undefined || args.work_type !== undefined || args.task_ids !== undefined || args.instance_id !== undefined;
       if (needsEntry && details) ctx.addIssue({ code: 'custom', path: ['description'], message: `${args.action} takes only project_id and entry_id` });
     }),
     permission: ['time.manage_own', 'time.manage_all'],
@@ -2196,9 +2199,39 @@ export const PM_TOOLS: PmTool[] = [
     request: ({ agent_id, ...body }) => ({ params: { id: agent_id }, body }),
   }),
   routeTool({
+    name: 'get_agent_billing',
+    lead: "Read how an agent's time is billed.",
+    detail: "may_bill (off by default for a new agent: its time is internal, never invoiced; the database enforces it), hourly_rate (its own rate; null bills at each project's rate), billing_multiplier, projects ('all' or 'selected') with project_ids, and agent_projects (the projects it works on). Needs billing.manage with Client invoicing on; never the agent itself (403 own_billing).",
+    input: z.object({ agent_id: id('agent_id') }).strict(),
+    permission: 'billing.manage',
+    module: 'billing',
+    method: 'GET',
+    path: '/api/v1/agents/{id}/billing',
+    request: ({ agent_id }) => ({ params: { id: agent_id } }),
+  }),
+  routeTool({
+    name: 'set_agent_billing',
+    lead: "Set whether an agent bills, its rate and its projects.",
+    detail: "Send only what changes: may_bill, hourly_rate (null: each project's rate), billing_multiplier (0.1 to 10), projects ('all' or 'selected') and project_ids (replaces the list). New time follows it; stored entries keep their rate and kind. Needs billing.manage with Client invoicing on, and a person's own key or connected AI tool: never an agent (403 people_only). Answers as get_agent_billing.",
+    input: z.object({
+      agent_id: id('agent_id'),
+      may_bill: z.boolean().optional(),
+      hourly_rate: z.number().min(0).max(100000).nullable().optional(),
+      billing_multiplier: z.number().min(0.1).max(10).optional(),
+      projects: z.enum(['all', 'selected']).optional(),
+      project_ids: z.array(id('project_ids')).max(500).optional(),
+    }).strict().refine(atLeastOne(['may_bill', 'hourly_rate', 'billing_multiplier', 'projects', 'project_ids']), 'Send at least one field to change'),
+    peopleOnly: true,
+    permission: 'billing.manage',
+    module: 'billing',
+    method: 'PUT',
+    path: '/api/v1/agents/{id}/billing',
+    request: ({ agent_id, ...body }) => ({ params: { id: agent_id }, body }),
+  }),
+  routeTool({
     name: 'update_agent',
     lead: "Change an agent's name, rules, owners, limits or pause.",
-    detail: "For an Owner, team.manage or one of the agent's owners (403 not_agent_owner otherwise). Send only what changes: name, title, description, avatar_url, agent_role (null clears it), rules (self_assign, close_policy, create_policy, escalate_to, escalate_to_group). owner_ids replaces its owners (people, never agents) and owner_group_ids its owner groups (any member manages it); both are for an Owner or one of its owners. limits (max_concurrent_runs, rate_per_minute, budget_usd, budget_tokens, budget_period, max_run_spend_cents, write_rate_per_minute, send_rate_per_minute; null clears one) is a workspace Owner's only (403 owner_only). paused true stops its writes (reads, heartbeats and telemetry go on; other writes answer 423 agent_paused), false resumes it. Keys stay create_api_key's.",
+    detail: "For an Owner, team.manage or one of the agent's owners (403 not_agent_owner otherwise). Send only what changes: name, title, description, avatar_url, agent_role (null clears it), rules (self_assign, close_policy, create_policy, escalate_to, escalate_to_group). owner_ids replaces its owners (people, never agents) and owner_group_ids its owner groups (any member manages it); both are for an Owner or one of its owners. limits (max_concurrent_runs, rate_per_minute, budget_usd, budget_tokens, budget_period, max_run_spend_cents, write_rate_per_minute, send_rate_per_minute; null clears one) is a workspace Owner's only (403 owner_only). paused true stops its writes (reads, heartbeats and telemetry go on; other writes answer 423 agent_paused), false resumes it. max_copies (1 to 100): copies of it that may hold work at once (a run, a claim or a running timer per instance_id), for a person who may manage it, never an agent (403 people_only). Keys stay create_api_key's.",
     input: z.object({
       agent_id: id('agent_id'),
       name: z.string().min(1).max(100).optional(),
@@ -2217,8 +2250,9 @@ export const PM_TOOLS: PmTool[] = [
       owner_group_ids: z.array(id('owner_group_ids')).max(20).optional(),
       limits: agentLimitsPatchSchema.optional(),
       paused: z.boolean().optional(),
+      max_copies: z.number().int().min(1).max(100).optional(),
     }).strict().refine(
-      atLeastOne(['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'owner_ids', 'owner_group_ids', 'limits', 'paused']),
+      atLeastOne(['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'owner_ids', 'owner_group_ids', 'limits', 'paused', 'max_copies']),
       'Send at least one field to change',
     ),
     permission: 'team.read',

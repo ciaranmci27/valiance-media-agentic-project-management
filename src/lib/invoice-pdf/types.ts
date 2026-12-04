@@ -1,4 +1,5 @@
 import type { InvoiceLineItem, InvoiceStatus } from '@/lib/types';
+import type { InvoiceTaskGroup } from '@/lib/invoice-task-lines';
 
 /**
  * Which canvas the document is drawn on. `dark` is the brand's own (the
@@ -42,6 +43,12 @@ export interface InvoicePdfOptions {
   showNotes: boolean;
   showPaymentInstructions: boolean;
   showFooter: boolean;
+  /** Under the items, the hourly work one line per task, grouped by project
+   *  (with a note where copies of an agent worked in parallel). Left out
+   *  (the default), each invoice follows its own show_task_lines: on for
+   *  invoices made since it existed, off for older ones, so they look as
+   *  they did. Set on the project, it turns it on or off for every invoice. */
+  showTaskLines?: boolean;
   /** Append a second page with the underlying time-entry log for hourly work.
    *  Off by default since older invoices and most clients won't expect it. */
   showTimeLogs: boolean;
@@ -145,4 +152,8 @@ export interface InvoicePdfData {
    *  line items, or when no entries match. The optional second page only
    *  renders when this is non-empty AND options.showTimeLogs is true. */
   timeLogEntries: InvoicePdfTimeLogEntry[];
+
+  /** The hourly work by project, then task, from the same allocations as the
+   *  hourly lines: their hours add up to those lines. Empty without them. */
+  taskLines: InvoiceTaskGroup[];
 }

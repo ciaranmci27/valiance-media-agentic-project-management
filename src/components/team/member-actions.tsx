@@ -1,8 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { agentPageHref } from '@/lib/ai-home';
 import { DollarSign, Edit, Link2, Loader2, Mail, SlidersHorizontal, UserCheck, UserX } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -33,8 +31,10 @@ type InviteDialog =
  * the Team page rows and the member profile so both follow one set of rules:
  *  - Edit: yourself, or anyone with team.manage (only an Owner changes roles,
  *    so only an Owner grants Owner or Admin; the form and the API both hold it).
- *  - Permissions: the Owner, for anyone but an Owner. For an agent, Access
- *    opens its page's Access tab instead (agents.manage).
+ *  - Permissions: the Owner, for anyone but an Owner.
+ *  - An agent: only Suspend and Reactivate (team.manage), on its read-only
+ *    Team profile, for who cannot open its page. Team is people: an agent
+ *    is edited and given access on its own page in AI Agents.
  *  - Compensation: compensation.manage, for anyone but an Owner.
  *  - Suspend and Reactivate: team.manage, never yourself, and an Owner only
  *    by an Owner. Reversible, so it acts at once; the API keeps one active Owner.
@@ -59,8 +59,6 @@ export function useMemberActions() {
   const canManageCompensation = hasPermission(access, 'compensation.manage');
   // Roles & permissions: Owners, and anyone an Owner gave Manage access (never for their own row).
   const canManageAccess = isOwner || hasPermission(access, 'access.manage');
-  const canManageAgents = hasPermission(access, 'agents.manage');
-  const router = useRouter();
   const pendingRead = useRead(canManageTeam && !isDemoMode ? pendingInvitesRead : null);
   const pending = new Set(pendingRead.data ?? []);
 
@@ -84,9 +82,9 @@ export function useMemberActions() {
 
   /** Not signed in yet, and this person may invite someone of that role. */
   const canInvite = (member: TeamMember) =>
-    canManageTeam && pending.has(member.id) && member.status !== 'suspended' && canInviteRole(access?.role ?? '', member.role) && canHaveSignIn(member);
+    canManageTeam && member.role !== 'agent' && pending.has(member.id) && member.status !== 'suspended' && canInviteRole(access?.role ?? '', member.role) && canHaveSignIn(member);
 
-  const canEdit = (member: TeamMember) => canManageTeam || member.id === teamMemberId;
+  const canEdit = (member: TeamMember) => member.role !== 'agent' && (canManageTeam || member.id === teamMemberId);
   const canSuspend = (member: TeamMember) =>
     canManageTeam && member.id !== teamMemberId && (member.role !== 'owner' || isOwner);
 
@@ -95,13 +93,10 @@ export function useMemberActions() {
     if (canEdit(member)) {
       actions.push({ label: 'Edit', icon: <Edit size={14} />, onClick: () => setEditing(member) });
     }
-    if (member.role === 'agent') {
-      // Team does not manage what an agent may do: its page's Access tab does (who can use it, its powers and keys).
-      if (canManageAgents) actions.push({ label: 'Access', icon: <SlidersHorizontal size={14} />, onClick: () => router.push(agentPageHref(member.id, 'access')) });
-    } else if (canManageAccess && member.role !== 'owner' && (isOwner || member.id !== teamMemberId)) {
+    if (canManageAccess && member.role !== 'owner' && member.role !== 'agent' && (isOwner || member.id !== teamMemberId)) {
       actions.push({ label: 'Permissions', icon: <SlidersHorizontal size={14} />, onClick: () => openAccess(member.id) });
     }
-    if (canManageCompensation && member.role !== 'owner') {
+    if (canManageCompensation && member.role !== 'owner' && member.role !== 'agent') {
       actions.push({ label: 'Pay rate', icon: <DollarSign size={14} />, onClick: () => setCompensation(member) });
     }
     if (canInvite(member)) {
@@ -126,7 +121,9 @@ export function useMemberActions() {
         onClose={() => setSuspending(null)}
         onConfirm={() => { if (suspending) void setStatus(suspending, 'suspended'); setSuspending(null); }}
         title={suspending ? `Suspend ${suspending.name}?` : 'Suspend'}
-        message="They are signed out right away and cannot sign in until an Owner or Admin reactivates them. Their work stays as it is."
+        message={suspending?.role === 'agent'
+          ? 'Suspending stops its current work. It cannot act until someone who manages the team reactivates it. Its work stays as it is.'
+          : 'They are signed out right away and cannot sign in until an Owner or Admin reactivates them. Their work stays as it is.'}
         confirmLabel="Suspend"
         variant="danger"
       />

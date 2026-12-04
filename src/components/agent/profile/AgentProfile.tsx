@@ -12,7 +12,7 @@ import { pmStorage } from '@/lib/supabase/storage';
 import { BUCKETS } from '@/lib/supabase/schema';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { hasPermission } from '@/lib/access-control';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { invalidateTables, loadRead, useRead } from '@/lib/query-cache';
 import {
   agentActivityRead, agentContextRead, agentDetailRead, agentRolesRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
@@ -51,6 +51,9 @@ import { ProjectTabs, projectPanelId, projectTabId, type ProjectTab } from '@/co
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
 import { toast } from '@/components/ui/Toast';
+import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import type { SelectOption } from '@/components/ui/inputs/Select';
+import { timeZoneChoices, timeZoneKeywords } from '@/lib/time-zone-labels';
 import { AgentAvatar, OwnerStack, PresencePill } from '@/components/agent/AgentAvatar';
 import { useAgentRoster } from '@/components/agent/AgentRoster';
 import { useAgentsPause } from '@/components/agent/AgentsPauseBanner';
@@ -66,6 +69,7 @@ import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { RunDetailModal, RunStarted, RunStatusPill, runLengthLabel } from '@/components/agent/runs/RunParts';
 import { ContextBrief } from '@/components/projects/BriefTab';
 import { AccessTab } from '@/components/agent/profile/AccessTab';
+import { BillingTab } from '@/components/agent/profile/BillingTab';
 import { formatAgo } from '@/lib/time-format';
 import { agentAccessRead } from '@/lib/agent-access-reads';
 
@@ -78,7 +82,8 @@ import { agentAccessRead } from '@/lib/agent-access-reads';
  * use it, who manages it, what it may do as one list, and its keys:
  * AccessTab), Rules, Connect (snippets and its AGENTS.md), Activity.
  *
- * The header says everything holding it back (suspended, every agent
+ * The header holds Pause and, for who manages the team, Suspend (Team
+ * lists people only, so an agent is suspended here). It says everything holding it back (suspended, every agent
  * paused, its person's pause, its own pause, a spent budget), each with the
  * way out. Edit controls show only to who may manage this agent: its
  * owners, or whoever manages the team; keys follow the server's rules
@@ -96,7 +101,7 @@ import { agentAccessRead } from '@/lib/agent-access-reads';
 
 type Tab = ProfileTab;
 const TAB_LABELS: Record<Tab, string> = {
-  overview: 'Overview', runs: 'Runs', projects: 'Projects', rules: 'Rules', access: 'Access',
+  overview: 'Overview', runs: 'Runs', projects: 'Projects', rules: 'Rules', billing: 'Billing', access: 'Access',
 };
 
 /** In demo mode a write says it is not saved; answers whether it was stopped. */
@@ -121,8 +126,10 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const agentsPause = useAgentsPause();
   const { taskId: viewingTaskId, openTask, closeTask } = useTaskUrlParam();
   const [openRunId, setOpenRunId] = useState<string | null>(null);
-  const [rulesDirty, setRulesDirty] = useState(false);
-  const guard = useDiscardGuard(rulesDirty, () => router.push('/ai?tab=company'), 'Your edits on Rules are not saved. Leaving discards them.');
+  const [rulesOnlyDirty, setRulesDirty] = useState(false);
+  const [billingDirty, setBillingDirty] = useState(false);
+  const rulesDirty = rulesOnlyDirty || billingDirty;
+  const guard = useDiscardGuard(rulesDirty, () => router.push('/ai?tab=company'), billingDirty ? 'Your edits on Billing are not saved. Leaving discards them.' : 'Your edits on Rules are not saved. Leaving discards them.');
 
   // A development demo server shows the states demo data does not reach (?sample=paused, suspended, ...).
   const sample = isDemoMode && process.env.NODE_ENV === 'development' ? agentSampleOf(searchParams.get('sample')) : null;
@@ -146,7 +153,9 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   // Runs (and the activity on Overview) are row-secured to agents.manage: a
   // viewer without it does not get the tab. Agent notes, on Rules, are for
   // who manages it (the server's rule).
-  const shownTabs = PROFILE_TABS.filter((key) => key !== 'runs' || manageAgents);
+  // Billing: while Client invoicing is on, for who sets billing (the server's rule); with demo data in demo mode.
+  const manageBilling = isDemoMode || (isModuleEnabled(access, 'billing') && hasPermission(access, 'billing.manage'));
+  const shownTabs = PROFILE_TABS.filter((key) => (key !== 'runs' || manageAgents) && (key !== 'billing' || manageBilling));
 
   // Old links named tabs that are now parts of others (Activity, Agent notes, Connect): they land on that part.
   const requested = searchParams.get('tab');
@@ -213,6 +222,17 @@ export function AgentProfile({ agentId }: { agentId: string }) {
     if (await deleteTask(id)) toast('success', 'Moved to Trash', { action: { label: 'Undo', onClick: () => void restoreRecord('tasks', id) } });
   };
 
+  // Suspend: who manages the team (the member update's rule), never in demo. Moved here from Team, which lists people only.
+  // It stops the agent's current work, so it asks first, worded like a person's suspend on Team; then Undo rides on the toast and Reactivate stays in the header's holds.
+  const canSuspend = !isDemoMode && hasPermission(access, 'team.manage');
+  const [confirmSuspend, setConfirmSuspend] = useState(false);
+  const suspend = async () => {
+    if (await updateTeamMember(agentId, { status: 'suspended' })) {
+      invalidateTables(['team_members']);
+      toast('success', `${name} is suspended`, { action: { label: 'Undo', onClick: () => void reactivate() } });
+    }
+  };
+
   const reactivate = async () => {
     if (demoStops(isDemoMode)) return;
     if (await updateTeamMember(agentId, { status: 'active' })) {
@@ -274,10 +294,18 @@ export function AgentProfile({ agentId }: { agentId: string }) {
     </Link>
   ) : undefined;
   // The Pause slot is held at its exact size until the profile says who may use it, so nothing moves under the cursor.
-  const actions = suspended ? undefined : !data ? (detail.loading ? <PauseButtonSkeleton /> : undefined) : canManage ? (
+  const more = canSuspend && !suspended && data ? (
+    <RowActionsMenu
+      label={`More actions for ${name}`}
+      triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
+      actions={[{ label: 'Suspend', icon: <UserX size={14} />, onClick: () => setConfirmSuspend(true), variant: 'danger' }]}
+    />
+  ) : null;
+  const actions = suspended ? undefined : !data ? (detail.loading ? <PauseButtonSkeleton /> : undefined) : canManage || more ? (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {pause.notice && <UndoLine onUndo={() => void pause.undo()} busy={pause.busy}>Paused {pause.notice}.</UndoLine>}
-      <PauseButton paused={pause.paused} busy={pause.busy} onToggle={() => void pause.toggle()} />
+      {canManage && pause.notice && <UndoLine onUndo={() => void pause.undo()} busy={pause.busy}>Paused {pause.notice}.</UndoLine>}
+      {canManage && <PauseButton paused={pause.paused} busy={pause.busy} onToggle={() => void pause.toggle()} />}
+      {more}
     </div>
   ) : undefined;
 
@@ -407,10 +435,13 @@ export function AgentProfile({ agentId }: { agentId: string }) {
             detail={data}
             canManage={canManage}
             canEditLimits={isDemoMode || isWorkspaceOwner}
+            canEditZone={isDemoMode || hasPermission(access, 'team.manage')}
             onDirtyChange={setRulesDirty}
             notes={canManage && !isDemoMode}
           />
         ))}
+
+        {panel('billing', <BillingTab agentId={agentId} agentName={name} onDirtyChange={setBillingDirty} />)}
 
         {panel('access', detail.loading ? <LoadingRows /> : !data ? <Failed onRetry={detail.reload} what="who can use it" /> : (
           <AccessTab
@@ -447,6 +478,15 @@ export function AgentProfile({ agentId }: { agentId: string }) {
       <TaskDetailPanel task={viewingTask} onClose={closeTask} onDelete={(id) => void trashTask(id)} />
       {guard.dialog}
       {agentsPause.confirm}
+      <ConfirmDialog
+        isOpen={confirmSuspend}
+        onClose={() => setConfirmSuspend(false)}
+        onConfirm={() => { setConfirmSuspend(false); void suspend(); }}
+        title={`Suspend ${name}?`}
+        message="Suspending stops its current work. It cannot act until someone who manages the team reactivates it. Its work stays as it is."
+        confirmLabel="Suspend"
+        variant="danger"
+      />
     </div>
   );
 }
@@ -934,16 +974,18 @@ function AgentProjects({ detail, canEdit, suspended, templateLabel, templateLabe
  * (DESIGN.md Rule 8): one save sends whatever changed. Agent notes save as
  * each note does.
  */
-function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes }: {
+function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirtyChange, notes }: {
   detail: AgentDetail;
   canManage: boolean;
   canEditLimits: boolean;
+  /** Its time zone: who manages the team (the member update's rule, as Team > Edit member had it). */
+  canEditZone: boolean;
   /** Told whether anything on this tab is unsaved, for the page's one leave guard. */
   onDirtyChange: (dirty: boolean) => void;
   /** Shows its agent notes (who manages it, outside the demo). */
   notes: boolean;
 }) {
-  const { team } = useApp();
+  const { team, updateTeamMember } = useApp();
   const { isDemoMode } = useDemo();
   const roles = useRead(agentRolesRead(isDemoMode));
   const agent = detail.agent;
@@ -963,9 +1005,25 @@ function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes
   if (!sameLimits(limits.over, savedLimits)) {
     setLimits(sameLimits(limits.draft, limits.over) ? { draft: savedLimits, over: savedLimits } : { draft: limits.draft, over: savedLimits });
   }
+  // Copies at once: for who manages it (people only; the screens are people's).
+  const savedCopies = agent.max_copies ?? 1;
+  const [copies, setCopies] = useState<{ draft: number | ''; over: number }>(() => ({ draft: savedCopies, over: savedCopies }));
+  if (copies.over !== savedCopies) setCopies(copies.draft === copies.over ? { draft: savedCopies, over: savedCopies } : { draft: copies.draft, over: savedCopies });
+  const copiesDirty = canManage && copies.draft !== '' && copies.draft !== savedCopies;
+  // Its time zone (v1 time entries sent without one use it): the store's row, saved through the member update.
+  const savedZone = team.find((m) => m.id === agent.id)?.timezone || 'UTC';
+  const [zone, setZone] = useState(() => ({ draft: savedZone, over: savedZone }));
+  if (zone.over !== savedZone) setZone(zone.draft === zone.over ? { draft: savedZone, over: savedZone } : { draft: zone.draft, over: savedZone });
+  const zoneDirty = canEditZone && zone.draft !== savedZone;
+  const zoneOptions = useMemo<SelectOption[]>(() => timeZoneChoices(Date.now(), zone.draft).map((choice) => ({
+    value: choice.id,
+    label: choice.label,
+    detail: [choice.longName, choice.region].filter(Boolean).join(' · ') || undefined,
+    keywords: timeZoneKeywords(choice),
+  })), [zone.draft]);
   const profileDirty = !sameProfileForm(draft, saved);
   const limitsDirty = showLimits && canEditLimits && !sameLimits(limits.draft, savedLimits);
-  const dirty = profileDirty || limitsDirty;
+  const dirty = profileDirty || limitsDirty || copiesDirty || zoneDirty;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
@@ -985,6 +1043,8 @@ function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes
   const discard = () => {
     setForm(startProfileForm(saved));
     setLimits({ draft: savedLimits, over: savedLimits });
+    setCopies({ draft: savedCopies, over: savedCopies });
+    setZone({ draft: savedZone, over: savedZone });
   };
   const save = async () => {
     if (blocked) return;
@@ -992,7 +1052,8 @@ function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes
     setBusy(true);
     const submitted = trimmedProfileForm(draft);
     try {
-      await patchAgent(agent.id, {
+      if (zoneDirty && !(await updateTeamMember(agent.id, { timezone: zone.draft }))) throw new Error('Its time zone did not save');
+      if (profileDirty || limitsDirty || copiesDirty) await patchAgent(agent.id, {
         ...(profileDirty ? {
           name: submitted.name,
           title: submitted.title || null,
@@ -1001,6 +1062,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes
           rules: rulesRequestFrom(submitted.rules, detail.rules),
         } : {}),
         ...(limitsDirty ? { limits: limitsBody(limits.draft) } : {}),
+        ...(copiesDirty ? { max_copies: copies.draft } : {}),
       });
       if (profileDirty) setForm((f) => savedProfileForm(f, submitted));
       toast('success', 'Saved');
@@ -1021,6 +1083,18 @@ function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes
               <TextInput label="Name" value={draft.name} onChange={(name) => set({ name })} disabled={!canManage} error={!draft.name.trim() ? 'Give it a name.' : undefined} maxLength={80} placeholder="Nova" />
               <TextInput label="Title" value={draft.title} onChange={(title) => set({ title })} disabled={!canManage} maxLength={80} placeholder="Head of support" />
             </div>
+            <Select
+              label="Time zone"
+              visibleLabel="Time zone"
+              description="Time it logs without a time zone is read in this one"
+              searchable
+              value={zone.draft}
+              onChange={(value) => setZone((z) => ({ ...z, draft: value }))}
+              options={zoneOptions}
+              disabled={!canEditZone}
+              placeholder="Search a city or offset, like UTC-7"
+              emptyText="No time zone matches. Try a city or an offset like UTC+2."
+            />
             <div>
               <TextInput label="Role" description="For people, to find and group agents" value={draft.role} onChange={(role) => set({ role })} disabled={!canManage} error={roleProblem ?? undefined} placeholder="builder" maxLength={40} />
               {canManage && suggestions.length > 0 && (
@@ -1060,6 +1134,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, onDirtyChange, notes
           usage={detail.usage}
           pausedAt={agent.paused_at ?? null}
           canEditLimits={canEditLimits}
+          copies={{ value: copies.draft, onChange: (value) => setCopies((c) => ({ ...c, draft: value })), canEdit: canManage, live: detail.copies ?? null }}
           draft={limits.draft}
           onDraft={(next) => setLimits((l) => ({ ...l, draft: next(l.draft) }))}
         />

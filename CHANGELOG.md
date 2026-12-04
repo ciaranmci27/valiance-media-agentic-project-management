@@ -9,6 +9,23 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.71 (2026-12-03)
+
+### Added
+
+- Copies at once: each agent has a limit on how many copies of it may work at the same time (Limits on its page, 1 for new agents). A run, a task claim or a timer from one copy past the limit is refused with `copies_limit_reached`. Existing agents start at the most copies they have run at once.
+- Each copy keeps its own timer (`instance_id` on time entries), so copies working in parallel are each billed for their own time.
+- An agent's Billing tab (Owners and whoever manages billing): whether it bills, its own hourly rate or each project's, and every project or only chosen ones. `GET` and `PUT /api/v1/agents/{id}/billing`, MCP `get_agent_billing` and `set_agent_billing`; people only. Agents with client time in the last 180 days or a pay rate keep billing every project; others start with billing off. The home project is never offered.
+- Invoices and client reports show one line per task with its total hours, and a note such as "2 copies worked in parallel" where copies overlapped.
+
+### Changed
+
+- Team lists people only. Everything about an agent (rules, MCP profile, billing multiplier, access) lives on its own page in AI Agents, and an agent's name links there for whoever may open it.
+
+### Database
+
+- `supabase/migrations/20261204100000_agent_parallel_billing.sql`
+
 ## 2.0.70 (2026-12-03)
 
 ### Changed

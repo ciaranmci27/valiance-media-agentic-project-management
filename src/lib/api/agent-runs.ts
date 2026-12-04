@@ -22,6 +22,7 @@ import { postgrestList, trashedProjectIds } from '@/lib/supabase/trash';
 import { accessAllows, accessAllowsProject, apiKeyAllows, resolveMemberAccess } from './access';
 import { requireAgentsEnabled } from './agents';
 import { afterResponse } from './after-response';
+import { enforceCopiesLimit } from './agent-copies';
 import { checkBudgetAfterUsage, enforceRunSpend, enforceRunStart, runSpendCap, runSpendExceeded } from './agent-limits';
 import { gateAgentWork, notifyAgentManagers } from './agent-access';
 import { assertProjectWritable } from './request-gate';
@@ -531,6 +532,9 @@ export async function startRun(ctx: RunsContext, input: StartAgentRunInput): Pro
     const cap = await runSpendCap(ctx.db, agentId);
     if (cap !== null && input.cost_usd * 100 > cap) throw runSpendExceeded('', input.cost_usd, cap, false);
   }
+  // A new copy past the agent's copies at once: 409 copies_limit_reached.
+  // Last before the write: a copy let in holds its place until the run is made.
+  const releaseCopy = await enforceCopiesLimit(ctx.db, agentId, input.instance_id, 'run');
 
   const row: Row = {
     ...fieldsFrom(input, null),
@@ -555,6 +559,7 @@ export async function startRun(ctx: RunsContext, input: StartAgentRunInput): Pro
     }
     throw runWriteError(error);
   }
+  await releaseCopy();
   return { run: await presentRun(ctx.db, data as Row), created: true };
 }
 

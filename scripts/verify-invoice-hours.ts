@@ -15,6 +15,7 @@ import {
   heldRangesFromInvoices,
   type UnpaidHoursLineItemDraft,
 } from '../src/lib/invoice-utils';
+import { hoursAtRatesNote } from '../src/lib/invoice-summary';
 import type { ProjectInvoice } from '../src/lib/types';
 import { createDraftingDatabase } from './invoice-drafting-db';
 
@@ -51,7 +52,27 @@ interface Entry {
   id: string; start_time: string; end_time: string; hours: number; hourly_rate: number;
 }
 
+// The Billing tab's Totals note names the rates the hours really bill at:
+// an agent's own rate is not the project's.
+function checkRateNote() {
+  const usd = (n: number) => `$${n}`;
+  const hrs = (n: number) => `${n}h`;
+  const entry = (hours: number, hourly_rate: number | null) => ({ hours, hourly_rate });
+  const cases: [string, ReturnType<typeof entry>[], string][] = [
+    ['one rate', [entry(4, null), entry(3, 150)], '7h at $150/hr'],
+    ['only an agent rate', [entry(2, 120)], '2h at $120/hr'],
+    ['two rates, most hours first', [entry(2, 120), entry(5, null)], '5h at $150/hr, 2h at $120/hr'],
+    ['three rates', [entry(5, null), entry(2, 120), entry(1, 90)], '8h across 3 rates'],
+    ['no hours', [], '0h at $150/hr'],
+  ];
+  for (const [label, entries, want] of cases) {
+    const got = hoursAtRatesNote(entries, 150, usd, hrs);
+    check(`rate note: ${label}`, got === want, got);
+  }
+}
+
 async function main() {
+  checkRateNote();
   const db = await createDraftingDatabase();
   const owner = randomUUID();
   await db.query("INSERT INTO team_members(id, name, role, timezone) VALUES ($1, 'Owner', 'owner', 'UTC')", [owner]);

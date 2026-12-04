@@ -18,13 +18,27 @@ import { useDemo } from '@/lib/demo-context';
 import InviteMemberModal from '@/components/team/InviteMemberModal';
 import { MemberStatusChip, RoleChip } from '@/components/team/member-chips';
 import { useMemberActions } from '@/components/team/member-actions';
-import { agentPageHref } from '@/lib/ai-home';
+import { useAuth } from '@/lib/auth-context';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { aiHomeHref } from '@/lib/ai-home';
 
-// An agent's row opens its own page in AI (who can use it, what it may do, its keys); a person's opens their profile.
-const profileHref = (member: TeamMember) => (member.role === 'agent' ? agentPageHref(member.id) : `/team/${member.id}`);
+type PersonRole = Exclude<TeamMember['role'], 'agent'>;
+const ROLE_RANK: Record<PersonRole, number> = { owner: 0, admin: 1, member: 2, guest: 3 };
+const isPerson = (member: TeamMember): member is TeamMember & { role: PersonRole } => member.role !== 'agent';
 
+/**
+ * Team: the workspace's people (Owners, Admins, Members, Guests). AI agents
+ * are not people: they live in AI Agents, each on its own page, and stay
+ * wherever work is assigned. The header's count links there.
+ */
 export default function TeamPage() {
-  const { team, upsertLocalTeamMember, tasks, filters, setFilters } = useApp();
+  const { team: everyone, upsertLocalTeamMember, tasks, filters, setFilters } = useApp();
+  const { access } = useAuth();
+  const team = everyone.filter(isPerson);
+  // Company agents only: a personal assistant belongs to its person, not the agent team.
+  const agentCount = everyone.filter((m) => m.role === 'agent' && !m.delegate_of).length;
+  // The agents' home is for who manages agents (lib/ai-home, aiHomeAccess); guests never get there.
+  const seesAgents = isModuleEnabled(access, 'agents') && hasPermission(access, 'agents.manage') && access?.role !== 'guest';
   const { isDemoMode } = useDemo();
   const router = useRouter();
   const [isInviteOpen, setIsInviteOpen] = useState(false);
@@ -39,13 +53,6 @@ export default function TeamPage() {
   };
 
   const searchLower = filters.search.toLowerCase();
-  const roleRank: Record<TeamMember['role'], number> = {
-    owner: 0,
-    admin: 1,
-    member: 2,
-    agent: 3,
-    guest: 4,
-  };
   const filtered = (
     filters.search
       ? team.filter(
@@ -57,11 +64,11 @@ export default function TeamPage() {
   )
     // Suspended people sink below everyone active, so a long list leads with who can work.
     .sort((a, b) => Number(a.status === 'suspended') - Number(b.status === 'suspended')
-      || roleRank[a.role] - roleRank[b.role] || a.name.localeCompare(b.name));
+      || ROLE_RANK[a.role] - ROLE_RANK[b.role] || a.name.localeCompare(b.name));
 
   const nameLink = (m: TeamMember, className: string) => (
     <Link
-      href={profileHref(m)}
+      href={`/team/${m.id}`}
       onClick={(e) => e.stopPropagation()}
       className={`font-semibold text-white hover:text-brand-300 transition-colors truncate focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded ${className}`}
     >
@@ -165,7 +172,20 @@ export default function TeamPage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Team"
-        subtitle={<span className="hidden sm:inline">{team.length} {team.length === 1 ? 'person' : 'people'}</span>}
+        subtitle={(
+          <span className="hidden sm:inline">
+            {team.length} {team.length === 1 ? 'person' : 'people'}
+            {/* Agents are not people: the count says where they are, for who can open them. */}
+            {seesAgents && agentCount > 0 && (
+              <>
+                {' · '}
+                <Link href={aiHomeHref('company')} className="rounded text-brand-300 transition-colors hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                  {agentCount} AI {agentCount === 1 ? 'agent' : 'agents'} in AI Agents
+                </Link>
+              </>
+            )}
+          </span>
+        )}
         searchPlaceholder="Search people"
         actions={
           <div className="flex gap-2">
@@ -199,7 +219,7 @@ export default function TeamPage() {
             pageSize={SHOW_MORE_STEP}
             noun="people"
             keyExtractor={(m) => m.id}
-            onRowClick={(m) => router.push(profileHref(m))}
+            onRowClick={(m) => router.push(`/team/${m.id}`)}
             emptyState="No people match your search"
             mobileCard={mobileCard}
           />

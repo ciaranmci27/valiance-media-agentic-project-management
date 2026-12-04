@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { computeNeedsYou } from '@/lib/autonomy';
 import { buildAgentNeedsYou } from '@/lib/agents-tab';
 import {
-  AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, aiHomeAccess, aiTabFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
+  AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
   hubOrder, legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
   myHubItems, orgChartRows, orgChartSplit, orgPresence, type AiHomeViewer, type HubItem,
 } from '@/lib/ai-home';
@@ -88,6 +88,18 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     AI_SECTION_HREFS['chat-accounts'] === '/ai?tab=assistant#chat-accounts' && AI_SECTION_HREFS['linked-accounts'] === '/ai?tab=assistant#chat-accounts');
   check('chat apps moved to Setup', AI_SECTION_HREFS['chat-connections'] === '/ai?tab=setup#chat-connections');
   check('an agent page link names the Access tab', agentPageHref('abc', 'access') === '/ai/agents/abc?tab=access');
+
+  // Team is people: an agent's name goes to its own page only for who can open it (the /ai/agents gate), else its read-only Team profile.
+  const manager = { agentsOn: true, manageAgents: true };
+  check('member link: a person always opens their Team profile', memberPageHref({ id: 'p1', role: 'member' }, manager) === '/team/p1');
+  check('member link: an agent opens its page for who manages agents', memberPageHref({ id: 'a1', role: 'agent' }, manager) === '/ai/agents/a1');
+  check('member link: anyone else gets the agent\'s Team profile (which sends its owners on)', memberPageHref({ id: 'a1', role: 'agent' }, { agentsOn: true, manageAgents: false }) === '/team/a1');
+  check('member link: with the agents module off an agent stays on Team', memberPageHref({ id: 'a1', role: 'agent' }, { agentsOn: false, manageAgents: true }) === '/team/a1');
+  check('team profile: an agent goes to its page for a manager of agents', agentPageOpens({ agentsOn: true, manageAgents: true, isOwner: null }) === true);
+  check('team profile: and for its owner, once the read says so', agentPageOpens({ agentsOn: true, manageAgents: false, isOwner: true }) === true
+    && agentPageOpens({ agentsOn: true, manageAgents: false, isOwner: undefined }) === false);
+  check('team profile: anyone else keeps the read-only profile', agentPageOpens({ agentsOn: true, manageAgents: false, isOwner: false }) === false);
+  check('team profile: with the module off nobody leaves Team', agentPageOpens({ agentsOn: false, manageAgents: true, isOwner: true }) === false);
   check('an unknown Company AI view opens Agents', companyViewFrom('nope') === 'agents' && companyViewFrom('runs') === 'runs');
   check('company knowledge has its own Company AI view', COMPANY_KNOWLEDGE_HREF === '/ai?tab=company&view=knowledge' && companyViewFrom('knowledge') === 'knowledge');
 
