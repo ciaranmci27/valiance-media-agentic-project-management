@@ -28,6 +28,12 @@ import {
  *
  * A link goes as Slack's <url|label> on its own line.
  *
+ * Working: a bot cannot type in Slack, so while an agent works on a request
+ * (claimed) the person's message carries an :eyes: reaction, swapped for
+ * :white_check_mark: when the answer goes out and removed when the request
+ * is marked handled or released. It needs the reactions:write scope; without
+ * it nothing shows and nothing fails.
+ *
  * Broadcast mentions in what is sent (<!channel>, <!here>, <!everyone>,
  * <!subteam^...>) become plain text, so an agent never notifies a whole
  * channel or group; a person's <@U...> stays, which replies use on purpose.
@@ -35,6 +41,9 @@ import {
 
 const SLACK_API = 'https://slack.com/api';
 const MAX_SKEW_SECONDS = 5 * 60;
+/** The reaction on a request while an agent works on it, and the one its answer leaves. */
+export const WORKING_REACTION = 'eyes';
+export const DONE_REACTION = 'white_check_mark';
 /** A Slack conversation id: channels C, private channels G, DMs D. */
 const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
 
@@ -160,6 +169,27 @@ export const slackAdapter: ChatAdapter = {
       channel: input.conversationId, ts: input.messageId, text: slackEscape(input.text), blocks: [],
     }, auth(credentials));
     if (answer.ok !== true) throw refused(answer, 'Slack did not change the message');
+  },
+
+  // Slack bots cannot type. While an agent works, its request carries an
+  // :eyes: reaction (reactions:write); the answer swaps it for a tick.
+  // A connection without the scope (missing_scope) simply shows nothing.
+  async markWorking(credentials, target) {
+    const answer = await postJson('slack', `${SLACK_API}/reactions.add`, { channel: target.conversationId, timestamp: target.messageId, name: WORKING_REACTION }, auth(credentials));
+    if (answer.ok !== true && answer.error !== 'already_reacted') throw refused(answer, 'Slack did not add the reaction');
+  },
+
+  async clearWorking(credentials, target, outcome) {
+    const answer = await postJson('slack', `${SLACK_API}/reactions.remove`, { channel: target.conversationId, timestamp: target.messageId, name: WORKING_REACTION }, auth(credentials));
+    if (answer.ok !== true) {
+      if (answer.error === 'no_reaction') return false;
+      throw refused(answer, 'Slack did not remove the reaction');
+    }
+    if (outcome === 'replied') {
+      const done = await postJson('slack', `${SLACK_API}/reactions.add`, { channel: target.conversationId, timestamp: target.messageId, name: DONE_REACTION }, auth(credentials));
+      if (done.ok !== true && done.error !== 'already_reacted') throw refused(done, 'Slack did not add the reaction');
+    }
+    return true;
   },
 
   async openDirect(credentials, userId) {

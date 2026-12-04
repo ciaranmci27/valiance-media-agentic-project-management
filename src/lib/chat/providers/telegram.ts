@@ -22,6 +22,9 @@ import {
  * handed out). Telegram's bots download at most 20 MB.
  *
  * A link goes as an inline keyboard url button under the last part.
+ *
+ * Working: sendChatAction typing shows "typing..." for about 5 seconds; an
+ * agent's worker repeats it (lib/chat/working.ts).
  */
 
 const TELEGRAM_API = 'https://api.telegram.org';
@@ -161,6 +164,21 @@ export const telegramAdapter: ChatAdapter = {
       reply_markup: { inline_keyboard: [] },
     });
     if (answer.ok !== true) throw refused(answer, 'Telegram did not change the message');
+  },
+
+  // "typing..." under the chat's name for about 5 seconds (or until the bot sends a message).
+  typing: {
+    lastsSeconds: 5,
+    repeatSeconds: 4,
+    async send(credentials, target) {
+      const answer = await postJson('telegram', botUrl(credentials.bot_token, 'sendChatAction'), {
+        chat_id: target.conversationId,
+        action: 'typing',
+        // A forum topic: the action shows in that topic.
+        ...(target.threadId && /^\d+$/.test(target.threadId) ? { message_thread_id: Number(target.threadId) } : {}),
+      });
+      if (answer.ok !== true) throw refused(answer, 'Telegram refused the typing action');
+    },
   },
 
   async openDirect(_credentials, userId) {

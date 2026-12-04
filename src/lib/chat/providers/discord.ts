@@ -64,6 +64,9 @@ import {
  * and tried once more.
  *
  * A link goes as a masked link, [label](<url>), on its own line.
+ *
+ * Working: POST /channels/{id}/typing shows "<bot> is typing..." for about
+ * 10 seconds; an agent's worker repeats it (lib/chat/working.ts).
  */
 
 const DISCORD_API = 'https://discord.com/api/v10';
@@ -110,7 +113,7 @@ export function relaySignatureHeader(secret: string, body: string, timestampSeco
 interface Answer { status: number; json: Loose; }
 
 /** One Discord call, rate limits honoured; never throws a raw network error or names the token. */
-async function call(method: string, path: string, options: { token?: string; body?: unknown } = {}): Promise<Answer> {
+async function call(method: string, path: string, options: { token?: string; body?: unknown; noRetry?: boolean } = {}): Promise<Answer> {
   const url = path.startsWith('https://') ? path : `${DISCORD_API}${path}`;
   for (let attempt = 0; ; attempt++) {
     let response: Response;
@@ -132,7 +135,7 @@ async function call(method: string, path: string, options: { token?: string; bod
     if (response.status !== 429) return { status: response.status, json };
     const seconds = Number(json?.retry_after ?? response.headers.get('retry-after') ?? NaN);
     const waitMs = Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : MAX_RETRY_WAIT_MS + 1;
-    if (attempt >= MAX_RETRIES || waitMs > MAX_RETRY_WAIT_MS) {
+    if (options.noRetry || attempt >= MAX_RETRIES || waitMs > MAX_RETRY_WAIT_MS) {
       throw new ChatProviderError('discord', 'rate_limited', `Discord is rate limiting this bot. Try again in ${Number.isFinite(seconds) ? Math.ceil(seconds) : 'a few'} seconds.`);
     }
     await discordTiming.sleep(waitMs);
@@ -282,6 +285,19 @@ export const discordAdapter: ChatAdapter = {
       replyToMessageId: typeof replied?.id === 'string' ? replied.id
         : typeof message.message_reference?.message_id === 'string' ? message.message_reference.message_id : null,
     };
+  },
+
+  // "<bot> is typing..." in the channel (or thread) for about 10 seconds, or until the bot posts.
+  // A typing call never waits out a rate limit: the next repeat tries again.
+  typing: {
+    lastsSeconds: 10,
+    repeatSeconds: 8,
+    async send(credentials, target) {
+      const channel = target.threadId ?? target.conversationId;
+      if (!SNOWFLAKE.test(channel)) throw new ChatProviderError('discord', 'bad_channel', 'Discord channel ids are numbers');
+      const answer = await call('POST', `/channels/${channel}/typing`, { token: credentials.bot_token, noRetry: true });
+      if (answer.status < 200 || answer.status >= 300) throw refused(answer, 'Discord refused the typing indicator');
+    },
   },
 
   async send(credentials, original): Promise<SendResult> {

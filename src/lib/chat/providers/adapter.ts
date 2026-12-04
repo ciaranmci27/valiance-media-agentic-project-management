@@ -203,6 +203,25 @@ export interface ChatAdapter {
   acknowledge?(credentials: ChatCredentials, callbackId: string, text: string): Promise<void>;
   /** Replaces a sent message's text and takes its buttons away. */
   editMessage?(credentials: ChatCredentials, input: { conversationId: string; messageId: string; text: string }): Promise<void>;
+  /**
+   * "Agent is working", the provider's way, while an agent works on a
+   * request (lib/chat/working.ts). Every call is best effort: a refusal is a
+   * ChatProviderError the caller swallows.
+   * typing: a typing indicator in the conversation that the provider shows
+   * for typing.lastsSeconds; the agent's worker repeats it every
+   * typing.repeatSeconds while it works (Telegram's chat action, Discord's
+   * typing). markWorking and clearWorking: a mark on the person's message
+   * that stays until cleared, for a provider whose bots cannot type (Slack:
+   * an :eyes: reaction). clearWorking answers whether a mark was there, and
+   * on a reply swaps it for a done mark.
+   */
+  typing?: {
+    lastsSeconds: number;
+    repeatSeconds: number;
+    send(credentials: ChatCredentials, target: { conversationId: string; threadId: string | null }): Promise<void>;
+  };
+  markWorking?(credentials: ChatCredentials, target: { conversationId: string; messageId: string }): Promise<void>;
+  clearWorking?(credentials: ChatCredentials, target: { conversationId: string; messageId: string }, outcome: 'replied' | 'handled' | 'released'): Promise<boolean>;
 }
 
 /** A provider refused or failed: code is the provider's own error word, never a token. */

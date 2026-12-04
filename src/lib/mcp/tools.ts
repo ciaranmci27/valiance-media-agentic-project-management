@@ -2736,6 +2736,23 @@ export const PM_TOOLS: PmTool[] = [
     request: ({ conversation_id, ...body }) => ({ params: { id: conversation_id }, body }),
   }),
   routeTool({
+    name: 'send_chat_typing',
+    lead: 'Show "typing..." in a chat while you work on it.',
+    detail: 'One typing indicator in the conversation (a message\'s chat_conversation_id): Telegram shows it about 5 seconds, Discord about 10. Claiming or extending already sends one; repeat this every repeat_after_seconds (4 on Telegram, 8 on Discord) until you reply. At most one per conversation every 3 seconds: sooner answers sent false, reason rate_limited. Slack cannot show typing (sent false, not_supported): your claim puts an :eyes: reaction on the request instead. 409 message_done when everything there is answered or handled; claimed_by_other while someone else leases it.',
+    input: z.object({
+      conversation_id: id('conversation_id'),
+      instance_id: z.string().min(1).max(100).optional().describe('Your worker doing the work; left out, you'),
+    }).strict(),
+    permission: 'notifications.manage_own',
+    agentsOnly: true,
+    chatAgentsOnly: true,
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/chat/conversations/{id}/typing',
+    idempotent: true,
+    request: ({ conversation_id, ...body }) => ({ params: { id: conversation_id }, body }),
+  }),
+  routeTool({
     name: 'get_host_key_agents',
     lead: 'List the agents a host key serves.',
     detail: "An Owner's only. A host key carries agents.host alone and is an Owner's: the server that runs some agents' workers reads their events and holds their leases with it.",

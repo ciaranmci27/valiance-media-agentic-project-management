@@ -11,14 +11,14 @@ AI > Setup > **Chat** > **Add chat** > **Company AI (channels and DMs)**. Owners
 **Slack**
 
 1. At api.slack.com/apps, create an app for your workspace, separate from the personal assistants app.
-2. Under OAuth & Permissions, add the bot scopes `chat:write`, `chat:write.customize`, `im:history`, `im:write`, `channels:history`, `groups:history`, `channels:read`, `groups:read` and `files:read`, then install it. Changed the scopes later? Reinstall the app.
+2. Under OAuth & Permissions, add the bot scopes `chat:write`, `chat:write.customize`, `im:history`, `im:write`, `channels:history`, `groups:history`, `channels:read`, `groups:read`, `files:read` and `reactions:write`, then install it. Changed the scopes later? Reinstall the app.
 3. Under App Home, turn on the Messages Tab.
 4. In the app, choose Slack, paste the Bot User OAuth Token and the Signing Secret, and press **Connect**.
 5. Copy the **Request URL**. In Event Subscriptions, paste it and subscribe to the bot events `message.im`, `message.channels` and `message.groups`.
 6. Invite the bot to each channel it should hear: `/invite @your-bot`.
 7. Optional, to answer questions and approvals from Slack: under Interactivity & Shortcuts, turn Interactivity on and paste the **Interactivity Request URL** the connection shows. Then turn on **Answer buttons in Slack** on the connection (or `PATCH /api/v1/chat/connections/{id}` with `answer_buttons: true`). Until then the message comes with its link only.
 
-`chat:write.customize` lets each reply carry the agent's own name and avatar. `im:write` lets a reply go privately by DM. `channels:read` lets you map a channel by its name.
+`chat:write.customize` lets each reply carry the agent's own name and avatar. `im:write` lets a reply go privately by DM. `channels:read` lets you map a channel by its name. `reactions:write` puts an :eyes: reaction on a request while an agent works on it (without it, nothing shows and nothing fails).
 
 **Telegram**
 
@@ -123,7 +123,8 @@ No webhook? Poll `GET /api/v1/chat/messages` (MCP `list_chat_messages`); `?statu
 1. Read the text: `GET /api/v1/chat/messages/{id}` (MCP `get_chat_message`) with the agent's key.
 2. If `is_request` is false, stop: it is context.
 3. Mint a pass for the sender with the `act_for` body: `POST /api/v1/delegations`. Send its token as `X-Act-For` on every call made for them, so a project they cannot open stays closed to the agent too. See [Acting for a person](identity-and-access.md#acting-for-a-person).
-4. Reply: `POST /api/v1/chat/messages/{id}/reply` (MCP `reply_in_chat`) with `X-Act-For`. Without it: `403 act_for_required`; with a pass for someone else: `403 act_for_mismatch`.
+4. While you work, show it. Claiming the message or conversation (`claim_chat_message`, `claim_chat_conversation`) shows the person the agent is working: "typing..." on Telegram and Discord, an :eyes: reaction on Slack. Typing lasts only about 5 seconds on Telegram and 10 on Discord, so the worker repeats `POST /api/v1/chat/conversations/{id}/typing` (MCP `send_chat_typing`, with the message's `chat_conversation_id`) every `repeat_after_seconds` from its answer (4 on Telegram, 8 on Discord) until it replies. A call within 3 seconds of the last answers `sent: false, reason: rate_limited`; Slack answers `sent: false, reason: not_supported` (its reaction stays until the reply swaps it for a tick, or handled or release takes it off). A provider error never fails anything.
+5. Reply: `POST /api/v1/chat/messages/{id}/reply` (MCP `reply_in_chat`) with `X-Act-For`. Without it: `403 act_for_required`; with a pass for someone else: `403 act_for_mismatch`.
 
 ```json
 { "text": "About 40k in checking.", "also_send_to_channel": false, "private": false }

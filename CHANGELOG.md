@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.75 (2026-12-03)
+
+### Added
+
+- Chat shows that an agent is working on a request. Telegram and Discord show typing when an agent claims or extends a request; Slack marks the request with an eyes reaction, swapped for a check mark on the reply. A Slack connection needs the `reactions:write` scope for it; without it nothing shows and nothing fails.
+- `POST /api/v1/chat/conversations/{id}/typing` and MCP `send_chat_typing`: send the indicator once (at most one per conversation every 3 seconds). The answer says how long it lasts and when to send it again (`repeat_after_seconds`), so an agent's worker repeats it while it works.
+
+### Changed
+
+- Confirm dialogs keep each button label on one line; the buttons stack, the action on top, when a label is too long to sit beside Cancel.
+
 ## 2.0.74 (2026-12-03)
 
 ### Added

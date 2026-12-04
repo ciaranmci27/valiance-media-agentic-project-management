@@ -6,6 +6,25 @@ import { forbidden } from '@/lib/api/errors';
 import { hostedAgent, isHostKey } from '@/lib/api/host-keys';
 import { requireCaller } from './messages';
 import { chatClaim, type ChatClaimAction, type ChatClaimInput, type ChatClaimSubject } from './claims';
+import { signalWorkingAfterLease } from './working';
+
+/**
+ * The agent a chat lease or typing call acts for: an agent's own key acts
+ * for itself; a host key (agents.host) for the agent it names in agent_id,
+ * one it serves.
+ */
+export async function chatLeaseAgent(
+  { supabase, access, scopes, teamMemberId, principalId, apiKeyId }: Pick<ApiContext<unknown, unknown>, 'supabase' | 'access' | 'scopes' | 'teamMemberId' | 'principalId' | 'apiKeyId'>,
+  agentIdInput: string | undefined,
+): Promise<string> {
+  if (isHostKey(scopes)) return (await hostedAgent(supabase, apiKeyId, agentIdInput)).memberId;
+  requireAgentsEnabled(access);
+  await requireCaller(supabase, { memberId: teamMemberId, access, principalId });
+  if (agentIdInput && agentIdInput.toLowerCase() !== teamMemberId) {
+    throw forbidden('An agent leases chat for itself: leave agent_id out', { reason: 'own_lease_only', hint: 'agent_id is for a host key (agents.host) leasing for an agent it serves.' });
+  }
+  return teamMemberId;
+}
 
 /**
  * The six chat lease routes, one shape: POST /api/v1/chat/messages/{id}/claim
@@ -14,22 +33,17 @@ import { chatClaim, type ChatClaimAction, type ChatClaimInput, type ChatClaimSub
  * worker); a host key (agents.host) leases for an agent it serves (agent_id),
  * in that agent's name. Each route file wraps it in withApi with
  * chatClaimSchema and the permissions notifications.manage_own or agents.host.
+ * Claim and extend also show the person the agent is working (lib/chat/working.ts).
  */
 export function chatClaimHandler(subject: ChatClaimSubject, action: ChatClaimAction) {
   const base = subject === 'message' ? 'messages' : 'conversations';
-  return async ({ supabase, params, body, access, scopes, teamMemberId, principalId, apiKeyId }: ApiContext<ChatClaimInput, { id: string }>) => {
+  return async (ctx: ApiContext<ChatClaimInput, { id: string }>) => {
+    const { supabase, params, body, apiKeyId, teamMemberId } = ctx;
     const input = body ?? {};
-    let agentId = teamMemberId;
-    if (isHostKey(scopes)) {
-      agentId = (await hostedAgent(supabase, apiKeyId, input.agent_id)).memberId;
-    } else {
-      requireAgentsEnabled(access);
-      await requireCaller(supabase, { memberId: teamMemberId, access, principalId });
-      if (input.agent_id && input.agent_id.toLowerCase() !== teamMemberId) {
-        throw forbidden('An agent leases chat for itself: leave agent_id out', { reason: 'own_lease_only', hint: 'agent_id is for a host key (agents.host) leasing for an agent it serves.' });
-      }
-    }
+    const agentId = await chatLeaseAgent(ctx, input.agent_id);
     const result = await chatClaim(supabase, agentId, subject, params.id, action, input);
+    // The person sees the agent working (typing, or Slack's reaction), best effort, after the answer.
+    signalWorkingAfterLease(supabase, agentId, subject, params.id, action);
     // Extending is a heartbeat: not written to the audit log, as for tasks.
     if (action !== 'extend') {
       logAudit(supabase, {

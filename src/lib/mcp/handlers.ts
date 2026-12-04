@@ -102,6 +102,7 @@ import * as chatConversation from '@/app/api/v1/chat/conversations/[id]/route';
 import * as chatConversationClaim from '@/app/api/v1/chat/conversations/[id]/claim/route';
 import * as chatConversationExtend from '@/app/api/v1/chat/conversations/[id]/extend/route';
 import * as chatConversationRelease from '@/app/api/v1/chat/conversations/[id]/release/route';
+import * as chatConversationTyping from '@/app/api/v1/chat/conversations/[id]/typing/route';
 import * as apiKeyAgents from '@/app/api/v1/api-keys/[id]/agents/route';
 import * as events from '@/app/api/v1/events/route';
 import * as assistantSetups from '@/app/api/v1/assistant-setups/route';
@@ -265,6 +266,7 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/chat/conversations/{id}/claim': chatConversationClaim,
   '/api/v1/chat/conversations/{id}/extend': chatConversationExtend,
   '/api/v1/chat/conversations/{id}/release': chatConversationRelease,
+  '/api/v1/chat/conversations/{id}/typing': chatConversationTyping,
   '/api/v1/api-keys/{id}/agents': apiKeyAgents,
   '/api/v1/events': events,
   '/api/v1/assistant-setups': assistantSetups,

@@ -6,6 +6,7 @@ import { connectionKind, loadConnection, openCredentials, storeCredentials } fro
 import { chatAdapter, ChatProviderError } from './providers';
 import { CHAT_ATTACHMENT_KINDS, type AssistantChatMessage, type ChatActFor, type ChatAttachmentView, type ChatChannelInfo, type ChatConnectionKind, type ChatReplyInput } from './types';
 import { assertChatLease, ensureConversation, messageLease } from './claims';
+import { clearWorkingAfter } from './working';
 
 /**
  * What an agent does with chat: reads the messages routed to it (the poll,
@@ -423,6 +424,8 @@ export async function replyToMessage(
     throw new ApiError(502, 'BAD_GATEWAY', failure.message, { reason: 'provider_refused', provider: failure.provider, code: failure.code });
   }
   await service.from('chat_messages').update({ status: 'replied', handled_at: new Date().toISOString() }).eq('id', message.id);
+  // Slack's "working" reaction on the request becomes a tick, best effort, after the answer.
+  clearWorkingAfter(service, message, 'replied');
   return { id: (data as Row).id, status: 'sent', external_message_id: externalId, reply_to: message.id, conversation_id: conversationId, private: goesPrivate };
 }
 
@@ -435,5 +438,7 @@ export async function markMessageHandled(service: SupabaseClient, caller: ChatCa
   await assertChatLease(service, message, caller.memberId, instanceId);
   const { error } = await service.from('chat_messages').update({ status: 'handled', handled_at: new Date().toISOString() }).eq('id', message.id);
   if (error) fail(error);
+  // Nothing is posted for a request handled without a reply; Slack's "working" reaction just comes off.
+  clearWorkingAfter(service, message, 'handled');
   return { id: message.id, status: 'handled' };
 }

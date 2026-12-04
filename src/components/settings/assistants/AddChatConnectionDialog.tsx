@@ -35,11 +35,12 @@ export const SLACK_EVENTS: Record<ChatConnectionKind, string> = {
  * The Slack bot scopes each kind needs. chat:write.customize lets replies
  * carry the agent's name and avatar; im:write lets the app open a DM (a
  * morning digest, a private reply); files:read lets an agent read a file
- * someone sends.
+ * someone sends; reactions:write shows an :eyes: reaction while an agent
+ * works on a message.
  */
 export const SLACK_SCOPES: Record<ChatConnectionKind, string> = {
-  personal: 'chat:write, chat:write.customize, im:history, im:write and files:read',
-  company: 'chat:write, chat:write.customize, im:history, im:write, channels:history, groups:history, channels:read, groups:read and files:read',
+  personal: 'chat:write, chat:write.customize, im:history, im:write, files:read and reactions:write',
+  company: 'chat:write, chat:write.customize, im:history, im:write, channels:history, groups:history, channels:read, groups:read, files:read and reactions:write',
 };
 
 /**

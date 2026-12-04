@@ -149,14 +149,15 @@ export function ConfirmDialog({
           )}
         </div>
 
-        <div className="flex items-center gap-3 px-6 pb-6">
-          <Button variant="secondary" onClick={handleClose} className="flex-1">
+        {/* The buttons share the row while both labels fit on one line, and stack (confirm on top) when a long label does not. */}
+        <div className="flex flex-wrap-reverse items-center gap-3 px-6 pb-6">
+          <Button variant="secondary" onClick={handleClose} className="flex-auto min-w-24">
             Cancel
           </Button>
           <Button
             variant={variant === 'danger' ? 'danger' : 'primary'}
             onClick={handleConfirmClick}
-            className="flex-1"
+            className="flex-auto min-w-24"
           >
             {confirmLabel}
           </Button>
