@@ -9,6 +9,20 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.79 (2026-12-04)
+
+### Added
+
+- Chat inside the app. An Ask button in the sidebar (Cmd+J on a Mac, Alt+J elsewhere) opens a chat panel over any page, a full sheet on phones, to talk with your own assistant and the company agents you may use. AI Agents has a full chat page with every conversation and search.
+- Replies arrive live, with a working indicator while the agent works, and an unread dot on Ask when an answer lands while the panel is closed. Opened from a task or project, the chat carries it as context ("Ask about this task" on the task menu).
+- One timeline per agent: your messages with it in the app, Telegram, Slack and Discord direct messages, each marked with where it was sent. Answers go back where you asked.
+- Optional: also send answers to your linked chat app when you are away from the app. Only the agent's answer is sent, never what you typed.
+- `POST /api/v1/chat/app/messages`, conversations, search, unread, read and settings under `/api/v1/chat/app/`, with matching MCP tools, for people only. To agents the app is one more chat channel (`provider: 'app'`): messages arrive as `chat.message` and are answered through the same claim, typing and reply routes.
+
+### Database
+
+- `supabase/migrations/20261204950000_in_app_chat.sql`
+
 ## 2.0.78 (2026-12-04)
 
 ### Added

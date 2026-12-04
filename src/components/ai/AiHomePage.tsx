@@ -14,6 +14,7 @@ import {
 } from '@/lib/ai-home';
 import { NO_RUN_FILTERS, isDateKey, isRunFilterStatus, type RunFeedFilters } from '@/lib/agents-tab';
 import { Header } from '@/components/layout/Header';
+import { ICONS } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
 import { Tabs, SubNav, tabPanelId, tabId, type TabItem } from '@/components/ui/Tabs';
 import { toast } from '@/components/ui/Toast';
@@ -167,12 +168,14 @@ export function AiHomePage() {
       <Header
         title="AI Agents"
         subtitle={<span className="hidden sm:inline">{active === 'company' && !manageCompany ? KNOWLEDGE_SUBTITLE : SUBTITLES[active]}</span>}
-        actions={active === 'company' && manageCompany ? (
+        actions={(
           <div className="flex items-center gap-2">
-            <PauseAllButton />
-            {canHire && <Button icon={<Plus size={16} aria-hidden="true" />} href={HIRE_HREF}>Hire an agent</Button>}
+            {/* In-app chat with your assistant and company agents (components/chat). */}
+            <Button variant="secondary" icon={<ICONS.chats size={16} aria-hidden="true" />} href="/ai/chat">Chats</Button>
+            {active === 'company' && manageCompany && <PauseAllButton />}
+            {active === 'company' && manageCompany && canHire && <Button icon={<Plus size={16} aria-hidden="true" />} href={HIRE_HREF}>Hire an agent</Button>}
           </div>
-        ) : undefined}
+        )}
       />
 
       <div className="space-y-6 p-4 lg:p-6">

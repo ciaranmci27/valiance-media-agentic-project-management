@@ -1268,6 +1268,29 @@ a.bg-brand-500 {
   animation: presence-breathe 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+/* In-app chat: an agent at work shows three dots that rise in turn (components/chat). */
+@keyframes typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+.typing-dot {
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+.typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
 /* Settings > Updates: the light that runs along the step in progress. */
 @keyframes update-sweep {
   0% {
@@ -1283,7 +1306,8 @@ a.bg-brand-500 {
 
 /* Respect reduced motion */
 @media (prefers-reduced-motion: reduce) {
-  .presence-breathe {
+  .presence-breathe,
+  .typing-dot {
     animation: none !important;
   }
   .update-sweep {

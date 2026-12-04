@@ -17,6 +17,7 @@ export const CHAT_PROVIDER_LABELS: Record<string, string> = {
   discord: 'Discord',
   teams: 'Microsoft Teams',
   custom: 'Custom',
+  app: 'In the app',
 };
 
 export const chatProviderLabel = (provider: string): string => CHAT_PROVIDER_LABELS[provider] ?? provider;
@@ -421,6 +422,8 @@ export interface AssistantChatMessage {
   chat_conversation_id?: string | null;
   /** The live lease on it (its agent, and the worker holding it), or null. */
   claim?: { agent_id: string; instance_id: string | null; claimed_at: string | null; expires_at: string } | null;
+  /** Sent from the app about a task or project the person could open: which one (also said at the end of text). Absent otherwise. */
+  context?: { kind: 'task' | 'project'; id: string; name: string; path: string };
 }
 
 /** The words the app sends on its own. Plain and short; the link is the one-time link. */

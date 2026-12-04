@@ -61,6 +61,7 @@ import {
   DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_ASSISTANT_SETUPS, DEMO_ASSISTANT_STATUS, DEMO_CHAT_CONNECTIONS, DEMO_MY_ASSISTANT, DEMO_MY_ASSISTANT_ACTIVITY,
 } from '@/lib/assistant-demo';
 import type { ChatConnectionView } from '@/lib/chat/types';
+import type { AppChatSettingsView, AppChatSummary, AppChatThread } from '@/lib/chat/app-chat';
 import type { ScopedBrief, ScopeRef } from '@/lib/context-scopes';
 import { templateSummary, type TaskTemplateRunView, type TaskTemplateSummary, type TaskTemplateView } from '@/lib/task-templates';
 import { profileTimeZone } from '@/lib/time-zone';
@@ -1867,3 +1868,52 @@ export function agentRunFamilyRead(runId: string, isDemo = false): Read<AgentRun
     },
   };
 }
+
+// ── In-app chat ─────────────────────────────────────────────────────────
+
+/**
+ * In-app chat's reads (lib/chat/app.ts). Every message between a person and
+ * an agent touches their chat_timelines row, which live sync hears (each
+ * person only their own rows, no text), so these refresh as answers land,
+ * as the agent claims a message or shows typing, and on reconnect.
+ */
+export const APP_CHAT_TABLES = ['chat_timelines'] as const;
+
+/** The person's chats: every agent they may write to, the last message and unread count with each. */
+export function appChatsRead(isDemo: boolean): Read<AppChatSummary[]> {
+  return {
+    key: `app-chats${isDemo ? ':demo' : ''}`,
+    tables: [...APP_CHAT_TABLES, 'team_members', 'agent_audience'],
+    ttlMs: 60_000,
+    load: async () => (isDemo ? [] : (await workspaceApi<{ chats: AppChatSummary[] }>('/api/workspace/app-chat/conversations')).chats ?? []),
+  };
+}
+
+/** The person's timeline with one agent, across channels (the newest page). */
+export function appChatThreadRead(agentId: string): Read<AppChatThread> {
+  return {
+    key: `app-chat:${agentId}`,
+    tables: APP_CHAT_TABLES,
+    ttlMs: 30_000,
+    load: () => workspaceApi<AppChatThread>(`/api/workspace/app-chat/conversations/${agentId}`),
+  };
+}
+
+/** Unread answers in the app, and whether there is anyone to ask: the Ask button. */
+export function appChatUnreadRead(isDemo: boolean): Read<{ unread: number; agents: string[]; available: boolean }> {
+  return {
+    key: `app-chat-unread${isDemo ? ':demo' : ''}`,
+    tables: [...APP_CHAT_TABLES, 'team_members'],
+    ttlMs: 5 * 60_000,
+    load: async () => (isDemo ? { unread: 0, agents: [], available: false } : workspaceApi('/api/workspace/app-chat/unread')),
+  };
+}
+
+/** The person's own in-app chat choices (also answer in their chat app when away). */
+export const appChatSettingsRead: Read<AppChatSettingsView> = {
+  key: 'app-chat-settings',
+  tables: ['member_identities', 'chat_connections'],
+  ttlMs: 5 * 60_000,
+  load: () => workspaceApi<AppChatSettingsView>('/api/workspace/app-chat/settings'),
+};
+

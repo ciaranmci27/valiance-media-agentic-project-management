@@ -241,7 +241,8 @@ export async function listChatConnections(service: SupabaseClient, access: Acces
   let { data, error }: { data: unknown; error: { code?: string; message?: string } | null } = await service.from('chat_connections').select(CONNECTION_COLUMNS).order('created_at').order('id');
   if (missingColumn(error)) ({ data, error } = await service.from('chat_connections').select(LEGACY_COLUMNS).order('created_at').order('id'));
   if (error) fail(error);
-  const rows = (data ?? []) as Row[];
+  // The app's own channel (in-app chat, lib/chat/app.ts) is built in: nothing to connect or manage.
+  const rows = ((data ?? []) as Row[]).filter((row) => row.provider !== 'app');
   const company = rows.filter((row) => connectionKind(row) === 'company').map((row) => row.id as string);
   const discord = rows.filter((row) => row.provider === 'discord').map((row) => row.id as string);
   const [agents, channels, refusals, relaySeen, candidates] = await Promise.all([
@@ -376,7 +377,8 @@ export async function updateChatConnection(
 ): Promise<ChatConnectionView> {
   requireOwner(access);
   const row = await loadConnection(service, id);
-  if (!row) throw notFound('Chat connection');
+  // The app's own channel is built in: never managed, renamed or removed as a connection.
+  if (!row || row.provider === 'app') throw notFound('Chat connection');
   const { new_relay_secret: rotate, bot_token: botToken, signing_secret: signingSecret, answer_buttons: answerButtons, ...fields } = patch;
   const changes: Row = { ...fields };
   let relaySecret: string | null = null;
@@ -466,7 +468,8 @@ async function replacedCredentials(row: Row, current: ChatCredentials, input: { 
 export async function deleteChatConnection(service: SupabaseClient, access: AccessContext, memberId: string, id: string, door?: AuditDoor): Promise<{ id: string; deleted: true }> {
   requireOwner(access);
   const row = await loadConnection(service, id);
-  if (!row) throw notFound('Chat connection');
+  // The app's own channel is built in: never managed, renamed or removed as a connection.
+  if (!row || row.provider === 'app') throw notFound('Chat connection');
   try {
     await chatAdapter(row.provider)?.disconnect(openCredentials(row as { id: string; credentials: string }));
   } catch {
@@ -483,7 +486,8 @@ export async function deleteChatConnection(service: SupabaseClient, access: Acce
 async function requireCompany(service: SupabaseClient, access: AccessContext, id: string): Promise<Row> {
   requireOwner(access);
   const row = await loadConnection(service, id);
-  if (!row) throw notFound('Chat connection');
+  // The app's own channel is built in: never managed, renamed or removed as a connection.
+  if (!row || row.provider === 'app') throw notFound('Chat connection');
   if (connectionKind(row) !== 'company') {
     throw new ApiError(409, 'CONFLICT', 'Only a company connection reaches chosen agents and channels. A personal one sends each person to their own assistant.', { reason: 'not_a_company_connection' });
   }

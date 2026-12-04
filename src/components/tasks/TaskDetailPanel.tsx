@@ -30,6 +30,7 @@ import {
   GripVertical,
   Bot,
   ListChecks,
+  Sparkles,
   Lock,
   Maximize2,
   ClipboardCopy,
@@ -50,6 +51,7 @@ import {
   LockOpen,
   type LucideIcon,
 } from 'lucide-react';
+import { openAsk } from '@/lib/chat/app-chat-client';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { taskAsText, taskUrl, copyText } from '@/lib/task-copy';
 import { TaskReminders } from '@/components/reminders/TaskReminders';
@@ -130,6 +132,8 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
   const canDelete = canManageAllTasks(access) || (!!parent && canEditTask(access, parent, teamMemberId));
   const subtaskMenu = useSubtaskMenuActions(task, canEdit);
   const moveMenu = useMoveTaskMenuAction(task, canEdit);
+  // In-app chat: anyone who may use AI agents can ask about the task they are looking at.
+  const canAsk = !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents');
 
   const actions: RowAction[] = [
     ...(canEdit && task.acceptance_criteria.length === 0 && !criteriaHasRole(task)
@@ -137,6 +141,9 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
       : []),
     ...(showOpenAsPage
       ? [{ label: 'Open as a page', icon: <Maximize2 size={14} />, onClick: () => router.push(`/projects/${task.project_id}/tasks/${task.id}`) }]
+      : []),
+    ...(canAsk
+      ? [{ label: 'Ask about this task', icon: <Sparkles size={14} />, onClick: () => openAsk({ context: { kind: 'task', id: task.id, name: task.title } }) }]
       : []),
     ...subtaskMenu.actions,
     ...moveMenu.actions,

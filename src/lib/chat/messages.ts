@@ -7,6 +7,7 @@ import { chatAdapter, ChatProviderError } from './providers';
 import { CHAT_ATTACHMENT_KINDS, type AssistantChatMessage, type ChatActFor, type ChatAttachmentView, type ChatChannelInfo, type ChatConnectionKind, type ChatReplyInput } from './types';
 import { assertChatLease, ensureConversation, messageLease } from './claims';
 import { clearWorkingAfter } from './working';
+import { APP_CHAT_PROVIDER } from './app-chat';
 
 /**
  * What an agent does with chat: reads the messages routed to it (the poll,
@@ -37,6 +38,8 @@ const COMPANY_COLUMNS = `${LEGACY_COLUMNS}, is_request, is_direct, route`;
 const MEDIA_COLUMNS = `${COMPANY_COLUMNS}, attachments, reply_to_id`;
 /** With the conversation and the lease (20261127002000). */
 const MESSAGE_COLUMNS = `${MEDIA_COLUMNS}, chat_conversation_id, claim_instance, claimed_at, claim_expires_at`;
+/** With what an in-app message is about (20261204950000). */
+const APP_COLUMNS = `${MESSAGE_COLUMNS}, app_context`;
 /** Earlier messages in the conversation the webhook and the poll carry. */
 export const THREAD_CONTEXT = 10;
 
@@ -56,7 +59,8 @@ const missingColumn = (error: { code?: string } | null | undefined) => !!error &
  * message then reads as a request).
  */
 async function selectMessages(build: (columns: string) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>): Promise<Row[]> {
-  let { data, error } = await build(MESSAGE_COLUMNS);
+  let { data, error } = await build(APP_COLUMNS);
+  if (missingColumn(error)) ({ data, error } = await build(MESSAGE_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(MEDIA_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(COMPANY_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(LEGACY_COLUMNS));
@@ -125,8 +129,11 @@ function channelInfo(row: Row, kind: ChatConnectionKind, channels: Map<string, R
   };
 }
 
-function actForOf(row: Row, kind: ChatConnectionKind, identities: Map<string, Row>): ChatActFor | null {
-  if (kind !== 'company' || row.is_request === false || !row.member_id || !row.identity_id) return null;
+function actForOf(row: Row, kind: ChatConnectionKind, identities: Map<string, Row>, provider?: string): ChatActFor | null {
+  if (kind !== 'company' || row.is_request === false || !row.member_id) return null;
+  // In-app chat: the person is signed in to the app itself; their id is the account.
+  if (provider === APP_CHAT_PROVIDER) return { method: 'POST', path: '/api/v1/delegations', body: { provider: APP_CHAT_PROVIDER, external_id: row.member_id, workspace_id: null } };
+  if (!row.identity_id) return null;
   const identity = identities.get(row.identity_id);
   if (!identity) return null;
   return { method: 'POST', path: '/api/v1/delegations', body: { provider: identity.provider, external_id: identity.external_id, workspace_id: identity.workspace_id ?? null } };
@@ -149,10 +156,12 @@ export function attachmentViews(row: Row): ChatAttachmentView[] {
 function present(row: Row, found: Lookups): AssistantChatMessage {
   const connection = found.connections.get(row.connection_id);
   const kind = connection?.kind ?? 'personal';
+  const context = appContextOf(row);
   return {
     id: row.id,
     status: row.status,
-    text: row.text,
+    // What an in-app message is about goes with its words, so a harness that reads only text knows it too.
+    text: context ? `${row.text}\n\n[${context.line}]` : row.text,
     created_at: row.created_at,
     provider: connection?.provider ?? 'unknown',
     connection_id: row.connection_id,
@@ -166,13 +175,22 @@ function present(row: Row, found: Lookups): AssistantChatMessage {
     is_request: row.is_request !== false,
     route: row.route ?? null,
     channel: channelInfo(row, kind, found.channels),
-    act_for: actForOf(row, kind, found.identities),
+    act_for: actForOf(row, kind, found.identities, connection?.provider),
     attachments: attachmentViews(row),
     // On an inbound message, reply_to_id names the started message it answers.
     in_reply_to: row.direction === 'inbound' ? row.reply_to_id ?? null : null,
     chat_conversation_id: row.chat_conversation_id ?? null,
     claim: messageLease(row),
+    ...(context ? { context: context.view } : {}),
   };
+}
+
+/** What an in-app message is about, as the agent reads it: the task or project, its id and name, where it opens. */
+function appContextOf(row: Row): { view: NonNullable<AssistantChatMessage['context']>; line: string } | null {
+  const value = row.app_context as Row | null | undefined;
+  if (!value || (value.kind !== 'task' && value.kind !== 'project') || typeof value.id !== 'string') return null;
+  const view = { kind: value.kind as 'task' | 'project', id: value.id as string, name: String(value.name ?? ''), path: String(value.path ?? '') };
+  return { view, line: `About the ${view.kind} "${view.name}" (id ${view.id})` };
 }
 
 /** Rows recorded before the update get their conversation on first read (requests only). */
@@ -379,6 +397,8 @@ export async function replyToMessage(
       throw forbidden('X-Act-For names someone other than the person who wrote this message', { reason: 'act_for_mismatch' });
     }
   }
+  // In-app chat: the answer is the record; the person's screen shows it live (lib/chat/app.ts).
+  if (connection.provider === APP_CHAT_PROVIDER) return replyInApp(service, caller.memberId, message, input.text);
   const adapter = chatAdapter(connection.provider);
   if (!adapter) throw new ApiError(501, 'NOT_IMPLEMENTED', `${connection.provider} has no adapter yet`, { reason: 'no_adapter' });
   const credentials = openCredentials(connection as { id: string; credentials: string });
@@ -427,6 +447,28 @@ export async function replyToMessage(
   // Slack's "working" reaction on the request becomes a tick, best effort, after the answer.
   clearWorkingAfter(service, message, 'replied');
   return { id: (data as Row).id, status: 'sent', external_message_id: externalId, reply_to: message.id, conversation_id: conversationId, private: goesPrivate };
+}
+
+/**
+ * An answer to a message sent from the app: recorded in the person's app
+ * conversation, the request marked replied and the typing indicator
+ * stopped. When the person asked for it and is away from the app, the
+ * answer also goes to their linked chat (forwardAnswerIfAway).
+ */
+async function replyInApp(service: SupabaseClient, agentId: string, message: Row, text: string) {
+  const { data, error } = await service.from('chat_messages').insert({
+    connection_id: message.connection_id, direction: 'outbound', status: 'sent', conversation_id: message.conversation_id, thread_id: null, is_direct: true,
+    member_id: message.member_id, agent_id: agentId, reply_to_id: message.id, text,
+  }).select('id').single();
+  if (error) fail(error);
+  await service.from('chat_messages').update({ status: 'replied', handled_at: new Date().toISOString() }).eq('id', message.id);
+  const { appTypingDone, forwardAnswerIfAway } = await import('./app');
+  if (message.member_id) {
+    await appTypingDone(service, message.member_id, agentId);
+    const { data: me } = await service.from('team_members').select('name, avatar').eq('id', agentId).maybeSingle();
+    forwardAnswerIfAway(service, { personId: message.member_id, agentId, agentName: String((me as Row | null)?.name ?? 'Agent'), agentAvatar: (me as Row | null)?.avatar ?? null, text });
+  }
+  return { id: (data as Row).id as string, status: 'sent' as const, external_message_id: null, reply_to: message.id as string, conversation_id: message.conversation_id as string, private: false };
 }
 
 /** Marks a message handled without a reply, so the poll stops listing it. Context is never a request, so never handled. */

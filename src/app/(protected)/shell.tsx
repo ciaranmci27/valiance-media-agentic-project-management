@@ -13,6 +13,7 @@ import { DemoBanner } from '@/components/layout/DemoBanner';
 import { LoadErrorBanner } from '@/components/layout/LoadErrorBanner';
 import { UpdateNotice } from '@/components/settings/updates/UpdateNotice';
 import { KeyboardShortcuts } from '@/components/layout/KeyboardShortcuts';
+import { AskHost } from '@/components/chat/AskPanel';
 import { ToastContainer } from '@/components/ui/Toast';
 import { BrandLoader } from '@/components/ui/BrandLoader';
 import { Button } from '@/components/ui/Button';
@@ -141,6 +142,7 @@ function StoreGate({ children }: { children: React.ReactNode }) {
             {children}
           </main>
           <KeyboardShortcuts />
+          <AskHost />
         </>
       )}
     </>

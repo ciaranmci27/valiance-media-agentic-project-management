@@ -103,6 +103,7 @@ export async function mintForIdentity(
   if (agent.access.principal_id) {
     throw forbidden('A request that already acts for someone cannot mint another token', { reason: 'already_acting_for' });
   }
+  if (input.provider === 'app') return mintForAppPerson(service, agent, input.external_id);
   const identity = await findIdentity(service, identityKey(input));
   if (!identity || !identity.verified_at) {
     throw forbidden('This account is not verified for any member: ask them to link it first', {
@@ -122,6 +123,31 @@ export async function mintForIdentity(
   }
   return insertToken(service, {
     agentId: agent.memberId, principal, identityId: identity.id, mintedVia: 'identity', createdBy: agent.memberId, createdByKeyId: agent.keyId,
+  });
+}
+
+/**
+ * In-app chat (lib/chat/app.ts): the person wrote to this agent from inside
+ * the app, signed in, so their member id is the account. The same proof as
+ * any chat account: a message from them reached this agent in the app in
+ * the last ACT_FOR_PROOF_MINUTES.
+ */
+async function mintForAppPerson(service: SupabaseClient, agent: { memberId: string; keyId: string }, personId: string): Promise<DelegationGrant> {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!UUID.test(personId)) throw forbidden('This account is not verified for any member', { reason: 'identity_not_verified' });
+  if (personId === agent.memberId) throw forbidden('An agent cannot act for itself', { reason: 'principal_is_agent' });
+  const principal = await principalFor(service, personId);
+  const { appWroteLately } = await import('@/lib/chat/app');
+  const since = new Date(Date.now() - ACT_FOR_PROOF_MINUTES * 60_000).toISOString();
+  if (!(await appWroteLately(service, agent.memberId, personId, since))) {
+    throw forbidden(`This person has not written to you in the app in the last ${ACT_FOR_PROOF_MINUTES} minutes, so you cannot act for them`, {
+      reason: 'act_for_no_recent_message',
+      within_minutes: ACT_FOR_PROOF_MINUTES,
+      hint: 'Mint a pass right after their chat message reaches you, with the act_for body the message carries.',
+    });
+  }
+  return insertToken(service, {
+    agentId: agent.memberId, principal, identityId: null, mintedVia: 'identity', createdBy: agent.memberId, createdByKeyId: agent.keyId,
   });
 }
 

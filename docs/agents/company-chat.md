@@ -41,6 +41,14 @@ Discord needs one extra piece the others don't. A Discord bot hears ordinary mes
 
 Manage Webhooks lets each reply carry the agent's own name and avatar: the app makes one webhook per channel the first time an agent answers there and keeps it, encrypted, with the bot token. Without it, replies come from the bot with the agent's name in bold on the first line. A thread's messages count as its parent channel's, so a mapped channel's threads route the same way.
 
+## In the app
+
+The app is one more chat channel, with nothing to connect: people press **Ask** in the sidebar (or Cmd+J on a Mac, Alt+J elsewhere), or open AI > **Chats**, and write to their assistant or any company agent they may reach. A company agent is reachable when it holds **Act for a person** and its audience, orchestrator and ask-first rules let that person use it (the same check as every other door; an ask-first agent asks its managers once and says so in the conversation).
+
+For the harness nothing changes: the message is `chat.message` with `provider: "app"` (`connection_kind` personal for an assistant, company otherwise, `channel.direct: true`). Read it, claim it, show typing and reply exactly as for Slack or Telegram. A company request's `act_for` is `{ "provider": "app", "external_id": "<the person's member id>", "workspace_id": null }`: mint the pass with it as usual (the same 30-minute rule). Sent from a task or project, the message carries `context` (`kind`, `id`, `name`, `path`), also said at the end of its `text`. In the app, a claim or a typing call (`repeat_after_seconds` 8) shows "<Agent> is working" until the reply lands.
+
+A person's timeline with an agent merges their DMs with it on every channel (the app, Telegram, Slack and Discord DMs; never channel talk), each message marked with its channel. Replies go back where the question was asked. Optionally (the settings button on AI > Chats), an answer to a message sent from the app also goes to the person's linked chat app when they have not had that conversation on screen for a minute: only the answer, under the agent's name, with a link back; never what they typed. People's routes: `/api/v1/chat/app/*` (MCP `send_app_chat_message`, `list_app_chats`, `get_app_chat` and the rest), people only.
+
 ## Choose the agents
 
 On the connection, **Choose agents**:

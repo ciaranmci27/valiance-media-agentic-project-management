@@ -4,6 +4,7 @@ import { afterResponse } from '@/lib/api/after-response';
 import { assertChatLease, type ChatClaimAction, type ChatClaimSubject } from './claims';
 import { loadConnection, openCredentials } from './connections';
 import { chatAdapter, ChatProviderError, type ChatAdapter, type ChatCredentials } from './providers';
+import { APP_CHAT_PROVIDER, APP_TYPING_LASTS_SECONDS, APP_TYPING_REPEAT_SECONDS } from './app-chat';
 
 /**
  * "Agent is working" in chat, while a company or personal agent works on a
@@ -16,6 +17,9 @@ import { chatAdapter, ChatProviderError, type ChatAdapter, type ChatCredentials 
  *   TYPING_MIN_INTERVAL_SECONDS goes out; a call sooner answers sent false.
  * - Slack bots cannot type: the request gets an :eyes: reaction on claim,
  *   swapped for a tick on reply and removed when handled or released.
+ * - In the app (lib/chat/app.ts) the person's screen shows "working" while
+ *   a lease on the request is live (a claim changes the row, which live
+ *   sync hears), and for APP_TYPING_LASTS_SECONDS after each typing call.
  * Everything here is best effort: a provider error never fails the claim,
  * extend, reply or handled it follows. Server only.
  */
@@ -27,7 +31,7 @@ export const TYPING_MIN_INTERVAL_SECONDS = 3;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPEN = new Set(['pending', 'notified']);
-const COLUMNS = 'id, connection_id, conversation_id, thread_id, external_message_id, agent_id, is_request, status, direction, chat_conversation_id, claim_instance, claimed_at, claim_expires_at';
+const COLUMNS = 'id, connection_id, conversation_id, thread_id, external_message_id, agent_id, member_id, is_request, status, direction, chat_conversation_id, claim_instance, claimed_at, claim_expires_at';
 
 const isOpenRequest = (row: Row) => row.direction === 'inbound' && row.is_request !== false && OPEN.has(row.status);
 
@@ -167,6 +171,14 @@ export async function sendChatTyping(service: SupabaseClient, agentId: string, c
   await assertChatLease(service, row, agentId, instanceId);
   const provider = await providerOf(service, row.connection_id);
   if (!provider) throw new ApiError(409, 'CONFLICT', 'This chat connection is switched off or was removed', { reason: 'connection_off' });
+  if (provider.connection.provider === APP_CHAT_PROVIDER) {
+    const { appTyping } = await import('./app');
+    if (row.member_id) await appTyping(service, row.member_id, agentId);
+    return {
+      conversation_id: conversationId, provider: APP_CHAT_PROVIDER, indicator: 'typing', sent: !!row.member_id,
+      lasts_seconds: APP_TYPING_LASTS_SECONDS, repeat_after_seconds: APP_TYPING_REPEAT_SECONDS,
+    };
+  }
   const typing = provider.adapter?.typing;
   const base = {
     conversation_id: conversationId,

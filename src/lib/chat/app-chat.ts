@@ -1,0 +1,208 @@
+import { z } from 'zod';
+
+/**
+ * In-app chat's vocabulary: a person talks to their own assistant and the
+ * company agents they may reach from inside the app, as one more chat
+ * channel beside Slack, Telegram and Discord (provider 'app'). Agents hear
+ * these messages exactly as any other chat (chat.message, claim, typing,
+ * reply). Client-safe: no server code here; lib/chat/app.ts is the server.
+ */
+
+/** The provider id the app's own channel goes by on chat messages and connections. */
+export const APP_CHAT_PROVIDER = 'app';
+
+/** The longest message a person sends from the app. */
+export const APP_CHAT_TEXT_MAX = 8000;
+
+/** How long without the conversation on screen counts as away (the answer also goes to their linked chat, when they asked for that). */
+export const APP_CHAT_AWAY_MS = 60_000;
+
+/** Answers forwarded to a person's chat app while away, at most this many an hour: their own budget, apart from question and approval notices. */
+export const APP_CHAT_AWAY_HOURLY_LIMIT = 30;
+
+/**
+ * The Ask panel's shortcut: Cmd+J on a Mac; Alt+J elsewhere, since Ctrl+J
+ * opens the browser's Downloads on Windows and Linux. The app's own keys
+ * ('/', '?', the g sequences) take no modifier, so neither clashes.
+ */
+export const askShortcut = (mac: boolean) => (mac ? { label: '⌘J', aria: 'Meta+J' } : { label: 'Alt J', aria: 'Alt+J' });
+export const isAskShortcut = (event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'code'>, mac: boolean) =>
+  event.code === 'KeyJ' && !event.shiftKey && (mac
+    ? event.metaKey && !event.ctrlKey && !event.altKey
+    : event.altKey && !event.ctrlKey && !event.metaKey);
+
+/** How often an open conversation tells the server it is still on screen. */
+export const APP_CHAT_SEEN_EVERY_MS = 30_000;
+
+/** How long one typing call from an agent shows it working in the app, and how often its worker repeats it. */
+export const APP_TYPING_LASTS_SECONDS = 10;
+export const APP_TYPING_REPEAT_SECONDS = 8;
+
+/** Messages per page of a timeline. */
+export const APP_CHAT_PAGE = 50;
+
+/** What a message from the app may be about: a task or a project the person can open. */
+export const appChatContextSchema = z.union([
+  z.object({ task_id: z.uuid('task_id is a task id') }).strict(),
+  z.object({ project_id: z.uuid('project_id is a project id') }).strict(),
+]);
+export type AppChatContextInput = z.infer<typeof appChatContextSchema>;
+
+/** POST /api/v1/chat/app/messages: a person writes to an agent from the app. */
+export const appChatSendSchema = z.object({
+  agent_id: z.uuid('agent_id is the agent you write to'),
+  text: z.string().trim().min(1, 'Write a message').max(APP_CHAT_TEXT_MAX, `At most ${APP_CHAT_TEXT_MAX} characters`),
+  context: appChatContextSchema.optional(),
+  /** The sender's own id for this message: a retry with the same id is the same message, never a second one. */
+  client_id: z.string().trim().regex(/^[A-Za-z0-9_-]{8,64}$/, 'client_id is 8 to 64 letters, digits, _ or -').optional(),
+}).strict();
+export type AppChatSendInput = z.infer<typeof appChatSendSchema>;
+
+/** PATCH /api/v1/chat/app/settings. */
+export const appChatSettingsSchema = z.object({
+  away_forward: z.boolean(),
+}).strict();
+export type AppChatSettingsInput = z.infer<typeof appChatSettingsSchema>;
+
+/** POST /api/v1/chat/app/conversations/{agentId}/read: everything up to now is read; seen_only marks the conversation as on screen without reading. */
+export const appChatReadSchema = z.object({
+  seen_only: z.boolean().optional(),
+}).strict();
+export type AppChatReadInput = z.infer<typeof appChatReadSchema>;
+
+/** What a message is about, as it is stored and shown: the name the person saw. */
+export interface AppChatContext {
+  kind: 'task' | 'project';
+  id: string;
+  name: string;
+  /** Where it opens in the app. */
+  path: string;
+}
+
+/** An agent a person may talk to in the app. */
+export interface AppChatAgent {
+  id: string;
+  name: string;
+  avatar: string | null;
+  /** One of the eight avatar tones a person chose for their assistant. */
+  avatar_tone: number | null;
+  /** Their own assistant, or a company agent. */
+  kind: 'assistant' | 'company';
+  /** What it does, in a few words (its role or template), or null. */
+  role: string | null;
+  /** How it is right now: ready, working (on a message from this person), paused, on_hold, offline (not connected). */
+  state: 'ready' | 'working' | 'paused' | 'on_hold' | 'offline';
+  /** The words for a state that is not ready ("Paused", "Can't answer right now"), or null. */
+  state_words: string | null;
+}
+
+/** One chat (a person and an agent) in the list. */
+export interface AppChatSummary {
+  agent: AppChatAgent;
+  last_message: { text: string; from: 'me' | 'agent'; at: string; provider: string } | null;
+  unread: number;
+  read_at: string | null;
+}
+
+export type AppChatDelivery = 'sending' | 'sent' | 'failed';
+
+/** One message of a person's timeline with an agent, from any channel. */
+export interface AppChatMessageView {
+  id: string;
+  from: 'me' | 'agent' | 'app';
+  text: string;
+  at: string;
+  /** The channel it went through: app, telegram, slack, discord. */
+  provider: string;
+  /** For your own message: waiting for the agent, answered, or closed without an answer. */
+  status: 'waiting' | 'answered' | 'handled' | 'not_sent' | null;
+  context: AppChatContext | null;
+  /** For an answer: the message it answers. */
+  reply_to: string | null;
+  /** The sender's own id, when it sent one: an optimistic message is matched to its saved copy by it. */
+  client_id: string | null;
+  /** Files with the message, by kind and name only. */
+  attachments: { kind: string; name: string | null }[];
+}
+
+/** A person's timeline with one agent. */
+export interface AppChatThread {
+  agent: AppChatAgent;
+  messages: AppChatMessageView[];
+  /** Older messages exist before the first one here. */
+  has_more: boolean;
+  read_at: string | null;
+  /** The agent is working on one of your messages right now (it claimed it, or shows typing), until then. */
+  working_until: string | null;
+  /** Example questions to start with (the agent's template examples, else by its kind). */
+  examples: string[];
+}
+
+export interface AppChatSearchHit {
+  agent: Pick<AppChatAgent, 'id' | 'name' | 'avatar' | 'avatar_tone' | 'kind'>;
+  message: Pick<AppChatMessageView, 'id' | 'from' | 'text' | 'at' | 'provider'>;
+}
+
+export interface AppChatSettingsView {
+  away_forward: boolean;
+  /** Where answers would also go: the chat app the person linked (Telegram, Slack, Discord), or null when none is linked. */
+  away_channel: { provider: string; label: string } | null;
+}
+
+/** What the person sees when an agent will not take their message, said by the app. */
+export const APP_CHAT_WORDS = {
+  askFirst: (name: string) => `${name} asks its managers before it helps you. They have been asked: write again once one of them approves.`,
+} as const;
+
+/** Example prompts by kind when an agent's template has none. */
+export const APP_CHAT_DEFAULT_EXAMPLES: Record<AppChatAgent['kind'], string[]> = {
+  assistant: ['What should I work on next?', 'Remind me to follow up tomorrow at 9', 'Summarize what changed on my tasks today'],
+  company: ['What can you help me with?', 'What are you working on right now?', 'Give me a quick status of my open tasks'],
+};
+
+/** "about this task" in words for a chip. */
+export const contextLabel = (context: Pick<AppChatContext, 'name'>) => `About: ${context.name}`;
+
+/** Messages from one sender within this long of each other read as one group. */
+export const APP_CHAT_GROUP_GAP_MS = 5 * 60_000;
+
+/** One sender's run of messages, under one avatar. */
+export interface ChatGroup<M extends Pick<AppChatMessageView, 'from' | 'at'>> {
+  key: string;
+  from: M['from'];
+  /** The day it starts, when it starts a new day (for the day label): YYYY-MM-DD in local time. */
+  day: string | null;
+  messages: M[];
+}
+
+const localDay = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/**
+ * Groups a timeline for an IM view: consecutive messages from the same
+ * sender within APP_CHAT_GROUP_GAP_MS of each other, on the same day, are
+ * one group; a group that starts a new day carries that day. Lines the app
+ * itself says always stand alone.
+ */
+export function groupChatMessages<M extends Pick<AppChatMessageView, 'from' | 'at'> & { id?: string; key?: string }>(messages: readonly M[]): ChatGroup<M>[] {
+  const groups: ChatGroup<M>[] = [];
+  let lastDay: string | null = null;
+  for (const message of messages) {
+    const day = localDay(message.at);
+    const prev = groups[groups.length - 1];
+    const prevMessage = prev?.messages[prev.messages.length - 1];
+    const joins = prev && prev.from === message.from && message.from !== 'app' && day === lastDay && prevMessage
+      && Date.parse(message.at) - Date.parse(prevMessage.at) <= APP_CHAT_GROUP_GAP_MS;
+    if (joins) prev.messages.push(message);
+    else groups.push({ key: String(message.id ?? message.key ?? `${message.from}:${message.at}`), from: message.from, day: day !== lastDay ? day : null, messages: [message] });
+    lastDay = day;
+  }
+  return groups;
+}
+
+/** The ids of records an answer points at (uuids in its text and links), to show what they are: a question to answer, a task. */
+export function idsIn(text: string): string[] {
+  return [...new Set(text.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi)?.map((id) => id.toLowerCase()) ?? [])];
+}

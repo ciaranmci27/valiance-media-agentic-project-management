@@ -1,0 +1,116 @@
+import { z } from 'zod';
+import { routeTool, type PmTool } from '../core';
+import { APP_CHAT_TEXT_MAX } from '@/lib/chat/app-chat';
+
+const PEOPLE = 'For your own key or connected AI tool only: an agent is never a person, so it is refused (403 people_only).';
+
+/**
+ * In-app chat for a person's own key or connected AI tool: the same as the
+ * app's Ask panel and AI > Chats (lib/chat/app.ts). People only: an agent
+ * answers chat through reply_in_chat and never writes as a person.
+ */
+export const APP_CHAT_TOOLS: PmTool[] = [
+  routeTool({
+    name: 'list_app_chats',
+    lead: 'List your chats with AI agents in the app.',
+    detail: `Every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline), the last message with it on any channel, and how many of its answers in the app you have not read. ${PEOPLE}`,
+    input: z.object({}).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/chat/app/conversations',
+    request: () => ({}),
+  }),
+  routeTool({
+    name: 'get_app_chat',
+    lead: 'Read your conversation with one agent.',
+    detail: `agent_id from list_app_chats. Your messages with it across every channel (the app, and your DMs on Telegram, Slack and Discord), oldest first, each with its provider and status; before (a message id) pages back. Also working_until while it works on one of yours. Someone else's assistant reads as missing. ${PEOPLE}`,
+    input: z.object({ agent_id: z.uuid(), before: z.uuid().optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/chat/app/conversations/{id}',
+    request: ({ agent_id, before, limit }) => ({ params: { id: agent_id }, query: { ...(before ? { before } : {}), ...(limit ? { limit: String(limit) } : {}) } }),
+  }),
+  routeTool({
+    name: 'send_app_chat_message',
+    lead: 'Write to your assistant or a company agent, as in the app.',
+    detail: `agent_id from list_app_chats. The agent hears it as any chat message and answers in the app. context names a task (task_id) or project (project_id) you can open that it is about. client_id makes a retry the same message. Answers the message and its delivery: sent, held (your assistant is paused), awaiting_approval (its managers were asked first) or not_sent. At most ${APP_CHAT_TEXT_MAX} characters. ${PEOPLE}`,
+    input: z.object({
+      agent_id: z.uuid(),
+      text: z.string().min(1).max(APP_CHAT_TEXT_MAX),
+      context: z.union([z.object({ task_id: z.uuid() }).strict(), z.object({ project_id: z.uuid() }).strict()]).optional(),
+      client_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+    }).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/chat/app/messages',
+    request: (body) => ({ body }),
+  }),
+  routeTool({
+    name: 'mark_app_chat_read',
+    lead: 'Mark your conversation with an agent read.',
+    detail: `Everything it said up to now is read. seen_only: only note that you have it on screen (answers then stay in the app instead of also going to your linked chat). ${PEOPLE}`,
+    input: z.object({ agent_id: z.uuid(), seen_only: z.boolean().optional() }).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/chat/app/conversations/{id}/read',
+    idempotent: true,
+    request: ({ agent_id, seen_only }) => ({ params: { id: agent_id }, body: seen_only === undefined ? {} : { seen_only } }),
+  }),
+  routeTool({
+    name: 'count_unread_app_chat',
+    lead: 'Count answers from agents you have not read in the app.',
+    detail: `Answers { unread, agents }: the total over every agent and which agents they are from. ${PEOPLE}`,
+    input: z.object({}).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/chat/app/unread',
+    request: () => ({}),
+  }),
+  routeTool({
+    name: 'search_app_chat',
+    lead: 'Search your chat messages with agents.',
+    detail: `q (at least 2 characters) over your messages and the answers to them, across agents and channels, newest first, at most 30. ${PEOPLE}`,
+    input: z.object({ q: z.string().min(2).max(100) }).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/chat/app/search',
+    request: ({ q }) => ({ query: { q } }),
+  }),
+  routeTool({
+    name: 'get_app_chat_settings',
+    lead: 'Read your in-app chat choices.',
+    detail: `away_forward (answers to what you wrote in the app also go to your linked chat while you are away from the app) and away_channel (the chat app they would go to, or null). ${PEOPLE}`,
+    input: z.object({}).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/chat/app/settings',
+    request: () => ({}),
+  }),
+  routeTool({
+    name: 'update_app_chat_settings',
+    lead: 'Turn on or off getting answers in your chat app when away.',
+    detail: `away_forward true or false (409 chat_not_linked to turn it on before you link a chat app). Answers as get_app_chat_settings. ${PEOPLE}`,
+    input: z.object({ away_forward: z.boolean() }).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'PATCH',
+    path: '/api/v1/chat/app/settings',
+    idempotent: true,
+    request: (body) => ({ body }),
+  }),
+];

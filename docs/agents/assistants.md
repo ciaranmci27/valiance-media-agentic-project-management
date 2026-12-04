@@ -94,6 +94,10 @@ A wrong or leaked bot token or Slack signing secret is replaced in place (**Repl
 
 A connection made before company chat existed is a personal one and works as before, except that it no longer answers in channels.
 
+### In the app
+
+People can also talk to their assistant inside the app, with nothing to set up: **Ask** in the sidebar (Cmd+J on a Mac, Alt+J elsewhere) opens a chat panel over any page, and AI > **Chats** holds every conversation. Those messages reach the assistant as `chat.message` with `provider: "app"`, through the same webhook and routes as below; its answer shows in the app at once. See [Company chat, In the app](company-chat.md#in-the-app).
+
 ### How a chat message travels
 
 1. Slack or Telegram sends the message to the app (Discord's through the relay). The app checks the provider's signature first (the relay's, for Discord).

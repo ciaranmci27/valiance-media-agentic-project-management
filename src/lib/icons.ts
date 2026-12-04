@@ -7,7 +7,7 @@
  */
 import {
   Bell, Bot, CalendarClock, CheckSquare, CircleArrowUp, Clock, CornerUpLeft, FileText, FolderKanban, Gift,
-  Hand, Inbox, KeyRound, LayoutTemplate, Mail, Megaphone, MoreHorizontal, Paperclip, Receipt, RefreshCw, Repeat,
+  Hand, Inbox, KeyRound, LayoutTemplate, Mail, Megaphone, MessagesSquare, MoreHorizontal, Paperclip, Receipt, RefreshCw, Repeat,
   RotateCcw, Settings, Sparkles, Target, Trash2, Undo2, UserCircle, Users, Video, Webhook, Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -17,6 +17,8 @@ export const ICONS = {
   ai: Sparkles,
   /** An agent as a member of the team: the AI Agents home and its sidebar entry, the agents list, an agent's profile, a notice from an agent. */
   agent: Bot,
+  /** Chats with agents in the app (AI > Chats). */
+  chats: MessagesSquare,
   /** Something waiting on this person: Needs you. */
   needsYou: Zap,
   notifications: Bell,
@@ -69,6 +71,7 @@ export type IconMeaning = keyof typeof ICONS;
 export const ICON_MEANINGS: Record<IconMeaning, string> = {
   ai: 'AI',
   agent: 'An agent',
+  chats: 'Chats with agents',
   needsYou: 'Needs you',
   notifications: 'Notifications',
   whatsNew: "What's new",

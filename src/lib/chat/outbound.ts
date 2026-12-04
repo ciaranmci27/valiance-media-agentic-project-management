@@ -326,6 +326,12 @@ export async function sendSystemChatNotice(
     buttonsFor?: (connectionId: string, room: number) => Promise<{ batch: string; buttons: { label: string; token: string; style?: 'primary' | 'danger' }[]; body: string; stacked: boolean } | null>;
     /** Told which message the buttons went on. */
     onButtonsSent?: (batch: string, conversationId: string, messageId: string | null) => Promise<void>;
+    /**
+     * Its own hourly budget instead of the shared per-recipient one (in-app
+     * chat's answers forwarded while away), so a burst of those can never use
+     * up what questions and approvals need.
+     */
+    budget?: { subject: string; limit: number };
   },
 ): Promise<{ status: 'sent'; id: string } | { status: 'skipped'; reason: SystemChatSkip }> {
   const { data: connections, error } = await service.from('chat_connections').select(CONNECTION_COLUMNS).eq('enabled', true).order('created_at');
@@ -346,7 +352,9 @@ export async function sendSystemChatNotice(
   candidates.sort((a, b) => Number(b.known) - Number(a.known)
     || Number(connectionKind(a.connection) === 'personal') - Number(connectionKind(b.connection) === 'personal'));
   const target = candidates[0];
-  const window = await allowed(service, target.connection.id, `out:to:member:${personId}`, CHAT_SEND_RECIPIENT_LIMIT);
+  const window = input.budget
+    ? await allowed(service, target.connection.id, input.budget.subject, input.budget.limit)
+    : await allowed(service, target.connection.id, `out:to:member:${personId}`, CHAT_SEND_RECIPIENT_LIMIT);
   if (!window.allowed) return { status: 'skipped', reason: 'rate_limited' };
 
   let credentials = openCredentials(target.connection as { id: string; credentials: string });

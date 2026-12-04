@@ -26,9 +26,14 @@ export const ACT_FOR_PROOF_MINUTES = 30;
 /** Every delegation token starts with this, so a leaked one is recognisable. */
 export const DELEGATION_TOKEN_PREFIX = 'pd_';
 
-/** POST /api/v1/delegations: an agent key names the verified identity of the person who asked. */
+/**
+ * POST /api/v1/delegations: an agent key names the verified identity of the
+ * person who asked. provider 'app' with the person's member id as
+ * external_id: a message they sent from inside the app (in-app chat), where
+ * they are signed in.
+ */
 export const mintDelegationSchema = z.object({
-  provider: providerSchema,
+  provider: z.union([providerSchema, z.literal('app')]),
   external_id: z.string().trim().min(1).max(255),
   workspace_id: z.string().trim().max(255).nullable().optional(),
 }).strict();

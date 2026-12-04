@@ -53,6 +53,7 @@ import { useCustomNavItems } from '@/lib/extensions/hooks';
 import type { InboxAttention } from '@/lib/communications/inbox-view';
 import { useOwnerUpdateSignal } from '@/components/settings/updates/use-owner-updates';
 import { UpdateIndicator } from '@/components/settings/updates/UpdateIndicator';
+import { AskButton } from '@/components/chat/AskButton';
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -388,6 +389,8 @@ export function Sidebar() {
 
         {/* Main nav */}
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto sidebar-scroll">
+          {/* In-app chat: ask your assistant or a company agent (Cmd+J on a Mac, Alt+J elsewhere). */}
+          <div className="pb-2"><AskButton onOpen={closeSidebar} /></div>
           {navItems.map(renderEntry)}
 
           {/* Active projects section (Settings > Workspace > Sidebar), with either Projects style */}

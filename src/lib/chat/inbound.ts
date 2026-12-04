@@ -621,9 +621,9 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
  * Sends a recorded message to the agent's webhook: chat.message, and for a
  * personal one assistant.message too (exactly as before), or leaves it
  * pending for the poll. A request sent to any endpoint reads notified;
- * context stays context either way.
+ * context stays context either way. In-app chat (app.ts) delivers through it too.
  */
-async function deliver(service: SupabaseClient, id: string, agentId: string, webhooksOn: boolean, options: { legacy: boolean; request: boolean }): Promise<InboundResult> {
+export async function deliver(service: SupabaseClient, id: string, agentId: string, webhooksOn: boolean, options: { legacy: boolean; request: boolean }): Promise<InboundResult> {
   const waiting = done({ status: options.request ? 'pending' : 'context', id });
   if (!webhooksOn) return waiting;
   let emitted = false;
