@@ -39,6 +39,7 @@ import { AnalyticsFilters } from '@/components/agent/analytics/AnalyticsFilters'
 import { AnalyticsChart, formatMetric, type ChartPoint } from '@/components/agent/analytics/AnalyticsChart';
 import { AnalyticsBreakdown } from '@/components/agent/analytics/AnalyticsBreakdown';
 import { QualityCard } from '@/components/agent/analytics/QualityCard';
+import { ProviderPlans } from '@/components/agent/analytics/ProviderPlans';
 import { profileTimeZone } from '@/lib/time-zone';
 
 /**
@@ -53,7 +54,8 @@ import { profileTimeZone } from '@/lib/time-zone';
  *
  * An install adds its own cards below the breakdown through
  * agentAnalyticsCards (src/custom/index.ts); core renders none of its own
- * fleet-specific ones.
+ * fleet-specific ones. Last, for Owners outside demo mode, the AI provider
+ * plans the subscription estimate is made from (ProviderPlans).
  */
 
 /** Each stat's name in plain words, its icon, and the unit a count's chart axis shows. */
@@ -116,6 +118,8 @@ export function AgentAnalytics() {
   const { agentActivity: recentActivity, timeEntries, team, projects, allTasks: tasks, taskSuggestions } = useApp();
   const { isDemoMode } = useDemo();
   const { access, teamMemberId } = useAuth();
+  // What subscriptions cost, for the estimate: Owners only, and the demo has no database to save to.
+  const editsPlans = access?.role === 'owner' && !isDemoMode;
   const me = team.find((m) => m.id === teamMemberId);
   const timezone = profileTimeZone(me);
 
@@ -571,6 +575,8 @@ export function AgentAnalytics() {
             </Card>
         </div>
       )}
+
+      {editsPlans && <ProviderPlans />}
     </div>
   );
 }

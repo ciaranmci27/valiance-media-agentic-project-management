@@ -10,7 +10,7 @@ import { ApiError } from '@/lib/api/errors';
  * needs the key (assertWebhookKey, 409 encryption_key_missing), as app
  * secrets do: nothing new is stored in plain text. Secrets stored in plain
  * text before (without the key, or by an older release's browser) keep
- * working, Settings > Workspace > Encryption counts them, and they are
+ * working, Settings > Security > Encryption counts them, and they are
  * sealed in place the next time the server loads one with the key set (a
  * delivery, or Settings revealing it), and Settings > Encryption moves the
  * rest at once. Every release since 2.0.25 opens sealed secrets, so a
@@ -24,7 +24,7 @@ export function assertWebhookKey(env: Env = process.env): void {
   if (appKeyReady(env)) return;
   throw new ApiError(409, 'CONFLICT', 'Add APP_ENCRYPTION_KEY to your host first: webhook signing secrets are stored encrypted with it.', {
     reason: 'encryption_key_missing',
-    hint: 'Settings > Workspace > Encryption says how to add it. Endpoints you already have keep working.',
+    hint: 'Settings > Security > Encryption says how to add it. Endpoints you already have keep working.',
   });
 }
 

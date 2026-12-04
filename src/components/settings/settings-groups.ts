@@ -1,5 +1,5 @@
 import { Bell, CircleArrowUp, Code2, Database, Globe, LayoutGrid, LayoutTemplate, Mail, Receipt, ShieldCheck, User, type LucideIcon } from 'lucide-react';
-import { AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF } from '@/lib/ai-home';
+import { AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF } from '@/lib/ai-home';
 import { hourApprovalsExist } from '@/lib/finance/finance-views';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -47,10 +47,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   { key: 'account', href: '/settings/account', label: 'Account', icon: User, sectionIds: ['profile', 'timezone', 'sign-in', 'password', 'appearance'] },
   // New versions of the app and how to install them (Owners only).
   { key: 'updates', href: '/settings/updates', label: 'Updates', icon: CircleArrowUp, sectionIds: ['updates'] },
-  // Workspace-wide: the modules, the home project, the sidebar, the brand, how people sign in and the region (Owners only).
+  // Workspace-wide: the modules, the home project, the sidebar, the brand and the region (Owners only).
   // Company knowledge lives in AI Agents > Company AI > Knowledge; it shows here only while the AI agents module is off
   // (useSettingsAccess), and an old #company-knowledge link moves on to the AI home while it is on (SettingsFrame).
-  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'projects-mode', 'sidebar', 'brand', 'sign-in-methods', 'region', 'company-knowledge', 'provider-plans', 'encryption'] },
+  // AI provider plans moved to AI Agents > Company AI > Analytics, beside the estimate they feed; sign-in methods and
+  // the encryption key moved to Security. Old /settings/workspace#<id> links move on (movedSections).
+  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'projects-mode', 'sidebar', 'brand', 'region', 'company-knowledge'] },
   // Playbooks for repeat work: company-wide ones and every project's own. Anyone who uses or writes templates.
   { key: 'templates', href: '/settings/templates', label: 'Templates', icon: LayoutTemplate, sectionIds: ['templates'] },
   { key: 'notifications', href: '/settings/notifications', label: 'Notifications', icon: Bell, sectionIds: ['notifications'] },
@@ -79,8 +81,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   // Developers: one API keys section for every member but a guest (their own keys; Owners and whoever manages every key also get People and Agents),
   // then key lifetimes, webhooks and the addresses for Owners, key managers and webhook managers.
   { key: 'developers', href: '/settings/developers', label: 'Developers', icon: Code2, sectionIds: ['my-keys', 'api-keys', 'key-lifetimes', 'webhooks', 'webhook-retries', 'developer-docs'] },
-  // The kill switch for every agent, whether people may connect AI tools, the audit log and how long it is kept (Owners only).
-  { key: 'security', href: '/settings/security', label: 'Security', icon: ShieldCheck, sectionIds: ['agents-pause', 'connect-ai-setting', 'audit-log', 'audit-settings', 'data-retention'] },
+  // How people sign in, the kill switch for every agent, whether people may connect AI tools, the audit log and how
+  // long it is kept, how long other data is kept and, while it needs attention, the encryption key (Owners only).
+  { key: 'security', href: '/settings/security', label: 'Security', icon: ShieldCheck, sectionIds: ['sign-in-methods', 'agents-pause', 'connect-ai-setting', 'audit-log', 'audit-settings', 'data-retention', 'encryption'] },
   { key: 'data', href: '/settings/data', label: 'Data', icon: Database, sectionIds: ['trash', 'demo-mode'] },
   // The install's own sections, after core's.
   ...customSettingsGroups(),
@@ -90,7 +93,29 @@ export const DEFAULT_SETTINGS_HREF = '/settings/account';
 
 /** Sections that left Settings while the AI agents module is on, by their old anchor. */
 const MOVED_TO_AI: Readonly<Record<string, string>> = { 'company-knowledge': COMPANY_KNOWLEDGE_HREF };
+/** Owners also had AI provider plans in Settings > Workspace; they live in Analytics now. */
+const MOVED_TO_AI_FOR_OWNERS: Readonly<Record<string, string>> = { ...MOVED_TO_AI, 'provider-plans': PROVIDER_PLANS_HREF };
 const NONE_MOVED: Readonly<Record<string, string>> = {};
+
+/**
+ * Sections that left one Settings page for another, by id: an old
+ * /settings/<group>#<id> link on the wrong page goes on to the page that holds
+ * it now. Only these ids, so an anchor inside a page never sends anyone away.
+ */
+export const MOVED_WITHIN_SETTINGS: readonly string[] = ['sign-in-methods', 'encryption'];
+
+/**
+ * Where an old #<id> link on this Settings page goes instead, or null to stay:
+ * a section that left Settings (moved, for this person), or one that moved to
+ * another Settings page. Pure, so scripts/verify-ai-home.ts checks it.
+ */
+export function movedSectionHref(pathname: string, id: string, moved: Readonly<Record<string, string>>): string | null {
+  if (!id) return null;
+  if (Object.hasOwn(moved, id)) return moved[id];
+  if (!MOVED_WITHIN_SETTINGS.includes(id)) return null;
+  const href = settingsHrefForSection(id);
+  return href && href !== pathname ? `${href}#${id}` : null;
+}
 
 /** The list of Settings pages on phones (on wider screens it opens Account, whose menu sits beside it). */
 export const SETTINGS_HOME_HREF = '/settings';
@@ -152,10 +177,8 @@ export function useSettingsAccess() {
     sidebar: isOwner,
     // Currency, number and date format: every amount everyone sees, so Owners only.
     region: isOwner,
-    // The app key and the values saved with it. The demo workspace has no database to check.
+    // The app key and the values saved with it (Security). The demo workspace has no database to check.
     encryption: isOwner && !isDemoMode,
-    // What AI provider subscriptions cost, for the analytics estimate: Owners only, with AI agents on.
-    providerPlans: isOwner && !isDemoMode && isModuleEnabled(access, 'agents'),
     // What every member and agent should know (workspace context): every member but a guest reads it,
     // as the server allows; Owners and settings managers write it. The demo shows sample entries.
     // Its home is AI Agents > Company AI > Knowledge; only while the AI agents module is off (the AI home
@@ -199,7 +222,7 @@ export function useSettingsAccess() {
     auditLog: isOwner && !isDemoMode,
     // How long data that grows on its own is kept: Owners only. The demo workspace shows the defaults, with nothing to change.
     dataRetention: isOwner,
-    // Email and password, Google or both: Owners only. The demo workspace shows it, with nothing to change.
+    // Email and password, Google or both (Security): Owners only. The demo workspace shows it, with nothing to change.
     signInMethods: isOwner,
     // Projects + home project, Projects only or Home project only: Owners only. The demo workspace shows it, with nothing to change.
     projectsMode: isOwner,
@@ -209,7 +232,7 @@ export function useSettingsAccess() {
 
   // A group shows in the menu while at least one of its sections does.
   const visibleGroups: Record<SettingsGroupKey, boolean> = {
-    workspace: show.features || show.projectsMode || show.sidebar || show.brand || show.signInMethods || show.region || show.companyKnowledge || show.providerPlans || show.encryption,
+    workspace: show.features || show.projectsMode || show.sidebar || show.brand || show.region || show.companyKnowledge,
     templates: show.templates,
     updates: show.updates,
     account: true,
@@ -218,13 +241,16 @@ export function useSettingsAccess() {
     portal: show.analyticsExclusions,
     email: show.smtp || show.emailInboxes || show.myInbox || show.receiving,
     developers: show.myKeys || (developers && (show.apiKeys || show.keyLifetimes || show.webhooks || show.webhookRetries || show.developerDocs)),
-    security: show.agentsPause || show.connectAiSetting || show.auditLog || show.dataRetention,
+    security: show.signInMethods || show.agentsPause || show.connectAiSetting || show.auditLog || show.dataRetention || show.encryption,
     data: !isGuest,
   };
 
   const customVisible = useCustomSettingsVisibility();
   // Sections that moved out of Settings for this person: an old #<id> link here goes on to their new place.
-  const movedSections: Readonly<Record<string, string>> = agentsOn && !isGuest && access?.role !== 'agent' ? MOVED_TO_AI : NONE_MOVED;
+  // AI provider plans go on only for an Owner outside demo mode, the people who see them in Analytics.
+  const movedSections: Readonly<Record<string, string>> = !agentsOn || isGuest || access?.role === 'agent'
+    ? NONE_MOVED
+    : isOwner && !isDemoMode ? MOVED_TO_AI_FOR_OWNERS : MOVED_TO_AI;
 
   return { canManageAgents, canManageSettings, isOwner, show, webhooksState, movedSections, visibleGroups: { ...visibleGroups, ...customVisible } };
 }

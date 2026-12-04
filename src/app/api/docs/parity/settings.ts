@@ -39,7 +39,7 @@ export const SETTINGS_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/workspace/provider-plans', group: 'Workspace', scopes: ['tasks.read (any member but a guest)'],
-    description: 'Settings > Workspace > AI provider plans: each provider subscription\'s monthly cost per seat in US dollars ({ id, provider, monthly_cost_usd, seats, notes }), for the estimate Agents > Analytics shows beside measured cost, never inside it. With the AI agents module on. MCP: list_provider_plans.',
+    description: 'AI provider plans (AI Agents > Company AI > Analytics, Owners): each provider subscription\'s monthly cost per seat in US dollars ({ id, provider, monthly_cost_usd, seats, notes }), for the estimate that report shows beside measured cost, never inside it. With the AI agents module on. MCP: list_provider_plans.',
   },
   {
     method: 'PUT', path: '/api/v1/workspace/provider-plans', group: 'Workspace', scopes: OWNER,

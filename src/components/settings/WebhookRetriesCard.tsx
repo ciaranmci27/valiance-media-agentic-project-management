@@ -110,7 +110,7 @@ export function WebhookRetriesCard() {
           <ul className="space-y-2 rounded-lg bg-white/[0.03] px-3.5 py-3">
             <Need met={state.appKey}>
               Your app key.{' '}
-              {!state.appKey && <Link href={ENCRYPTION_HREF} className={LINK}>Settings &gt; Workspace &gt; Encryption</Link>}
+              {!state.appKey && <Link href={ENCRYPTION_HREF} className={LINK}>Settings &gt; Security &gt; Encryption</Link>}
             </Need>
             <Need met={state.appUrl}>
               <code className="font-mono text-xs text-zinc-100">NEXT_PUBLIC_APP_URL</code>

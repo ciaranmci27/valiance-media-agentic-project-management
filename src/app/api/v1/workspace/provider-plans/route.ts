@@ -19,8 +19,8 @@ const providerPlanSchema = z.object({
 type ProviderPlanBody = z.infer<typeof providerPlanSchema>;
 
 /**
- * Settings > Workspace > AI provider plans: what a provider's subscription
- * costs a month, per seat. Agents > Analytics shows it beside measured
+ * AI provider plans (AI Agents > Company AI > Analytics): what a provider's
+ * subscription costs a month, per seat. That report shows it beside measured
  * model cost as an estimate, never added to it. Any member but a guest
  * reads them; only an Owner saves, on a key that carries settings.manage.
  * With the AI agents module on.

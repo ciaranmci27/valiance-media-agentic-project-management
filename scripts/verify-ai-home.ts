@@ -13,11 +13,12 @@ import { join } from 'node:path';
 import { computeNeedsYou } from '@/lib/autonomy';
 import { buildAgentNeedsYou } from '@/lib/agents-tab';
 import {
-  AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, agentPageHref, aiHomeAccess, aiTabFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
+  AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, aiHomeAccess, aiTabFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
   hubOrder, legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
   myHubItems, orgChartRows, orgChartSplit, orgPresence, type AiHomeViewer, type HubItem,
 } from '@/lib/ai-home';
 import type { QuestionView } from '@/lib/questions';
+import { SETTINGS_GROUPS, movedSectionHref, settingsHrefForSection } from '@/components/settings/settings-groups';
 import { HOST_KEY_EXPIRES_IN_DAYS, hostKeyExpiry, hostServesSummary, makeHostKey } from '@/lib/host-keys-ui';
 import type { Comment, Project, Task, TeamMember } from '@/lib/types';
 
@@ -109,6 +110,38 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('Settings > Account keeps no AI settings', !/ConnectAi|LinkedAccounts/.test(account));
   const groups = readFileSync(join(process.cwd(), 'src', 'components', 'settings', 'settings-groups.ts'), 'utf8');
   check('Settings > Workspace shows company knowledge only while AI agents is off', /companyKnowledge: [^\n]*&& !agentsOn/.test(groups));
+  check('only an Owner outside demo mode is sent on to the provider plans in Analytics', /isOwner && !isDemoMode \? MOVED_TO_AI_FOR_OWNERS : MOVED_TO_AI/.test(groups));
+  const workspacePage = readFileSync(join(app, 'settings', '(sections)', 'workspace', 'page.tsx'), 'utf8');
+  check('Settings > Workspace renders no sign-in methods, encryption or provider plans', !/SignInMethods|Encryption|ProviderPlans/.test(workspacePage));
+  const analytics = readFileSync(join(process.cwd(), 'src', 'components', 'agent', 'analytics', 'AgentAnalytics.tsx'), 'utf8');
+  check('Analytics holds the provider plans, for Owners outside demo mode', /editsPlans = access\?\.role === 'owner' && !isDemoMode/.test(analytics) && analytics.includes('{editsPlans && <ProviderPlans />}'));
+}
+
+// ── Settings sections that moved ────────────────────────────────────────
+{
+  const ids = (key: string) => SETTINGS_GROUPS.find((g) => g.key === key)?.sectionIds ?? [];
+  check('Settings > Workspace keeps the workspace-wide sections only',
+    ids('workspace').join() === 'features,projects-mode,sidebar,brand,region,company-knowledge', ids('workspace'));
+  check('Settings > Security opens with sign-in methods and ends with encryption',
+    ids('security')[0] === 'sign-in-methods' && ids('security').at(-1) === 'encryption', ids('security'));
+  check('old #sign-in-methods and #encryption links find Security',
+    settingsHrefForSection('sign-in-methods') === '/settings/security' && settingsHrefForSection('encryption') === '/settings/security',
+    [settingsHrefForSection('sign-in-methods'), settingsHrefForSection('encryption')]);
+  check('provider plans live in Company AI > Analytics, scrolled to their card', PROVIDER_PLANS_HREF === '/ai?tab=company&view=analytics#provider-plans', PROVIDER_PLANS_HREF);
+  check('an old /settings/workspace#sign-in-methods link goes on to Security',
+    movedSectionHref('/settings/workspace', 'sign-in-methods', {}) === '/settings/security#sign-in-methods');
+  check('an old /settings/workspace#encryption link goes on to Security',
+    movedSectionHref('/settings/workspace', 'encryption', {}) === '/settings/security#encryption');
+  check('on Security itself the anchor stays put', movedSectionHref('/settings/security', 'encryption', {}) === null);
+  check('an anchor that did not move stays put', movedSectionHref('/settings/workspace', 'brand', {}) === null && movedSectionHref('/settings/workspace', '', {}) === null);
+  check('a section moved out of Settings goes to its new place',
+    movedSectionHref('/settings/workspace', 'provider-plans', { 'provider-plans': PROVIDER_PLANS_HREF }) === PROVIDER_PLANS_HREF);
+  check('provider plans stay put for someone not sent on', movedSectionHref('/settings/workspace', 'provider-plans', {}) === null);
+  check('an old /settings#provider-plans link goes on to Analytics for an Owner',
+    movedSectionHref('/settings', 'provider-plans', { 'provider-plans': PROVIDER_PLANS_HREF }) === PROVIDER_PLANS_HREF);
+  const settingsIndex = readFileSync(join(process.cwd(), 'src', 'app', '(protected)', 'settings', 'page.tsx'), 'utf8');
+  check('/settings sends a moved section on, once access has loaded',
+    /movedSectionHref\('\/settings', id, movedSections\)/.test(settingsIndex) && /if \(loading\) return;/.test(settingsIndex));
 }
 
 // ── Who sees which part ─────────────────────────────────────────────────

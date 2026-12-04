@@ -28,7 +28,7 @@ const DESCRIPTIONS: Record<SignInMethods, string> = {
 };
 
 /**
- * Settings > Workspace (Owners only), under Brand: how people sign in. Email
+ * Settings > Security (Owners only), first: how people sign in. Email
  * and password, or Google (the default), email and password only, or Google
  * only. Only team members get in either way: signing in with Google never
  * adds anyone. The setting decides what the sign-in and invite pages offer.

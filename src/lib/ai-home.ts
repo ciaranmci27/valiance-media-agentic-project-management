@@ -52,6 +52,12 @@ export const COMPANY_VIEW_PARAMS: Record<CompanyView, string[]> = {
  */
 export const COMPANY_KNOWLEDGE_HREF = aiHomeHref('company', { view: 'knowledge' });
 
+/**
+ * AI provider plans (Owners only), on Company AI > Analytics beside the
+ * subscription estimate they feed. Was Settings > Workspace > AI provider plans.
+ */
+export const PROVIDER_PLANS_HREF = aiHomeHref('company', { view: 'analytics' }, 'provider-plans');
+
 /** A link into the AI home: a tab, its params, and an optional section anchor. */
 export function aiHomeHref(tab?: AiTab, params: Record<string, string | null | undefined> = {}, hash?: string): string {
   const query = new URLSearchParams();

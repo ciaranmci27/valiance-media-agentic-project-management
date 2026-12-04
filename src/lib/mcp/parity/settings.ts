@@ -59,7 +59,7 @@ export const SETTINGS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_provider_plans',
     lead: 'List AI provider plans: monthly cost per seat.',
-    detail: 'What each provider subscription costs a month per seat (US dollars), for the estimate Agents > Analytics shows beside measured cost. Any member but a guest.',
+    detail: 'What each provider subscription costs a month per seat (US dollars), for the estimate AI Agents > Company AI > Analytics shows beside measured cost. Any member but a guest.',
     input: z.object({}).strict(),
     permission: 'tasks.read',
     module: 'agents',

@@ -1,7 +1,7 @@
 /**
  * Moves saved email passwords and project credentials from the older keys
  * (SMTP_ENCRYPTION_KEY, PROJECT_CREDENTIALS_ENCRYPTION_KEY) onto
- * APP_ENCRYPTION_KEY: the same as Settings > Workspace > Encryption, for a
+ * APP_ENCRYPTION_KEY: the same as Settings > Security > Encryption, for a
  * terminal. Safe to run again. Reads NEXT_PUBLIC_SUPABASE_URL,
  * SUPABASE_SERVICE_ROLE_KEY and the keys from the environment or .env.local.
  *

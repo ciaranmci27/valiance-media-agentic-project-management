@@ -9,6 +9,7 @@ import {
   DEFAULT_SETTINGS_HREF,
   SETTINGS_GROUPS,
   SETTINGS_HOME_HREF,
+  movedSectionHref,
   settingsGroupForPath,
   useSettingsAccess,
 } from '@/components/settings/settings-groups';
@@ -37,12 +38,13 @@ export function SettingsFrame({ children }: { children: ReactNode }) {
   // mode switched on) falls back to its own fallback (Developers: your own
   // keys) or Account, instead of an empty page.
   // A link to a section that moved out of Settings (#company-knowledge, now in
-  // AI Agents) goes on to its new place first.
+  // AI Agents) or to another Settings page (/settings/workspace#encryption,
+  // now in Security) goes on to its new place first.
   useEffect(() => {
-    const moved = movedSections[window.location.hash.slice(1)];
+    const moved = movedSectionHref(pathname, window.location.hash.slice(1), movedSections);
     if (moved) router.replace(moved);
     else if (hidden) router.replace(current?.fallbackHref ?? DEFAULT_SETTINGS_HREF);
-  }, [hidden, current?.fallbackHref, movedSections, router]);
+  }, [pathname, hidden, current?.fallbackHref, movedSections, router]);
 
   // A link to a section (/settings/email#email-inboxes) lands before the
   // sections above it finish loading. Keep the target in view while the page

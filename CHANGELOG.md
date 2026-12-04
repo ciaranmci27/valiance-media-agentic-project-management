@@ -9,6 +9,15 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.70 (2026-12-03)
+
+### Changed
+
+- Sign-in methods and the encryption key moved from Settings > Workspace to Settings > Security, next to the other controls for who gets in.
+- AI provider plans moved from Settings > Workspace to AI Agents > Company AI > Analytics, the only place that uses them (Owners only).
+- Settings > Workspace now holds Features, Projects, Sidebar, Brand and Region.
+- Old links to the three sections forward to their new places.
+
 ## 2.0.69 (2026-12-03)
 
 ### Changed

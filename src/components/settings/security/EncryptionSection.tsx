@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/Toast';
 import { useRead } from '@/lib/query-cache';
 import type { ReencryptResult } from '@/lib/crypto/reencrypt';
 import { encryptionRead, moveToAppKey } from '@/components/settings/secrets-data';
-import { OutcomeLine, type Outcome } from './OutcomeLine';
+import { OutcomeLine, type Outcome } from '@/components/settings/workspace/OutcomeLine';
 
 const DESCRIPTION = 'One key in your host, APP_ENCRYPTION_KEY, encrypts every password and key saved in the app.';
 
@@ -21,7 +21,7 @@ function newKey(): string {
 }
 
 /**
- * Settings > Workspace > Encryption (Owners only), shown only while there is
+ * Settings > Security > Encryption (Owners only), shown only while there is
  * something to do: the host's app key is missing or invalid (it walks the
  * Owner through making and adding one), or values saved under the older
  * per-feature keys still need moving onto it. A move just made stays on

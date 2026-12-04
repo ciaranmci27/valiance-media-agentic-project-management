@@ -5,9 +5,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
+import { useAuth } from '@/lib/auth-context';
 import {
   DEFAULT_SETTINGS_HREF,
   SETTINGS_GROUPS,
+  movedSectionHref,
   settingsHrefForSection,
   useSettingsAccess,
 } from '@/components/settings/settings-groups';
@@ -27,14 +29,20 @@ const WIDE = '(min-width: 1024px)';
 export default function SettingsIndexPage() {
   const router = useRouter();
   const [showList, setShowList] = useState(false);
+  const { loading } = useAuth();
+  const { movedSections } = useSettingsAccess();
 
   useEffect(() => {
+    // Where a section went depends on who is asking, so wait for their access.
+    if (loading) return;
     const { hash, search } = window.location;
-    const target = settingsHrefForSection(hash.slice(1));
-    if (target) router.replace(`${target}${search}${hash}`);
+    const id = hash.slice(1);
+    // A section that left Settings for this person (provider plans, say) goes straight to its new place.
+    const target = movedSectionHref('/settings', id, movedSections) ?? settingsHrefForSection(id);
+    if (target) router.replace(target.includes('#') ? target : `${target}${search}${hash}`);
     else if (window.matchMedia(WIDE).matches) router.replace(`${DEFAULT_SETTINGS_HREF}${search}`);
     else setShowList(true);
-  }, [router]);
+  }, [router, loading, movedSections]);
 
   // Turning a tablet sideways past lg opens Account, as a wide screen would.
   useEffect(() => {

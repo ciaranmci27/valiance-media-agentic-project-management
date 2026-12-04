@@ -281,7 +281,7 @@ export async function createChatConnection(
 ): Promise<ChatConnectionView> {
   requireOwner(access);
   if (!appKeyReady()) {
-    throw new ApiError(422, 'VALIDATION_ERROR', 'Add the encryption key first (Settings > Workspace > Encryption): bot tokens are only stored encrypted.', { reason: 'encryption_key_missing' });
+    throw new ApiError(422, 'VALIDATION_ERROR', 'Add the encryption key first (Settings > Security > Encryption): bot tokens are only stored encrypted.', { reason: 'encryption_key_missing' });
   }
   const kind: ChatConnectionKind = input.kind ?? 'personal';
   await requireFreeSlot(service, input.provider, kind);

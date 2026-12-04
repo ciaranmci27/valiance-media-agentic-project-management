@@ -7,7 +7,7 @@ import type { SecretName, SecretStatus } from '@/lib/secrets/store';
 
 /**
  * The Owner's side of the app key and the secrets saved with it, shared by
- * Settings > Workspace > Encryption, Settings > Email > Receiving, Settings >
+ * Settings > Security > Encryption, Settings > Email > Receiving, Settings >
  * Updates and Settings > Developers > Webhook retries. One read per route, so
  * every card that shows a secret agrees, and every write puts the answer it
  * gets back in place. No route ever returns a value.
@@ -30,8 +30,8 @@ export interface WebhookRetriesState {
   vault: boolean;
 }
 
-/** Where Settings > Workspace > Encryption lives, for the cards that point there. */
-export const ENCRYPTION_HREF = '/settings/workspace#encryption';
+/** Where Settings > Security > Encryption lives, for the cards that point there. */
+export const ENCRYPTION_HREF = '/settings/security#encryption';
 
 async function parse<T>(response: Response): Promise<T> {
   const payload = await response.json().catch(() => ({}));

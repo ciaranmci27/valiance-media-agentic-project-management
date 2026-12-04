@@ -5,14 +5,27 @@ import { AuditLogSection } from '@/components/settings/security/AuditLogSection'
 import { AuditSettingsSection } from '@/components/settings/security/AuditSettingsSection';
 import { ConnectAiSettingSection } from '@/components/settings/security/ConnectAiSettingSection';
 import { DataRetentionSection } from '@/components/settings/security/DataRetentionSection';
+import { EncryptionSection } from '@/components/settings/security/EncryptionSection';
+import { SignInMethodsSection } from '@/components/settings/security/SignInMethodsSection';
 import { useSettingsAccess } from '@/components/settings/settings-groups';
 import { CardRow } from '@/components/ui/Card';
 
-/** Security (Owners only): pause every agent at once, let people connect AI tools or not, read the audit log, say how long it is kept, and how long other data is kept. */
+/**
+ * Security (Owners only): how people sign in (who can get in comes first),
+ * pause every agent at once, let people connect AI tools or not, read the
+ * audit log, say how long it is kept and how long other data is kept, and,
+ * while it needs attention, the app's encryption key (last: most visits it
+ * has nothing to show).
+ */
 export default function SecuritySettingsPage() {
   const { show } = useSettingsAccess();
   return (
     <>
+      {show.signInMethods && (
+        <div id="sign-in-methods" className="scroll-mt-6">
+          <SignInMethodsSection />
+        </div>
+      )}
       {/* The two switches that let agents in or stop them, side by side when both show (Rule 9). */}
       {(show.agentsPause || show.connectAiSetting) && (
         <CardRow className={show.agentsPause && show.connectAiSetting ? 'lg:grid-cols-2' : ''}>
@@ -43,6 +56,8 @@ export default function SecuritySettingsPage() {
           <DataRetentionSection />
         </div>
       )}
+      {/* Carries its own anchor: it renders nothing while there is nothing to do. */}
+      {show.encryption && <EncryptionSection />}
     </>
   );
 }

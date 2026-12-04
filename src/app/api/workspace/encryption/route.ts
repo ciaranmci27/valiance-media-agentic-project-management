@@ -5,7 +5,7 @@ import { foreignOrigin, isDemoWorkspace, requireOwner } from '@/lib/api/owner-ro
 import { encryptionStatus, reencryptAll } from '@/lib/crypto/reencrypt';
 
 /**
- * Settings > Workspace > Encryption. GET: whether the app key is set, which
+ * Settings > Security > Encryption. GET: whether the app key is set, which
  * older keys the host still has, and how many saved values still use them.
  * POST: move them onto the app key. Owner only.
  */

@@ -250,7 +250,7 @@ export function AppKeyPointer({ invalid = false, lead }: { invalid?: boolean; le
       <span>
         {lead ?? (invalid ? 'Your app key isn\'t valid, so nothing can be saved here yet. ' : 'To save keys here, add your app key first. ')}
         <Link href={ENCRYPTION_HREF} className="rounded font-medium text-brand-300 underline underline-offset-2 hover:decoration-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-          Settings &gt; Workspace &gt; Encryption
+          Settings &gt; Security &gt; Encryption
         </Link>
       </span>
     </p>
