@@ -5,7 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useRead } from '@/lib/query-cache';
-import { myAssistantActivityRead, myAssistantRead } from '@/lib/reads';
+import { myAssistantActivityRead, myAssistantRead, unreadNotificationsRead } from '@/lib/reads';
 import { useNeedsYou } from '@/lib/use-needs-you';
 import type { AgentNeedsYou } from '@/lib/agents-tab';
 import type { AssistantDraft, MyAssistantView } from '@/lib/assistant';
@@ -24,8 +24,12 @@ export interface AiHub {
   mine: { needs: AgentNeedsYou; drafts: AssistantDraft[]; items: HubItem[] };
   /** Both lists as one, each thing once, in hub order: what Notifications lists as Needs you and the bell counts. */
   all: HubItem[];
-  /** The sidebar's count: both lists, each thing once. */
+  /** Needs you: both lists, each thing once. */
   count: number;
+  /** Unread agent updates (agents' own notices, which Notifications leaves out for this person). */
+  updates: number;
+  /** The sidebar's AI number: Needs you plus unread agent updates, each fact once. */
+  badge: number;
 }
 
 const NO_DRAFTS: AssistantDraft[] = [];
@@ -48,6 +52,8 @@ export function useAiHub(): AiHub {
   const myAssistantId = assistantsOn ? assistant?.assistant?.id ?? null : null;
   const activity = useRead(myAssistantId ? myAssistantActivityRead(isDemoMode) : null).data;
   const drafts = activity?.drafts ?? NO_DRAFTS;
+  // Agents' own notices live in the AI home (scope agents): their unread count is part of its badge.
+  const updates = useRead(agentsOn && person ? unreadNotificationsRead(isDemoMode, 'agents') : null).data ?? 0;
 
   const homeAccess = useMemo(() => aiHomeAccess({
     role: access?.role,
@@ -68,6 +74,8 @@ export function useAiHub(): AiHub {
       mine: { needs: myNeeds(needsYou.agents, me, myAssistantId), drafts, items: mineItems },
       all: hubOrder([...byKey.values()]),
       count: hubCount(companyItems, mineItems),
+      updates: homeAccess.entry ? updates : 0,
+      badge: hubCount(companyItems, mineItems) + (homeAccess.entry ? updates : 0),
     };
-  }, [homeAccess, teamMemberId, needsYou.agents, drafts, myAssistantId, assistant]);
+  }, [homeAccess, teamMemberId, needsYou.agents, drafts, myAssistantId, assistant, updates]);
 }

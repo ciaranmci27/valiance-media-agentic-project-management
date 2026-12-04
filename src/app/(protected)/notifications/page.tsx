@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Bell, CheckCheck, CheckCircle2 } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
@@ -10,19 +10,19 @@ import { ShowMore } from '@/components/ui/ShowMore';
 import { SubNav } from '@/components/ui/Tabs';
 import { toast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/projects/TabLayout';
-import { NeedsYouView } from '@/components/agent/NeedsYouView';
 import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
 import { UpdateRow } from '@/components/notifications/UpdateRow';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
-import { useAiHub } from '@/lib/use-ai-hub';
-import { useGroupedUpdates, useUpdates } from '@/lib/use-updates';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { aiHomeAccess } from '@/lib/ai-home';
+import { useGroupedUpdates, useNotificationsScope, useUpdates } from '@/lib/use-updates';
 import { useNeedsYouActions } from '@/lib/needs-you-actions';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
 import { UpdateGroupRow } from '@/components/notifications/UpdateGroupRow';
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import {
-  NO_UPDATE_FILTERS, notificationsSummary, notificationsView, safeNotificationLink, updateFilterCount,
+  NO_UPDATE_FILTERS, notificationsNeedsHref, notificationsSummary, notificationsView, safeNotificationLink, updateFilterCount,
   type NotificationGroup, type NotificationView, type NotificationsView, type UpdateFilters,
 } from '@/lib/notifications';
 
@@ -30,12 +30,13 @@ import {
 const STEP = 24;
 
 /**
- * Notifications: what needs you, and what happened.
+ * Notifications: what happened to this person's work and team.
  *
- * - Needs you: every question, approval, stuck agent, review and suggestion
- *   waiting on this person, answered in place (the one Needs you, the same
- *   rows and count as the AI home and the bell). Nothing here is marked
- *   done: an item leaves when it is handled.
+ * Everything about agents lives in the AI Agents home, for everyone who has
+ * it: what agents wait on the person for (Needs you; an old
+ * ?view=needs link forwards there) and agents' own notices (scope team
+ * leaves them out here). Someone without that home keeps every notice here.
+ *
  * - Updates: notices about what happened, grouped by what they are about
  *   ("Website wireframes: 3 updates", each notice a tap away), newest first,
  *   filtered to agents or some projects. Opening a group reads it; Done
@@ -47,20 +48,27 @@ export default function NotificationsPage() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { team, tasks, projects, visibleProjects, deleteTask, restoreRecord } = useApp();
-  const { teamMemberId } = useAuth();
-  const hub = useAiHub();
-  const needsCount = hub.all.length;
+  const { teamMemberId, access } = useAuth();
+  const scope = useNotificationsScope();
   const view = notificationsView(searchParams.get('view'));
   // Done lists each notice; Updates lists them grouped by what they are about.
-  const updates = useUpdates('done');
+  const updates = useUpdates('done', scope);
   const [filters, setFilters] = useState<UpdateFilters>(NO_UPDATE_FILTERS);
-  const grouped = useGroupedUpdates(filters);
+  const grouped = useGroupedUpdates(filters, scope);
   const actions = useNeedsYouActions();
   const [shown, setShown] = useState(STEP);
-  const { taskId: viewingTaskId, openTask, closeTask } = useTaskUrlParam();
+  const { taskId: viewingTaskId, closeTask } = useTaskUrlParam();
   const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) ?? null : null;
   const filterCount = updateFilterCount(filters);
   const projectChoices = useMemo(() => [...visibleProjects].sort((x, y) => x.name.localeCompare(y.name)), [visibleProjects]);
+
+  // Needs you moved to the AI Agents home: an old link (an email, a bookmark) lands there, the open task kept.
+  const needsHref = notificationsNeedsHref(searchParams, aiHomeAccess({
+    role: access?.role, agentsOn: isModuleEnabled(access, 'agents'), assistantsOn: false, manageAgents: hasPermission(access, 'agents.manage'),
+  }));
+  useEffect(() => {
+    if (needsHref) router.replace(needsHref);
+  }, [needsHref, router]);
 
   const setView = (next: NotificationsView) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -143,10 +151,9 @@ export default function NotificationsPage() {
   };
 
   const subNav = useMemo(() => [
-    { key: 'needs' as const, label: 'Needs you', count: needsCount },
     { key: 'updates' as const, label: 'Updates', count: updates.unread },
     { key: 'done' as const, label: 'Done' },
-  ], [needsCount, updates.unread]);
+  ], [updates.unread]);
 
   const loading = view === 'done' ? updates.loading && updates.items.length === 0 : grouped.loading && grouped.groups.length === 0;
   const failed = view === 'done' ? updates.failed : grouped.failed;
@@ -180,7 +187,7 @@ export default function NotificationsPage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="Notifications"
-        subtitle={<span className="hidden sm:inline">{notificationsSummary(needsCount, updates.unread)}</span>}
+        subtitle={<span className="hidden sm:inline">{notificationsSummary(updates.unread)}</span>}
         actions={view === 'updates' && updates.unread > 0 ? (
           <Button variant="secondary" size="sm" onClick={() => void updates.markAllRead()}>
             <CheckCheck size={16} aria-hidden="true" />
@@ -197,9 +204,7 @@ export default function NotificationsPage() {
             {view === 'updates' && filterButton}
           </div>
 
-          {view === 'needs' ? (
-            <NeedsYouView bare needs={hub.company.needs} items={hub.all} drafts={hub.mine.drafts} onOpenTask={openTask} />
-          ) : loading ? (
+          {needsHref ? null : loading ? (
             <Skeleton label="Loading notifications" className="glass-card divide-y divide-white/[0.06] overflow-hidden rounded-xl">
               {[0, 1, 2, 3].map((i) => (
                 <div key={i} className="flex items-start gap-3 px-4 py-3 lg:px-5" aria-hidden="true">
@@ -239,6 +244,7 @@ export default function NotificationsPage() {
                       onOpenOne={openOne}
                       onDoneGroup={(g) => void doneGroup(g)}
                       onDoneOne={(n) => void doneOne(n)}
+                      scope={scope}
                     />
                   </li>
                 ))}

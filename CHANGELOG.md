@@ -9,6 +9,19 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.72 (2026-12-03)
+
+### Changed
+
+- Everything about agents lives in AI Agents. For anyone who has AI Agents, Notifications (the page and the bell) no longer lists Needs you or agent notices (an agent went offline, spent its budget, made a suggestion, sent a note), and the bell counts team notices only.
+- AI Agents shows agent notices in a new Agent updates card: on Company AI for people who manage agents, on Your assistant for everyone else. The AI Agents badge counts what agents need from you plus unread agent updates, and the tab holding the card shows its unread count.
+- People without AI Agents keep every notice in Notifications. Old links to Notifications > Needs you go on to AI Agents.
+- The public API and MCP notifications answer as before.
+
+### Database
+
+- `supabase/migrations/20261204200000_agent_notices.sql`
+
 ## 2.0.71 (2026-12-03)
 
 ### Added

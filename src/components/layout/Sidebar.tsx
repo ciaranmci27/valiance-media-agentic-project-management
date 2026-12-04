@@ -23,10 +23,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { ICONS } from '@/lib/icons';
-import { AI_HOME, hubCountLabel } from '@/lib/ai-home';
+import { AI_HOME, aiBadgeLabel } from '@/lib/ai-home';
 import { useAiHub } from '@/lib/use-ai-hub';
 import { bellCountLabel } from '@/lib/notifications';
 import { BellPopover, useBell } from '@/components/notifications/BellPopover';
+import { useNotificationsScope } from '@/lib/use-updates';
 import { useNeedsYou } from '@/lib/use-needs-you';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -110,8 +111,11 @@ export function Sidebar() {
   // The tabs' counts are cached reads (reads.ts): live sync refreshes them as
   // notifications and inbox rows change, never a refetch per route change,
   // and the action layer's own writes mark them stale. Unread notifications
-  // leave out receipts (a question asked to you is counted once, in Needs you).
-  const unreadNotifications = useRead(unreadNotificationsRead(isDemoMode)).data ?? 0;
+  // leave out receipts (a question asked to you is counted once, in Needs
+  // you) and, for someone with AI Agents, agents' own notices (they live
+  // there): the bell and the AI entry never count the same thing.
+  const notificationsScope = useNotificationsScope();
+  const unreadNotifications = useRead(unreadNotificationsRead(isDemoMode, notificationsScope)).data ?? 0;
   const canReadInbox = canOpenInbox(access);
   const inboxAttention = useRead(canReadInbox ? inboxAttentionRead(isDemoMode) : null).data ?? NO_ATTENTION;
   // Pointing at a tab warms its landing screen.
@@ -129,15 +133,17 @@ export function Sidebar() {
 
   // One AI entry for everything AI (your assistant, Company AI, Setup), its
   // badge the AI home's Needs you: what agents wait on this person for, each
-  // thing once (useAiHub, the same answer the page lists).
+  // thing once (useAiHub, the same answer the page lists), plus unread agent
+  // updates (agents' own notices, listed there). The bell never counts either,
+  // so the two numbers never share a fact.
   const aiHub = useAiHub();
   const aiEntry: NavEntry | null = aiHub.access.entry
-    ? { href: AI_HOME, icon: ICONS.agent, label: 'AI Agents', count: { value: aiHub.count, label: hubCountLabel(aiHub.count), tone: 'brand' } }
+    ? { href: AI_HOME, icon: ICONS.agent, label: 'AI Agents', count: { value: aiHub.badge, label: aiBadgeLabel(aiHub.count, aiHub.updates), tone: 'brand' } }
     : null;
   // Radar's badge answers "does anything need me?" before the click: the
   // same useNeedsYou My Tasks lists, so they cannot disagree. Suggestions are
   // excluded on purpose: the AI entry's own badge already counts them, and
-  // one signal per fact is the rule.
+  // one signal per fact is the rule (the bell counts none of it either).
   const needsYou = useNeedsYou();
   const radarCount = needsYou.count;
 
@@ -147,11 +153,10 @@ export function Sidebar() {
     r.owner_id === teamMemberId && ['overdue', 'today'].includes(reminderGroup(r))).length;
 
   // Each tab's count: the number, what it means, and its tone (CountBadge).
-  // Notifications are danger: since the notification pruning, one firing
-  // means an agent is blocked on a decision only the Owner can make. The Inbox
-  // takes the tone of its most pressing thread.
+  // The bell counts unread Updates only: Needs you is the AI entry's badge.
+  // The Inbox takes the tone of its most pressing thread.
   const myTasksCount = radarCount + remindersDue;
-  const bellCount = aiHub.all.length + unreadNotifications;
+  const bellCount = unreadNotifications;
   const bellRef = useRef<HTMLButtonElement>(null);
   const bell = useBell();
   const unreadTasks = [...unreadByProject.values()].reduce((sum, n) => sum + n, 0);
@@ -195,11 +200,12 @@ export function Sidebar() {
     // timesheet alone (its own page at /time when no money module is on).
     ...(financeEntry ? [{ href: financeEntry.href, icon: FINANCE_ENTRY_ICONS[financeEntry.kind], label: financeEntry.label }] : []),
     ...(aiEntry ? [aiEntry] : []),
-    // The bell: one number, each thing once (what needs you, then unread
-    // Updates; a notice announcing a Needs you item is never counted again).
+    // The bell: unread Updates about this person's work and team, each once
+    // (a notice announcing a Needs you item is never counted; agents' own
+    // notices are the AI home's for someone with it).
     { href: '/notifications', icon: Bell, label: 'Notifications',
-      // The same tone as every other Needs you count (My Tasks, AI): one look.
-      count: { value: bellCount, label: bellCountLabel(aiHub.all.length, unreadNotifications), tone: 'brand' } },
+      // The same tone as every other count (My Tasks, AI): one look.
+      count: { value: bellCount, label: bellCountLabel(unreadNotifications), tone: 'brand' } },
   ];
   // The install's entries (src/custom), after the core ones or the entry each names.
   const navItems = placeNavItems<NavEntry>(coreNavItems, customNavItems);
@@ -513,7 +519,7 @@ export function Sidebar() {
           )}
         </div>
       </aside>
-      <BellPopover anchorRef={bellRef} open={bell.open} onClose={bell.close} onNavigate={closeSidebar} hub={aiHub} />
+      <BellPopover anchorRef={bellRef} open={bell.open} onClose={bell.close} onNavigate={closeSidebar} />
     </>
   );
 }

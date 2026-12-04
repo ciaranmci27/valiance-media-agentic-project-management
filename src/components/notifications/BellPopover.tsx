@@ -9,16 +9,13 @@ import { Popover } from '@/components/ui/Popover';
 import { IconButton } from '@/components/ui/IconButton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { GroupLabel } from '@/components/projects/TabLayout';
-import { NeedsYouView } from '@/components/agent/NeedsYouView';
 import { UpdateRow } from '@/components/notifications/UpdateRow';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
-import type { AiHub } from '@/lib/use-ai-hub';
-import { useUpdates } from '@/lib/use-updates';
+import { useNotificationsScope, useUpdates } from '@/lib/use-updates';
 import { safeNotificationLink, type NotificationView } from '@/lib/notifications';
 
-/** How many Needs you rows and Updates the bell shows before See all. */
-export const BELL_NEEDS = 3;
+/** How many Updates the bell shows before See all. */
 export const BELL_UPDATES = 5;
 
 const PHONE = '(max-width: 639px)';
@@ -37,19 +34,19 @@ function usePhone(): boolean {
 }
 
 /**
- * The bell: the top of Needs you with their buttons (the same rows and the
- * same action layer as the page, tighter), then the latest Updates, and See
- * all. A popover beside the sidebar on wider screens; a sheet from the
+ * The bell: the latest Updates about this person's work and team, and See
+ * all. What agents wait on them for and agents' own notices live in the AI
+ * Agents home (its own badge), never here, so one thing is never counted
+ * twice; someone without that home keeps every notice here. A popover beside the sidebar on wider screens; a sheet from the
  * bottom on phones. Everything comes from the cached reads live sync keeps
  * fresh, so opening it never waits on a request it has not already made.
  */
-export function BellPopover({ anchorRef, open, onClose, onNavigate, hub }: {
+export function BellPopover({ anchorRef, open, onClose, onNavigate }: {
   anchorRef: { readonly current: HTMLElement | null };
   open: boolean;
   onClose: () => void;
   /** Leaving for another page (a link, a task): the sidebar drawer closes too. */
   onNavigate?: () => void;
-  hub: AiHub;
 }) {
   const phone = usePhone();
   if (!open) return null;
@@ -57,7 +54,7 @@ export function BellPopover({ anchorRef, open, onClose, onNavigate, hub }: {
     onClose();
     onNavigate?.();
   };
-  const body = <BellBody hub={hub} onClose={leave} />;
+  const body = <BellBody onClose={leave} />;
   if (phone) return <BellSheet onClose={onClose}>{body}</BellSheet>;
   return (
     <Popover
@@ -118,19 +115,14 @@ function BellSheet({ onClose, children }: { onClose: () => void; children: React
   );
 }
 
-function BellBody({ hub, onClose }: { hub: AiHub; onClose: () => void }) {
+function BellBody({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const { team } = useApp();
   const { teamMemberId } = useAuth();
-  const updates = useUpdates('updates');
-  const needs = hub.all;
+  const updates = useUpdates('updates', useNotificationsScope());
   const latest = updates.items.slice(0, BELL_UPDATES);
-  const seeAll = needs.length > 0 ? '/notifications?view=needs' : '/notifications?view=updates';
+  const seeAll = '/notifications?view=updates';
 
-  const openTask = (taskId: string) => {
-    onClose();
-    router.push(`/notifications?view=needs&task=${encodeURIComponent(taskId)}`);
-  };
   const openUpdate = (n: NotificationView) => {
     void updates.markRead(n.id);
     const link = safeNotificationLink(n.link);
@@ -150,35 +142,25 @@ function BellBody({ hub, onClose }: { hub: AiHub; onClose: () => void }) {
         </Link>
       </div>
 
-      {needs.length === 0 && latest.length === 0 && !updates.loading ? (
-        <EmptyState compact icon={<Bell />} title="You are all caught up" description="Questions from agents, approvals and changes on your work show here." />
+      {latest.length === 0 && !updates.loading ? (
+        <EmptyState compact icon={<Bell />} title="You are all caught up" description="Comments, assignments and changes on your work show here." />
       ) : (
-        <>
-          {needs.length > 0 && (
-            <section aria-label="Needs you" className="border-b border-white/[0.06] pb-1">
-              <GroupLabel as="h3" className="px-3 pb-0.5 pt-2">
-                Needs you{needs.length > BELL_NEEDS ? `, ${BELL_NEEDS} of ${needs.length}` : ''}
-              </GroupLabel>
-              <NeedsYouView needs={hub.company.needs} items={needs} drafts={hub.mine.drafts} limit={BELL_NEEDS} dense onOpenTask={openTask} />
-            </section>
+        <section aria-label="Updates">
+          <GroupLabel as="h3" className="px-3 pb-0.5 pt-2">
+            Updates{updates.unread > 0 ? `, ${updates.unread} unread` : ''}
+          </GroupLabel>
+          {latest.length === 0 ? (
+            <p className="px-3 pb-3 pt-1 text-xs text-zinc-500">Loading</p>
+          ) : (
+            <ul className="divide-y divide-white/[0.06]">
+              {latest.map((n) => (
+                <li key={n.id}>
+                  <UpdateRow notification={n} team={team} viewerId={teamMemberId ?? null} onOpen={openUpdate} compact />
+                </li>
+              ))}
+            </ul>
           )}
-          <section aria-label="Updates">
-            <GroupLabel as="h3" className="px-3 pb-0.5 pt-2">
-              Updates{updates.unread > 0 ? `, ${updates.unread} unread` : ''}
-            </GroupLabel>
-            {latest.length === 0 ? (
-              <p className="px-3 pb-3 pt-1 text-xs text-zinc-500">{updates.loading ? 'Loading' : 'Nothing new. Comments and changes on your work show here.'}</p>
-            ) : (
-              <ul className="divide-y divide-white/[0.06]">
-                {latest.map((n) => (
-                  <li key={n.id}>
-                    <UpdateRow notification={n} team={team} viewerId={teamMemberId ?? null} onOpen={openUpdate} compact />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </>
+        </section>
       )}
     </div>
   );

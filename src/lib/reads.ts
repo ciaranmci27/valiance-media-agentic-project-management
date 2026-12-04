@@ -24,7 +24,7 @@ import { invalidateTables, peekRead, useRead, warmReads, type Read } from '@/lib
 import type { HostKeyAgents } from '@/lib/host-keys-ui';
 import type { QuestionView } from '@/lib/questions';
 import type { BlockedCommentSignal, BlockedRunSignal } from '@/lib/autonomy';
-import type { NotificationFeedView, NotificationGroupPage, NotificationPage, NotificationView, Snooze, UpdateFilters } from '@/lib/notifications';
+import type { NotificationFeedView, NotificationGroupPage, NotificationPage, NotificationScope, NotificationView, Snooze, UpdateFilters } from '@/lib/notifications';
 import { demoGroupRows, demoNotificationGroups, demoNotificationPage, demoNotificationPreferences, demoSnoozes, demoUnreadCount } from '@/lib/demo-notifications';
 import type { NotificationPreferencesView } from '@/lib/api/notification-preferences';
 import {
@@ -592,63 +592,69 @@ export function decidedQuestionsRead(isDemo: boolean): Read<QuestionView[]> {
 // ── Sidebar ─────────────────────────────────────────────────────────────
 
 /**
- * The Notifications tab's count: unread Updates. A notice that announces a
- * Needs you item (a receipt) never counts here, nor a done or snoozed one:
- * that item is counted once, in Needs you.
+ * Unread Updates in a scope: the bell's count (team for someone with the AI
+ * Agents home, else all) or the AI home's agent updates (agents). A notice
+ * that announces a Needs you item (a receipt) never counts here, nor a done
+ * or snoozed one: that item is counted once, in Needs you.
  */
-export function unreadNotificationsRead(isDemo: boolean): Read<number> {
+export function unreadNotificationsRead(isDemo: boolean, scope: NotificationScope = 'all'): Read<number> {
   return {
-    key: `unread-notifications${isDemo ? ':demo' : ''}`,
+    key: `unread-notifications:${scope}${isDemo ? ':demo' : ''}`,
     tables: NOTIFICATION_TABLES,
     ttlMs: 5 * 60_000,
     load: async () => {
-      if (isDemo) return demoUnreadCount();
-      return (await getWorkspaceData<{ unread: number }>('/api/workspace/notifications?count=1', 'notifications')).unread;
+      if (isDemo) return demoUnreadCount(scope);
+      return (await getWorkspaceData<{ unread: number }>(`/api/workspace/notifications?${scoped({ count: '1' }, scope)}`, 'notifications')).unread;
     },
   };
+}
+
+/** A query with ?scope= when the read is narrowed. */
+function scoped(params: Record<string, string>, scope: NotificationScope): URLSearchParams {
+  return new URLSearchParams({ ...params, ...(scope === 'all' ? {} : { scope }) });
 }
 
 /** What makes a notification read stale: its rows, and the member's snoozes. */
 export const NOTIFICATION_TABLES = ['team_member_notifications', 'member_snoozes'] as const;
 
-/** The first page of the member's Updates (updates, unread or done) with the unread count. */
-export function notificationsRead(view: NotificationFeedView, isDemo: boolean): Read<NotificationPage> {
+/** The first page of the member's Updates (updates, unread or done) in a scope, with the unread count. */
+export function notificationsRead(view: NotificationFeedView, isDemo: boolean, scope: NotificationScope = 'all'): Read<NotificationPage> {
   return {
-    key: `notifications:${view}${isDemo ? ':demo' : ''}`,
+    key: `notifications:${view}:${scope}${isDemo ? ':demo' : ''}`,
     tables: NOTIFICATION_TABLES,
-    load: async () => (isDemo ? demoNotificationPage(view) : fetchNotificationPage(view, null)),
+    load: async () => (isDemo ? demoNotificationPage(view, scope) : fetchNotificationPage(view, null, scope)),
   };
 }
 
 /** The member's Updates grouped by what they are about, filtered as the page asks (the first page; the total is in it). */
-export function notificationGroupsRead(filters: UpdateFilters, isDemo: boolean): Read<NotificationGroupPage> {
+export function notificationGroupsRead(filters: UpdateFilters, isDemo: boolean, scope: NotificationScope = 'all'): Read<NotificationGroupPage> {
   return {
-    key: `notification-groups:${filters.fromAgents ? 'agents' : 'anyone'}:${[...filters.projectIds].sort().join(',')}${isDemo ? ':demo' : ''}`,
+    key: `notification-groups:${scope}:${filters.fromAgents ? 'agents' : 'anyone'}:${[...filters.projectIds].sort().join(',')}${isDemo ? ':demo' : ''}`,
     tables: NOTIFICATION_TABLES,
-    load: async () => (isDemo ? demoNotificationGroups(filters) : fetchNotificationGroups(filters, null)),
+    load: async () => (isDemo ? demoNotificationGroups(filters, scope) : fetchNotificationGroups(filters, null, scope)),
   };
 }
 
 /** A page of grouped Updates after `before`. */
-export function fetchNotificationGroups(filters: UpdateFilters, before: string | null): Promise<NotificationGroupPage> {
-  const query = new URLSearchParams({
+export function fetchNotificationGroups(filters: UpdateFilters, before: string | null, scope: NotificationScope = 'all'): Promise<NotificationGroupPage> {
+  const query = scoped({
     ...(before ? { before } : {}),
     ...(filters.fromAgents ? { from: 'agents' } : {}),
     ...(filters.projectIds.length ? { project_id: filters.projectIds.join(',') } : {}),
-  });
+  }, scope);
   return getWorkspaceData<NotificationGroupPage>(`/api/workspace/notifications/groups?${query}`, 'notifications');
 }
 
-/** One group's open Updates, newest first, as a grouped row expands. */
-export async function fetchGroupRows(groupKey: string, isDemo: boolean): Promise<NotificationView[]> {
-  if (isDemo) return demoGroupRows(groupKey);
-  const query = new URLSearchParams({ group: groupKey, limit: '100' });
+/** One group's open Updates in a scope, newest first, as a grouped row expands. */
+export async function fetchGroupRows(groupKey: string, isDemo: boolean, scope: NotificationScope = 'all'): Promise<NotificationView[]> {
+  if (isDemo) return demoGroupRows(groupKey, scope);
+  const query = scoped({ group: groupKey, limit: '100' }, scope);
   return (await getWorkspaceData<{ items: NotificationView[] }>(`/api/workspace/notifications?${query}`, 'notifications')).items;
 }
 
 /** A page of the member's Updates after `before` (a page's next_cursor), for Load more. */
-export function fetchNotificationPage(view: NotificationFeedView, before: string | null): Promise<NotificationPage> {
-  const query = new URLSearchParams({ view, ...(before ? { before } : {}) });
+export function fetchNotificationPage(view: NotificationFeedView, before: string | null, scope: NotificationScope = 'all'): Promise<NotificationPage> {
+  const query = scoped({ view, ...(before ? { before } : {}) }, scope);
   return getWorkspaceData<NotificationPage>(`/api/workspace/notifications?${query}`, 'notifications');
 }
 

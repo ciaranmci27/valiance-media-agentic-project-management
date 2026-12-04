@@ -19,8 +19,11 @@
  * - pm.notification_view_count is the number of Updates the page pages over.
  * - An approval with a long list of details: Approve waits until every row
  *   has been on screen (security review, finding 4).
- * - One Needs you: the bell, the page and the AI home read useAiHub, built
- *   on useNeedsYou; nothing computes its own.
+ * - One Needs you: the AI home reads useAiHub, built on useNeedsYou;
+ *   nothing computes its own. Agent notices (20261204200000): for someone
+ *   with the AI Agents home, Notifications and the bell leave out Needs you
+ *   and every agent notice (scope team) and the AI home lists those notices
+ *   (scope agents); without that home nothing moves. ?view=needs forwards.
  *
  *   npm run -s test:notifications-center
  */
@@ -33,11 +36,13 @@ import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } fro
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
 import { computeNeedsYou, type BlockedCommentSignal } from '../src/lib/autonomy';
-import { blockedCommentSignals, waitedWords } from '../src/lib/ai-home';
+import { agentUpdatesTab, aiBadgeLabel, blockedCommentSignals, waitedWords } from '../src/lib/ai-home';
 import { approvalDetailRows, approvalReady, APPROVAL_DETAIL_ROWS_MAX } from '../src/lib/questions';
 import {
-  bellCountLabel, groupKeyOf, groupLabel, NO_UPDATE_FILTERS, notificationsSummary, notificationsView, parseGroupKey, snoozeUntil, updateFilterCount,
+  AGENT_NOTICE_CATEGORIES, bellCountLabel, groupKeyOf, groupLabel, inNotificationScope, isAgentCategory, NO_UPDATE_FILTERS, notificationScopeFrom, notificationsNeedsHref,
+  notificationsScopeFor, notificationsSummary, notificationsView, parseGroupKey, snoozeUntil, updateFilterCount,
 } from '../src/lib/notifications';
+import { notificationFeed, notificationGroupRows, notificationGroups, notificationUnreadCount, notificationViewCount } from '../src/lib/api/notifications';
 import { PM_TOOLS as tools } from '../src/lib/mcp/tools';
 import type { Comment, Task, TeamMember } from '../src/lib/types';
 
@@ -187,8 +192,22 @@ function pureChecks() {
   // Words.
   const now = Date.parse('2026-11-27T12:00:00Z');
   check('wait: "Waiting on you 6 h"', waitedWords('2026-11-27T06:00:00Z', now) === 'Waiting on you 6 h' && waitedWords('2026-11-27T11:59:30Z', now) === 'Waiting on you now', waitedWords('2026-11-27T06:00:00Z', now));
-  check('page: one line, each count once', notificationsSummary(3, 2) === '3 need you, 2 unread' && notificationsSummary(1, 0) === '1 needs you' && notificationsSummary(0, 0) === 'You are all caught up'
-    && bellCountLabel(0, 0) === 'Nothing new' && notificationsView('updates') === 'updates' && notificationsView('x') === 'needs');
+  check('page: one line, unread Updates only (Needs you is the AI home\'s)', notificationsSummary(2) === '2 unread' && notificationsSummary(0) === 'You are all caught up'
+    && bellCountLabel(0) === 'Nothing new' && bellCountLabel(3) === '3 unread' && notificationsView('done') === 'done' && notificationsView('needs') === 'updates' && notificationsView(null) === 'updates');
+
+  // Agent notices live in AI Agents.
+  const needsAt = (search: string, access: { entry: boolean; companyAgents: boolean }) => notificationsNeedsHref(new URLSearchParams(search), access);
+  check('needs view: an old ?view=needs link forwards to the AI home\'s Needs you (Company AI for a manager, Your assistant otherwise), the task kept; without AI Agents it stays on Updates',
+    needsAt('view=needs&task=t-1', { entry: true, companyAgents: true }) === '/ai?tab=company&task=t-1'
+      && needsAt('view=needs', { entry: true, companyAgents: false }) === '/ai?tab=assistant'
+      && needsAt('view=needs', { entry: false, companyAgents: false }) === null && needsAt('view=updates', { entry: true, companyAgents: true }) === null,
+    [needsAt('view=needs&task=t-1', { entry: true, companyAgents: true }), needsAt('view=needs', { entry: true, companyAgents: false })]);
+  check('scope: with the AI Agents home Notifications is team (agent notices left out); without it everything stays (all)',
+    notificationsScopeFor(true) === 'team' && notificationsScopeFor(false) === 'all' && notificationScopeFrom('agents') === 'agents' && notificationScopeFrom('x') === 'all');
+  check('scope: agent categories are agents\' (offline, back, budget, suggestions, goals, messages, assistant alerts), team work is the team\'s',
+    ['agent_offline', 'agent_back', 'agent_budget', 'agent_suggestions', 'agent_goals', 'agent_autonomous', 'agent_message', 'assistant_alert', 'question_expired', 'reply_draft'].every((c) => isAgentCategory(c) && inNotificationScope(c, 'agents') && !inNotificationScope(c, 'team'))
+      && ['task_comments', 'task_assignments', 'project_updates', 'general', 'invoice_drafts', 'reminder'].every((c) => !isAgentCategory(c) && inNotificationScope(c, 'team') && !inNotificationScope(c, 'agents'))
+      && inNotificationScope('agent_offline', 'all') && inNotificationScope('task_comments', 'all'));
 
   // Snooze choices, in the viewer's own time.
   const wed = new Date(2026, 10, 25, 14, 30);
@@ -214,15 +233,31 @@ function pureChecks() {
   check('filters: one FilterButton beside the views, never chips or selects of its own; Mentions only once a mention category exists',
     (pageSrc.match(/<FilterButton/g) ?? []).length === 1 && !pageSrc.includes('<Select') && !/Mentions/.test(pageSrc));
 
-  // One Needs you: every surface reads useAiHub (on useNeedsYou); the bell counts it plus unread Updates.
+  // One Needs you, in the AI home: the bell and the page list Updates alone, in the person's scope.
   const read = (path: string) => readFileSync(join(SRC, path), 'utf8');
   const page = read('app/(protected)/notifications/page.tsx');
   const bell = read('components/notifications/BellPopover.tsx');
   const sidebar = read('components/layout/Sidebar.tsx');
-  check('one Needs you: the page and the bell list the AI hub\'s items with the one NeedsYouView, none computes its own',
-    page.includes('useAiHub()') && page.includes('items={hub.all}') && bell.includes('items={needs}') && sidebar.includes('hub={aiHub}')
+  check('one Needs you: the page and the bell show no Needs you (it is the AI home\'s), none computes its own',
+    ![page, bell].some((src) => src.includes('NeedsYouView') || src.includes('useAiHub')) && !/<BellPopover[^>]*hub=/.test(sidebar)
       && ![page, bell, sidebar].some((src) => src.includes('computeNeedsYou(')));
-  check('one count: the bell is what needs you plus unread Updates, once each', sidebar.includes('const bellCount = aiHub.all.length + unreadNotifications;'));
+  check('one count: the bell is unread Updates in the person\'s scope, never the AI hub\'s count',
+    sidebar.includes('const bellCount = unreadNotifications;') && sidebar.includes('unreadNotificationsRead(isDemoMode, notificationsScope)')
+      && bell.includes("useUpdates('updates', useNotificationsScope())") && page.includes("useUpdates('done', scope)") && page.includes('useGroupedUpdates(filters, scope)'));
+  const home = read('components/ai/AiHomePage.tsx');
+  const mineTab = read('components/ai/YourAssistantTab.tsx');
+  const hub = read('lib/use-ai-hub.ts');
+  check('agent updates: the AI home lists agent notices once (Company AI for a manager, Your assistant otherwise)',
+    read('components/ai/AgentUpdatesCard.tsx').includes("useUpdates('updates', 'agents')") && home.includes('<AgentUpdatesCard />')
+      && mineTab.includes("{agentUpdatesTab(hub.access) === 'assistant' && <AgentUpdatesCard />}")
+      && agentUpdatesTab({ companyAgents: true }) === 'company' && agentUpdatesTab({ companyAgents: false }) === 'assistant');
+  check('agent updates: their unread count joins the AI entry\'s badge and the tab that lists them, never the bell',
+    hub.includes("unreadNotificationsRead(isDemoMode, 'agents')") && hub.includes('badge: hubCount(companyItems, mineItems) + (homeAccess.entry ? updates : 0)')
+      && sidebar.includes('count: { value: aiHub.badge, label: aiBadgeLabel(aiHub.count, aiHub.updates)')
+      && home.includes('const updates = key === agentUpdatesTab(hub.access) ? hub.updates : 0;') && !bell.includes("'agents'"));
+  check('agent updates: the badge says both facts in words',
+    aiBadgeLabel(3, 2) === '3 need you, 2 unread agent updates' && aiBadgeLabel(1, 1) === '1 needs you, 1 unread agent update'
+      && aiBadgeLabel(0, 2) === '2 unread agent updates' && aiBadgeLabel(2, 0).startsWith('2 things need you from AI'), [aiBadgeLabel(3, 2), aiBadgeLabel(0, 2)]);
   const qcard = readFileSync(join(SRC, 'components/questions/QuestionCard.tsx'), 'utf8');
   check('wait: "Waiting on you" reads in one plain treatment on every row (no amber on questions, none elsewhere)',
     /<time dateTime=\{question\.created_at\} className="flex-shrink-0 tabular-nums" title=\{formatFull\(question\.created_at\)\}>\{waited\}<\/time>/.test(qcard)
@@ -385,9 +420,57 @@ async function main() {
   const oneOff = (await s.q<{ id: string }>("SELECT id FROM pm.team_member_notifications WHERE title = 'Welcome to the workspace'"))[0].id;
   check('group rows: a notice about nothing is a group of itself', (await s.q('SELECT 1 FROM pm.notification_group_rows($1, $2)', [s.mia, `notification:${oneOff}`])).length === 1);
 
+  // Agent notices (20261204200000): Sam gets team and agent notices.
+  const seedScope = async () => {
+    const at = (title: string, category: string, entityType: string | null, entityId: string | null, ago: number, read = false) => s.q(`INSERT INTO pm.team_member_notifications (user_id, title, message, entity_type, entity_id, category, created_at, is_read)
+      VALUES ($1, $2, 'm', $3, $4, $5, now() - make_interval(mins => $6), $7)`, [s.sam, title, entityType, entityId, category, ago, read]);
+    await at('Quill stopped responding', 'agent_offline', 'member', s.quill, 5);
+    await at('Scout spent its budget', 'agent_budget', 'member', s.scout, 6);
+    await at('New goal for "Website relaunch"', 'agent_goals', 'goal', randomUUID(), 7, true);
+    await at('New comment on "Hero copy"', 'task_comments', 'task', randomUUID(), 8);
+    await at('Website relaunch was updated', 'project_updates', 'project', s.project, 9);
+    await at('Assigned to you', 'task_assignments', 'task', randomUUID(), 10, true);
+  };
+  await seedScope();
+  const scopeSql = async (scope: string | null) => (await s.q<{ unread: number; updates: number; feed: string; groups: number; total: number }>(`SELECT
+      pm.notification_scoped_unread_count($1, $2) AS unread, pm.notification_scoped_view_count($1, 'updates', $2) AS updates,
+      (SELECT string_agg(category, ',' ORDER BY created_at DESC) FROM pm.notification_scoped_feed($1, 'updates', 100, NULL, NULL, $2)) AS feed,
+      (SELECT count(*)::int FROM pm.notification_scoped_update_groups($1, 100, NULL, NULL, false, NULL, $2)) AS groups,
+      pm.notification_scoped_group_total($1, false, NULL, $2) AS total`, [s.sam, scope]))[0];
+  const teamScope = await scopeSql('team');
+  const agents = await scopeSql('agents');
+  const everything = await scopeSql(null);
+  check('scope team: Notifications for someone with AI Agents lists and counts no agent notice (feed, unread, view count, groups)',
+    teamScope.feed === 'task_comments,project_updates,task_assignments' && teamScope.unread === 2 && teamScope.updates === 3 && teamScope.groups === 3 && teamScope.total === 3, teamScope);
+  check('scope agents: the AI home lists and counts agent notices alone',
+    agents.feed === 'agent_offline,agent_budget,agent_goals' && agents.unread === 2 && agents.updates === 3 && agents.groups === 3 && agents.total === 3, agents);
+  check('no scope: everything, as before (the public API and someone without AI Agents)', everything.unread === 4 && everything.updates === 6
+    && (await s.q<{ n: number }>('SELECT pm.notification_unread_count($1) AS n', [s.sam]))[0].n === 4, everything);
+  const agentCats = (await s.q<{ c: string; agent: boolean }>('SELECT c, pm.notification_is_agent(c) AS agent FROM unnest($1::text[]) AS c',
+    [[...AGENT_NOTICE_CATEGORIES, 'task_comments', 'general', 'reminder', 'inbox_decision', 'client_comm_review']]));
+  check('scope: the database and the app agree on which categories are agents\'', agentCats.every((r) => r.agent === isAgentCategory(r.c)), agentCats.filter((r) => r.agent !== isAgentCategory(r.c)));
+  const offlineGroup = `member:${s.quill}`;
+  check('scope: a group lists only its own scope\'s rows', (await s.q('SELECT 1 FROM pm.notification_scoped_group_rows($1, $2, 30, NULL, NULL, $3)', [s.sam, offlineGroup, 'team'])).length === 0
+    && (await s.q('SELECT 1 FROM pm.notification_scoped_group_rows($1, $2, 30, NULL, NULL, $3)', [s.sam, offlineGroup, 'agents'])).length === 1);
+
   const server = await startFakePostgrest(db);
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key' });
   try {
+    // The in-app reads (GET /api/workspace/notifications?scope=, its groups) go through these, over supabase-js.
+    const { createPmClient } = await import('../src/lib/supabase/pm-client');
+    const service = createPmClient(server.url, 'fake-service-key');
+    const [teamUnread, agentsUnread, allUnread] = await Promise.all((['team', 'agents', 'all'] as const).map((scope) => notificationUnreadCount(service, s.sam, scope)));
+    const teamFeed = await notificationFeed(service, s.sam, { scope: 'team' });
+    const agentsFeed = await notificationFeed(service, s.sam, { scope: 'agents' });
+    const teamGroups = await notificationGroups(service, s.sam, { scope: 'team' });
+    check('in-app reads: the bell\'s unread count (team) leaves agent notices out; the AI home\'s (agents) counts them; all as before',
+      teamUnread === 2 && agentsUnread === 2 && allUnread === 4, { teamUnread, agentsUnread, allUnread });
+    check('in-app reads: the feed and groups in scope team hold no agent notice; scope agents holds only them; view counts agree',
+      teamFeed.length === 3 && teamFeed.every((n) => !isAgentCategory(n.category)) && agentsFeed.length === 3 && agentsFeed.every((n) => isAgentCategory(n.category))
+        && teamGroups.total === 3 && teamGroups.groups.every((g) => !isAgentCategory(g.latest.category))
+        && (await notificationViewCount(service, s.sam, 'updates', 'team')) === 3
+        && (await notificationGroupRows(service, s.sam, `member:${s.quill}`, { scope: 'team' })).items.length === 0,
+      { teamFeed: teamFeed.map((n) => n.category), agentsFeed: agentsFeed.map((n) => n.category) });
     const commentsRoute = await import('../src/app/api/v1/tasks/[id]/comments/route');
     const listRoute = await import('../src/app/api/v1/notifications/route');
     const call = async (handler: (request: NextRequest, context: never) => Promise<Response>, method: string, path: string, params: Record<string, string>, apiKey: string, body?: unknown) => {

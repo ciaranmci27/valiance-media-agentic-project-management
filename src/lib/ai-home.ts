@@ -348,6 +348,25 @@ export function hubCountLabel(count: number): string {
   return `${count} ${count === 1 ? 'thing needs' : 'things need'} you from AI: questions, approvals, stuck work and reviews`;
 }
 
+/**
+ * The AI tab that lists agents' own notices (Agent updates): Company AI for
+ * someone who manages agents, Your assistant for everyone else.
+ */
+export function agentUpdatesTab(access: Pick<AiHomeAccess, 'companyAgents'>): AiTab {
+  return access.companyAgents ? 'company' : 'assistant';
+}
+
+/**
+ * The AI entry's and tab's number in words: what needs you plus unread agent
+ * updates, each fact once ("3 need you, 2 unread agent updates"). The bell
+ * never counts either.
+ */
+export function aiBadgeLabel(needs: number, updates: number): string {
+  if (updates === 0) return hubCountLabel(needs);
+  const unread = `${updates} unread agent ${updates === 1 ? 'update' : 'updates'}`;
+  return needs === 0 ? unread : `${needs} ${needs === 1 ? 'needs' : 'need'} you, ${unread}`;
+}
+
 // ── The org chart ───────────────────────────────────────────────────────
 
 /** How a node says what the agent is doing: "3 working now" when several runs are going. */

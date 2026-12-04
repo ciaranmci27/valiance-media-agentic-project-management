@@ -1,6 +1,7 @@
 import type { NeedsYouItem } from '@/lib/autonomy';
 import type { AgentNeedsYou } from '@/lib/agents-tab';
 import type { Notification } from '@/lib/types';
+import { aiHomeHref } from '@/lib/ai-home';
 
 /**
  * Notifications and Needs you, the pure parts both the browser and the
@@ -24,6 +25,56 @@ const RECEIPTS: ReadonlySet<string> = new Set(RECEIPT_CATEGORIES);
 
 export function isReceiptCategory(category: string | null | undefined): boolean {
   return !!category && RECEIPTS.has(category);
+}
+
+/**
+ * Notices about agents: an agent went offline, came back or spent its
+ * budget, its suggestions, goals, autonomous work and messages, an
+ * assistant that stopped working, an agent's question or approval (asked or
+ * expired), a reply draft it wrote, its findings. For someone with the AI
+ * Agents home they show there, never in Notifications, so the bell and the
+ * AI Agents entry never count the same thing. Mirrors pm.notification_is_agent
+ * (20261204200000_agent_notices.sql): a new agent category goes in both.
+ */
+export const AGENT_NOTICE_CATEGORIES = [
+  'agent_suggestions', 'agent_goals', 'agent_autonomous', 'agent_activity', 'agent_message',
+  'agent_offline', 'agent_back', 'agent_budget', 'assistant_alert',
+  'question', 'question_asked', 'question_expired', 'approval_requested', 'reply_draft', 'findings_nudge',
+] as const;
+
+const AGENT_NOTICES: ReadonlySet<string> = new Set(AGENT_NOTICE_CATEGORIES);
+
+export function isAgentCategory(category: string | null | undefined): boolean {
+  return !!category && AGENT_NOTICES.has(category);
+}
+
+/**
+ * Which notices a read covers: all (as before, and the public API), team
+ * (everything but agent notices: Notifications for someone with the AI
+ * Agents home) or agents (agent notices alone: the AI Agents home).
+ */
+export const NOTIFICATION_SCOPES = ['all', 'team', 'agents'] as const;
+export type NotificationScope = (typeof NOTIFICATION_SCOPES)[number];
+
+/** The scope a ?scope= asks for; anything else is all. */
+export function notificationScopeFrom(value: string | null | undefined): NotificationScope {
+  return value === 'team' || value === 'agents' ? value : 'all';
+}
+
+/** Whether a notice belongs to a scope. Mirrors pm.notification_in_scope. */
+export function inNotificationScope(category: string | null | undefined, scope: NotificationScope): boolean {
+  if (scope === 'team') return !isAgentCategory(category);
+  if (scope === 'agents') return isAgentCategory(category);
+  return true;
+}
+
+/**
+ * Notifications' scope for a person: with the AI Agents home, agent notices
+ * live there (team); without it (module off, or a role without it) nothing
+ * moves, so nothing gets lost (all).
+ */
+export function notificationsScopeFor(aiEntry: boolean): NotificationScope {
+  return aiEntry ? 'team' : 'all';
 }
 
 /**
@@ -147,28 +198,36 @@ export function withCategory(row: Notification): NotificationView {
   return { ...row, category: row.category ?? notificationCategoryOf(row.entity_type, row.title) };
 }
 
-/** The Notifications page's views: Needs you, Updates, Done. */
-export type NotificationsView = 'needs' | 'updates' | 'done';
+/**
+ * The Notifications page's views: Updates and Done. Needs you (what agents
+ * wait on a person for) lives in the AI Agents home; an old ?view=needs
+ * link forwards there (notificationsNeedsHref).
+ */
+export type NotificationsView = 'updates' | 'done';
 
-/** The view a ?view= asks for; anything else is Needs you. */
+/** The view a ?view= asks for; anything else is Updates. */
 export function notificationsView(value: string | null | undefined): NotificationsView {
-  return value === 'updates' || value === 'done' ? value : 'needs';
+  return value === 'done' ? 'done' : 'updates';
 }
 
-/** The page's one line: "3 need you, 2 unread", "You are all caught up". */
-export function notificationsSummary(needs: number, unread: number): string {
-  const parts = [
-    ...(needs > 0 ? [`${needs} ${needs === 1 ? 'needs' : 'need'} you`] : []),
-    ...(unread > 0 ? [`${unread} unread`] : []),
-  ];
-  return parts.length ? parts.join(', ') : 'You are all caught up';
+/**
+ * Where an old /notifications?view=needs link goes now: the AI home's Needs
+ * you (Company AI for someone who manages agents, else Your assistant), the
+ * open task kept. Null when the person has no AI Agents home (Updates).
+ */
+export function notificationsNeedsHref(params: URLSearchParams, access: { entry: boolean; companyAgents: boolean }): string | null {
+  if (params.get('view') !== 'needs' || !access.entry) return null;
+  return aiHomeHref(access.companyAgents ? 'company' : 'assistant', { task: params.get('task') });
 }
 
-/** The bell's count in words: one number, each thing once. */
-export function bellCountLabel(needs: number, unread: number): string {
-  const total = needs + unread;
-  if (total === 0) return 'Nothing new';
-  return notificationsSummary(needs, unread);
+/** The page's one line: "2 unread", "You are all caught up". */
+export function notificationsSummary(unread: number): string {
+  return unread > 0 ? `${unread} unread` : 'You are all caught up';
+}
+
+/** The bell's count in words: unread Updates. */
+export function bellCountLabel(unread: number): string {
+  return unread > 0 ? `${unread} unread` : 'Nothing new';
 }
 
 /** Which Updates list: open ones, unread ones, or the ones marked done. */

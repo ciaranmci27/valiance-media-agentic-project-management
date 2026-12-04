@@ -2,10 +2,13 @@
 
 import { useState } from 'react';
 import { useDemo } from '@/lib/demo-context';
+import { useAuth } from '@/lib/auth-context';
+import { isModuleEnabled } from '@/lib/access-control';
+import { aiHomeAccess } from '@/lib/ai-home';
 import { peekRead, setReadData, useRead } from '@/lib/query-cache';
 import { fetchGroupRows, fetchNotificationGroups, fetchNotificationPage, notificationGroupsRead, notificationsRead, unreadNotificationsRead } from '@/lib/reads';
 import { useNeedsYouActions } from '@/lib/needs-you-actions';
-import { NOTIFICATION_FEED_VIEWS, type NotificationFeedView, type NotificationGroup, type NotificationGroupPage, type NotificationPage, type NotificationView, type UpdateFilters } from '@/lib/notifications';
+import { NOTIFICATION_FEED_VIEWS, notificationsScopeFor, type NotificationFeedView, type NotificationScope, type NotificationGroup, type NotificationGroupPage, type NotificationPage, type NotificationView, type UpdateFilters } from '@/lib/notifications';
 
 /** Later pages, kept under the first page they follow; a fresh first page drops them. */
 interface MorePages {
@@ -34,16 +37,28 @@ export interface Updates {
 }
 
 /**
- * A member's Updates (updates or done), as the Notifications page and the
- * bell list them: the first page is a cached read that live sync refreshes,
- * later pages are read on demand, and every write (read, done) shows at once
- * on each cached list and the count, then goes through the one action layer.
+ * Notifications' scope for the signed-in person: team while they have the AI
+ * Agents home (agent notices live there), all otherwise, so nothing gets
+ * lost. The sidebar, the bell and the page read it, so they agree.
  */
-export function useUpdates(view: Exclude<NotificationFeedView, 'unread'>): Updates {
+export function useNotificationsScope(): NotificationScope {
+  const { access } = useAuth();
+  const entry = aiHomeAccess({ role: access?.role, agentsOn: isModuleEnabled(access, 'agents'), assistantsOn: false, manageAgents: false }).entry;
+  return notificationsScopeFor(entry);
+}
+
+/**
+ * A member's Updates (updates or done) in a scope, as the Notifications page
+ * and the bell list them (team or all) and the AI home lists agents' (agents):
+ * the first page is a cached read that live sync refreshes, later pages are
+ * read on demand, and every write (read, done) shows at once on each cached
+ * list and the count, then goes through the one action layer.
+ */
+export function useUpdates(view: Exclude<NotificationFeedView, 'unread'>, scope: NotificationScope = 'all'): Updates {
   const { isDemoMode } = useDemo();
   const actions = useNeedsYouActions();
-  const first = useRead(notificationsRead(view, isDemoMode));
-  const unread = useRead(unreadNotificationsRead(isDemoMode)).data ?? first.data?.unread ?? 0;
+  const first = useRead(notificationsRead(view, isDemoMode, scope));
+  const unread = useRead(unreadNotificationsRead(isDemoMode, scope)).data ?? first.data?.unread ?? 0;
   const [more, setMore] = useState<MorePages>({ base: undefined, items: [], cursor: null });
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -57,7 +72,7 @@ export function useUpdates(view: Exclude<NotificationFeedView, 'unread'>): Updat
       return next ? [next] : [];
     });
     for (const v of NOTIFICATION_FEED_VIEWS) {
-      const cached = notificationsRead(v, isDemoMode);
+      const cached = notificationsRead(v, isDemoMode, scope);
       const page = peekRead(cached);
       if (!page) continue;
       const keep = apply(page.items).filter((n) => (v === 'done' ? !!n.done_at : !n.done_at && (v === 'updates' || !n.is_read)));
@@ -65,7 +80,7 @@ export function useUpdates(view: Exclude<NotificationFeedView, 'unread'>): Updat
       setReadData(cached, () => ({ ...page, items: keep, total: page.total == null ? page.total : Math.max(0, page.total - dropped) }));
     }
     const base = first.data;
-    const nextBase = peekRead(notificationsRead(view, isDemoMode));
+    const nextBase = peekRead(notificationsRead(view, isDemoMode, scope));
     setMore((m) => (m.base && m.base === base ? { base: nextBase, items: apply(m.items), cursor: m.cursor } : m));
   };
 
@@ -73,22 +88,22 @@ export function useUpdates(view: Exclude<NotificationFeedView, 'unread'>): Updat
     const row = items.find((n) => n.id === id);
     if (!row || row.is_read) return;
     patchLocally((n) => (n.id === id ? { ...n, is_read: true } : n));
-    setReadData(unreadNotificationsRead(isDemoMode), (n) => Math.max(0, (n ?? 0) - 1));
+    setReadData(unreadNotificationsRead(isDemoMode, scope), (n) => Math.max(0, (n ?? 0) - 1));
     await actions.markRead([id]);
   };
 
   const markAllRead = async () => {
     if (unread === 0) return;
     patchLocally((n) => ({ ...n, is_read: true }));
-    setReadData(unreadNotificationsRead(isDemoMode), () => 0);
-    await actions.markRead('all');
+    setReadData(unreadNotificationsRead(isDemoMode, scope), () => 0);
+    await actions.markRead('all', scope);
   };
 
   const setDone = async (id: string, done: boolean) => {
     const row = items.find((n) => n.id === id);
     const wasUnread = !!row && !row.is_read && !row.done_at;
     patchLocally((n) => (n.id === id ? (done ? { ...n, done_at: new Date().toISOString(), is_read: true } : { ...n, done_at: null }) : n));
-    if (done && wasUnread) setReadData(unreadNotificationsRead(isDemoMode), (n) => Math.max(0, (n ?? 0) - 1));
+    if (done && wasUnread) setReadData(unreadNotificationsRead(isDemoMode, scope), (n) => Math.max(0, (n ?? 0) - 1));
     const outcome = await actions.markDone([id], done);
     return outcome.status === 'done';
   };
@@ -97,7 +112,7 @@ export function useUpdates(view: Exclude<NotificationFeedView, 'unread'>): Updat
     if (loadingMore || !current.cursor) return;
     setLoadingMore(true);
     try {
-      const page = await fetchNotificationPage(view, current.cursor);
+      const page = await fetchNotificationPage(view, current.cursor, scope);
       setMore({ base: first.data, items: [...current.items, ...page.items], cursor: page.next_cursor });
     } catch (error) {
       console.error('Error fetching notifications:', error);
@@ -142,10 +157,10 @@ export interface GroupedUpdates {
  * "Website wireframes: 3 updates", filtered to agents or projects. The first
  * page is a cached read live sync refreshes; writes show at once.
  */
-export function useGroupedUpdates(filters: UpdateFilters): GroupedUpdates {
+export function useGroupedUpdates(filters: UpdateFilters, scope: NotificationScope = 'all'): GroupedUpdates {
   const { isDemoMode } = useDemo();
   const actions = useNeedsYouActions();
-  const read = notificationGroupsRead(filters, isDemoMode);
+  const read = notificationGroupsRead(filters, isDemoMode, scope);
   const first = useRead(read);
   const [more, setMore] = useState<{ base: NotificationGroupPage | undefined; groups: NotificationGroup[]; cursor: string | null }>({ base: undefined, groups: [], cursor: null });
   const current = more.base === first.data ? more : { base: first.data, groups: [], cursor: first.data?.next_cursor ?? null };
@@ -169,21 +184,21 @@ export function useGroupedUpdates(filters: UpdateFilters): GroupedUpdates {
   const markGroupRead = async (group: NotificationGroup) => {
     if (group.unread_count === 0) return;
     patch(group.group_key, (g) => ({ ...g, unread_count: 0, latest: { ...g.latest, is_read: true } }));
-    setReadData(unreadNotificationsRead(isDemoMode), (n) => Math.max(0, (n ?? 0) - group.unread_count));
-    await actions.markRead({ group: group.group_key });
+    setReadData(unreadNotificationsRead(isDemoMode, scope), (n) => Math.max(0, (n ?? 0) - group.unread_count));
+    await actions.markRead({ group: group.group_key }, scope);
   };
 
   const doneGroup = async (group: NotificationGroup) => {
-    const ids = group.group_count <= 1 ? [group.latest.id] : (await fetchGroupRows(group.group_key, isDemoMode)).map((n) => n.id);
+    const ids = group.group_count <= 1 ? [group.latest.id] : (await fetchGroupRows(group.group_key, isDemoMode, scope)).map((n) => n.id);
     patch(group.group_key, () => null);
-    if (group.unread_count > 0) setReadData(unreadNotificationsRead(isDemoMode), (n) => Math.max(0, (n ?? 0) - group.unread_count));
+    if (group.unread_count > 0) setReadData(unreadNotificationsRead(isDemoMode, scope), (n) => Math.max(0, (n ?? 0) - group.unread_count));
     const outcome = await actions.markDone(ids, true);
     return outcome.status === 'done' ? ids : null;
   };
 
   const loadMore = async () => {
     if (!current.cursor) return;
-    const page = await fetchNotificationGroups(filters, current.cursor);
+    const page = await fetchNotificationGroups(filters, current.cursor, scope);
     setMore({ base: first.data, groups: [...current.groups, ...page.groups], cursor: page.next_cursor });
   };
 

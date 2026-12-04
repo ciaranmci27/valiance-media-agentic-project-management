@@ -5,8 +5,8 @@ import { demoTeam } from '@/lib/demo-data';
 import { CHAT_ON_BY_DEFAULT, DELIVERY_KEYS, EMAIL_ON_BY_DEFAULT, NOTIFICATION_CATEGORY_KEYS } from '@/lib/notification-defaults';
 import type { NotificationPreferencesPatch, NotificationPreferencesView } from '@/lib/api/notification-preferences';
 import {
-  activeSnoozes, groupKeyOf, isReceiptCategory, withCategory,
-  type NotificationFeedView, type NotificationGroup, type NotificationGroupPage, type NotificationPage, type NotificationView, type Snooze, type UpdateFilters,
+  activeSnoozes, groupKeyOf, inNotificationScope, isReceiptCategory, withCategory,
+  type NotificationFeedView, type NotificationGroup, type NotificationScope, type NotificationGroupPage, type NotificationPage, type NotificationView, type Snooze, type UpdateFilters,
 } from '@/lib/notifications';
 
 /**
@@ -23,35 +23,35 @@ function all(): NotificationView[] {
   return rows;
 }
 
-function visible(row: NotificationView, hidden: Set<string>): boolean {
-  return !isReceiptCategory(row.category) && !hidden.has(`notification:${row.id}`);
+function visible(row: NotificationView, hidden: Set<string>, scope: NotificationScope = 'all'): boolean {
+  return !isReceiptCategory(row.category) && !hidden.has(`notification:${row.id}`) && inNotificationScope(row.category, scope);
 }
 
 /** A page of the demo's Updates, as GET /api/workspace/notifications answers. */
-export function demoNotificationPage(view: NotificationFeedView): NotificationPage {
+export function demoNotificationPage(view: NotificationFeedView, scope: NotificationScope = 'all'): NotificationPage {
   const hidden = activeSnoozes(snoozes, Date.now());
-  const items = all().filter((row) => visible(row, hidden) && (view === 'done'
+  const items = all().filter((row) => visible(row, hidden, scope) && (view === 'done'
     ? !!row.done_at
     : !row.done_at && (view === 'updates' || !row.is_read)));
-  return { items: items.map((row) => ({ ...row })), unread: demoUnreadCount(), total: items.length, next_cursor: null };
+  return { items: items.map((row) => ({ ...row })), unread: demoUnreadCount(scope), total: items.length, next_cursor: null };
 }
 
-export function demoUnreadCount(): number {
+export function demoUnreadCount(scope: NotificationScope = 'all'): number {
   const hidden = activeSnoozes(snoozes, Date.now());
-  return all().filter((row) => visible(row, hidden) && !row.done_at && !row.is_read).length;
+  return all().filter((row) => visible(row, hidden, scope) && !row.done_at && !row.is_read).length;
 }
 
-/** Marks the demo's notifications read (every one when ids is 'all'). */
-export function demoMarkRead(ids: readonly string[] | 'all') {
-  rows = all().map((row) => (ids === 'all' || ids.includes(row.id) ? { ...row, is_read: true } : row));
+/** Marks the demo's notifications read (every one in the scope when ids is 'all'). */
+export function demoMarkRead(ids: readonly string[] | 'all', scope: NotificationScope = 'all') {
+  rows = all().map((row) => ((ids === 'all' ? inNotificationScope(row.category, scope) : ids.includes(row.id)) ? { ...row, is_read: true } : row));
 }
 
 /** Marks the demo's notifications done (read too), or not done again. */
-export function demoMarkDone(ids: readonly string[] | 'all', done: boolean) {
+export function demoMarkDone(ids: readonly string[] | 'all', done: boolean, scope: NotificationScope = 'all') {
   const now = new Date().toISOString();
   rows = all().map((row) => {
     if (ids !== 'all' && !ids.includes(row.id)) return row;
-    if (ids === 'all' && (row.done_at || isReceiptCategory(row.category))) return row;
+    if (ids === 'all' && (row.done_at || isReceiptCategory(row.category) || !inNotificationScope(row.category, scope))) return row;
     return done ? { ...row, done_at: now, is_read: true } : { ...row, done_at: null };
   });
 }
@@ -69,20 +69,20 @@ export function demoUnsnooze(kind: Snooze['item_kind'], id: string) {
 }
 
 /** The demo's open Updates, filtered as the page asks: the same rows pm.notification_open_updates keeps. */
-function openUpdates(filters: UpdateFilters): NotificationView[] {
+function openUpdates(filters: UpdateFilters, scope: NotificationScope = 'all'): NotificationView[] {
   const hidden = activeSnoozes(snoozes, Date.now());
   const agents = new Set(demoTeam.filter((m) => m.role === 'agent').map((m) => m.id));
   return all()
-    .filter((row) => visible(row, hidden) && !row.done_at)
+    .filter((row) => visible(row, hidden, scope) && !row.done_at)
     .filter((row) => !filters.fromAgents || (!!row.actor_id && agents.has(row.actor_id)))
     .filter((row) => filters.projectIds.length === 0 || (!!row.project_id && filters.projectIds.includes(row.project_id)))
     .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
 }
 
 /** The demo's Updates grouped by what they are about, as GET /api/workspace/notifications/groups answers. */
-export function demoNotificationGroups(filters: UpdateFilters): NotificationGroupPage {
+export function demoNotificationGroups(filters: UpdateFilters, scope: NotificationScope = 'all'): NotificationGroupPage {
   const groups = new Map<string, NotificationGroup>();
-  for (const row of openUpdates(filters)) {
+  for (const row of openUpdates(filters, scope)) {
     const key = groupKeyOf(row);
     const group = groups.get(key);
     if (group) {
@@ -96,19 +96,19 @@ export function demoNotificationGroups(filters: UpdateFilters): NotificationGrou
 }
 
 /** One demo group's open Updates, newest first. */
-export function demoGroupRows(groupKey: string): NotificationView[] {
-  return openUpdates({ fromAgents: false, projectIds: [] }).filter((row) => groupKeyOf(row) === groupKey).map((row) => ({ ...row }));
+export function demoGroupRows(groupKey: string, scope: NotificationScope = 'all'): NotificationView[] {
+  return openUpdates({ fromAgents: false, projectIds: [] }, scope).filter((row) => groupKeyOf(row) === groupKey).map((row) => ({ ...row }));
 }
 
 /** Marks one demo group's notifications read. */
-export function demoMarkGroupRead(groupKey: string) {
-  rows = all().map((row) => (groupKeyOf(row) === groupKey ? { ...row, is_read: true } : row));
+export function demoMarkGroupRead(groupKey: string, scope: NotificationScope = 'all') {
+  rows = all().map((row) => (groupKeyOf(row) === groupKey && inNotificationScope(row.category, scope) ? { ...row, is_read: true } : row));
 }
 
 /** Marks one demo group's open notifications done. */
-export function demoMarkGroupDone(groupKey: string) {
+export function demoMarkGroupDone(groupKey: string, scope: NotificationScope = 'all') {
   const now = new Date().toISOString();
-  rows = all().map((row) => (groupKeyOf(row) === groupKey && !row.done_at && !isReceiptCategory(row.category) ? { ...row, done_at: now, is_read: true } : row));
+  rows = all().map((row) => (groupKeyOf(row) === groupKey && !row.done_at && !isReceiptCategory(row.category) && inNotificationScope(row.category, scope) ? { ...row, done_at: now, is_read: true } : row));
 }
 
 // ── Settings > Notifications in the demo ───────────────────────────────

@@ -6,7 +6,7 @@ import { IconButton } from '@/components/ui/IconButton';
 import { UpdateRow } from '@/components/notifications/UpdateRow';
 import { useDemo } from '@/lib/demo-context';
 import { fetchGroupRows } from '@/lib/reads';
-import { groupLabel, type NotificationGroup, type NotificationView } from '@/lib/notifications';
+import { groupLabel, type NotificationGroup, type NotificationScope, type NotificationView } from '@/lib/notifications';
 
 type Member = { id: string; name: string; avatar?: string | null; role: string };
 
@@ -16,8 +16,10 @@ type Member = { id: string; name: string; avatar?: string | null; role: string }
  * link; Done finishes the whole group; Show updates lists each notice in
  * place (newest first), each with its own Done. A group of one is a plain row.
  */
-export function UpdateGroupRow({ group, place, team, viewerId, onOpenGroup, onOpenOne, onDoneGroup, onDoneOne }: {
+export function UpdateGroupRow({ group, place, team, viewerId, onOpenGroup, onOpenOne, onDoneGroup, onDoneOne, scope = 'all' }: {
   group: NotificationGroup;
+  /** The list's scope, so a group lists only its own notices. */
+  scope?: NotificationScope;
   /** What the group is about, by name (a task's title, a project's name), when the viewer can see it. */
   place: string | null;
   team: readonly Member[];
@@ -40,7 +42,7 @@ export function UpdateGroupRow({ group, place, team, viewerId, onOpenGroup, onOp
     if (!next || rows) return;
     setFailed(false);
     try {
-      setRows(await fetchGroupRows(group.group_key, isDemoMode));
+      setRows(await fetchGroupRows(group.group_key, isDemoMode, scope));
     } catch {
       setFailed(true);
     }

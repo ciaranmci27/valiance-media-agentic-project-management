@@ -11,7 +11,7 @@ import { useTaskUrlParam } from '@/lib/use-task-url';
 import { useAiHub } from '@/lib/use-ai-hub';
 import {
   AI_TABS, COMPANY_VIEW_LABELS, COMPANY_VIEW_PARAMS, HIRE_HREF,
-  aiTabFrom, assistantTabLabel, companyViewFrom, companyViewsFor, hubCountLabel, type AiTab, type CompanyView,
+  agentUpdatesTab, aiBadgeLabel, aiTabFrom, assistantTabLabel, companyViewFrom, companyViewsFor, type AiTab, type CompanyView,
 } from '@/lib/ai-home';
 import { NO_RUN_FILTERS, isDateKey, isRunFilterStatus, type RunFeedFilters } from '@/lib/agents-tab';
 import { Header } from '@/components/layout/Header';
@@ -24,6 +24,7 @@ import { AgentsPauseBanner, PauseAllButton } from '@/components/agent/AgentsPaus
 import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { AgentAnalytics } from '@/components/agent/analytics/AgentAnalytics';
 import { AgentOrgChart } from './AgentOrgChart';
+import { AgentUpdatesCard } from './AgentUpdatesCard';
 import { AgentServerCard } from './AgentServerCard';
 import { CompanyKnowledge } from './CompanyKnowledge';
 import { SetupTab } from './SetupTab';
@@ -55,7 +56,7 @@ function runFiltersFrom(params: URLSearchParams): RunFeedFilters {
 /**
  * AI: the one place for everything AI (lib/ai-home). Three parts as
  * underline tabs, each its own ?tab= so it can be linked to: Your
- * assistant, Company AI (Needs you on top, then Agents, Runs, Analytics and
+ * assistant, Company AI (Needs you and Agent updates on top, then Agents, Runs, Analytics and
  * Knowledge as views, ?view=; Knowledge alone for people who do not manage
  * agents) and Setup. A part someone cannot see falls back to their
  * first. Tab and view switches are instant (pushState, no server trip) and
@@ -135,13 +136,17 @@ export function AiHomePage() {
   if (!active) return null;
 
   const tabs: TabItem<AiTab>[] = AI_TABS.filter((tab) => hub.access[tab]).map((key) => {
+    // A tab's number: its Needs you, plus unread agent updates on the tab that lists them.
+    const updates = key === agentUpdatesTab(hub.access) ? hub.updates : 0;
     if (key === 'assistant') {
-      const count = hub.mine.items.length;
-      return { key, label: assistantTabLabel(assistantsOn, hub.assistant?.label), ...(count ? { badge: { count, label: hubCountLabel(count) } } : {}) };
+      const needs = hub.mine.items.length;
+      const count = needs + updates;
+      return { key, label: assistantTabLabel(assistantsOn, hub.assistant?.label), ...(count ? { badge: { count, label: aiBadgeLabel(needs, updates) } } : {}) };
     }
     if (key === 'company') {
-      const count = hub.company.items.length;
-      return { key, label: 'Company AI', ...(count ? { badge: { count, label: hubCountLabel(count) } } : {}) };
+      const needs = hub.company.items.length;
+      const count = needs + updates;
+      return { key, label: 'Company AI', ...(count ? { badge: { count, label: aiBadgeLabel(needs, updates) } } : {}) };
     }
     return { key, label: 'Setup' };
   });
@@ -182,6 +187,8 @@ export function AiHomePage() {
               <>
                 <AgentsPauseBanner />
                 <NeedsYouView scope="company" needs={hub.company.needs} items={hub.company.items} onOpenTask={openTask} />
+                {/* Agents' own notices for someone who manages them (never in Notifications); everyone else reads theirs on Your assistant. */}
+                <AgentUpdatesCard />
                 <SubNav label="Company AI views" active={view} onChange={(next) => setPlace('company', next)}
                   items={companyViews.map((key) => ({ key, label: COMPANY_VIEW_LABELS[key] }))} />
               </>

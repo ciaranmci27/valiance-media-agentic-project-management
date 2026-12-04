@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ApiError } from './errors';
 import {
-  GROUP_KEY, RECEIPT_CATEGORIES, SNOOZE_KINDS, SNOOZE_MAX_DAYS, decodeCursor, encodeCursor, isReceiptCategory, parseGroupKey, safeNotificationLink, withCategory,
-  type NotificationActor, type UpdateFilters, type NotificationFeedView, type NotificationGroupPage, type NotificationPage, type NotificationView, type Snooze,
+  AGENT_NOTICE_CATEGORIES, GROUP_KEY, RECEIPT_CATEGORIES, SNOOZE_KINDS, SNOOZE_MAX_DAYS, decodeCursor, encodeCursor, inNotificationScope, isReceiptCategory, parseGroupKey, safeNotificationLink, withCategory,
+  type NotificationActor, type NotificationScope, type UpdateFilters, type NotificationFeedView, type NotificationGroupPage, type NotificationPage, type NotificationView, type Snooze,
 } from '@/lib/notifications';
 import type { Notification } from '@/lib/types';
 
@@ -73,6 +73,33 @@ export interface FeedOptions {
   view?: NotificationFeedView;
   limit?: number;
   before?: string | null;
+  /** Which notices: all (the default, and the public API's), team or agents (isAgentCategory). */
+  scope?: NotificationScope;
+}
+
+type RpcAnswer = { data: unknown; error: { code?: string | null; message?: string | null } | null };
+
+/**
+ * An Updates read in a scope. Every Update ('all') calls the function as
+ * before; a scope calls its scoped twin (pm.notification_scoped_<name>,
+ * 20261204200000) with p_scope. On a database before
+ * that migration the call is made without it and `scoped` is false, so the
+ * caller narrows the rows itself (a count stays unscoped until it lands).
+ */
+async function scopedRpc(db: SupabaseClient, fn: string, args: Record<string, unknown>, scope: NotificationScope): Promise<RpcAnswer & { scoped: boolean }> {
+  if (scope === 'all') return { ...(await db.rpc(fn, args)) as RpcAnswer, scoped: true };
+  const answer = await db.rpc(fn.replace(/^notification_/, 'notification_scoped_'), { ...args, p_scope: scope }) as RpcAnswer;
+  if (!answer.error || !missingFoundation(answer.error)) return { ...answer, scoped: true };
+  return { ...(await db.rpc(fn, args)) as RpcAnswer, scoped: false };
+}
+
+/** A direct update or select on a member's notifications narrowed to a scope (the same list pm.notification_is_agent holds). */
+export function scopeQuery<Q>(query: Q, scope: NotificationScope): Q {
+  // Any supabase-js filter builder: typed loosely so the builder's deep generics are not re-derived.
+  const builder = query as unknown as { in: (column: string, values: string[]) => Q; not: (column: string, op: string, value: string) => Q };
+  if (scope === 'agents') return builder.in('category', [...AGENT_NOTICE_CATEGORIES]);
+  if (scope === 'team') return builder.not('category', 'in', `(${AGENT_NOTICE_CATEGORIES.join(',')})`);
+  return query;
 }
 
 function cursorOf(rows: NotificationView[], view: NotificationFeedView, limit: number): string | null {
@@ -83,7 +110,7 @@ function cursorOf(rows: NotificationView[], view: NotificationFeedView, limit: n
 }
 
 /** The legacy read: no done, no snoozes, no question lookups (so only the findings nudge is left out). */
-async function legacyFeed(db: SupabaseClient, memberId: string, view: NotificationFeedView, limit: number, before: { at: string; id: string } | null) {
+async function legacyFeed(db: SupabaseClient, memberId: string, view: NotificationFeedView, limit: number, before: { at: string; id: string } | null, scope: NotificationScope = 'all') {
   if (view === 'done') return [];
   let query = db.from('team_member_notifications').select('*').eq('user_id', memberId).is('cleared_at', null);
   if (view === 'unread') query = query.eq('is_read', false);
@@ -91,7 +118,7 @@ async function legacyFeed(db: SupabaseClient, memberId: string, view: Notificati
   // A few more than a page, since receipts are dropped after the read.
   const { data, error } = await query.order('created_at', { ascending: false }).limit(limit * 2);
   if (error) throw error;
-  return ((data ?? []) as Notification[]).map(withCategory).filter((row) => !isReceiptCategory(row.category)).slice(0, limit);
+  return ((data ?? []) as Notification[]).map(withCategory).filter((row) => !isReceiptCategory(row.category) && inNotificationScope(row.category, scope)).slice(0, limit);
 }
 
 /** One page of a member's Updates, newest first. */
@@ -99,26 +126,29 @@ export async function notificationFeed(db: SupabaseClient, memberId: string, opt
   const view = options.view ?? 'updates';
   const limit = Math.min(100, Math.max(1, options.limit ?? FEED_PAGE_SIZE));
   const before = decodeCursor(options.before);
-  const { data, error } = await db.rpc('notification_feed', {
+  const scope = options.scope ?? 'all';
+  const { data, error, scoped } = await scopedRpc(db, 'notification_feed', {
     p_member_id: memberId, p_view: view, p_limit: limit, p_before_at: before?.at ?? null, p_before_id: before?.id ?? null,
-  });
+  }, scope);
   if (error) {
-    if (missingFoundation(error)) return legacyFeed(db, memberId, view, limit, before);
+    if (missingFoundation(error)) return legacyFeed(db, memberId, view, limit, before, scope);
     throw error;
   }
-  return ((data ?? []) as Notification[]).map(withCategory);
+  const rows = ((data ?? []) as Notification[]).map(withCategory);
+  return scoped ? rows : rows.filter((row) => inNotificationScope(row.category, scope));
 }
 
 /** How many of a member's Updates are unread: the Notifications count (receipts, done and snoozed left out). */
-export async function notificationUnreadCount(db: SupabaseClient, memberId: string): Promise<number> {
-  const { data, error } = await db.rpc('notification_unread_count', { p_member_id: memberId });
+export async function notificationUnreadCount(db: SupabaseClient, memberId: string, scope: NotificationScope = 'all'): Promise<number> {
+  const { data, error } = await scopedRpc(db, 'notification_unread_count', { p_member_id: memberId }, scope);
   if (!error) return Number(data ?? 0);
   if (!missingFoundation(error)) throw error;
   const { data: rows, error: legacyError } = await db.from('team_member_notifications')
     .select('id, title, entity_type').eq('user_id', memberId).eq('is_read', false).is('cleared_at', null).limit(1000);
   if (legacyError) throw legacyError;
   return ((rows ?? []) as Pick<Notification, 'title' | 'entity_type'>[])
-    .filter((row) => !isReceiptCategory(withCategory(row as Notification).category)).length;
+    .map((row) => withCategory(row as Notification).category)
+    .filter((category) => !isReceiptCategory(category) && inNotificationScope(category, scope)).length;
 }
 
 /**
@@ -145,18 +175,20 @@ export async function withActors(db: SupabaseClient, items: NotificationView[]):
 export async function notificationPage(db: SupabaseClient, memberId: string, options: FeedOptions = {}): Promise<NotificationPage> {
   const view = options.view ?? 'updates';
   const limit = Math.min(100, Math.max(1, options.limit ?? FEED_PAGE_SIZE));
+  const scope = options.scope ?? 'all';
   const [items, unread, total] = await Promise.all([
     notificationFeed(db, memberId, { ...options, view, limit }),
-    notificationUnreadCount(db, memberId),
-    notificationViewCount(db, memberId, view),
+    notificationUnreadCount(db, memberId, scope),
+    notificationViewCount(db, memberId, view, scope),
   ]);
   return { items: await withActors(db, items), unread, total, next_cursor: cursorOf(items, view, limit) };
 }
 
 /** How many Updates a view holds in all; null before 20261127002700. */
-export async function notificationViewCount(db: SupabaseClient, memberId: string, view: NotificationFeedView): Promise<number | null> {
-  const { data, error } = await db.rpc('notification_view_count', { p_member_id: memberId, p_view: view });
-  if (!error) return Number(data ?? 0);
+export async function notificationViewCount(db: SupabaseClient, memberId: string, view: NotificationFeedView, scope: NotificationScope = 'all'): Promise<number | null> {
+  const { data, error, scoped } = await scopedRpc(db, 'notification_view_count', { p_member_id: memberId, p_view: view }, scope);
+  // Before 20261204200000 a scoped total is unknown: the list says so rather than count the wrong rows.
+  if (!error) return scoped ? Number(data ?? 0) : null;
   if (missingFoundation(error)) return null;
   throw error;
 }
@@ -167,7 +199,7 @@ type GroupRow = Omit<Notification, 'user_id'> & { group_key: string; group_count
 export async function notificationGroups(
   db: SupabaseClient,
   memberId: string,
-  options: { limit?: number; before?: string | null; filters?: Partial<UpdateFilters> } = {},
+  options: { limit?: number; before?: string | null; filters?: Partial<UpdateFilters>; scope?: NotificationScope } = {},
 ): Promise<NotificationGroupPage> {
   const limit = Math.min(100, Math.max(1, options.limit ?? FEED_PAGE_SIZE));
   const before = decodeCursor(options.before);
@@ -175,11 +207,14 @@ export async function notificationGroups(
   const projectIds = options.filters?.projectIds?.length ? options.filters.projectIds : null;
   const page = { p_member_id: memberId, p_limit: limit, p_before_at: before?.at ?? null, p_before_id: before?.id ?? null };
   const filters = { p_from_agents: fromAgents, p_project_ids: projectIds };
+  const scope = options.scope ?? 'all';
   const [grouped, total] = await Promise.all([
-    db.rpc('notification_update_groups', { ...page, ...filters }),
-    db.rpc('notification_group_total', { p_member_id: memberId, ...filters }),
+    scopedRpc(db, 'notification_update_groups', { ...page, ...filters }, scope),
+    scopedRpc(db, 'notification_group_total', { p_member_id: memberId, ...filters }, scope),
   ]);
   let data = grouped.data as GroupRow[] | null;
+  // Before 20261204200000 a group cannot be narrowed to a scope (its counts would mix both): the
+  // groups answer unscoped, as before that update, so nothing is hidden or miscounted.
   if (grouped.error) {
     if (!missingFoundation(grouped.error)) throw grouped.error;
     // Before 20261127003300 there are no filters: refuse them rather than answer unfiltered.
@@ -232,31 +267,32 @@ export async function notificationGroupRows(
   db: SupabaseClient,
   memberId: string,
   groupKey: string,
-  options: { limit?: number; before?: string | null } = {},
+  options: { limit?: number; before?: string | null; scope?: NotificationScope } = {},
 ): Promise<{ items: NotificationView[]; next_cursor: string | null }> {
   if (!parseGroupKey(groupKey)) throw new ApiError(400, 'BAD_REQUEST', 'group_key must be a group_key from a list of groups', { reason: 'invalid_group_key' });
   const limit = Math.min(100, Math.max(1, options.limit ?? FEED_PAGE_SIZE));
   const before = decodeCursor(options.before);
-  const { data, error } = await db.rpc('notification_group_rows', {
+  const scope = options.scope ?? 'all';
+  const { data, error, scoped } = await scopedRpc(db, 'notification_group_rows', {
     p_member_id: memberId, p_group_key: groupKey, p_limit: limit, p_before_at: before?.at ?? null, p_before_id: before?.id ?? null,
-  });
+  }, scope);
   if (error) {
     if (missingFoundation(error)) throw notificationsNotReady('20261127003300_notifications_groups.sql');
     throw error;
   }
-  const items = ((data ?? []) as Notification[]).map(withCategory);
+  const items = ((data ?? []) as Notification[]).map(withCategory).filter((row) => scoped || inNotificationScope(row.category, scope));
   return { items: await withActors(db, items), next_cursor: cursorOf(items, 'updates', limit) };
 }
 
 export const groupReadSchema = z.object({ group_key: z.string().regex(GROUP_KEY, 'group_key must be a group_key from a list of groups') }).strict();
 
 /** Marks every unread notification in one group read: opening a group reads it. Answers { marked_read }. */
-export async function markGroupRead(db: SupabaseClient, memberId: string, groupKey: string): Promise<{ marked_read: number }> {
+export async function markGroupRead(db: SupabaseClient, memberId: string, groupKey: string, scope: NotificationScope = 'all'): Promise<{ marked_read: number }> {
   const parts = parseGroupKey(groupKey);
   if (!parts) throw new ApiError(400, 'BAD_REQUEST', 'group_key must be a group_key from a list of groups', { reason: 'invalid_group_key' });
   let query = db.from('team_member_notifications').update({ is_read: true }).eq('user_id', memberId).eq('is_read', false);
   query = parts.entityType === 'notification' ? query.eq('id', parts.entityId) : query.eq('entity_type', parts.entityType).eq('entity_id', parts.entityId);
-  const { data, error } = await query.select('id');
+  const { data, error } = await scopeQuery(query, scope).select('id');
   if (error) throw error;
   return { marked_read: (data ?? []).length };
 }
@@ -272,7 +308,7 @@ export const doneSchema = z.union([
  * marks every open Update done, `group_key` every open Update in one group;
  * receipts are left as they are, since Needs you owns what they announce.
  */
-export async function setNotificationsDone(db: SupabaseClient, memberId: string, input: z.infer<typeof doneSchema>): Promise<{ updated: number }> {
+export async function setNotificationsDone(db: SupabaseClient, memberId: string, input: z.infer<typeof doneSchema>, scope: NotificationScope = 'all'): Promise<{ updated: number }> {
   const now = new Date().toISOString();
   let query = db.from('team_member_notifications')
     .update(input.done ? { done_at: now, is_read: true } : { done_at: null })
@@ -291,6 +327,8 @@ export async function setNotificationsDone(db: SupabaseClient, memberId: string,
   } else {
     query = query.is('done_at', null).is('cleared_at', null).not('category', 'in', `(${RECEIPT_CATEGORIES.join(',')})`);
   }
+  // A scope narrows `all` and `group_key` (Done on a whole list or group in one home); ids are the person's own pick.
+  if (!('ids' in input)) query = scopeQuery(query, scope);
   const { data, error } = await query.select('id');
   if (error) {
     if (missingFoundation(error)) throw notificationsNotReady();
