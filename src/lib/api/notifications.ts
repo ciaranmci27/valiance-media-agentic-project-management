@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ApiError } from './errors';
 import {
-  AGENT_NOTICE_CATEGORIES, GROUP_KEY, RECEIPT_CATEGORIES, SNOOZE_KINDS, SNOOZE_MAX_DAYS, decodeCursor, encodeCursor, inNotificationScope, isReceiptCategory, parseGroupKey, safeNotificationLink, withCategory,
+  AGENT_NOTICE_CATEGORIES, GROUP_KEY, RECEIPT_CATEGORIES, SNOOZE_KINDS, SNOOZE_MAX_DAYS, decodeCursor, encodeCursor, inNotificationScope, isReceiptCategory, noticeHubKey, parseGroupKey, safeNotificationLink, withCategory,
   type NotificationActor, type NotificationScope, type UpdateFilters, type NotificationFeedView, type NotificationGroupPage, type NotificationPage, type NotificationView, type Snooze,
 } from '@/lib/notifications';
 import type { Notification } from '@/lib/types';
@@ -149,6 +149,16 @@ export async function notificationUnreadCount(db: SupabaseClient, memberId: stri
   return ((rows ?? []) as Pick<Notification, 'title' | 'entity_type'>[])
     .map((row) => withCategory(row as Notification).category)
     .filter((category) => !isReceiptCategory(category) && inNotificationScope(category, scope)).length;
+}
+
+/**
+ * The Needs you items a member's unread agent notices are about (noticeHubKey),
+ * one key per notice, from the newest 100 the agents unread count holds: the
+ * AI home leaves the ones still in Needs you out of its unread number.
+ */
+export async function unreadAgentNoticeSubjects(db: SupabaseClient, memberId: string): Promise<string[]> {
+  const rows = await notificationFeed(db, memberId, { view: 'unread', scope: 'agents', limit: 100 });
+  return rows.map(noticeHubKey).filter((key): key is string => key !== null);
 }
 
 /**

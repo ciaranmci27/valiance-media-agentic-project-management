@@ -25,7 +25,7 @@ import type { HostKeyAgents } from '@/lib/host-keys-ui';
 import type { QuestionView } from '@/lib/questions';
 import type { BlockedCommentSignal, BlockedRunSignal } from '@/lib/autonomy';
 import type { NotificationFeedView, NotificationGroupPage, NotificationPage, NotificationScope, NotificationView, Snooze, UpdateFilters } from '@/lib/notifications';
-import { demoGroupRows, demoNotificationGroups, demoNotificationPage, demoNotificationPreferences, demoSnoozes, demoUnreadCount } from '@/lib/demo-notifications';
+import { demoGroupRows, demoNotificationGroups, demoNotificationPage, demoNotificationPreferences, demoSnoozes, demoUnreadAgentSubjects, demoUnreadCount } from '@/lib/demo-notifications';
 import type { NotificationPreferencesView } from '@/lib/api/notification-preferences';
 import {
   workspaceApi, type AgentDetail, type AgentListItem, type AgentTemplateView, type BriefEntry, type ProjectAgentAssignment, type ProjectBrief,
@@ -605,6 +605,19 @@ export function unreadNotificationsRead(isDemo: boolean, scope: NotificationScop
     load: async () => {
       if (isDemo) return demoUnreadCount(scope);
       return (await getWorkspaceData<{ unread: number }>(`/api/workspace/notifications?${scoped({ count: '1' }, scope)}`, 'notifications')).unread;
+    },
+  };
+}
+
+/** The Needs you keys of the member's unread agent notices (noticeHubKey): the AI badge counts those once, as Needs you. */
+export function unreadAgentSubjectsRead(isDemo: boolean): Read<string[]> {
+  return {
+    key: `unread-agent-subjects${isDemo ? ':demo' : ''}`,
+    tables: NOTIFICATION_TABLES,
+    ttlMs: 5 * 60_000,
+    load: async () => {
+      if (isDemo) return demoUnreadAgentSubjects();
+      return (await getWorkspaceData<{ subjects: string[] }>('/api/workspace/notifications?subjects=1', 'notifications')).subjects;
     },
   };
 }

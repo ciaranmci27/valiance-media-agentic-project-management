@@ -121,9 +121,10 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
   showOpenAsPage?: boolean;
 }) {
   const router = useRouter();
-  const { team, tasks, getProject } = useApp();
+  // allTasks: a task opened from a hidden project (Home project only mode) still finds its parent and subtasks.
+  const { team, allTasks, getProject } = useApp();
   const { teamMemberId, access } = useAuth();
-  const parent = task.parent_task_id ? tasks.find((t) => t.id === task.parent_task_id) : undefined;
+  const parent = task.parent_task_id ? allTasks.find((t) => t.id === task.parent_task_id) : undefined;
   const canEdit = canEditTask(access, task, teamMemberId, parent);
   // A subtask can also go by whoever works its parent (as the database allows).
   const canDelete = canManageAllTasks(access) || (!!parent && canEditTask(access, parent, teamMemberId));
@@ -142,7 +143,7 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
     {
       label: 'Copy details',
       icon: <ClipboardCopy size={14} />,
-      onClick: () => copyText(taskAsText(task, { projectName: getProject(task.project_id)?.name, team, tasks }), 'Task details'),
+      onClick: () => copyText(taskAsText(task, { projectName: getProject(task.project_id)?.name, team, tasks: allTasks }), 'Task details'),
       divider: canEdit || showOpenAsPage || subtaskMenu.actions.length > 0 || moveMenu.actions.length > 0,
     },
     { label: 'Copy link', icon: <Link2 size={14} />, onClick: () => copyText(taskUrl(task), 'Task link') },
@@ -315,7 +316,10 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel' }: 
   const { locale } = useRegion();
   const {
     team,
-    tasks,
+    // Every task, hidden project or not: the open task's parent, blockers and
+    // project siblings are found wherever it was opened from (a run feed in
+    // Home project only mode). getSubtasks reads every task too.
+    allTasks,
     reminders,
     getTeamMember,
     getProject,
@@ -423,7 +427,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel' }: 
   }
 
   if (!task) return null;
-  const parentTask = task.parent_task_id ? tasks.find((t) => t.id === task.parent_task_id) : undefined;
+  const parentTask = task.parent_task_id ? allTasks.find((t) => t.id === task.parent_task_id) : undefined;
   const canEdit = canEditTask(access, task, teamMemberId, parentTask);
   const subtasks = getSubtasks(task.id);
   const openSubtasks = subtasks.filter((s) => s.status !== 'done');
@@ -447,7 +451,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel' }: 
     // Anyone already assigned stays listed, so they can be taken off.
     task.assignee_ids.includes(member.id) || !project || canBeAssignedInProject(member, project));
   // The project's other tasks, open ones first: a finished task rarely holds anything up.
-  const blockerChoices = tasks
+  const blockerChoices = allTasks
     .filter((t) => t.project_id === task.project_id && t.id !== task.id)
     .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'));
 
@@ -456,7 +460,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel' }: 
   const satisfiedCriteria = task.acceptance_criteria.filter((c) => c.satisfied).length;
   const openReminders = reminders.filter((r) => r.task_id === task.id && r.status === 'open').length;
   const blockers = (task.blocked_by_ids || [])
-    .map((id) => tasks.find((t) => t.id === id))
+    .map((id) => allTasks.find((t) => t.id === id))
     .filter((t): t is Task => !!t);
   const openBlockers = blockers.filter((b) => b.status !== 'done');
 

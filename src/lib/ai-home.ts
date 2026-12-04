@@ -357,6 +357,15 @@ export function agentUpdatesTab(access: Pick<AiHomeAccess, 'companyAgents'>): Ai
 }
 
 /**
+ * Unread agent updates that are not already in Needs you: a notice about a
+ * reply draft or suggestion still waiting there (its hub key among the
+ * person's Needs you keys) is that item, counted once as Needs you.
+ */
+export function unreadAgentUpdates(unread: number, unreadSubjects: readonly string[], needsYou: { has(key: string): boolean }): number {
+  return Math.max(0, unread - unreadSubjects.filter((key) => needsYou.has(key)).length);
+}
+
+/**
  * The AI entry's and tab's number in words: what needs you plus unread agent
  * updates, each fact once ("3 need you, 2 unread agent updates"). The bell
  * never counts either.

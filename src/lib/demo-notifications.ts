@@ -5,7 +5,7 @@ import { demoTeam } from '@/lib/demo-data';
 import { CHAT_ON_BY_DEFAULT, DELIVERY_KEYS, EMAIL_ON_BY_DEFAULT, NOTIFICATION_CATEGORY_KEYS } from '@/lib/notification-defaults';
 import type { NotificationPreferencesPatch, NotificationPreferencesView } from '@/lib/api/notification-preferences';
 import {
-  activeSnoozes, groupKeyOf, inNotificationScope, isReceiptCategory, withCategory,
+  activeSnoozes, groupKeyOf, inNotificationScope, isReceiptCategory, noticeHubKey, withCategory,
   type NotificationFeedView, type NotificationGroup, type NotificationScope, type NotificationGroupPage, type NotificationPage, type NotificationView, type Snooze, type UpdateFilters,
 } from '@/lib/notifications';
 
@@ -39,6 +39,11 @@ export function demoNotificationPage(view: NotificationFeedView, scope: Notifica
 export function demoUnreadCount(scope: NotificationScope = 'all'): number {
   const hidden = activeSnoozes(snoozes, Date.now());
   return all().filter((row) => visible(row, hidden, scope) && !row.done_at && !row.is_read).length;
+}
+
+/** The Needs you keys of the demo's unread agent notices, as GET /api/workspace/notifications?subjects=1 answers. */
+export function demoUnreadAgentSubjects(): string[] {
+  return demoNotificationPage('unread', 'agents').items.map(noticeHubKey).filter((key): key is string => key !== null);
 }
 
 /** Marks the demo's notifications read (every one in the scope when ids is 'all'). */

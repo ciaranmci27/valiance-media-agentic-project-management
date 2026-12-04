@@ -49,6 +49,20 @@ export function isAgentCategory(category: string | null | undefined): boolean {
 }
 
 /**
+ * The Needs you item an agent notice is about, by its AI home key: a reply
+ * draft ready (d:<draft id>) or an agent's suggestion (s:<suggestion id>).
+ * While that item waits in the person's Needs you, the notice is the same
+ * fact, so the AI Agents number counts it once (unreadAgentUpdates). Null for
+ * every other notice.
+ */
+export function noticeHubKey(notice: { category?: string | null; entity_id?: string | null }): string | null {
+  if (!notice.entity_id) return null;
+  if (notice.category === 'reply_draft') return `d:${notice.entity_id}`;
+  if (notice.category === 'agent_suggestions') return `s:${notice.entity_id}`;
+  return null;
+}
+
+/**
  * Which notices a read covers: all (as before, and the public API), team
  * (everything but agent notices: Notifications for someone with the AI
  * Agents home) or agents (agent notices alone: the AI Agents home).

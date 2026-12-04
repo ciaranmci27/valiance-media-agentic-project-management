@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.73 (2026-12-03)
+
+### Changed
+
+- A reply draft still waiting in Needs you counts once in the AI Agents badge, not again as an unread agent update.
+- In Home project only mode, a task from a hidden project opened from the run feeds shows its parent task and what blocks it.
+
+### Database
+
+- `supabase/migrations/20261204400000_small_fixes.sql`
+
 ## 2.0.72 (2026-12-03)
 
 ### Changed

@@ -36,13 +36,13 @@ import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } fro
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
 import { computeNeedsYou, type BlockedCommentSignal } from '../src/lib/autonomy';
-import { agentUpdatesTab, aiBadgeLabel, blockedCommentSignals, waitedWords } from '../src/lib/ai-home';
+import { agentUpdatesTab, aiBadgeLabel, blockedCommentSignals, unreadAgentUpdates, waitedWords } from '../src/lib/ai-home';
 import { approvalDetailRows, approvalReady, APPROVAL_DETAIL_ROWS_MAX } from '../src/lib/questions';
 import {
-  AGENT_NOTICE_CATEGORIES, bellCountLabel, groupKeyOf, groupLabel, inNotificationScope, isAgentCategory, NO_UPDATE_FILTERS, notificationScopeFrom, notificationsNeedsHref,
+  AGENT_NOTICE_CATEGORIES, bellCountLabel, groupKeyOf, groupLabel, inNotificationScope, isAgentCategory, NO_UPDATE_FILTERS, noticeHubKey, notificationScopeFrom, notificationsNeedsHref,
   notificationsScopeFor, notificationsSummary, notificationsView, parseGroupKey, snoozeUntil, updateFilterCount,
 } from '../src/lib/notifications';
-import { notificationFeed, notificationGroupRows, notificationGroups, notificationUnreadCount, notificationViewCount } from '../src/lib/api/notifications';
+import { notificationFeed, notificationGroupRows, notificationGroups, notificationUnreadCount, notificationViewCount, unreadAgentNoticeSubjects } from '../src/lib/api/notifications';
 import { PM_TOOLS as tools } from '../src/lib/mcp/tools';
 import type { Comment, Task, TeamMember } from '../src/lib/types';
 
@@ -252,9 +252,20 @@ function pureChecks() {
       && mineTab.includes("{agentUpdatesTab(hub.access) === 'assistant' && <AgentUpdatesCard />}")
       && agentUpdatesTab({ companyAgents: true }) === 'company' && agentUpdatesTab({ companyAgents: false }) === 'assistant');
   check('agent updates: their unread count joins the AI entry\'s badge and the tab that lists them, never the bell',
-    hub.includes("unreadNotificationsRead(isDemoMode, 'agents')") && hub.includes('badge: hubCount(companyItems, mineItems) + (homeAccess.entry ? updates : 0)')
+    hub.includes("unreadNotificationsRead(isDemoMode, 'agents')") && hub.includes('badge: hubCount(companyItems, mineItems) + unread')
       && sidebar.includes('count: { value: aiHub.badge, label: aiBadgeLabel(aiHub.count, aiHub.updates)')
       && home.includes('const updates = key === agentUpdatesTab(hub.access) ? hub.updates : 0;') && !bell.includes("'agents'"));
+  const needsKeys = new Set(['d:draft-1', 's:sug-1', 'q:q-1']);
+  check('one count: a reply draft or suggestion notice whose item waits in Needs you is that item (counted once); other notices, and ones whose item has left, stay unread updates',
+    noticeHubKey({ category: 'reply_draft', entity_id: 'draft-1' }) === 'd:draft-1' && noticeHubKey({ category: 'agent_suggestions', entity_id: 'sug-1' }) === 's:sug-1'
+      && noticeHubKey({ category: 'agent_offline', entity_id: 'm-1' }) === null && noticeHubKey({ category: 'reply_draft', entity_id: null }) === null
+      && unreadAgentUpdates(4, ['d:draft-1', 's:sug-1'], needsKeys) === 2 && unreadAgentUpdates(3, ['d:draft-2'], needsKeys) === 3
+      && unreadAgentUpdates(1, ['d:draft-1', 'd:draft-1'], needsKeys) === 0 && unreadAgentUpdates(0, [], needsKeys) === 0,
+    [unreadAgentUpdates(4, ['d:draft-1', 's:sug-1'], needsKeys), unreadAgentUpdates(3, ['d:draft-2'], needsKeys)]);
+  check('one count: the AI badge and its unread agent updates leave out notices about a Needs you item, through the one subjects read',
+    hub.includes('unreadAgentSubjectsRead(isDemoMode)') && hub.includes('const unread = homeAccess.entry ? unreadAgentUpdates(updates, subjects, byKey) : 0;')
+      && hub.includes('updates: unread,') && read('lib/reads.ts').includes("'/api/workspace/notifications?subjects=1'")
+      && read('app/api/workspace/notifications/route.ts').includes("params.get('subjects') === '1'"));
   check('agent updates: the badge says both facts in words',
     aiBadgeLabel(3, 2) === '3 need you, 2 unread agent updates' && aiBadgeLabel(1, 1) === '1 needs you, 1 unread agent update'
       && aiBadgeLabel(0, 2) === '2 unread agent updates' && aiBadgeLabel(2, 0).startsWith('2 things need you from AI'), [aiBadgeLabel(3, 2), aiBadgeLabel(0, 2)]);
@@ -471,6 +482,18 @@ async function main() {
         && (await notificationViewCount(service, s.sam, 'updates', 'team')) === 3
         && (await notificationGroupRows(service, s.sam, `member:${s.quill}`, { scope: 'team' })).items.length === 0,
       { teamFeed: teamFeed.map((n) => n.category), agentsFeed: agentsFeed.map((n) => n.category) });
+    // A reply draft's and a suggestion's notice name their Needs you item, so the AI badge counts each once.
+    const draftId = randomUUID();
+    const suggestionId = randomUUID();
+    const subjectRows = await s.q<{ id: string }>(`INSERT INTO pm.team_member_notifications (user_id, title, message, entity_type, entity_id, category, is_read) VALUES
+      ($1, 'Reply draft ready: "Quote"', 'm', 'question', $2, 'reply_draft', false), ($1, 'Quill suggested a task', 'm', 'suggestion', $3, 'agent_suggestions', false),
+      ($1, 'Old draft', 'm', 'question', $4, 'reply_draft', true) RETURNING id`, [s.sam, draftId, suggestionId, randomUUID()]);
+    const subjects = await unreadAgentNoticeSubjects(service, s.sam);
+    const withSubjects = await notificationUnreadCount(service, s.sam, 'agents');
+    check('in-app reads: subjects names the Needs you item of each unread reply draft and suggestion notice (read ones and other notices name none)',
+      subjects.length === 2 && subjects.includes(`d:${draftId}`) && subjects.includes(`s:${suggestionId}`) && withSubjects === 4
+        && unreadAgentUpdates(withSubjects, subjects, new Set([`d:${draftId}`, `s:${suggestionId}`])) === 2, { subjects, withSubjects });
+    await s.q('DELETE FROM pm.team_member_notifications WHERE id = ANY($1::uuid[])', [subjectRows.map((r) => r.id)]);
     const commentsRoute = await import('../src/app/api/v1/tasks/[id]/comments/route');
     const listRoute = await import('../src/app/api/v1/notifications/route');
     const call = async (handler: (request: NextRequest, context: never) => Promise<Response>, method: string, path: string, params: Record<string, string>, apiKey: string, body?: unknown) => {

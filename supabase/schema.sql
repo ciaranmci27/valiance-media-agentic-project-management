@@ -37217,7 +37217,8 @@ COMMENT ON COLUMN pm.inboxes.auto_apply IS
 -- business_settings.projects_mode (Owners only):
 --   projects_only      the home project is hidden
 --   projects_and_home  the default, for every workspace, existing ones too
---   home_only          stored for a later release; reads as projects_and_home
+--   home_only          the home project alone: its tabs become the sidebar,
+--                      no Projects page; other projects hidden, never deleted
 --
 -- Additive and safe to run twice. The previous release's code never reads
 -- the new columns; it lists the home project as an ordinary project, and the
@@ -37230,7 +37231,7 @@ ALTER TABLE pm.business_settings DROP CONSTRAINT IF EXISTS business_settings_pro
 ALTER TABLE pm.business_settings
   ADD CONSTRAINT business_settings_projects_mode_check CHECK (projects_mode IN ('projects_only', 'projects_and_home', 'home_only'));
 COMMENT ON COLUMN pm.business_settings.projects_mode IS
-  'Settings > Workspace > Projects: projects_only hides the home project (never deletes it); projects_and_home (the default) shows it first; home_only is kept for a later release and reads as projects_and_home. Owners only.';
+  'Settings > Workspace > Projects: projects_only hides the home project (never deletes it); projects_and_home (the default) shows it first; home_only runs the workspace as the home project alone (its tabs become the sidebar, no Projects page) and hides every other project, never deleting it. Owners only.';
 
 -- Only an Owner changes it. The app's own server (service role) and direct
 -- database sessions pass; the API checks the Owner itself.
@@ -38502,3 +38503,19 @@ $$;
 
 REVOKE ALL ON FUNCTION pm.notification_scoped_unread_count(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION pm.notification_scoped_unread_count(uuid, text) TO service_role;
+
+-- ============================================================
+-- SMALL FIXES (20261204400000_small_fixes.sql)
+-- ============================================================
+-- Small fixes.
+--
+-- business_settings.projects_mode's column comment still said home_only was
+-- stored for a later release and read as projects_and_home. It is live since
+-- 2.0.66: the workspace runs as its home project (its tabs become the
+-- sidebar, there is no Projects page) and other projects are hidden, never
+-- deleted. The comment now says so.
+--
+-- Additive and safe to run twice: a comment only, no data or behavior.
+
+COMMENT ON COLUMN pm.business_settings.projects_mode IS
+  'Settings > Workspace > Projects: projects_only hides the home project (never deletes it); projects_and_home (the default) shows it first; home_only runs the workspace as the home project alone (its tabs become the sidebar, no Projects page) and hides every other project, never deleting it. Owners only.';

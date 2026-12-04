@@ -486,6 +486,14 @@ function sourceRules() {
     ['app/(protected)/notifications/page.tsx', /\[\.\.\.projects\]/],
   ];
   for (const [file, list] of scoped) check(`scoped: ${file} builds its lists from visibleProjects`, !list.test(src(file)));
+  // A task opened from a hidden project (a run feed in Home project only)
+  // finds its parent, subtasks, blockers and project siblings: the task
+  // panel and its subtask menu look them up in allTasks, never the scoped tasks.
+  const panel = src('components/tasks/TaskDetailPanel.tsx');
+  check('task panel: never reads the scoped tasks from the store', !/\{[^}]*(?<!:\s*)\btasks\b[^}]*\}\s*=\s*useApp\(\)/.test(panel)
+    && !/(?<![\w.])tasks\s*\.\s*(find|filter|some)\(/.test(panel) && panel.includes('tasks: allTasks'));
+  const subtaskMenu = src('components/tasks/MakeSubtaskDialog.tsx').split('export function useSubtaskMenuActions')[1] ?? '';
+  check('task panel: the subtask menu finds the parent in allTasks', subtaskMenu.includes('allTasks.find(') && !/(?<![\w.])tasks\.find\(/.test(subtaskMenu));
 }
 
 function words() {

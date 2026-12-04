@@ -88,12 +88,13 @@ export function MakeSubtaskDialog({ task, isOpen, onClose }: { task: Task; isOpe
  * it is not offered there.
  */
 export function useSubtaskMenuActions(task: Task, canEdit: boolean): { actions: RowAction[]; dialog: ReactNode } {
-  const { getSubtasks, setTaskParent, tasks } = useApp();
+  // allTasks: a subtask opened from a hidden project (Home project only mode) still names its parent.
+  const { getSubtasks, setTaskParent, allTasks } = useApp();
   const { access, teamMemberId } = useAuth();
   const [open, setOpen] = useState(false);
   if (!canEdit) return { actions: [], dialog: null };
 
-  const parent = task.parent_task_id ? tasks.find((candidate) => candidate.id === task.parent_task_id) : undefined;
+  const parent = task.parent_task_id ? allTasks.find((candidate) => candidate.id === task.parent_task_id) : undefined;
   // Working a subtask through its parent ends when it leaves the parent, so
   // only someone on the subtask itself (or managing every task) may promote it.
   const canPromote = canEditTask(access, task, teamMemberId);
