@@ -84,7 +84,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   // How people sign in, the kill switch for every agent, whether people may connect AI tools, the audit log and how
   // long it is kept, how long other data is kept and, while it needs attention, the encryption key (Owners only).
   { key: 'security', href: '/settings/security', label: 'Security', icon: ShieldCheck, sectionIds: ['sign-in-methods', 'agents-pause', 'connect-ai-setting', 'audit-log', 'audit-settings', 'data-retention', 'encryption'] },
-  { key: 'data', href: '/settings/data', label: 'Data', icon: Database, sectionIds: ['trash', 'demo-mode'] },
+  { key: 'data', href: '/settings/data', label: 'Data', icon: Database, sectionIds: ['trash', 'asana-import', 'demo-mode'] },
   // The install's own sections, after core's.
   ...customSettingsGroups(),
 ];
@@ -213,6 +213,8 @@ export function useSettingsAccess() {
     analyticsExclusions: canManageSettings && isModuleEnabled(access, 'portal'),
     // Templates: whoever uses them (Create tasks) or writes them. The demo shows them to review, with saving off.
     templates: hasPermission(access, 'tasks.create') || hasPermission(access, 'templates.manage'),
+    // Import from Asana: whoever holds Import data (Owners by default). The demo workspace has no database.
+    asanaImport: hasPermission(access, 'data.import') && !isDemoMode,
     // Hidden when the environment forces demo mode on.
     demoMode: canManageSettings && !isEnvForcedDemo,
     // Pausing every agent at once: Owners only, whether or not AI agents are on

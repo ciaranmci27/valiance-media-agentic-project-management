@@ -9,11 +9,15 @@ import { appKeyReady, open, seal } from '@/lib/crypto/app-key';
  * says which one answered, so Settings can show it (never the value).
  */
 
-export const SECRET_NAMES = ['resend_api_key', 'resend_webhook_secret', 'github_token', 'github_repo', 'webhook_scheduler_secret'] as const;
+export const SECRET_NAMES = ['resend_api_key', 'resend_webhook_secret', 'github_token', 'github_repo', 'webhook_scheduler_secret', 'asana_token'] as const;
 export type SecretName = typeof SECRET_NAMES[number];
 
-/** The environment variable each one used to need, still read as a fallback. */
-export const SECRET_ENV: Record<SecretName, string> = {
+/**
+ * The environment variable each one used to need, still read as a fallback.
+ * The Asana token (Import from Asana) has none: it is a person's own token,
+ * saved in the app only.
+ */
+export const SECRET_ENV: Partial<Record<SecretName, string>> = {
   resend_api_key: 'RESEND_API_KEY',
   resend_webhook_secret: 'RESEND_INBOUND_WEBHOOK_SECRET',
   github_token: 'PM_GITHUB_TOKEN',
@@ -62,7 +66,8 @@ async function rows(service: SupabaseClient): Promise<Map<SecretName, Row>> {
 }
 
 function envValue(name: SecretName, env: Env): string | null {
-  const raw = env[SECRET_ENV[name]]?.trim();
+  const variable = SECRET_ENV[name];
+  const raw = variable ? env[variable]?.trim() : undefined;
   return raw ? raw : null;
 }
 

@@ -48,7 +48,8 @@ import { PARITY_TOOLS } from './parity';
  * file: credentials (list, reveal, write; who one is shared with is a tool,
  * share_credential, since it never touches a value), pasting a chat bot token or signing
  * secret, revealing a webhook signing secret (rotating answers a new one once,
- * as creating does), integration secrets, the AI server key, a key's
+ * as creating does), integration secrets (the Asana token an import reads
+ * with included: parity/import.ts), the AI server key, a key's
  * collection by the assistant host, binary uploads (a logo, a picture, a
  * photo: parity/settings.ts), changing your own sign-in email (it takes your
  * password), an invite link itself (resend_invite emails it, never answers

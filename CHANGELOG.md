@@ -9,6 +9,20 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.81 (2026-12-04)
+
+### Added
+
+- Import from Asana (Settings > Data > Import from Asana). Paste an Asana personal access token (stored encrypted, never shown again), choose the projects, check how Asana people match your team by email, and the import runs in the background with progress, Pause and Cancel.
+- It brings in projects, tasks and subtasks, assignees, dates, completion, tags, comments (kept with their time; from someone without an account they read "From Asana: <name>"), files and dependencies. Asana sections become tags, and section names like "In progress" or "Review" set the status.
+- Safe to run again: each item remembers its Asana id, so a re-run adds only what is missing and never changes or deletes anything in the app. Items deleted in the app stay deleted unless you choose "Also bring back items deleted here".
+- One summary notice at the end, with a results list you can download as CSV. No notification for each item.
+- New permission Import data (`data.import`), Owners by default. `GET /api/v1/imports/asana`, sources, jobs, pause, resume, cancel and results, with matching MCP tools; saving or removing the token is for people only.
+
+### Database
+
+- `supabase/migrations/20261205000000_asana_import.sql`
+
 ## 2.0.80 (2026-12-04)
 
 ### Changed

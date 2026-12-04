@@ -197,7 +197,8 @@ const TYPE_BY_EXTENSION: Record<string, string> = {
   pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', md: 'text/markdown',
 };
 
-function cleanMime(value: string | null | undefined, name: string): string {
+/** A file's type from what it says and its name: a known type, else a plain download. */
+export function cleanMime(value: string | null | undefined, name: string): string {
   const type = (value ?? '').split(';')[0].trim().toLowerCase();
   if (MIME.test(type) && type !== 'application/octet-stream') return type;
   const extension = name.toLowerCase().match(/\.([a-z0-9]{1,5})$/)?.[1];
@@ -360,10 +361,19 @@ export async function getTaskFile(ctx: TaskFilesContext, taskId: string, fileId:
  * already there when another task of the project has them; that is not an error.
  */
 async function storeBytes(ctx: TaskFilesContext, projectId: string, bytes: Buffer, mimeType: string, name: string): Promise<{ path: string; sha256: string }> {
+  return storeTaskFileBytes(ctx.db, projectId, bytes, mimeType, name);
+}
+
+/**
+ * Stores a task file's bytes in the project's place for their hash (kept once
+ * per project), served with a safe type. Answers where it went. Also used by
+ * Import from Asana, which adds the task_files row itself.
+ */
+export async function storeTaskFileBytes(db: SupabaseClient, projectId: string, bytes: Buffer, mimeType: string, name: string): Promise<{ path: string; sha256: string }> {
   const sha256 = sha256Of(bytes);
   const path = `${projectId}/${sha256}`;
   // trash-checked: a Storage bucket, not a table.
-  const { error } = await pmStorage(ctx.db).from(TASK_FILES_BUCKET).upload(path, bytes, { contentType: storedType(mimeType, name), upsert: false });
+  const { error } = await pmStorage(db).from(TASK_FILES_BUCKET).upload(path, bytes, { contentType: storedType(mimeType, name), upsert: false });
   if (error && !isDuplicateObject(error)) throw new ApiError(502, 'STORAGE_ERROR', 'Could not store the file');
   return { path, sha256 };
 }

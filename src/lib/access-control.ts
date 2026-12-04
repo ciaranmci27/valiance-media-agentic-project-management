@@ -15,6 +15,7 @@ export const PERMISSIONS = [
   'access.manage',
   'settings.manage',
   'smtp.manage',
+  'data.import',
   'audit.read',
   'audit.export',
   'api_keys.manage_all',
@@ -152,6 +153,10 @@ export const API_ENDPOINT_PERMISSIONS = [
   // log's settings, key lifetimes, webhook retries; the pause on every agent). Owners by role: no role holds it
   // on the api channel by default, an Owner's key can carry it, and each route also refuses anyone but an Owner.
   'settings.manage',
+  // Import from Asana (Settings > Data): read what a saved token sees, start, follow, pause, resume and cancel a run,
+  // and read its results. Owners by role; no other role holds it by default. Saving the token itself is a person's
+  // own call and never a key's tool (PUT /api/v1/imports/asana/token is REST only and refuses agents).
+  'data.import',
 ] as const satisfies readonly PermissionKey[];
 
 export const API_ENDPOINT_PERMISSION_SET = new Set<PermissionKey>(API_ENDPOINT_PERMISSIONS);
@@ -370,6 +375,7 @@ export const PERMISSION_GROUPS: Array<{
       { key: 'access.manage', label: 'Manage access', description: 'Change role defaults and individual permissions in Roles & permissions, for everyone but Owners and never their own. Powerful: they can give others any permission. Only an Owner gives this one.' },
       { key: 'settings.manage', label: 'Business settings', description: 'Change workspace settings and the business details printed on invoices.' },
       { key: 'smtp.manage', label: 'Email settings', description: 'Set up the email accounts the workspace sends from.' },
+      { key: 'data.import', label: 'Import data', description: 'Import projects, tasks, comments and files from Asana with a saved Asana token, again whenever they like. An import only adds what is missing and never changes or removes anything here. Owners have it; no other role does unless an Owner gives it.' },
       { key: 'audit.read', label: 'View audit log', description: 'See the full history of changes on every project, in activity feeds and through a key. The audit log in Settings stays with Owners.' },
       { key: 'audit.export', label: 'Export audit log', description: 'Let a key copy every audit log row, in order, into a compliance or reporting system. Read only. Owners have it; no other role does unless an Owner gives it.' },
       { key: 'api_keys.manage_all', label: 'Manage all API keys', description: 'See, edit and revoke everyone\'s API keys.' },

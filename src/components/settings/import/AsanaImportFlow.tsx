@@ -1,0 +1,569 @@
+'use client';
+
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Download, ExternalLink, Pause, Play, Trash2 } from 'lucide-react';
+import { FlowShell, Stepper, StepPanel, StepFooter, type FlowStep } from '@/components/ui/Stepper';
+import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { Button } from '@/components/ui/Button';
+import { Pill } from '@/components/ui/Pill';
+import { Avatar } from '@/components/ui/Avatar';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
+import { StatStrip } from '@/components/ui/StatStrip';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { Checkbox } from '@/components/ui/inputs/Checkbox';
+import { PasswordInput } from '@/components/ui/inputs/PasswordInput';
+import { Select } from '@/components/ui/Select';
+import { Bone } from '@/components/projects/TabLayout';
+import { AppKeyPointer } from '@/components/settings/SecretField';
+import { loadRead, useRead } from '@/lib/query-cache';
+import { formatAgo } from '@/lib/time-format';
+import { ICONS } from '@/lib/icons';
+import {
+  addedSentence, countTotal, IMPORT_TYPE_LABELS, jobDone,
+  type AsanaPreview, type ImportJobView, type ImportStatus,
+} from '@/lib/import/asana/types';
+import {
+  importAction, importStatusRead, jobRead, previewRead, removeAsanaToken, resultsCsvHref, saveAsanaToken, startAsanaImport,
+} from './import-data';
+
+/**
+ * Settings > Data > Import from Asana, as a guided flow (DESIGN.md Rule 18,
+ * the FlowShell family): Connect (paste a token), Choose (projects), People
+ * (who matches whom), Import (live progress, Pause, Resume, Cancel), Done
+ * (what came over). It can run again any time: only what is missing is
+ * added, and nothing here is ever changed or removed.
+ */
+
+const STEPS: readonly FlowStep[] = [
+  { key: 'connect', label: 'Connect' },
+  { key: 'choose', label: 'Choose' },
+  { key: 'people', label: 'People' },
+  { key: 'import', label: 'Import' },
+  { key: 'done', label: 'Done' },
+];
+const TOKEN_HELP = 'https://app.asana.com/0/my-apps';
+const PROJECTS_SHOWN = 24;
+
+export function AsanaImportFlow() {
+  const router = useRouter();
+  const search = useSearchParams();
+  const status = useRead(importStatusRead);
+  const [step, setStep] = useState(0);
+  const [reached, setReached] = useState(0);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [jobId, setJobId] = useState<string | null>(search.get('job'));
+
+  const go = (index: number) => {
+    setStep(index);
+    setReached((r) => Math.max(r, index));
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+  };
+
+  // A run in progress (or the one a link names) opens on its progress.
+  const openJob = status.data?.open_job ?? null;
+  useEffect(() => {
+    const id = jobId ?? openJob?.id ?? null;
+    if (id && step < 3) {
+      setJobId(id);
+      setStep(3);
+      setReached(4);
+    }
+    // Only when what is open changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openJob?.id, jobId]);
+
+  const job = useRead(jobId ? jobRead(jobId) : null).data ?? null;
+  useEffect(() => {
+    if (job && jobDone(job.status) && step === 3) go(4);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.status]);
+
+  const restart = () => {
+    setJobId(null);
+    setSelected(new Set());
+    router.replace('/settings/import');
+    // The preview's Imported marks changed with the run.
+    void loadRead(previewRead(workspaceId), { force: true }).catch(() => undefined);
+    go(1);
+  };
+
+  return (
+    <FlowShell
+      title="Import from Asana"
+      subtitle="Bring your projects, tasks, comments and files over. Run it again any time: it only adds what is missing and never changes anything here."
+      exitHref="/settings/data"
+      exitLabel={step >= 3 ? 'Close' : 'Cancel'}
+      stepper={<Stepper steps={STEPS} current={step} reached={jobId ? 0 : reached} onJump={jobId ? undefined : (i) => { if (i < 3) setStep(i); }} label="Import steps" />}
+    >
+      {status.loading ? (
+        <StepSkeleton />
+      ) : status.failed || !status.data ? (
+        <EmptyState variant="error" title="Could not load the import" description="Check your connection, then try again." onRetry={status.reload} />
+      ) : step === 0 ? (
+        <ConnectStep status={status.data} onNext={() => go(1)} />
+      ) : step === 1 ? (
+        <ChooseStep workspaceId={workspaceId} onWorkspace={(id) => { setWorkspaceId(id); setSelected(new Set()); }} selected={selected} onSelected={setSelected} onBack={() => setStep(0)} onNext={() => go(2)} />
+      ) : step === 2 ? (
+        <PeopleStep workspaceId={workspaceId} selected={selected} onBack={() => setStep(1)} onStarted={(started) => { setJobId(started.id); router.replace(`/settings/import?job=${started.id}`); go(3); }} />
+      ) : step === 3 ? (
+        job ? <ProgressStep job={job} /> : <StepSkeleton />
+      ) : job ? (
+        <DoneStep job={job} onAgain={restart} />
+      ) : <StepSkeleton />}
+    </FlowShell>
+  );
+}
+
+function StepSkeleton() {
+  return (
+    <div className="space-y-4" aria-busy="true">
+      <Bone className="h-6 w-56" />
+      <Bone className="h-4 w-96 max-w-full" />
+      <Bone className="h-40 w-full" />
+    </div>
+  );
+}
+
+// ── Connect ──────────────────────────────────────────────────────────────
+
+function ConnectStep({ status, onNext }: { status: ImportStatus; onNext: () => void }) {
+  const [replacing, setReplacing] = useState(false);
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const saved = status.token.saved;
+  const editing = !saved || replacing;
+
+  const save = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!value.trim()) {
+      setError('Paste your Asana token.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await saveAsanaToken(value.trim());
+      setValue('');
+      setReplacing(false);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Not saved. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setConfirmRemove(false);
+    setBusy(true);
+    try {
+      await removeAsanaToken();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Not removed. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <StepPanel stepKey="connect" title="Connect your Asana account" description="The import reads Asana with a personal access token. It is checked with Asana, saved encrypted, and never shown again.">
+      {status.app_key !== 'set' && <div className="mb-5"><AppKeyPointer invalid={status.app_key === 'invalid'} lead={status.app_key === 'invalid' ? 'Your app key is not valid, so the token cannot be saved yet. ' : 'The token is saved encrypted with your app key: add it first. '} /></div>}
+      <div className="glass-card rounded-xl p-4 lg:p-5">
+        <div className="flex flex-wrap items-start gap-4">
+          <ProviderLogo provider="asana" size="lg" tile badge={saved ? 'done' : status.token.unreadable ? 'problem' : null} decorative />
+          <div className="min-w-[12rem] flex-1">
+            <p className="text-sm font-semibold text-white">{saved ? 'Asana is connected' : status.token.unreadable ? 'Save your Asana token again' : 'Paste an Asana token'}</p>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              {saved
+                ? `Token saved ${status.token.saved_at ? formatAgo(status.token.saved_at, { midSentence: true }) : ''}. Asana sees what its owner sees.`
+                : status.token.unreadable
+                  ? 'It was saved under a different app key, so it cannot be read.'
+                  : 'Use an account that can see every project you want to bring over.'}
+            </p>
+          </div>
+          {saved && !replacing && (
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-shrink-0">
+              <Button size="sm" variant="secondary" onClick={() => setReplacing(true)} disabled={busy || status.app_key !== 'set'}>Replace</Button>
+              <Button size="sm" variant="ghost" icon={<Trash2 size={13} aria-hidden="true" />} onClick={() => setConfirmRemove(true)} disabled={busy}>{busy ? 'Removing' : 'Remove'}</Button>
+            </div>
+          )}
+        </div>
+        {editing && (
+          <form onSubmit={(event) => void save(event)} className="mt-5 space-y-3 border-t border-white/[0.06] pt-5">
+            <ol className="space-y-1.5 text-sm text-zinc-300">
+              <li>1. In Asana, open <a href={TOKEN_HELP} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-brand-300 underline underline-offset-2 hover:decoration-2">My apps <ExternalLink size={12} aria-hidden="true" /></a> (Settings, then Apps, then Developer apps).</li>
+              <li>2. Choose Create new token, name it for this app, and copy it.</li>
+              <li>3. Paste it here.</li>
+            </ol>
+            <PasswordInput
+              id="asana-token"
+              label={saved ? 'New Asana token' : 'Asana token'}
+              value={value}
+              onChange={(next) => { setValue(next); setError(null); }}
+              placeholder="Paste it here"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy || status.app_key !== 'set'}
+              error={error ?? undefined}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" size="sm" disabled={busy || status.app_key !== 'set'}>{busy ? 'Checking' : saved ? 'Save new token' : 'Connect Asana'}</Button>
+              {replacing && <Button type="button" size="sm" variant="ghost" onClick={() => { setReplacing(false); setValue(''); setError(null); }} disabled={busy}>Cancel</Button>}
+            </div>
+          </form>
+        )}
+      </div>
+      <StepFooter onNext={onNext} nextLabel="Choose projects" nextDisabled={!saved} error={saved || !editing ? error : null} />
+      <ConfirmDialog
+        isOpen={confirmRemove}
+        onClose={() => setConfirmRemove(false)}
+        onConfirm={() => { void remove(); }}
+        title="Remove the token?"
+        message="Imports stop reading Asana until a token is saved again. An import in progress pauses. What was imported stays."
+        confirmLabel="Remove"
+      />
+    </StepPanel>
+  );
+}
+
+// ── Choose ───────────────────────────────────────────────────────────────
+
+function usePreview(workspaceId: string | null) {
+  return useRead(previewRead(workspaceId));
+}
+
+function ChooseStep({ workspaceId, onWorkspace, selected, onSelected, onBack, onNext }: {
+  workspaceId: string | null;
+  onWorkspace: (id: string) => void;
+  selected: Set<string>;
+  onSelected: (next: Set<string>) => void;
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  const preview = usePreview(workspaceId);
+  const [shown, setShown] = useState(PROJECTS_SHOWN);
+  const data = preview.data;
+  const projects = data?.projects ?? [];
+  const allSelected = projects.length > 0 && projects.every((p) => selected.has(p.id));
+  const someSelected = projects.some((p) => selected.has(p.id));
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onSelected(next);
+  };
+  const tasks = projects.filter((p) => selected.has(p.id)).reduce((sum, p) => sum + (p.task_count ?? 0), 0);
+
+  return (
+    <StepPanel stepKey="choose" title="Choose what to bring over" description="Pick the Asana projects to import. Ones you imported before can be chosen again: only what is new in Asana is added.">
+      {preview.loading ? <StepSkeleton /> : preview.failed || !data ? (
+        <EmptyState variant="error" title="Could not read Asana" description="Asana did not answer. Try again in a moment." onRetry={preview.reload} />
+      ) : (
+        <div className="space-y-4">
+          {data.workspaces.length > 1 && (
+            <div className="max-w-sm">
+              <Select label="Asana workspace" value={data.workspace?.id ?? ''} onChange={onWorkspace} options={data.workspaces.map((w) => ({ value: w.id, label: w.name }))} />
+            </div>
+          )}
+          {projects.length === 0 ? (
+            <EmptyState framed title="No projects in this workspace" description="Projects this Asana account can see show here. Try another workspace or token." />
+          ) : (
+            <div className="glass-card overflow-hidden rounded-xl">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-3">
+                <Checkbox
+                  checked={allSelected}
+                  indeterminate={!allSelected && someSelected}
+                  onChange={() => onSelected(allSelected ? new Set() : new Set(projects.map((p) => p.id)))}
+                  label={<span className="text-sm font-medium text-white">All {projects.length} projects</span>}
+                />
+                <span className="text-xs text-zinc-400 tabular-nums">{selected.size === 0 ? 'None chosen' : `${selected.size} chosen${tasks ? `, about ${tasks.toLocaleString('en-US')} tasks` : ''}`}</span>
+              </div>
+              <ul className="divide-y divide-white/[0.06]" aria-label="Asana projects">
+                {projects.slice(0, shown).map((project) => (
+                  <li key={project.id} className="flex items-center gap-3 px-4 py-3">
+                    <Checkbox
+                      checked={selected.has(project.id)}
+                      onChange={() => toggle(project.id)}
+                      className="min-w-0 flex-1"
+                      label={<span className="block truncate text-sm text-white">{project.name}</span>}
+                      description={<span className="text-[11px] text-zinc-500 tabular-nums">{project.task_count === null ? 'Task count not available' : `${project.task_count.toLocaleString('en-US')} ${project.task_count === 1 ? 'task' : 'tasks'}`}</span>}
+                    />
+                    <div className="flex flex-shrink-0 flex-wrap justify-end gap-1.5">
+                      {project.archived && <Pill>Archived</Pill>}
+                      {project.imported === 'yes' && <Pill tone="good" dot>Imported</Pill>}
+                      {project.imported === 'deleted' && <Pill tone="waiting" dot>Deleted here</Pill>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {projects.length > shown && (
+                <div className="border-t border-white/[0.06] px-4 py-2">
+                  <ShowMore shown={shown} total={projects.length} onMore={() => setShown((n) => n + SHOW_MORE_STEP)} />
+                </div>
+              )}
+            </div>
+          )}
+          {projects.some((p) => p.imported === 'deleted') && (
+            <p className="text-xs text-zinc-400">A project marked Deleted here was imported and then deleted in this app: importing again leaves it deleted.</p>
+          )}
+        </div>
+      )}
+      <StepFooter onBack={onBack} onNext={onNext} nextLabel="Check people" nextDisabled={selected.size === 0} error={null}
+        extra={selected.size === 0 && projects.length > 0 ? <span className="text-xs text-zinc-400">Choose at least one project</span> : undefined} />
+    </StepPanel>
+  );
+}
+
+// ── People ───────────────────────────────────────────────────────────────
+
+function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
+  workspaceId: string | null;
+  selected: Set<string>;
+  onBack: () => void;
+  onStarted: (job: ImportJobView) => void;
+}) {
+  const preview = usePreview(workspaceId);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [shown, setShown] = useState(PROJECTS_SHOWN);
+  const [restore, setRestore] = useState(false);
+  const people = useMemo(() => [...(preview.data?.people ?? [])].sort((a, b) => Number(!!a.member) - Number(!!b.member) || a.name.localeCompare(b.name)), [preview.data]);
+  const unmatched = people.filter((p) => !p.member).length;
+
+  const start = async () => {
+    const data = preview.data as AsanaPreview | undefined;
+    if (!data?.workspace) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onStarted(await startAsanaImport(data.workspace.id, [...selected], restore));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'It did not start. Try again.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <StepPanel stepKey="people" title="Check who is who" description="People are matched by email. A match is assigned their tasks and keeps their comments. Nobody is invited or added to the app.">
+      {preview.loading ? <StepSkeleton /> : !preview.data ? (
+        <EmptyState variant="error" title="Could not read Asana" description="Asana did not answer. Try again in a moment." onRetry={preview.reload} />
+      ) : people.length === 0 ? (
+        <EmptyState framed title="No people to match" description="This Asana workspace lists nobody, so tasks come over unassigned." />
+      ) : (
+        <div className="space-y-3">
+          {unmatched > 0 && (
+            <p className="rounded-lg bg-amber-500/[0.1] px-3.5 py-2.5 text-sm text-zinc-200">
+              {unmatched === 1 ? '1 person has' : `${unmatched} people have`} no account here with the same email. Their tasks come over unassigned, and their comments say who wrote them. Add them in Team first if you want them matched.
+            </p>
+          )}
+          <div className="glass-card overflow-hidden rounded-xl">
+            <ul className="divide-y divide-white/[0.06]" aria-label="Asana people">
+              {people.slice(0, shown).map((person) => (
+                <li key={person.id} className="flex items-center gap-3 px-4 py-3">
+                  <Avatar name={person.member?.name ?? person.name} id={person.member?.id ?? person.id} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm text-white">{person.name}</p>
+                    <p className="truncate text-[11px] text-zinc-500">{person.email ?? 'No email in Asana'}</p>
+                  </div>
+                  {person.member
+                    ? <Pill tone="good" dot>{person.member.name === person.name ? 'Matched' : `Matched to ${person.member.name}`}</Pill>
+                    : <Pill tone="waiting" dot>Not in the app</Pill>}
+                </li>
+              ))}
+            </ul>
+            {people.length > shown && (
+              <div className="border-t border-white/[0.06] px-4 py-2">
+                <ShowMore shown={shown} total={people.length} onMore={() => setShown((n) => n + SHOW_MORE_STEP)} />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="mt-6 rounded-xl border border-white/[0.08] px-4 py-3">
+        <Checkbox
+          checked={restore}
+          onChange={setRestore}
+          label={<span className="text-sm text-white">Also bring back items deleted here</span>}
+          description={<span className="text-xs text-zinc-400">Off: anything imported before and then deleted in this app stays deleted. On: it is imported again, in the projects you chose only. What you deleted stays in Trash; nothing that is still here changes.</span>}
+        />
+      </div>
+      <StepFooter onBack={onBack} onNext={() => void start()} nextLabel={`Import ${selected.size} ${selected.size === 1 ? 'project' : 'projects'}`} busy={busy} busyLabel="Starting" nextDisabled={!preview.data?.workspace} error={error} />
+    </StepPanel>
+  );
+}
+
+// ── Import ───────────────────────────────────────────────────────────────
+
+/** Four numbers in one strip (Rule 16): subtasks count with tasks, links with files; dependencies are in the sentence above. */
+function countsStats(job: ImportJobView) {
+  const n = (type: keyof typeof IMPORT_TYPE_LABELS) => job.counts.added[type] ?? 0;
+  const plain = (value: number) => value.toLocaleString('en-US');
+  return [
+    { label: 'Projects', value: plain(n('project')) },
+    { label: 'Tasks', value: plain(n('task') + n('subtask')), context: n('subtask') ? `${plain(n('subtask'))} of them subtasks` : undefined },
+    { label: 'Comments', value: plain(n('comment')) },
+    { label: 'Files', value: plain(n('file') + n('link')), context: n('link') ? `${plain(n('link'))} as links` : undefined },
+  ];
+}
+
+function ProgressStep({ job }: { job: ImportJobView }) {
+  const [busy, setBusy] = useState<'pause' | 'resume' | 'cancel' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const running = job.status === 'running';
+  const total = Math.max(job.progress.projects_total, 1);
+  const pct = Math.min(100, Math.round((job.progress.projects_done / total) * 100));
+
+  // Nobody is moving it (no scheduler on this install, or a worker ended):
+  // while this page is open, it nudges the run on. The server ignores a
+  // nudge while a worker holds it.
+  useEffect(() => {
+    if (!running || job.working || job.wait_until) return;
+    const timer = window.setTimeout(() => { void importAction(job.id, 'resume', { nudge: true }).catch(() => undefined); }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [running, job.working, job.wait_until, job.updated_at, job.id]);
+  // Waiting on Asana: look again once the wait is over.
+  useEffect(() => {
+    if (!running || !job.wait_until) return;
+    const ms = Math.max(1000, Date.parse(job.wait_until) - Date.now() + 1000);
+    const timer = window.setTimeout(() => { void importAction(job.id, 'resume', { nudge: true }).catch(() => undefined); }, Math.min(ms, 5 * 60_000));
+    return () => window.clearTimeout(timer);
+  }, [running, job.wait_until, job.id]);
+
+  const act = async (action: 'pause' | 'resume' | 'cancel') => {
+    setConfirmCancel(false);
+    setBusy(action);
+    setError(null);
+    try {
+      await importAction(job.id, action);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'That did not work. Try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <StepPanel stepKey="import" title={running ? 'Importing from Asana' : 'Import paused'} description={running ? 'It runs on its own in the background: you can close this page and come back. Nothing here is changed or removed.' : 'Nothing is lost. Resume picks up where it stopped.'}>
+      <div className="glass-card rounded-xl p-4 lg:p-5">
+        <div className="flex flex-wrap items-start gap-4">
+          <ProviderLogo provider="asana" size="lg" tile badge={running ? 'waiting' : 'problem'} decorative />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-semibold text-white">{job.workspace.name || 'Asana'}</p>
+              {running ? <Pill tone="info" dot>{job.wait_until ? 'Waiting on Asana' : 'Importing'}</Pill> : <Pill tone="waiting" dot>Paused</Pill>}
+            </div>
+            <p className="mt-0.5 text-xs text-zinc-400 tabular-nums">
+              {job.progress.projects_done} of {job.progress.projects_total} {job.progress.projects_total === 1 ? 'project' : 'projects'} done
+              {job.progress.project_name && running && job.progress.projects_done < job.progress.projects_total ? `. Now: ${job.progress.project_name}` : ''}
+              {job.progress.tasks_seen ? `. ${job.progress.tasks_seen.toLocaleString('en-US')} tasks read` : ''}
+            </p>
+          </div>
+          <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
+            {running
+              ? <Button size="sm" variant="secondary" icon={<Pause size={13} aria-hidden="true" />} onClick={() => void act('pause')} disabled={busy !== null}>{busy === 'pause' ? 'Pausing' : 'Pause'}</Button>
+              : <Button size="sm" icon={<Play size={13} aria-hidden="true" />} onClick={() => void act('resume')} disabled={busy !== null}>{busy === 'resume' ? 'Resuming' : 'Resume'}</Button>}
+            <Button size="sm" variant="ghost" onClick={() => setConfirmCancel(true)} disabled={busy !== null}>Cancel import</Button>
+          </div>
+        </div>
+        <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/[0.06]" role="progressbar" aria-label="Projects done" aria-valuemin={0} aria-valuemax={job.progress.projects_total} aria-valuenow={job.progress.projects_done}>
+          <div className="h-full rounded-full bg-brand-400 transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${Math.max(pct, running ? 3 : 0)}%` }} />
+        </div>
+        {job.message && <p className="mt-3 text-xs text-amber-300">{job.message}</p>}
+        {error && <p role="alert" className="mt-3 text-xs text-red-300">{error}</p>}
+      </div>
+      <StatStrip className="mt-6" label="Added so far" stats={countsStats(job)} />
+      <ConfirmDialog
+        isOpen={confirmCancel}
+        onClose={() => setConfirmCancel(false)}
+        onConfirm={() => { void act('cancel'); }}
+        title="Cancel this import?"
+        message="It stops for good. What it already added stays, and a new import adds the rest."
+        confirmLabel="Cancel import"
+      />
+    </StepPanel>
+  );
+}
+
+// ── Done ─────────────────────────────────────────────────────────────────
+
+function DoneStep({ job, onAgain }: { job: ImportJobView; onAgain: () => void }) {
+  const [shown, setShown] = useState(20);
+  const added = addedSentence(job.counts);
+  const present = countTotal(job.counts, 'present');
+  const deleted = countTotal(job.counts, 'deleted');
+  const skippedLinks = job.counts.skipped?.dependency ?? 0;
+  const nothingNew = !added && job.status === 'finished';
+  const title = job.status === 'cancelled' ? 'Import cancelled' : job.status === 'failed' ? 'Import stopped partway' : nothingNew ? 'Everything is already here' : 'Imported from Asana';
+  const lead = job.status === 'cancelled'
+    ? `What it added stays${added ? `: ${added}` : ''}. Import again to add the rest.`
+    : job.status === 'failed'
+      ? `${job.message ?? 'It could not finish.'}${added ? ` It added ${added}.` : ''}`
+      : nothingNew
+        ? 'Nothing in the chosen projects is missing here. Run it again after more work lands in Asana.'
+        : `Added ${added}. Open Projects to see them.`;
+  const ImportIcon = ICONS.importData;
+
+  return (
+    <StepPanel stepKey="done" title={title} description={lead}>
+      <div className="glass-card rounded-xl p-4 lg:p-5">
+        <div className="flex flex-wrap items-center gap-4">
+          <ProviderLogo provider="asana" size="lg" tile badge={job.status === 'finished' ? 'done' : 'problem'} decorative />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-white">{job.workspace.name || 'Asana'}</p>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              {job.projects.length} {job.projects.length === 1 ? 'project' : 'projects'} chosen{job.finished_at ? `, ${formatAgo(job.finished_at, { midSentence: true })}` : ''}
+              {present ? `. ${present.toLocaleString('en-US')} ${present === 1 ? 'item was' : 'items were'} already here` : ''}{deleted ? `. ${deleted.toLocaleString('en-US')} left out, deleted here` : ''}
+              {skippedLinks ? `. ${skippedLinks.toLocaleString('en-US')} ${skippedLinks === 1 ? 'dependency' : 'dependencies'} skipped: the other task was not imported` : ''}
+            </p>
+          </div>
+          <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" href={resultsCsvHref(job.id)} icon={<Download size={13} aria-hidden="true" />}>Download results</Button>
+            <Button size="sm" variant="ghost" icon={<ImportIcon size={13} aria-hidden="true" />} onClick={onAgain}>Import again</Button>
+          </div>
+        </div>
+      </div>
+      {!nothingNew && <StatStrip className="mt-6" label="Added" stats={countsStats(job)} />}
+
+      {job.unmatched.length > 0 && (
+        <section className="mt-6" aria-labelledby="import-unmatched">
+          <h3 id="import-unmatched" className="text-sm font-semibold text-white">Not matched to anyone here</h3>
+          <p className="mt-0.5 text-xs text-zinc-400">Their tasks are unassigned, and their comments start with their name.</p>
+          <ul className="glass-card mt-3 divide-y divide-white/[0.06] overflow-hidden rounded-xl">
+            {job.unmatched.slice(0, 20).map((person) => (
+              <li key={person.id} className="flex items-center gap-3 px-4 py-3">
+                <Avatar name={person.name} id={person.id} size="sm" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm text-white">{person.name}</p>
+                  <p className="truncate text-[11px] text-zinc-500">{person.email ?? 'No email in Asana'}</p>
+                </div>
+                <span className="text-xs text-zinc-400 tabular-nums">{person.items} {person.items === 1 ? 'item' : 'items'}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {job.failure_count > 0 && (
+        <section className="mt-6" aria-labelledby="import-failures">
+          <h3 id="import-failures" className="text-sm font-semibold text-white">{job.failure_count.toLocaleString('en-US')} could not be imported</h3>
+          <p className="mt-0.5 text-xs text-zinc-400">Each with its reason. The download has them all.</p>
+          <ul className="glass-card mt-3 divide-y divide-white/[0.06] overflow-hidden rounded-xl">
+            {job.failures.slice(0, shown).map((failure) => (
+              <li key={`${failure.type}:${failure.id}`} className="px-4 py-3">
+                <p className="text-sm text-white">{failure.name || `Asana ${failure.type} ${failure.id}`}</p>
+                <p className="mt-0.5 text-[11px] text-zinc-500">{IMPORT_TYPE_LABELS[failure.type as keyof typeof IMPORT_TYPE_LABELS]?.one ?? failure.type}: {failure.reason}</p>
+              </li>
+            ))}
+          </ul>
+          {job.failures.length > shown && <ShowMore shown={shown} total={job.failures.length} onMore={() => setShown((n) => n + SHOW_MORE_STEP)} />}
+        </section>
+      )}
+      <StepFooter onNext={() => { window.location.href = '/projects'; }} nextLabel="Open projects" />
+    </StepPanel>
+  );
+}

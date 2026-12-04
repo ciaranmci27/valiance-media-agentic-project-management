@@ -6,7 +6,7 @@
  * means something else.
  */
 import {
-  Bell, Bot, CalendarClock, CheckSquare, CircleArrowUp, Clock, CornerUpLeft, FileText, FolderKanban, Gift,
+  ArrowDownToLine, Bell, Bot, CalendarClock, CheckSquare, CircleArrowUp, Clock, CornerUpLeft, FileText, FolderKanban, Gift,
   Hand, Inbox, KeyRound, LayoutTemplate, Mail, Megaphone, MessagesSquare, MoreHorizontal, Paperclip, Receipt, RefreshCw, Repeat,
   RotateCcw, Settings, Sparkles, Target, Trash2, Undo2, UserCircle, Users, Video, Webhook, Zap,
   type LucideIcon,
@@ -63,6 +63,8 @@ export const ICONS = {
   trash: Trash2,
   /** The one row menu trigger (RowActionsMenu). */
   more: MoreHorizontal,
+  /** Bringing data in from another app (Settings > Data > Import from Asana). */
+  importData: ArrowDownToLine,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconMeaning = keyof typeof ICONS;
@@ -102,4 +104,5 @@ export const ICON_MEANINGS: Record<IconMeaning, string> = {
   sendBack: 'Send back',
   trash: 'Move to Trash',
   more: 'More actions',
+  importData: 'Import data',
 };

@@ -29,6 +29,8 @@ for (const id of LOGO_IDS) {
 check('stored names resolve to their mark', resolveLogo('chatgpt')?.id === 'openai' && resolveLogo('ChatGPT')?.label === 'ChatGPT'
   && resolveLogo('claude_code')?.id === 'claude' && resolveLogo('Google Meet')?.id === 'google-meet',
   [resolveLogo('chatgpt'), resolveLogo('claude_code'), resolveLogo('Google Meet')]);
+check('asana: the import source has its own brand mark in color, resolved from any spelling', LOGOS.asana?.label === 'Asana' && LOGOS.asana.tone === 'brand'
+  && LOGO_MARKS.asana.paths.length === 1 && LOGO_MARKS.asana.paths[0].fill === '#F06A6A' && resolveLogo('Asana')?.id === 'asana', [LOGOS.asana, resolveLogo('Asana')]);
 check('a provider the app does not support has no mark and gets its initials', resolveLogo('teams') === null && logoInitials('Microsoft Teams') === 'MT' && resolveLogo('outlook') === null);
 check('an unknown provider has no mark and reads as words', resolveLogo('custom.mattermost') === null && logoLabel('custom.mattermost') === 'Mattermost');
 check('initials: one letter per word, two at most', logoInitials('Zoho Mail') === 'ZM' && logoInitials('custom.mattermost') === 'M' && logoInitials('a b c') === 'AB',

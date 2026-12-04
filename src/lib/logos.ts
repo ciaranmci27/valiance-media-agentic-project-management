@@ -22,6 +22,8 @@ export const LOGO_IDS = [
   'resend',
   // The release repository, hosting and the database (Settings > Updates, setup).
   'github', 'vercel', 'supabase',
+  // Importing from another app (Settings > Data).
+  'asana',
 ] as const;
 
 export type LogoId = (typeof LOGO_IDS)[number];
@@ -52,6 +54,7 @@ export const LOGOS: Record<LogoId, LogoInfo> = {
   github: { id: 'github', label: 'GitHub', tone: 'ink' },
   vercel: { id: 'vercel', label: 'Vercel', tone: 'ink' },
   supabase: { id: 'supabase', label: 'Supabase', tone: 'brand' },
+  asana: { id: 'asana', label: 'Asana', tone: 'brand' },
 };
 
 /**

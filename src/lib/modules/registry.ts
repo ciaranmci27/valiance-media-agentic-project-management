@@ -151,6 +151,7 @@ export const PERMISSION_MODULE: Record<PermissionKey, ModuleId | 'core'> = {
   'access.manage': 'core',
   'settings.manage': 'core',
   'smtp.manage': 'core',
+  'data.import': 'core',
   'audit.read': 'core',
   'audit.export': 'core',
   'context.memory': 'core',
