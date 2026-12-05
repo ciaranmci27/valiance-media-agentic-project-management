@@ -9,7 +9,9 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { TemplateDraftReviewPanel } from '@/components/templates/TemplateDraftReviewPanel';
 import { invalidateTables } from '@/lib/query-cache';
-import { useNeedsYouActions, type ActionResult } from '@/lib/needs-you-actions';
+import { decidedView, useNeedsYouActions, type ActionResult } from '@/lib/needs-you-actions';
+import { usePending } from '@/lib/action-outbox';
+import { PendingMark } from '@/components/ui/PendingMark';
 import { ANSWER_MAX, answerLine, approvalDetailCount, approvalDetailRows, approvalReady, approvalTypeLabel, decisionLine, externalLinkHost, textAnswers, type QuestionView } from '@/lib/questions';
 import { timeAgo } from '@/lib/task-times';
 import { groupTargetLabel } from '@/lib/groups';
@@ -149,9 +151,10 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
   const headline = approval ? question.action?.summary ?? question.question : question.question;
   const context = approval && question.question !== headline ? question.question : null;
 
-  // The card shows its own outcome line first, so the item stays on the
-  // lists until the server answers (optimistic: false); the action layer
-  // refreshes them after.
+  // The card shows its outcome line the moment the answer is sent (with a
+  // quiet Saving mark), so the item stays on the lists until the server
+  // answers (optimistic: false); the action layer refreshes them after. A
+  // refusal puts the question back with the reason.
   // One decision per tap: a second click before the first re-renders is dropped.
   const inFlight = useRef(false);
   const answer = async (decide?: 'approve' | 'reject') => {
@@ -167,6 +170,7 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
     if (decide) body.choice = decide;
     else if (choice !== null) body.choice = choice;
     if (text.trim()) body.text = text.trim();
+    setResult(decidedView(question, teamMemberId ?? null, body));
     settle(await actions.answer(question, body, { optimistic: false }));
     inFlight.current = false;
     setBusy(null);
@@ -176,6 +180,7 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
   const cancel = async () => {
     setBusy('cancel');
     setError(null);
+    setResult({ ...question, status: 'cancelled' });
     settle(await actions.cancel(question, { optimistic: false }));
     setBusy(null);
   };
@@ -184,9 +189,11 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
   // Mia."): say so and drop the controls; the lists refetch and it leaves.
   function settle(outcome: ActionResult<QuestionView>) {
     if (outcome.status === 'done') setResult(outcome.data);
-    else if (outcome.status === 'handled') setClosed(outcome.message);
-    else setError(outcome.message);
+    else if (outcome.status === 'handled') { setResult(null); setClosed(outcome.message); }
+    else { setResult(null); setError(outcome.message); }
   }
+  // An answer sent before a reload (still in this browser's outbox): shown as on its way.
+  const pending = usePending(question.id);
 
   // Clicks inside a board card must not open the task.
   const stop = compact
@@ -221,6 +228,18 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
         <p className={`flex items-start gap-2 ${compact ? 'text-xs' : 'text-sm'} text-zinc-300`}>
           <Check size={compact ? 13 : 15} className="mt-0.5 flex-shrink-0 text-emerald-300" aria-hidden="true" />
           <span className="min-w-0 break-words">{line}</span>
+          <PendingMark pending={pending} />
+        </p>
+      </div>
+    );
+  }
+  if (pending && pending.state !== 'failed') {
+    return (
+      <div className={wrapper} role="status" {...stop}>
+        <p className={`flex items-start gap-2 ${compact ? 'text-xs' : 'text-sm'} text-zinc-300`}>
+          <Check size={compact ? 13 : 15} className="mt-0.5 flex-shrink-0 text-zinc-400" aria-hidden="true" />
+          <span className="min-w-0 break-words">{approval ? 'Your decision is on its way' : 'Your answer is on its way'}</span>
+          <PendingMark pending={pending} />
         </p>
       </div>
     );

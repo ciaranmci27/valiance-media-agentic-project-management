@@ -25,7 +25,6 @@ import {
   insertAcceptanceCriterion,
   patchAcceptanceCriterion,
   removeAcceptanceCriterion,
-  insertComment,
   patchComment,
   removeComment,
   fetchTeamMembers,
@@ -93,10 +92,8 @@ import {
   patchGoal as patchGoalQuery,
   archiveGoal as archiveGoalQuery,
   fetchTaskSuggestions,
-  approveTaskSuggestion as approveTaskSuggestionQuery,
   approveTaskSuggestionBundle as approveTaskSuggestionBundleQuery,
   rejectTaskSuggestion as rejectTaskSuggestionQuery,
-  declineTaskSuggestion as declineTaskSuggestionQuery,
   requestInfoTaskSuggestion as requestInfoTaskSuggestionQuery,
   patchTaskSuggestion as patchTaskSuggestionQuery,
   fetchAgentActivity,
@@ -123,6 +120,9 @@ import { findStalePausedEntries, isStalePause } from '@/lib/time-entry-utils';
 import { hasPermission, canOpenInbox, canReadTasks, isModuleEnabled } from '@/lib/access-control';
 import { loadRetainerFinanceInputs } from '@/lib/finance/use-retainer-finance';
 import { rollbackScope } from '@/lib/optimistic';
+import { enqueue, overlayPatches, registerOutboxKind, startOutbox, useOutboxKind } from '@/lib/action-outbox';
+// Registers the Inbox's outbox handlers before anything saved is replayed.
+import '@/lib/communications/inbox-client';
 import { INBOX_TABLES, INBOX_UPDATED_EVENT } from '@/lib/communications/inbox-types';
 import { INBOX_CACHE_PREFIX, INBOX_TABLE_NAMES } from '@/lib/communications/db';
 import { PM_SCHEMA } from '@/lib/supabase/schema';
@@ -131,7 +131,7 @@ import { restoreFromTrash, TRASH_TABLES, TrashError, type TrashTable } from '@/l
 import { workspaceApi } from '@/lib/agent-workspace';
 import { keyDatesOf, mainKeyDate, planRun, RUNNER, type PlannedTask, type RunTaskTemplateInput, type TaskTemplateRunResult } from '@/lib/task-templates';
 import { toLocalDateString } from '@/lib/date-utils';
-import { agentRefusalWords, isAskFirstRefusal } from '@/lib/agent-refusal';
+import { agentRefusalWords } from '@/lib/agent-refusal';
 import { profileTimeZone } from '@/lib/time-zone';
 
 // A refused move to Trash says why (time on an invoice, payments from an
@@ -159,6 +159,17 @@ type RealtimeSlice =
   | 'tasks' | 'projects' | 'team' | 'contacts' | 'contactEmails' | 'leads' | 'activities'
   | 'agentActivity' | 'portal' | 'files' | 'timeEntries' | 'credentials'
   | 'invoices' | 'suggestions' | 'goals' | 'notifications' | 'comms' | 'emails' | 'reminders' | 'taskUpdates';
+
+/**
+ * Approving and declining a task suggestion: one server call each (the
+ * server claims it, makes the task with its criteria and links its email in
+ * one go), sent through the action outbox so it shows at once and survives
+ * leaving the page. Bulk sends { action, ids } and answers { results }.
+ */
+export const SUGGESTION_OUTBOX_KIND = 'suggestion';
+export const suggestionApproveUrl = (id: string) => `/api/workspace/task-suggestions/${id}/approve`;
+export const SUGGESTIONS_BULK_URL = '/api/workspace/task-suggestions/bulk';
+type SuggestionTaskOverrides = { priority?: string; assigned_to?: string | null; due_date?: string | null; project_id?: string; task_type?: string | null; ai_readiness?: AiReadiness | null };
 
 /** `silent` skips the per-task error toast, for bulk actions that report one summary. */
 export interface TaskWriteOptions {
@@ -518,7 +529,8 @@ interface AppContextType {
   restoreRecord: (recordType: string, id: string) => Promise<boolean>;
 
   // Task Suggestion review actions
-  approveSuggestion: (id: string, taskOverrides: { priority?: string; assigned_to?: string | null; due_date?: string | null; project_id?: string; task_type?: string | null; ai_readiness?: AiReadiness | null }, reviewedBy: string) => Promise<boolean>;
+  /** Shows at once and answers true; the outbox sends it (a refusal comes back with Retry). */
+  approveSuggestion: (id: string, taskOverrides: SuggestionTaskOverrides, reviewedBy: string) => Promise<boolean>;
   declineSuggestion: (id: string, reviewedBy: string) => Promise<boolean>;
   /** Approve several BUNDLED suggestions as one composed task. */
   approveSuggestionBundle: (ids: string[], overrides: { title?: string; priority?: string; assigned_to?: string | null; due_date?: string | null; task_type?: string | null; ai_readiness?: AiReadiness | null }, reviewedBy: string) => Promise<boolean>;
@@ -681,6 +693,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setProjectGoals = (value: SetStateAction<ProjectGoal[]>) => { markSliceMutated('goals'); setProjectGoalsState(value); };
   const setReminders = (value: SetStateAction<Reminder[]>) => { markSliceMutated('reminders'); setRemindersState(value); };
   const setTaskSuggestions = (value: SetStateAction<TaskSuggestion[]>) => { markSliceMutated('suggestions'); setTaskSuggestionsState(value); };
+  // Approvals and declines still on their way lie over the suggestions as the server last said them.
+  const suggestionEntries = useOutboxKind(SUGGESTION_OUTBOX_KIND);
+  const shownSuggestions = useMemo(() => overlayPatches(taskSuggestions, suggestionEntries, SUGGESTION_OUTBOX_KIND), [taskSuggestions, suggestionEntries]);
   const setAgentActivityList = (value: SetStateAction<AgentActivity[]>) => { markSliceMutated('agentActivity'); setAgentActivityListState(value); };
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [viewMode, setViewMode] = useState<ViewMode>('board');
@@ -692,6 +707,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const { isDemoMode } = useDemo();
   const supabase = createClient();
   const skipSupabase = isDemoMode;
+  // The outbox is this member's: what this browser still holds for them is sent now.
+  useEffect(() => { startOutbox(isDemoMode ? null : teamMemberId ?? null); }, [teamMemberId, isDemoMode]);
 
   // Candidate audiences. The server narrows every notification to the members
   // who can open the entity it is about, so "everyone" never reaches a member
@@ -2074,27 +2091,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ));
     if (skipSupabase) return true;
 
-    try {
-      const newComment = await insertComment(supabase, taskId, userId, text);
-      kickWorkWebhooks();
+    // One call through the outbox: saved in this browser first and sent once
+    // (Idempotency-Key), so leaving the task mid-send loses nothing. The
+    // server tells the team and kicks webhooks after it answers.
+    const outcome = await enqueue({
+      kind: 'task-comment', action: 'add', targets: [optimisticId], url: `/api/workspace/tasks/${taskId}/comments`,
+      body: { text }, tables: ['task_comments'], label: 'Comment', silent: true,
+    }).result;
+    if (outcome.status === 'done' && (outcome.data as Comment | null)?.id) {
+      const newComment = outcome.data as Comment;
       setTasks(prev => prev.map(t =>
         t.id === taskId
-          ? { ...t, comments: t.comments.map(c => c.id === optimisticId ? newComment : c) }
+          ? { ...t, comments: t.comments.some(c => c.id === newComment.id)
+            ? t.comments.filter(c => c.id !== optimisticId)
+            : t.comments.map(c => c.id === optimisticId ? newComment : c) }
           : t
       ));
-
-      // The team hears of it (dedup key = parent task); the server writes the notice.
-      announce('task_comment', newComment.id);
       return true;
-    } catch (err) {
-      setTasks(prev => prev.map(t =>
-        t.id === taskId
-          ? { ...t, comments: t.comments.filter(c => c.id !== optimisticId) }
-          : t
-      ));
-      toast('error', 'Failed to add comment');
-      return false;
     }
+    setTasks(prev => prev.map(t =>
+      t.id === taskId
+        ? { ...t, comments: t.comments.filter(c => c.id !== optimisticId) }
+        : t
+    ));
+    toast('error', outcome.status === 'failed' ? `Comment not saved: ${outcome.message}` : 'Failed to add comment');
+    return false;
   };
 
   const updateComment = async (taskId: string, commentId: string, text: string) => {
@@ -4072,95 +4093,50 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // The agent a suggestion's ai_ready task goes to when nobody is named.
+  // An ai_ready task nobody is assigned to is invisible to the dev agent's
+  // pickup filter and strands in todo forever (observed live: a bulk
+  // approve created 8 such tasks). The approve modal preselects the dev
+  // agent; every other path through here must apply the same default,
+  // found by role plus title, never by name. Mirrors the readiness
+  // resolution in approveTaskSuggestionQuery.
+  const withDevAgentDefault = (suggestion: TaskSuggestion, taskOverrides: SuggestionTaskOverrides): SuggestionTaskOverrides => {
+    if (taskOverrides.assigned_to !== undefined) return taskOverrides;
+    const recommended = (suggestion.metadata as Record<string, unknown> | null)?.ai_readiness_recommendation;
+    const resolvedReadiness =
+      taskOverrides.ai_readiness !== undefined
+        ? taskOverrides.ai_readiness
+        : recommended === 'ai_ready' || recommended === 'human_only'
+          ? recommended
+          : null;
+    if (resolvedReadiness !== 'ai_ready') return taskOverrides;
+    const agents = team.filter(m => m.role === 'agent');
+    const devAgent =
+      agents.find(m => /develop|engineer/i.test(m.title || '')) ??
+      (agents.length === 1 ? agents[0] : undefined);
+    return devAgent ? { ...taskOverrides, assigned_to: devAgent.id } : taskOverrides;
+  };
+  const reviewedPatch = (status: TaskSuggestion['status'], reviewedBy: string) => ({ status, reviewed_by: reviewedBy, reviewed_at: new Date().toISOString() });
+
+  // Approving shows at once and goes through the outbox (one server call);
+  // what the server answers lands through the handler registered below.
   const approveSuggestionAction = async (
     id: string,
-    taskOverrides: { priority?: string; assigned_to?: string | null; due_date?: string | null; project_id?: string; task_type?: string | null; ai_readiness?: AiReadiness | null },
+    taskOverrides: SuggestionTaskOverrides,
     reviewedBy: string
   ) => {
     const suggestion = taskSuggestions.find(s => s.id === id);
     if (!suggestion) return false;
-
-    // An ai_ready task nobody is assigned to is invisible to the dev agent's
-    // pickup filter and strands in todo forever (observed live: a bulk
-    // approve created 8 such tasks). The approve modal preselects the dev
-    // agent; every other path through here must apply the same default,
-    // found by role plus title, never by name. Mirrors the readiness
-    // resolution in approveTaskSuggestionQuery.
-    if (taskOverrides.assigned_to === undefined) {
-      const recommended = (suggestion.metadata as Record<string, any> | null)?.ai_readiness_recommendation;
-      const resolvedReadiness =
-        taskOverrides.ai_readiness !== undefined
-          ? taskOverrides.ai_readiness
-          : recommended === 'ai_ready' || recommended === 'human_only'
-            ? recommended
-            : null;
-      if (resolvedReadiness === 'ai_ready') {
-        const agents = team.filter(m => m.role === 'agent');
-        const devAgent =
-          agents.find(m => /develop|engineer/i.test(m.title || '')) ??
-          (agents.length === 1 ? agents[0] : undefined);
-        if (devAgent) taskOverrides = { ...taskOverrides, assigned_to: devAgent.id };
-      }
-    }
-
-    setTaskSuggestions(s => s.map(sug =>
-      sug.id === id ? { ...sug, status: 'approved' as const, reviewed_by: reviewedBy, reviewed_at: new Date().toISOString() } : sug
-    ));
-    if (skipSupabase) return true;
-
-    try {
-      const result = await approveTaskSuggestionQuery(supabase, id, taskOverrides, reviewedBy);
-      setTaskSuggestions(s => s.map(sug => sug.id === id ? result.suggestion : sug));
-      setTasks(prev => [result.task, ...prev]);
-      linkSuggestionEmails([result.suggestion]);
-
-      // Notify all members that a suggestion was approved
-      kickWorkWebhooks();
+    const overrides = withDevAgentDefault(suggestion, taskOverrides);
+    if (skipSupabase) {
+      setTaskSuggestions(s => s.map(sug => sug.id === id ? { ...sug, ...reviewedPatch('approved', reviewedBy) } : sug));
       return true;
-    } catch (err) {
-      if (err instanceof Error && err.message === 'Suggestion has already been reviewed') {
-        // Lost a review race: sync this row to the server's actual state
-        // instead of reverting to a phantom pending suggestion
-        const { data } = await supabase.from('task_suggestions').select('*').eq('id', id).maybeSingle();
-        if (data) setTaskSuggestions(s => s.map(sug => sug.id === id ? data as TaskSuggestion : sug));
-        toast('error', 'This suggestion was already reviewed by someone else');
-        return false;
-      }
-      // Revert only this suggestion; a mid-batch failure must not undo
-      // the optimistic state of other suggestions in a bulk approve
-      setTaskSuggestions(s => s.map(sug => sug.id === id ? suggestion : sug));
-      // Its agent asks its managers first: the server asks them (or, once they
-      // approved it, approves the suggestion here); the suggestion stays pending meanwhile.
-      if (isAskFirstRefusal(err)) {
-        try {
-          const response = await fetch(`/api/workspace/task-suggestions/${id}/approve`, {
-            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(taskOverrides),
-          });
-          const payload = await response.json().catch(() => null) as { data?: Record<string, unknown>; error?: { message?: string } } | null;
-          if (!response.ok) {
-            toast('error', payload?.error?.message ?? 'Failed to approve suggestion');
-            return false;
-          }
-          const data = payload?.data ?? {};
-          if (data.status === 'awaiting_approval') {
-            toast('info', `Sent to ${typeof data.agent_name === 'string' && data.agent_name ? `${data.agent_name}'s` : 'the agent\'s'} managers to approve`);
-            return false;
-          }
-          const approved = data as unknown as { suggestion: TaskSuggestion; task: Task };
-          setTaskSuggestions(s => s.map(sug => sug.id === id ? approved.suggestion : sug));
-          setTasks(prev => [approved.task, ...prev]);
-          linkSuggestionEmails([approved.suggestion]);
-          kickWorkWebhooks();
-          return true;
-        } catch {
-          toast('error', 'Failed to approve suggestion');
-          return false;
-        }
-      }
-      // An agent the reviewer may not give work to: say why (no task was made).
-      toast('error', agentRefusalWords(err) ?? 'Failed to approve suggestion');
-      return false;
     }
+    enqueue({
+      kind: SUGGESTION_OUTBOX_KIND, action: 'approve', targets: [id], url: suggestionApproveUrl(id), body: overrides,
+      patch: { [id]: reviewedPatch('approved', reviewedBy) }, label: 'Approve',
+    });
+    return true;
   };
 
   const approveSuggestionBundleAction = async (
@@ -4250,34 +4226,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // A quiet decline (no lesson for the agent): at once, through the outbox's bulk route.
   const declineSuggestionAction = async (id: string, reviewedBy: string) => {
     const suggestion = taskSuggestions.find(s => s.id === id);
     if (!suggestion) return false;
-
-    setTaskSuggestions(s => s.map(sug =>
-      sug.id === id ? { ...sug, status: 'declined' as const, reviewed_by: reviewedBy, reviewed_at: new Date().toISOString() } : sug
-    ));
-    if (skipSupabase) return true;
-
-    try {
-      const updated = await declineTaskSuggestionQuery(supabase, id, reviewedBy);
-      setTaskSuggestions(s => s.map(sug => sug.id === id ? updated : sug));
-      // Deliberately no lesson_learned and no notification fanout: decline is
-      // quiet housekeeping, not feedback the agent should learn from.
-      kickWorkWebhooks();
+    if (skipSupabase) {
+      setTaskSuggestions(s => s.map(sug => sug.id === id ? { ...sug, ...reviewedPatch('declined', reviewedBy) } : sug));
       return true;
-    } catch (err) {
-      if (err instanceof Error && err.message === 'Suggestion has already been reviewed') {
-        const { data } = await supabase.from('task_suggestions').select('*').eq('id', id).maybeSingle();
-        if (data) setTaskSuggestions(s => s.map(sug => sug.id === id ? data as TaskSuggestion : sug));
-        toast('error', 'This suggestion was already reviewed by someone else');
-        return false;
-      }
-      setTaskSuggestions(s => s.map(sug => sug.id === id ? suggestion : sug));
-      console.error('[declineSuggestion] failed:', err);
-      toast('error', 'Could not decline the suggestion. Try again.');
-      return false;
     }
+    enqueue({
+      kind: SUGGESTION_OUTBOX_KIND, action: 'dismiss', targets: [id], url: SUGGESTIONS_BULK_URL, bulk: true,
+      body: { action: 'dismiss', ids: [id] }, patch: { [id]: reviewedPatch('declined', reviewedBy) }, label: 'Decline',
+    });
+    return true;
   };
 
   const rejectSuggestionAction = async (id: string, reason: string | undefined, reviewedBy: string) => {
@@ -4364,13 +4325,77 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const bulkApproveSuggestionsAction = async (ids: string[]) => {
-    let succeeded = 0;
-    for (const id of ids) {
-      if (await approveSuggestionAction(id, {}, teamMemberId || '')) succeeded++;
+  // What the server answers for an approval or decline lands here, also for
+  // one replayed after a reload (the handler reads the newest setters).
+  const suggestionLanding = useRef({ setTaskSuggestions, setTasks, refreshSlice });
+  suggestionLanding.current = { setTaskSuggestions, setTasks, refreshSlice };
+  useEffect(() => {
+    const tasksToRead = new Set<string>();
+    /** Answers whether the task it made still has to be read (the answer carried only its id). */
+    const land = (data: unknown): boolean => {
+      const h = suggestionLanding.current;
+      const answer = (data ?? {}) as { status?: string; agent_name?: string | null; suggestion?: TaskSuggestion; task?: Partial<Task> & { id: string } };
+      if (answer.status === 'awaiting_approval') {
+        toast('info', `Sent to ${answer.agent_name ? `${answer.agent_name}'s` : "the agent's"} managers to approve`);
+        void h.refreshSlice('suggestions');
+        return false;
+      }
+      const saved = answer.suggestion;
+      // The server links its email to the task in the same transaction.
+      if (saved?.id) h.setTaskSuggestions(s => s.map(sug => sug.id === saved.id ? saved : sug));
+      const task = answer.task;
+      if (task?.id && typeof task.title === 'string') {
+        h.setTasks(prev => prev.some(t => t.id === task.id) ? prev : [task as Task, ...prev]);
+        return false;
+      }
+      return !!task?.id;
+    };
+    registerOutboxKind(SUGGESTION_OUTBOX_KIND, {
+      // Waiting on the agent's managers (202, ask first): nothing made, it stays pending.
+      itemHeld: (_entry, result) => {
+        toast('info', result.error || "Sent to the agent's managers to approve");
+        void suggestionLanding.current.refreshSlice('suggestions');
+      },
+      // A bulk answer reads the tasks once, after its last item.
+      itemDone: (entry, result) => { if (land(result)) tasksToRead.add(entry.key); },
+      done: (entry, data) => {
+        // The routes kick webhooks themselves.
+        if ((!entry.bulk && land(data)) || tasksToRead.delete(entry.key)) void suggestionLanding.current.refreshSlice('tasks');
+      },
+      handled: () => {
+        void suggestionLanding.current.refreshSlice('suggestions');
+        toast('info', 'This suggestion was already reviewed by someone else');
+      },
+    });
+  }, []);
+
+  // Many at once: one request, each shown approved now; one refused fails on its own row.
+  const bulkSuggestionAction = (action: 'approve' | 'dismiss', ids: string[]) => {
+    const reviewedBy = teamMemberId || '';
+    const chosen = taskSuggestions.filter(s => ids.includes(s.id) && (s.status === 'pending' || s.status === 'needs_info'));
+    if (!chosen.length) return 0;
+    const status = action === 'approve' ? 'approved' as const : 'declined' as const;
+    if (skipSupabase) {
+      setTaskSuggestions(s => s.map(sug => chosen.some(c => c.id === sug.id) ? { ...sug, ...reviewedPatch(status, reviewedBy) } : sug));
+      return chosen.length;
     }
-    return succeeded;
+    // The bulk route takes no overrides: one that needs the dev agent as its
+    // assignee (ai_ready, nobody named) goes on its own with it.
+    const own = action === 'approve' ? chosen.filter(c => withDevAgentDefault(c, {}).assigned_to) : [];
+    for (const c of own) void approveSuggestionAction(c.id, {}, reviewedBy);
+    const rest = chosen.filter(c => !own.includes(c));
+    for (let i = 0; i < rest.length; i += 100) {
+      const part = rest.slice(i, i + 100);
+      enqueue({
+        kind: SUGGESTION_OUTBOX_KIND, action, targets: part.map(c => c.id), url: SUGGESTIONS_BULK_URL, bulk: true,
+        body: { action, ids: part.map(c => c.id) },
+        patch: Object.fromEntries(part.map(c => [c.id, reviewedPatch(status, reviewedBy)])),
+        label: action === 'approve' ? `Approve ${part.length}` : `Decline ${part.length}`,
+      });
+    }
+    return chosen.length;
   };
+  const bulkApproveSuggestionsAction = async (ids: string[]) => bulkSuggestionAction('approve', ids);
 
   const bulkRejectSuggestionsAction = async (ids: string[], reason?: string) => {
     let succeeded = 0;
@@ -4380,13 +4405,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return succeeded;
   };
 
-  const bulkDeclineSuggestionsAction = async (ids: string[]) => {
-    let succeeded = 0;
-    for (const id of ids) {
-      if (await declineSuggestionAction(id, teamMemberId || '')) succeeded++;
-    }
-    return succeeded;
-  };
+  const bulkDeclineSuggestionsAction = async (ids: string[]) => bulkSuggestionAction('dismiss', ids);
 
   // Agent helpers
   // ── Reminders ────────────────────────────────────────────────
@@ -4899,7 +4918,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       rotateApiKey: rotateApiKeyAction,
       setApiKeyPaused: setApiKeyPausedAction,
       projectGoals,
-      taskSuggestions,
+      taskSuggestions: shownSuggestions,
       agentActivity: agentActivityList,
       addGoal: addGoalAction,
       updateGoal: updateGoalAction,

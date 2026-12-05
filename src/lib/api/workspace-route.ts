@@ -9,6 +9,8 @@ import type { Granter } from './agent-setup';
 import { sessionCaller } from './agent-workspace';
 import { ApiError } from './errors';
 import { JSON_BODY_LIMIT, readBodyText } from './body-limit';
+import { withMemberIdempotency } from './idempotency';
+import { accessMemoKey, withRequestMemo } from './request-memo';
 
 /**
  * The shell of the agent workspace session routes (/api/workspace/agents,
@@ -45,24 +47,43 @@ export function workspaceError(error: unknown): NextResponse {
 export async function workspaceRoute(
   request: Request,
   handler: (ctx: WorkspaceContext) => Promise<unknown>,
-  options: { status?: number; noStore?: boolean } = {},
+  options: {
+    status?: number;
+    noStore?: boolean;
+    /**
+     * Takes an Idempotency-Key (lib/api/idempotency.ts): the same member and
+     * key answer the first response again, without running twice. The
+     * request also runs with a request memo (lib/api/request-memo.ts).
+     */
+    idempotent?: boolean;
+  } = {},
 ): Promise<NextResponse> {
   const auth = await requireSessionAccess();
   if (auth.error) return auth.error;
   const { access, memberId, service, user, client } = auth.data;
   const { caller, granter } = sessionCaller(memberId, access);
-  try {
-    const data = await handler({ service, access, memberId, authUserId: user.id, sessionClient: client, caller, granter, request, appUrl: appUrlFor(new URL(request.url).origin) });
-    if (data instanceof Response) return data as NextResponse;
-    return NextResponse.json({ data }, {
-      status: options.status ?? 200,
-      ...(options.noStore ? { headers: { 'Cache-Control': 'no-store' } } : {}),
-    });
-  } catch (error) {
-    const response = workspaceError(error);
-    if (options.noStore) response.headers.set('Cache-Control', 'no-store');
-    return response;
-  }
+  const respond = async (): Promise<NextResponse> => {
+    try {
+      const data = await handler({ service, access, memberId, authUserId: user.id, sessionClient: client, caller, granter, request, appUrl: appUrlFor(new URL(request.url).origin) });
+      if (data instanceof Response) return data as NextResponse;
+      return NextResponse.json({ data }, {
+        status: options.status ?? 200,
+        ...(options.noStore ? { headers: { 'Cache-Control': 'no-store' } } : {}),
+      });
+    } catch (error) {
+      const response = workspaceError(error);
+      if (options.noStore) response.headers.set('Cache-Control', 'no-store');
+      return response;
+    }
+  };
+  if (!options.idempotent) return respond();
+  return withRequestMemo(async () => {
+    try {
+      return await withMemberIdempotency(service, memberId, request, respond) as NextResponse;
+    } catch (error) {
+      return workspaceError(error);
+    }
+  }, access.role === 'agent' ? {} : { [accessMemoKey(memberId)]: access });
 }
 
 /** The JSON body parsed with `schema` (an empty body reads as {}), or a 422 naming each problem. */

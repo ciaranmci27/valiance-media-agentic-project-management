@@ -2,12 +2,13 @@
 
 import { demoInbox, demoInboxSettings } from './inbox-demo';
 import type {
-  AgentWorkUndo, ClientEmailDomain, ClientSenderAddress, ClientSenderAddressList, InboxReplyDraft, MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxTab, InboxThreadDetail, InboxThreadList,
+  AgentWorkUndo, ClientEmailDomain, InboxPlanItem, ClientSenderAddress, ClientSenderAddressList, InboxReplyDraft, MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxTab, InboxThreadDetail, InboxThreadList,
   InboxMemberList, InboxMemberRole, InboxMembershipList, MxStatus, MyInboxInput, MyInboxList, PersonalInboxHealth, ProjectEmailAddress, ProjectEmailAddressInput, ProjectEmailAddressList, SetThreadProjectRequest, SetThreadProjectResult,
   OwnDomain, TaskSourceEmails, YourAddress, YourAddressInput, YourAddressList, YourAddressPatchInput,
 } from './inbox-types';
 import { INBOX_TABLES, INBOX_UPDATED_EVENT } from './inbox-types';
-import { invalidateTables } from '@/lib/query-cache';
+import { invalidateTables, peekRead, setReadData, type Read } from '@/lib/query-cache';
+import { enqueue, findWaiting, cancel, registerOutboxKind, type OutboxEntry, type OutboxOutcome } from '@/lib/action-outbox';
 import type { InboxAttention } from './inbox-view';
 import type { InboxSenderRule } from './inbox-rules';
 
@@ -52,6 +53,136 @@ export interface InboxChangeDetail {
 export function announceInboxChange(detail: InboxChangeDetail | null = null) {
   invalidateTables(INBOX_TABLES);
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent<InboxChangeDetail | null>(INBOX_UPDATED_EVENT, { detail }));
+}
+
+// ── Acting on the agent's suggestions, through the outbox ────────────────
+
+/**
+ * Add, Skip, Undo and Restore on an inbox suggestion, one or many at once,
+ * go through the action outbox (lib/action-outbox.ts): the card changes at
+ * once, the action survives leaving the page, and the answer patches the
+ * open thread in place (its item) instead of reading the thread again.
+ */
+export const INBOX_PLAN_KIND = 'inbox-plan';
+/** One request for many suggestions: { action, ids, edits? } answers { results }. */
+export const PLAN_ITEMS_BULK_URL = '/api/workspace/inbox/plan-items/bulk';
+/** Items patched in place: the open thread view merges them into what it shows. */
+export const INBOX_ITEMS_PATCHED_EVENT = 'pm:inbox-items-patched';
+
+export type PlanItemAction = 'accept' | 'dismiss' | 'undo' | 'restore';
+export type PlanItemPatch = Partial<InboxPlanItem> & { id: string };
+export interface InboxItemsPatched {
+  threadId: string | null;
+  items: PlanItemPatch[];
+}
+export type PlanItemEdits = { project_id?: string; task_id?: string; title?: string; due_date?: string | null };
+
+/** What an action looks like on the card before the server answers. */
+export function optimisticPlanItem(item: InboxPlanItem, action: PlanItemAction, edits: PlanItemEdits = {}): PlanItemPatch {
+  if (action === 'accept') {
+    return { id: item.id, state: 'accepted', ...(edits.title ? { title: edits.title, label: edits.title } : {}), ...(edits.due_date !== undefined ? { due_date: edits.due_date } : {}) };
+  }
+  if (action === 'dismiss') return { id: item.id, state: 'dismissed' };
+  if (action === 'undo') return { id: item.id, state: 'undone' };
+  // Restore: a skip waits again; an undo puts the work back.
+  return { id: item.id, state: item.state === 'dismissed' ? 'pending' : 'accepted' };
+}
+
+/** The thread with these items changed, wherever they show (each email's plan, and the plan it replaced). */
+export function patchThreadItems(detail: InboxThreadDetail, patches: readonly PlanItemPatch[]): InboxThreadDetail {
+  if (!patches.length) return detail;
+  const byId = new Map(patches.map((p) => [p.id, p] as const));
+  let changed = false;
+  const patchItems = (items: InboxPlanItem[]) => items.map((item) => {
+    const next = byId.get(item.id);
+    if (!next) return item;
+    changed = true;
+    return { ...item, ...next };
+  });
+  const messages = detail.messages.map((message) => {
+    if (!message.plan) return message;
+    const plan = { ...message.plan, items: patchItems(message.plan.items), ...(message.plan.earlier ? { earlier: { ...message.plan.earlier, items: patchItems(message.plan.earlier.items) } } : {}) };
+    return { ...message, plan };
+  });
+  return changed ? { ...detail, messages } : detail;
+}
+
+function threadReadOf(threadId: string): Read<InboxThreadDetail> {
+  return { key: `inbox-thread:${threadId}`, tables: INBOX_TABLES, load: () => inboxClient(false).threadDetail(threadId) };
+}
+
+/** Puts the server's items into the cached thread and the open view. */
+function patchPlanItems(threadId: string | null, items: PlanItemPatch[]) {
+  if (!items.length) return;
+  if (threadId) {
+    const read = threadReadOf(threadId);
+    if (peekRead(read)) setReadData(read, (detail) => patchThreadItems(detail!, items));
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<InboxItemsPatched>(INBOX_ITEMS_PATCHED_EVENT, { detail: { threadId, items } }));
+  }
+}
+
+const patchOf = (entry: OutboxEntry, id: string): PlanItemPatch => ({ id, ...(entry.patch?.[id] ?? {}) } as PlanItemPatch);
+const itemOf = (data: unknown): PlanItemPatch | null => {
+  const item = (data as { item?: PlanItemPatch } | null)?.item;
+  return item && typeof item === 'object' && typeof item.id === 'string' ? item : null;
+};
+
+registerOutboxKind(INBOX_PLAN_KIND, {
+  itemDone: (entry, result) => {
+    patchPlanItems(entry.scope ?? null, [itemOf(result) ?? patchOf(entry, result.id)]);
+  },
+  done: (entry, data) => {
+    if (entry.bulk) {
+      // The items are in place; the list, badge and counts read again.
+      announceInboxChange(entry.scope ? { threadId: entry.scope } : null);
+      return;
+    }
+    const item = itemOf(data);
+    // Today's routes answer without the item: keep the change on screen, then read the thread again.
+    patchPlanItems(entry.scope ?? null, entry.targets.map((id) => (item && item.id === id ? item : patchOf(entry, id))));
+    announceInboxChange(item && entry.scope ? { threadId: entry.scope } : null);
+  },
+  handled: () => announceInboxChange(),
+});
+
+/**
+ * Acts on suggestions: one id goes to its own route, several to the bulk
+ * route in one request. Shows at once; answers how it ended.
+ */
+export function actOnPlanItems(threadId: string, items: readonly InboxPlanItem[], action: PlanItemAction, edits: Record<string, PlanItemEdits> = {}): { key: string; result: Promise<OutboxOutcome> } | null {
+  if (!items.length) return null;
+  const label = action === 'accept' ? (items.length > 1 ? `Add ${items.length}` : 'Add')
+    : action === 'dismiss' ? (items.length > 1 ? `Skip ${items.length}` : 'Skip')
+      : action === 'undo' ? 'Undo' : 'Restore';
+  const patch = Object.fromEntries(items.map((item) => [item.id, optimisticPlanItem(item, action, edits[item.id])]));
+  // An Add or a Skip still waiting to go is simply taken back.
+  if (items.length === 1 && (action === 'undo' || action === 'restore')) {
+    const waiting = findWaiting(items[0].id);
+    if (waiting && waiting.targets.length === 1 && (waiting.action === 'accept' || waiting.action === 'dismiss') && cancel(waiting.key)) {
+      return { key: waiting.key, result: Promise.resolve({ status: 'cancelled' }) };
+    }
+  }
+  const bulk = items.length > 1 && (action === 'accept' || action === 'dismiss');
+  if (!bulk && items.length > 1) {
+    // Undo and Restore have no bulk route: one request each, side by side.
+    const each = items.map((item) => actOnPlanItems(threadId, [item], action, edits)!);
+    return { key: each[0].key, result: Promise.all(each.map((e) => e.result)).then((all) => all.find((o) => o.status === 'failed') ?? all[0]) };
+  }
+  const id = items[0].id;
+  return enqueue({
+    kind: INBOX_PLAN_KIND,
+    action,
+    targets: items.map((item) => item.id),
+    scope: threadId,
+    label,
+    patch,
+    ...(bulk
+      // The route keys edits by lower-case id.
+      ? { url: PLAN_ITEMS_BULK_URL, bulk: true, body: { action, ids: items.map((item) => item.id), ...(Object.keys(edits).length ? { edits: Object.fromEntries(Object.entries(edits).map(([id, e]) => [id.toLowerCase(), e])) } : {}) } }
+      : { url: `/api/workspace/inbox/plan-items/${id}/${action}`, body: action === 'accept' ? edits[id] ?? {} : {} }),
+  });
 }
 
 export interface ThreadQuery {

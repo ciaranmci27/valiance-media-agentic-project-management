@@ -13,6 +13,9 @@ import {
 } from '@/lib/communications/inbox-types';
 import { formatDay, formatMeetingTime } from './inbox-badges';
 import { PLAIN_SUGGESTION_REASONS } from '@/lib/communications/triage-policy';
+import { usePending } from '@/lib/action-outbox';
+import { PendingFailure, PendingMark } from '@/components/ui/PendingMark';
+import { SelectCheckbox } from '@/components/ui/SelectionBar';
 
 /** Guests shown before "Show all": a long list folds. */
 const ATTENDEES_SHOWN = 4;
@@ -125,14 +128,19 @@ const BODY_FOLD = 220;
 /**
  * One suggestion waiting for an OK: what it is, why it waits, and Add,
  * Change (title and due date first) or Skip. Nothing exists until it is added.
+ * Add and Skip act at once (the outbox saves them behind the scenes), so
+ * nothing here locks or spins; a refusal shows under the row with Retry.
+ * In select mode the row takes a checkbox and the bar acts for it.
  */
-export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject, className = 'rounded-lg bg-white/[0.03] px-3 py-2.5' }: {
+export function SuggestionRow({ item, onAdd, onSkip, busy, showProject, select, className = 'rounded-lg bg-white/[0.03] px-3 py-2.5' }: {
   item: MeetingSuggestion;
   onAdd?: (item: MeetingSuggestion, edits?: SuggestionEdits) => Promise<boolean>;
   onSkip?: (item: MeetingSuggestion) => Promise<void>;
-  pending: boolean;
+  /** Something card-wide runs (Nothing to do): its buttons wait. */
   busy: boolean;
   showProject: boolean;
+  /** Select mode: its checkbox, and a Shift+click for a range. */
+  select?: { checked: boolean; onToggle: (range: boolean) => void };
   /** The row's own surface; inside a divided list it takes only padding. */
   className?: string;
 }) {
@@ -141,13 +149,16 @@ export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject,
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState(item.title ?? '');
   const [due, setDue] = useState(item.due_date ?? '');
+  const [saving, setSaving] = useState(false);
+  const pending = usePending(item.id);
   const spinner = <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />;
   const addChanged = () => {
     const edits: SuggestionEdits = {};
     if (title.trim() && title.trim() !== (item.title ?? '')) edits.title = title.trim();
     if (item.type === 'create_task' && (due || null) !== (item.due_date ?? null)) edits.due_date = due || null;
     // A failed add keeps the editor open with the edits, to try again.
-    void onAdd?.(item, edits).then((added) => { if (added) setChanging(false); });
+    setSaving(true);
+    void onAdd?.(item, edits).then((added) => { setSaving(false); if (added) setChanging(false); });
   };
   const name = headline(item);
   // Why it waits, when that says more than "a suggestion" (money, an unknown sender, a person set it).
@@ -156,10 +167,11 @@ export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject,
   const taskHref = item.type === 'comment' && item.task_id && item.project_id ? `/projects/${item.project_id}?task=${item.task_id}` : null;
   const long = (item.body?.length ?? 0) > BODY_FOLD;
   return (
-    <li className={`min-w-0 ${className}`}>
+    <li className={`min-w-0 ${className} ${select?.checked ? 'bg-brand-500/[0.06]' : ''}`}>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+        {select && <SelectCheckbox className="mt-0.5" checked={select.checked} label={item.label} onToggle={select.onToggle} />}
         {/* Phones: the text takes the whole row and the buttons wrap under it. */}
-        <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+        <div className={`min-w-0 ${select ? 'flex-1' : 'basis-full sm:flex-1 sm:basis-0'}`}>
           <p className="break-words text-sm font-medium text-zinc-100 [overflow-wrap:anywhere]">
             {taskHref ? (
               <Link href={taskHref} className="rounded underline decoration-white/20 underline-offset-2 hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
@@ -200,8 +212,10 @@ export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject,
             </p>
           )}
         </div>
-        {(onAdd || onSkip) && !changing && (
+        {select && <span className="ml-auto flex-shrink-0"><PendingMark pending={pending} /></span>}
+        {(onAdd || onSkip) && !changing && !select && (
           <span className="ml-auto flex flex-shrink-0 items-center gap-1">
+            <PendingMark pending={pending} />
             {changeable && (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setChanging(true)} aria-label={`Change: ${item.label}`}
                 icon={<PenLine size={12} aria-hidden="true" />}>
@@ -216,7 +230,7 @@ export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject,
             )}
             {onAdd && (
               <Button size="sm" disabled={busy} onClick={() => void onAdd(item)} aria-label={`Add: ${item.label}`}
-                icon={pending ? spinner : <Plus size={12} aria-hidden="true" />}>
+                icon={<Plus size={12} aria-hidden="true" />}>
                 Add
               </Button>
             )}
@@ -230,13 +244,14 @@ export function SuggestionRow({ item, onAdd, onSkip, pending, busy, showProject,
             {item.type === 'create_task' && <DateInput label="Due" size="sm" value={due} onChange={setDue} clearable />}
           </div>
           <div className="flex justify-end gap-1.5">
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setChanging(false)}>Cancel</Button>
-            <Button size="sm" disabled={busy || !title.trim()} onClick={addChanged} icon={pending ? spinner : <Plus size={12} aria-hidden="true" />}>
+            <Button size="sm" variant="ghost" disabled={busy || saving} onClick={() => setChanging(false)}>Cancel</Button>
+            <Button size="sm" disabled={busy || saving || !title.trim()} onClick={addChanged} icon={saving ? spinner : <Plus size={12} aria-hidden="true" />}>
               Add
             </Button>
           </div>
         </div>
       )}
+      <PendingFailure pending={pending} className="mt-2" />
     </li>
   );
 }

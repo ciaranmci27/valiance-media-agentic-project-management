@@ -1,7 +1,8 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
-import { invalidateTables, setReadData, peekRead } from '@/lib/query-cache';
+import { useMemo, useSyncExternalStore } from 'react';
+import { setReadData, peekRead } from '@/lib/query-cache';
+import { cancel, dismissFailure, enqueue, outboxEntries, registerOutboxKind, retry, useOutboxKind, type OutboxEntry } from '@/lib/action-outbox';
 import { appChatThreadRead, appChatUnreadRead, appChatsRead, APP_CHAT_TABLES } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
 import type { AppChatContext, AppChatMessageView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread } from './app-chat';
@@ -35,6 +36,13 @@ export function openAsk(detail: OpenAskDetail = {}) {
 
 // ── The outbox ───────────────────────────────────────────────────────────
 
+/**
+ * Messages go through the app's one action outbox (lib/action-outbox.ts):
+ * saved in this browser before they are sent, so a message typed and sent
+ * just before the tab closes still arrives (on the next load), sent again
+ * with the same client_id when the connection drops (the server keeps one).
+ */
+
 export interface OutboxItem {
   clientId: string;
   agentId: string;
@@ -54,15 +62,19 @@ export interface OutboxItem {
   retryOf?: string;
 }
 
-let outbox: OutboxItem[] = [];
-const listeners = new Set<() => void>();
-const emit = () => { outbox = [...outbox]; listeners.forEach((listener) => listener()); };
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+const CHAT_KIND = 'app-chat';
+const CHAT_URL = '/api/workspace/app-chat/messages';
+type ChatMeta = Omit<OutboxItem, 'state' | 'error'>;
+
+const metaOf = (entry: OutboxEntry) => entry.meta as unknown as ChatMeta;
 
 /** This agent's messages not yet saved, oldest first. */
 export function useOutbox(agentId: string | null): OutboxItem[] {
-  const all = useSyncExternalStore(subscribe, () => outbox, () => outbox);
-  return agentId ? all.filter((item) => item.agentId === agentId) : [];
+  const entries = useOutboxKind(CHAT_KIND);
+  return useMemo(() => (agentId ? entries
+    .filter((entry) => metaOf(entry)?.agentId === agentId)
+    .map((entry): OutboxItem => ({ ...metaOf(entry), state: entry.state === 'failed' ? 'failed' : 'sending', ...(entry.error ? { error: entry.error } : {}) }))
+    : []), [entries, agentId]);
 }
 
 const newClientId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID().replace(/-/g, '') : `${Date.now()}${Math.random().toString(36).slice(2)}`);
@@ -76,8 +88,18 @@ function placeSaved(agentId: string, message: AppChatMessageView) {
     : thread!));
 }
 
-async function deliver(item: OutboxItem): Promise<void> {
-  const body: AppChatSendInput = {
+registerOutboxKind(CHAT_KIND, {
+  done: (entry, data) => {
+    const item = metaOf(entry);
+    const sent = data as { message?: AppChatMessageView } | null;
+    if (!item || !sent?.message) return;
+    // Its photos keep their local previews until the thread brings their links.
+    placeSaved(item.agentId, { ...sent.message, attachments: sent.message.attachments.map((file) => (file.url ? file : { ...file, url: item.previews?.[file.index]?.url ?? null })) });
+  },
+});
+
+function bodyOf(item: ChatMeta): AppChatSendInput {
+  return {
     agent_id: item.agentId, text: item.text, client_id: item.clientId,
     // With refs, the server takes the first task or project as the context too; old callers send context alone.
     ...(item.refs.length
@@ -86,19 +108,6 @@ async function deliver(item: OutboxItem): Promise<void> {
     ...(item.quoteOf ? { quote_of: item.quoteOf } : {}),
     ...(item.files?.length ? { files: item.files } : item.retryOf ? { retry_of: item.retryOf } : {}),
   };
-  try {
-    const sent = await workspaceApi<{ message: AppChatMessageView }>('/api/workspace/app-chat/messages', { method: 'POST', body });
-    // Its photos keep their local previews until the thread brings their links.
-    placeSaved(item.agentId, { ...sent.message, attachments: sent.message.attachments.map((file) => (file.url ? file : { ...file, url: item.previews?.[file.index]?.url ?? null })) });
-    outbox = outbox.filter((entry) => entry.clientId !== item.clientId);
-    emit();
-    invalidateTables([...APP_CHAT_TABLES]);
-  } catch (error) {
-    outbox = outbox.map((entry) => (entry.clientId === item.clientId
-      ? { ...entry, state: 'failed', error: error instanceof Error ? error.message : 'Not sent' }
-      : entry));
-    emit();
-  }
 }
 
 /** Sends a message: it shows at once (Sending), then as saved, or Not sent with Retry. */
@@ -107,28 +116,27 @@ export function sendAppChat(agentId: string, text: string, context: AppChatConte
   // The context shown on it at once: the first task or project it points at, else the one given.
   const first = refs.find((ref) => ref.kind === 'task' || ref.kind === 'project');
   const shown: AppChatContext | null = first ? { kind: first.kind as 'task' | 'project', id: first.id, name: first.name, path: first.path } : context;
-  const item: OutboxItem = { clientId: newClientId(), agentId, text, context: shown, refs, quoteOf: extra.quoteOf ?? null, at: new Date().toISOString(), state: 'sending',
+  const item: ChatMeta = { clientId: newClientId(), agentId, text, context: shown, refs, quoteOf: extra.quoteOf ?? null, at: new Date().toISOString(),
     ...(extra.files?.length ? { files: extra.files, previews: extra.previews ?? [] } : {}),
     ...(extra.retryOf ? { retryOf: extra.retryOf, previews: extra.previews ?? [] } : {}) };
-  outbox = [...outbox, item];
-  emit();
-  void deliver(item);
+  // Shown inline as Not sent when refused, so no toast while this screen waits on it.
+  enqueue({ kind: CHAT_KIND, action: 'send', targets: [item.clientId], url: CHAT_URL, body: bodyOf(item), tables: [...APP_CHAT_TABLES], label: 'Message', silent: true, meta: item as unknown as Record<string, unknown> });
 }
 
-/** Tries a message that was not sent again, with the same id, so it is never sent twice. */
+const entryOf = (clientId: string) => outboxEntries().find((entry) => entry.kind === CHAT_KIND && metaOf(entry)?.clientId === clientId);
+
+/** Tries a message that was not sent again, with the same client id, so it is never sent twice. */
 export function retryAppChat(clientId: string): void {
-  const item = outbox.find((entry) => entry.clientId === clientId);
-  if (!item) return;
-  const again: OutboxItem = { ...item, state: 'sending', error: undefined };
-  outbox = outbox.map((entry) => (entry.clientId === clientId ? again : entry));
-  emit();
-  void deliver(again);
+  const entry = entryOf(clientId);
+  if (entry) void retry(entry.key);
 }
 
 /** Drops a message that was not sent. */
 export function discardAppChat(clientId: string): void {
-  outbox = outbox.filter((entry) => entry.clientId !== clientId);
-  emit();
+  const entry = entryOf(clientId);
+  if (!entry) return;
+  if (entry.state === 'failed') dismissFailure(entry.key);
+  else cancel(entry.key);
 }
 
 // ── Read state ───────────────────────────────────────────────────────────

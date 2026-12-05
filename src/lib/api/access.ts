@@ -7,6 +7,7 @@ import { getActorClient, getServiceClient } from '@/lib/api/supabase-service';
 import { readEnabledModules } from '@/lib/modules/server';
 import { moduleOfPermission, type ModuleId } from '@/lib/modules/registry';
 import { MODULE_OFF, moduleOffMessage } from '@/lib/api/errors';
+import { accessMemoKey, memoized } from '@/lib/api/request-memo';
 
 export interface SessionAccessResult {
   user: SessionUser;
@@ -40,6 +41,14 @@ function isSchemaMissingError(
 }
 
 export async function resolveMemberAccess(
+  service: SupabaseClient,
+  memberId: string,
+): Promise<AccessContext | null> {
+  // Asked again in the same request (a bulk action, an assignee who is the caller): read once (request-memo.ts).
+  return memoized(accessMemoKey(memberId), () => resolveMemberAccessFresh(service, memberId));
+}
+
+async function resolveMemberAccessFresh(
   service: SupabaseClient,
   memberId: string,
 ): Promise<AccessContext | null> {

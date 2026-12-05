@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { accessAllows, accessAllowsEntity, accessAllowsProject, requireSessionAccess } from '@/lib/api/access';
+import { accessAllowsEntity, requireSessionAccess } from '@/lib/api/access';
 import { readJsonBody } from '@/lib/api/body-limit';
 import { ApiError } from '@/lib/api/errors';
 import { deliverTeamNotice, type CanSee, type TeamNotice } from '@/lib/api/team-notice';
 import { entityFileNotice } from '@/lib/api/entity-file-notice';
+import { teamCommentNotice } from '@/lib/api/task-comment-notice';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,8 +16,6 @@ const announceSchema = z.object({
 
 /** A record is announced only by its author, right after making it. */
 const ANNOUNCE_WINDOW_MS = 15 * 60_000;
-
-const shorten = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}...` : text);
 
 /**
  * Tells the team about something the caller just added: a comment on a task
@@ -53,32 +52,9 @@ export async function POST(request: NextRequest) {
       .select('id, task_id, user_id, text, created_at, deleted_at').eq('id', body.id).maybeSingle();
     const row = comment as { task_id: string; user_id: string; text: string; created_at: string; deleted_at: string | null } | null;
     if (!row || row.deleted_at || row.user_id !== callerId || !recent(row.created_at)) return notFound();
-    const { data: task } = await service.from('tasks')
-      .select('id, title, project_id, created_by, task_assignees(member_id), project:projects(name)')
-      .eq('id', row.task_id).is('deleted_at', null).maybeSingle();
-    const t = task as { id: string; title: string; project_id: string; created_by: string | null; task_assignees: { member_id: string }[] | null; project: { name: string } | null } | null;
-    if (!t) return notFound();
-    const assignees = (t.task_assignees ?? []).map((a) => a.member_id);
-    // Who reads the task: tasks.read in its project, or tasks.read_assigned on their own (can_read_task_row).
-    canSee = (access, memberId) => accessAllowsProject(access, t.project_id) && (
-      accessAllows(access, 'tasks.read')
-      || (accessAllows(access, 'tasks.read_assigned') && (t.created_by === memberId || assignees.includes(memberId))));
-    notice = {
-      title: `New comment on "${t.title}"`,
-      message: `${actor}: "${shorten(row.text, 60)}"`,
-      link: `/projects/${t.project_id}`,
-      entity_type: 'task',
-      entity_id: t.id,
-      category: 'task_comments',
-      email: {
-        subject: `${actor} commented on "${shorten(t.title, 40)}"`,
-        details: [
-          ...(t.project?.name ? [{ label: 'Project', value: t.project.name }] : []),
-          { label: 'Task', value: t.title },
-          { label: 'Comment by', value: actor },
-        ],
-      },
-    };
+    const composed = await teamCommentNotice(service, row, actor);
+    if (!composed) return notFound();
+    ({ notice, canSee } = composed);
   } else {
     const { data: file } = await service.from('entity_files')
       .select('id, entity_type, entity_id, uploaded_by, created_at, deleted_at').eq('id', body.id).maybeSingle();

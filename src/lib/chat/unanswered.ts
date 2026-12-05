@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getBrand } from '@/lib/brand/server';
 import { APP_CHAT_PROVIDER } from './app-chat';
+import { moduleEnabled } from '@/lib/modules/server';
 
 /**
  * Unanswered chat (20261205300000_chat_unanswered.sql): a person's request
@@ -22,7 +23,9 @@ import { APP_CHAT_PROVIDER } from './app-chat';
  * - the agent's owners (pm.agent_people_to_tell) get one agent update per
  *   agent an hour, never the message text.
  * A late reply still works: the request becomes replied, and the app's line
- * goes with it (the chat app's notice stays). Server only.
+ * goes with it (the chat app's notice stays). While the AI agents module is
+ * off nothing is swept (nor kicked: pm.chat_unanswered_kick checks it too).
+ * Server only.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field
@@ -55,6 +58,8 @@ export interface UnansweredSweep {
 /** Marks overdue requests unanswered, once each, and tells whoever should know. Never throws for one message's notice. */
 export async function sweepUnansweredChat(service: SupabaseClient, now: Date = new Date()): Promise<UnansweredSweep> {
   const out: UnansweredSweep = { marked: 0, told: 0, owners: 0 };
+  // No agent answers chat while the AI agents module is off: nothing to mark or tell.
+  if (!(await moduleEnabled(service, 'agents'))) return out;
   // One statement marks and re-tests each request as it goes (pm.mark_unanswered_chat):
   // a reply, a handled mark or a claim that lands meanwhile is never marked, and
   // only the rows it returns get a notice. All or nothing: an error marks none.

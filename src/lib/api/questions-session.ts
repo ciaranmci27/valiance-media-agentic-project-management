@@ -3,6 +3,7 @@ import { ZodError, type z } from 'zod';
 import { requireSessionAccess } from './access';
 import { ApiError } from './errors';
 import { getActorClient } from './supabase-service';
+import { withMemberIdempotency } from './idempotency';
 import type { QuestionsContext } from './questions';
 import { kickWebhooks } from '@/lib/webhooks/kick';
 
@@ -15,20 +16,36 @@ import { kickWebhooks } from '@/lib/webhooks/kick';
  */
 export async function questionsRoute<T>(
   handler: (ctx: QuestionsContext) => Promise<T>,
-  options?: { write?: boolean },
+  options?: {
+    write?: boolean;
+    /** Takes an Idempotency-Key (lib/api/idempotency.ts): a retried answer gets the first response back, never a second answer. */
+    request?: Request;
+  },
 ): Promise<NextResponse> {
   const auth = await requireSessionAccess();
   if (auth.error) return auth.error;
-  const { access, memberId } = auth.data;
+  const { access, memberId, service } = auth.data;
+  const respond = async (): Promise<NextResponse> => {
+    try {
+      const data = await handler({ db: getActorClient(memberId, 'app'), access, memberId, channel: 'app' });
+      if (options?.write) kickWebhooks(access);
+      return NextResponse.json({ data });
+    } catch (error) {
+      return questionsError(error);
+    }
+  };
+  if (!options?.request) return respond();
   try {
-    const data = await handler({ db: getActorClient(memberId, 'app'), access, memberId, channel: 'app' });
-    if (options?.write) kickWebhooks(access);
-    return NextResponse.json({ data });
+    return await withMemberIdempotency(service, memberId, options.request, respond) as NextResponse;
   } catch (error) {
-    if (error instanceof ApiError) return NextResponse.json({ error: error.message }, { status: error.statusCode });
-    console.error('[questions] request failed:', error);
-    return NextResponse.json({ error: 'Something went wrong. Try again.' }, { status: 500 });
+    return questionsError(error);
   }
+}
+
+function questionsError(error: unknown): NextResponse {
+  if (error instanceof ApiError) return NextResponse.json({ error: error.message }, { status: error.statusCode });
+  console.error('[questions] request failed:', error);
+  return NextResponse.json({ error: 'Something went wrong. Try again.' }, { status: 500 });
 }
 
 /** The request body parsed with `schema` (an empty body reads as {}), or a 422 with the first problem. */

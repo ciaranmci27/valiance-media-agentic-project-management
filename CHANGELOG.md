@@ -9,6 +9,25 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.84 (2026-12-04)
+
+### Added
+
+- Select mode for agent suggestions: when more than 2 wait in an email thread, a meeting or Needs you, tick several (Select all, Shift-click for a range) and Add, Skip or Approve them in one go.
+- Skip shows Undo, and a refused action shows its reason and Retry on that item.
+
+### Changed
+
+- Agent actions respond at once. Add, Skip, Undo, Approve and answers to agent questions update the screen the moment you click, and an inbox Add does less than half the database work it did.
+- Nothing is lost if you leave mid-action: each action is saved in the browser before it is sent and finishes after a reload or when the connection returns. Sending the same action twice never does it twice.
+- Approving a task suggestion is one step on the server, so it can no longer end up approved without its task.
+- Replies to a blocked agent and chat messages use the same safe sending.
+- The unanswered chat check does nothing while AI Agents is off.
+
+### Database
+
+- `supabase/migrations/20261206000000_action_idempotency.sql`
+
 ## 2.0.83 (2026-12-04)
 
 ### Added

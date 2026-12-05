@@ -1151,13 +1151,15 @@ async function finishLive(actor: PlanActor, message: PlanMessage, planId: string
 // ---------------------------------------------------------------------------
 
 export async function loadPlanItem(db: SupabaseClient, itemId: string): Promise<{ item: Row; message: PlanMessage }> {
-  const { data, error } = await comms(db).from('plan_items').select('*, plan:plans!inner(message_id)').eq('id', itemId).maybeSingle();
+  // The item with its message, in one read.
+  const { data, error } = await comms(db).from('plan_items')
+    .select('*, plan:plans!inner(message_id, message:messages!inner(id, thread_id, inbox_id, subject, channel))').eq('id', itemId).maybeSingle();
   if (error) throw error;
   if (!data) throw notFound('Plan item');
-  const row = data as unknown as Row & { plan: { message_id: string } };
-  const { data: message, error: messageError } = await comms(db).from('messages').select('id, thread_id, inbox_id, subject, channel').eq('id', row.plan.message_id).single();
-  if (messageError) throw messageError;
-  return { item: row, message: message as PlanMessage };
+  const { plan, ...row } = data as unknown as Row & { plan: { message_id: string; message: PlanMessage | PlanMessage[] } };
+  const message = Array.isArray(plan.message) ? plan.message[0] : plan.message;
+  if (!message) throw notFound('Plan item');
+  return { item: { ...row, plan: { message_id: plan.message_id } }, message };
 }
 
 /**
@@ -1202,8 +1204,21 @@ async function assertCanReach(actor: PlanActor, item: PlanItemRequest): Promise<
  */
 const STUCK_ACCEPT_MS = 5 * 60_000;
 
-export async function acceptItem(actor: PlanActor, itemId: string, edits: Partial<PlanItemRequest> = {}, agentName = ''): Promise<Row> {
-  const { item, message } = await loadPlanItem(actor.db, itemId);
+/** What accepting or dismissing a proposal did: the item's result, its row as now stored, and its message. */
+export interface ResolvedItem {
+  result: Row;
+  row: Row;
+  message: PlanMessage;
+}
+
+/**
+ * A person accepts a proposal (optionally edited): applied as theirs.
+ * `loaded` is the item and message the caller already read. The "needs you"
+ * notification is the caller's to sync (syncWaitingNotification), once the
+ * answer is out; acceptItem does both.
+ */
+export async function resolveAccept(actor: PlanActor, itemId: string, edits: Partial<PlanItemRequest> = {}, loaded?: { item: Row; message: PlanMessage }): Promise<ResolvedItem> {
+  const { item, message } = loaded ?? await loadPlanItem(actor.db, itemId);
   const stuckBefore = new Date(Date.now() - STUCK_ACCEPT_MS).toISOString();
   const stuck = item.state === 'accepting' && typeof item.updated_at === 'string' && Date.parse(item.updated_at) < Date.parse(stuckBefore);
   if ((item.state !== 'pending' && !stuck) || item.type === 'ask') {
@@ -1233,20 +1248,38 @@ export async function acceptItem(actor: PlanActor, itemId: string, edits: Partia
     if (releaseError) console.error(`[plans] accept: item ${itemId} could not go back to waiting after a failed apply:`, releaseError);
     throw applyError;
   }
-  const { error } = await comms(actor.db).from('plan_items').update({
+  const { data: row, error } = await comms(actor.db).from('plan_items').update({
     state: 'accepted', result, payload, error: null, task_id: (result.task_id as string | undefined) ?? (item.task_id as string | null) ?? null,
     resolved_by: actor.memberId, resolved_at: new Date().toISOString(),
-  }).eq('id', itemId);
+  }).eq('id', itemId).select('*').single();
   if (error) throw error;
+  return { result, row: row as Row, message };
+}
+
+/** A person turns a proposal down. As resolveAccept, the notification sync is the caller's. */
+export async function resolveDismiss(actor: PlanActor, itemId: string, loaded?: { item: Row; message: PlanMessage }): Promise<ResolvedItem> {
+  const { item, message } = loaded ?? await loadPlanItem(actor.db, itemId);
+  if (item.state !== 'pending') throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: item.state });
+  // Only while it still waits: an Add at the same moment wins, and this one is told so.
+  const { data: rows, error } = await comms(actor.db).from('plan_items')
+    .update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: new Date().toISOString() })
+    .eq('id', itemId).eq('state', 'pending').select('*');
+  if (error) throw error;
+  const row = ((rows ?? []) as Row[])[0];
+  if (!row) throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: 'accepting' });
+  return { result: {}, row, message };
+}
+
+/** Accepts a proposal and syncs its message's notification: resolveAccept, then syncWaitingNotification. */
+export async function acceptItem(actor: PlanActor, itemId: string, edits: Partial<PlanItemRequest> = {}, agentName = ''): Promise<Row> {
+  const { result, message } = await resolveAccept(actor, itemId, edits);
   await syncWaitingNotification(actor.db, message, agentName);
   return result;
 }
 
+/** Dismisses a proposal and syncs its message's notification. */
 export async function dismissItem(actor: PlanActor, itemId: string, agentName = ''): Promise<void> {
-  const { item, message } = await loadPlanItem(actor.db, itemId);
-  if (item.state !== 'pending') throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: item.state });
-  const { error } = await comms(actor.db).from('plan_items').update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: new Date().toISOString() }).eq('id', itemId);
-  if (error) throw error;
+  const { message } = await resolveDismiss(actor, itemId);
   await syncWaitingNotification(actor.db, message, agentName);
 }
 

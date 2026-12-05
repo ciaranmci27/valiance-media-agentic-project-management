@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -20,6 +20,9 @@ import { toast } from '@/components/ui/Toast';
 import { BundleApproveModal } from '@/components/agent/BundleApproveModal';
 import { appLocale } from '@/lib/region';
 import { splitInfoAnswer, suggestionsInReach } from '@/lib/suggestion-reach';
+import { SelectionBar, SelectCheckbox } from '@/components/ui/SelectionBar';
+import { PendingFailure, PendingMark } from '@/components/ui/PendingMark';
+import { pendingFor, useOutboxEntries, useOutboxOnline } from '@/lib/action-outbox';
 
 type StatusFilter = '' | 'pending' | 'needs_info' | 'approved' | 'rejected' | 'declined';
 
@@ -151,14 +154,50 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
   const getAgentName = (id: string) => team.find(m => m.id === id)?.name || 'Unknown';
   const getAgentAvatar = (id: string) => team.find(m => m.id === id)?.avatar || '';
 
-  const toggleSelect = (id: string) => {
+  // Pending rows in the order they show: Shift+click selects the range from the last click.
+  const pendingOrder = useMemo(
+    () => groupedByProject.flatMap(g => collapsedProjects.has(g.projectId) ? [] : g.suggestions.filter(s => s.status === 'pending').map(s => s.id)),
+    [groupedByProject, collapsedProjects],
+  );
+  const anchor = useRef<string | null>(null);
+  const toggleSelect = (id: string, range = false) => {
+    // Read now: the updater runs later, after the anchor has moved to this row.
+    const from = range && anchor.current ? pendingOrder.indexOf(anchor.current) : -1;
+    const to = pendingOrder.indexOf(id);
+    const ids = from >= 0 && to >= 0 ? pendingOrder.slice(Math.min(from, to), Math.max(from, to) + 1) : [id];
     setSelectedIds(prev => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      const on = !prev.has(id);
+      for (const each of ids) {
+        if (on) next.add(each);
+        else next.delete(each);
+      }
       return next;
     });
+    anchor.current = id;
   };
+  // Every pending row of the list, folded projects included: what the bar
+  // counts, Select all picks and the actions act on are this one set.
+  const allPending = useMemo(
+    () => groupedByProject.flatMap(g => g.suggestions.filter(s => s.status === 'pending').map(s => s.id)),
+    [groupedByProject],
+  );
+  // Handled meanwhile (approved here, or by someone else): it leaves the selection.
+  const selectedPending = useMemo(() => allPending.filter(id => selectedIds.has(id)), [allPending, selectedIds]);
+  // Escape clears the selection (a dialog over the list closes first).
+  const hasSelection = selectedIds.size > 0;
+  useEffect(() => {
+    if (!hasSelection) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      setSelectedIds(new Set());
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hasSelection]);
+  // Each row's Saving mark while its approval or decline is on its way.
+  const outbox = useOutboxEntries();
+  const online = useOutboxOnline();
 
 
   const handleRequestInfo = (id: string) => {
@@ -188,7 +227,7 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
   // Selecting a bundle's row and approving from the Manage modal must never
   // explode it into separate tasks; the grouping is the point of the bundle.
   const handleBulkApprove = async () => {
-    const ids = [...selectedIds];
+    const ids = [...selectedPending];
     setSelectedIds(new Set());
 
     const claimable = (s: TaskSuggestion) => s.status === 'pending' || s.status === 'needs_info';
@@ -599,14 +638,17 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
                         {/* Checkbox for pending (hidden on All tab) */}
                         {suggestion.status === 'pending' && statusFilter !== '' && (
                           <span onClick={(e) => e.stopPropagation()} className="inline-flex flex-shrink-0 mt-1">
-                            <Checkbox
-                              size="sm"
+                            <SelectCheckbox
                               checked={selectedIds.has(suggestion.id)}
-                              ariaLabel="Select"
-                              onChange={() => { toggleSelect(suggestion.id); }}
+                              label={suggestion.title}
+                              onToggle={(range) => { toggleSelect(suggestion.id, range); }}
                             />
                           </span>
                         )}
+                        {(() => {
+                          const saving = pendingFor(outbox, suggestion.id, online);
+                          return saving && saving.state !== 'failed' ? <span className="order-last mt-0.5 flex-shrink-0"><PendingMark pending={saving} /></span> : null;
+                        })()}
 
                         {/* Priority dot */}
                         <div className={`w-2 h-2 rounded-full mt-2 flex-shrink-0 ${priorityDots[suggestion.priority] || 'bg-zinc-400'}`} />
@@ -643,6 +685,10 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
                             <p className="text-xs text-zinc-500 truncate"><span className="text-zinc-400">Goal:</span> {getGoalTitle(suggestion.goal_id)}</p>
                             <span className="text-xs text-zinc-600 flex-shrink-0">&middot;</span>
                             <span className="text-xs text-zinc-500 flex-shrink-0">{formatTime(suggestion.created_at)}</span>
+                          </div>
+                          {/* Refused: why, with Retry, under the row (clicks stay off the row's own toggle). */}
+                          <div onClick={(e) => e.stopPropagation()}>
+                            <PendingFailure pending={pendingFor(outbox, suggestion.id, online)} className="mt-2" />
                           </div>
                         </div>
 
@@ -958,11 +1004,17 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
         )}
       </div>
 
-      {/* Floating bulk action bar */}
+      {/* Select mode's bar: the count, Select all, and the bulk actions */}
       {selectedIds.size > 0 && (
-        <div className="flex-shrink-0 border-t border-white/[0.08] bg-white/[0.03] px-4 py-2.5 flex items-center justify-between animate-fadeIn">
-          <span className="text-xs font-medium text-zinc-300">{selectedIds.size} selected</span>
-          <div className="flex items-center gap-2">
+        <div className="flex-shrink-0 px-3 pb-3">
+          <SelectionBar
+            count={selectedPending.length}
+            total={allPending.length}
+            onSelectAll={() => setSelectedIds(prev => allPending.length > 0 && allPending.every(id => prev.has(id)) ? new Set() : new Set(allPending))}
+            onExit={() => setSelectedIds(new Set())}
+            offline={!online}
+            label="Selected suggestions"
+          >
             {(() => {
               const chosen = taskSuggestions.filter(x => selectedIds.has(x.id) && x.status === 'pending');
               const oneProject = new Set(chosen.map(x => x.project_id)).size === 1;
@@ -976,7 +1028,9 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
               const sharedKey = keys.length === 1 ? keys[0] : null;
               if (sharedKey) {
                 return (
-                  <button
+                  <Button
+                    size="sm"
+                    variant="ghost"
                     onClick={async () => {
                       // A one-member bundle is meaningless: if unbundling the
                       // selection strands exactly one member, release it too.
@@ -989,39 +1043,34 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
                       if (ok) toast('success', `Unbundled ${chosen.length} suggestions`);
                       setSelectedIds(new Set());
                     }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-300 bg-surface-raised border border-white/[0.12] hover:bg-white/[0.06] transition-colors"
                   >
                     Unbundle
-                  </button>
+                  </Button>
                 );
               }
               return (
-                <button
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Layers size={13} aria-hidden="true" />}
                   onClick={async () => {
                     if (await bundleSuggestions(chosen.map(x => x.id))) {
                       toast('success', `Bundled ${chosen.length} suggestions`);
                       setSelectedIds(new Set());
                     }
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-brand-300 bg-surface-raised border border-brand-400/25 hover:bg-brand-500/10 transition-colors"
                 >
                   Bundle
-                </button>
+                </Button>
               );
             })()}
-            <button
-              onClick={() => setShowBulkModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-300 bg-surface-raised border border-white/[0.08] hover:bg-white/[0.03] transition-colors"
-            >
+            <Button size="sm" variant="ghost" onClick={() => setShowBulkModal(true)} disabled={!selectedPending.length}>
               Manage
-            </button>
-            <button
-              onClick={() => setSelectedIds(new Set())}
-              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08] transition-colors"
-            >
-              <X size={14} />
-            </button>
-          </div>
+            </Button>
+            <Button size="sm" onClick={() => void handleBulkApprove()} disabled={!selectedPending.length} icon={<Check size={13} aria-hidden="true" />}>
+              {selectedPending.length ? `Approve ${selectedPending.length}` : 'Approve'}
+            </Button>
+          </SelectionBar>
         </div>
       )}
     </div>
@@ -1170,7 +1219,7 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
             variant="ghost"
             icon={<X size={14} aria-hidden="true" />}
             onClick={async () => {
-              const ids = [...selectedIds];
+              const ids = [...selectedPending];
               setSelectedIds(new Set());
               setShowBulkModal(false);
               const rejected = await bulkRejectSuggestions(ids);
@@ -1184,7 +1233,7 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
             variant="ghost"
             icon={<Ban size={14} aria-hidden="true" />}
             onClick={async () => {
-              const ids = [...selectedIds];
+              const ids = [...selectedPending];
               setSelectedIds(new Set());
               setShowBulkModal(false);
               const declined = await bulkDeclineSuggestions(ids);

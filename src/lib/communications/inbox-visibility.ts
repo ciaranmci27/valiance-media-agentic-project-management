@@ -217,7 +217,7 @@ async function inboxMemberGroupReaderIds(db: SupabaseClient, inboxId: string): P
 
 /** Whether shared inboxes are groups yet (20261205200000_email_groups.sql applied); once true it stays true. */
 const groupsApplied = new WeakSet<SupabaseClient>();
-async function inboxGroupsApplied(db: SupabaseClient): Promise<boolean> {
+export async function inboxGroupsApplied(db: SupabaseClient): Promise<boolean> {
   if (groupsApplied.has(db)) return true;
   const { error } = await comms(db).from('inbox_access').select('added_by_migration').limit(1);
   if (error) {

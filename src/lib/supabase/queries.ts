@@ -1888,41 +1888,20 @@ async function saveApprovedTask(
   }
 }
 
-export async function approveTaskSuggestion(
+/**
+ * What approving a suggestion makes: the task's columns, carrying the
+ * suggestion's spec with it, its criteria, and what the agent asked for
+ * (its blockers and parent, applied where they still fit). Shared by the
+ * browser's approval and the server's (lib/api/suggestion-approve.ts).
+ */
+export async function composeApprovedTask(
   supabase: SupabaseClient,
   id: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the suggestion row as stored
+  suggestion: any,
   taskOverrides: { priority?: string; assigned_to?: string | null; due_date?: string | null; project_id?: string; task_type?: string | null; ai_readiness?: AiReadiness | null },
   reviewedBy: string,
-  /** unassigned: the task is made with nobody on it (a reviewer who may not assign others). */
-  options: { unassigned?: boolean } = {},
 ) {
-  // Snapshot the pre-claim review state so a failed approval can restore it
-  // exactly (a needs_info suggestion must not silently become pending).
-  const { data: before } = await supabase
-    .from('task_suggestions')
-    .select('status, reviewed_by, reviewed_at, project_id')
-    .eq('id', id)
-    .maybeSingle();
-  // No new task goes into a project in Trash.
-  await assertProjectLive(supabase, taskOverrides.project_id ?? before?.project_id);
-
-  // Claim the suggestion with a compare-and-set on its status so two
-  // concurrent approvals can't both create a task.
-  const { data: suggestion, error: claimErr } = await supabase
-    .from('task_suggestions')
-    .update({
-      status: 'approved',
-      reviewed_by: reviewedBy,
-      reviewed_at: new Date().toISOString(),
-    })
-    .eq('id', id)
-    .in('status', ['pending', 'needs_info'])
-    .select()
-    .maybeSingle();
-
-  if (claimErr) throw claimErr;
-  if (!suggestion) throw new Error('Suggestion has already been reviewed');
-
   // Create the task, carrying the suggestion's spec with it. The auditing
   // agent proposes a concrete fix, behavioral acceptance criteria, and an
   // AI-readiness recommendation in metadata; approval is the human gate, so
@@ -1990,6 +1969,46 @@ export async function approveTaskSuggestion(
       taskData.last_occurred_at = new Date().toISOString();
     }
   }
+
+  return { taskData, specCriteria, requested };
+}
+
+export async function approveTaskSuggestion(
+  supabase: SupabaseClient,
+  id: string,
+  taskOverrides: { priority?: string; assigned_to?: string | null; due_date?: string | null; project_id?: string; task_type?: string | null; ai_readiness?: AiReadiness | null },
+  reviewedBy: string,
+  /** unassigned: the task is made with nobody on it (a reviewer who may not assign others). */
+  options: { unassigned?: boolean } = {},
+) {
+  // Snapshot the pre-claim review state so a failed approval can restore it
+  // exactly (a needs_info suggestion must not silently become pending).
+  const { data: before } = await supabase
+    .from('task_suggestions')
+    .select('status, reviewed_by, reviewed_at, project_id')
+    .eq('id', id)
+    .maybeSingle();
+  // No new task goes into a project in Trash.
+  await assertProjectLive(supabase, taskOverrides.project_id ?? before?.project_id);
+
+  // Claim the suggestion with a compare-and-set on its status so two
+  // concurrent approvals can't both create a task.
+  const { data: suggestion, error: claimErr } = await supabase
+    .from('task_suggestions')
+    .update({
+      status: 'approved',
+      reviewed_by: reviewedBy,
+      reviewed_at: new Date().toISOString(),
+    })
+    .eq('id', id)
+    .in('status', ['pending', 'needs_info'])
+    .select()
+    .maybeSingle();
+
+  if (claimErr) throw claimErr;
+  if (!suggestion) throw new Error('Suggestion has already been reviewed');
+
+  const { taskData, specCriteria, requested } = await composeApprovedTask(supabase, id, suggestion, taskOverrides, reviewedBy);
 
   // The task and who does it (saveApprovedTask): a refusal to give an agent
   // work makes no task and reaches the caller; any other trouble assigning

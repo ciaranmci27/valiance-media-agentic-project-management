@@ -239,6 +239,13 @@ export async function createEmailDatabase(
       await db.exec(sql); // safe to re-run
     }
   }
+  // Approving a suggestion is one transaction (20261206000000_action_idempotency.sql), on the stand-ins above.
+  if (target === 'pm') {
+    const current = await read('../supabase/schema.sql');
+    const approve = current.match(/CREATE OR REPLACE FUNCTION pm\.approve_task_suggestion\([\s\S]*?^\$\$;/m)?.[0];
+    assert.ok(approve, 'function approve_task_suggestion in schema.sql');
+    await db.exec(approve);
+  }
   await db.exec(`
     GRANT USAGE ON SCHEMA ${target}, auth, storage TO service_role, authenticated;
     GRANT ALL ON ALL TABLES IN SCHEMA ${target} TO service_role;

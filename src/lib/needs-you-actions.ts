@@ -11,6 +11,7 @@ import { demoMarkDone, demoMarkGroupDone, demoMarkGroupRead, demoMarkRead, demoS
 import type { QuestionView } from '@/lib/questions';
 import type { NotificationScope, Snooze, SnoozeKind } from '@/lib/notifications';
 import type { AiReadiness } from '@/lib/types';
+import { enqueue, type OutboxOutcome } from '@/lib/action-outbox';
 
 /**
  * The one action layer for what waits on a person: answer a question,
@@ -27,6 +28,10 @@ import type { AiReadiness } from '@/lib/types';
  *   first passes optimistic: false and the list refreshes after.
  * - Someone else got there first (409): the item leaves, and the result
  *   says who handled it ("Already answered by Mia."), never an error.
+ * - Answers, decisions and withdrawals go through the action outbox
+ *   (lib/action-outbox.ts): saved in this browser before they are sent, so
+ *   leaving the page mid-request loses nothing, and sent once however often
+ *   they are replayed (Idempotency-Key).
  */
 
 export type ActionResult<T> =
@@ -68,10 +73,10 @@ function removeOpenQuestion(isDemo: boolean, id: string): () => void {
   };
 }
 
-/** The demo writes nothing: a decision moves the question from the open list to Decided in the browser. */
-export function demoDecide(question: QuestionView, memberId: string | null, body: { choice?: string; text?: string }): QuestionView {
+/** The question as it reads once decided: what a card shows the moment an answer is sent. */
+export function decidedView(question: QuestionView, memberId: string | null, body: { choice?: string; text?: string }): QuestionView {
   const now = new Date().toISOString();
-  const decided: QuestionView = {
+  return {
     ...question,
     status: 'answered',
     answer_choice: body.choice ?? null,
@@ -83,12 +88,25 @@ export function demoDecide(question: QuestionView, memberId: string | null, body
     can_cancel: false,
     ...(question.kind === 'approval' ? { decision: body.choice === 'approve' ? 'approved' : 'rejected', decided_by: memberId, decided_via: 'app' } : {}),
   };
+}
+
+/** The demo writes nothing: a decision moves the question from the open list to Decided in the browser. */
+export function demoDecide(question: QuestionView, memberId: string | null, body: { choice?: string; text?: string }): QuestionView {
+  const decided = decidedView(question, memberId, body);
   setReadData(openQuestionsRead(true), (open) => (open ?? []).filter((q) => q.id !== question.id));
   setReadData(decidedQuestionsRead(true), (list) => [decided, ...(list ?? demoDecidedQuestions())]);
   return decided;
 }
 
 const QUESTION_TABLES = ['questions', 'team_member_notifications'];
+export const QUESTION_OUTBOX_KIND = 'question';
+
+/** An outbox outcome as the action layer answers it. */
+function asResult<T>(outcome: OutboxOutcome, fallback: string): ActionResult<T> {
+  if (outcome.status === 'done') return { status: 'done', data: outcome.data as T };
+  if (outcome.status === 'handled') return { status: 'handled', message: outcome.message };
+  return { status: 'failed', message: outcome.status === 'failed' ? outcome.message : fallback };
+}
 
 export interface NeedsYouActions {
   /** Answers a question: a choice, words, or both. */
@@ -143,18 +161,15 @@ export function createNeedsYouActions(deps: ActionDeps): NeedsYouActions {
   const decideQuestion = async (question: QuestionView, body: { choice?: string; text?: string }, options: ActionOptions = {}): Promise<ActionResult<QuestionView>> => {
     if (isDemoMode) return { status: 'done', data: demoDecide(question, teamMemberId ?? null, body) };
     const restore = options.optimistic === false ? null : removeOpenQuestion(false, question.id);
-    try {
-      const data = await sendJson<QuestionView>(`/api/workspace/questions/${question.id}/answer`, body);
-      // Live sync does this too; a write it misses still refreshes the lists and the bell.
-      invalidateTables(QUESTION_TABLES);
-      return { status: 'done', data };
-    } catch (error) {
-      const result = failure<QuestionView>(error, 'Could not send the answer');
-      if (result.status === 'failed') restore?.();
-      // Handled elsewhere: fetch the lists again so the item leaves with the server's state.
-      else invalidateTables(QUESTION_TABLES);
-      return result;
-    }
+    // Live sync refreshes the lists too; the outbox reads them again once it is done (or handled elsewhere).
+    const label = question.kind === 'approval' ? (body.choice === 'approve' ? 'Approve' : body.choice === 'reject' ? 'Reject' : 'Answer') : 'Answer';
+    const outcome = await enqueue({
+      kind: QUESTION_OUTBOX_KIND, action: 'answer', targets: [question.id], url: `/api/workspace/questions/${question.id}/answer`,
+      body, tables: QUESTION_TABLES, label, silent: true,
+    }).result;
+    const result = asResult<QuestionView>(outcome, 'Could not send the answer');
+    if (result.status === 'failed') restore?.();
+    return result;
   };
 
   const actions: NeedsYouActions = {
@@ -167,19 +182,16 @@ export function createNeedsYouActions(deps: ActionDeps): NeedsYouActions {
         return { status: 'done', data: { ...question, status: 'cancelled' } };
       }
       const restore = options.optimistic === false ? null : removeOpenQuestion(false, question.id);
-      try {
-        const data = await sendJson<QuestionView>(`/api/workspace/questions/${question.id}/cancel`, {});
-        invalidateTables(QUESTION_TABLES);
-        return { status: 'done', data };
-      } catch (error) {
-        const result = failure<QuestionView>(error, 'Could not cancel the question');
-        if (result.status === 'failed') restore?.();
-        else invalidateTables(QUESTION_TABLES);
-        return result;
-      }
+      const outcome = await enqueue({
+        kind: QUESTION_OUTBOX_KIND, action: 'cancel', targets: [question.id], url: `/api/workspace/questions/${question.id}/cancel`,
+        body: {}, tables: QUESTION_TABLES, label: question.kind === 'approval' ? 'Cancel request' : 'Cancel question', silent: true,
+      }).result;
+      const result = asResult<QuestionView>(outcome, 'Could not cancel the question');
+      if (result.status === 'failed') restore?.();
+      return result;
     },
-    // The store's suggestion writes are already optimistic with rollback,
-    // checked by row security, and resync a row someone else reviewed.
+    // The store's suggestion writes show at once and go through the outbox:
+    // a refusal comes back on its row with Retry, so done here means sent.
     acceptSuggestion: async (id, overrides = {}) => (await approveSuggestion(id, overrides, teamMemberId || ''))
       ? { status: 'done', data: true }
       : { status: 'failed', message: 'Could not approve the suggestion' },

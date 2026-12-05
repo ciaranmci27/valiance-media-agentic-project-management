@@ -18,6 +18,7 @@
  * has no meeting row to record a dismissal on.
  */
 import { z } from 'zod';
+import { afterResponseOrNow } from '@/lib/api/after-response';
 import { comms } from '../db';
 import { assertId, InboxError, loadTriageableThread, many, markThreadHandled, one, type InboxContext } from '../inbox-service';
 import { acceptPlanItem } from '../inbox-plans';
@@ -152,12 +153,10 @@ export async function undoMeetingDismissal(ctx: InboxContext, threadId: string, 
   return { cleared: rows.length > 0 };
 }
 
-/** The "needs you" notifications follow what waits. Bookkeeping only: the change itself stands. */
+/** The "needs you" notifications follow what waits, once the answer is out. Bookkeeping only: the change itself stands. */
 async function syncNotifications(ctx: InboxContext, inboxId: string, messages: PlanMessage[]) {
-  try {
+  await afterResponseOrNow('inbox: meeting notification sync', async () => {
     const agentName = await inboxAgentName(ctx.service, inboxId);
     for (const message of messages) await syncWaitingNotification(ctx.service, message, agentName);
-  } catch (bookkeeping) {
-    console.error('[inbox] meeting suggestions: notification bookkeeping failed:', bookkeeping);
-  }
+  });
 }

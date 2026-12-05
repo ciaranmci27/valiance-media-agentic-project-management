@@ -2,7 +2,7 @@ import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { bulkApproveSchema } from '@/lib/schemas';
 import { requireAgentsEnabled } from '@/lib/api/agents';
-import { approveTaskSuggestion } from '@/lib/supabase/queries';
+import { approveSuggestionAtomically } from '@/lib/api/suggestion-approve';
 import { logAudit } from '@/lib/api/audit';
 import { accessAllowsProject } from '@/lib/api/access';
 import { linkApprovedSuggestionEmail } from '@/lib/api/suggestion-email';
@@ -31,7 +31,8 @@ export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, acc
         results.push({ id, success: false, error: pending.message, reason: 'ask_first', approval_id: pending.approval_id });
         continue;
       }
-      const result = await approveTaskSuggestion(supabase, id, {}, reviewedBy);
+      // One transaction per suggestion: never approved with no task (lib/api/suggestion-approve.ts).
+      const result = await approveSuggestionAtomically(supabase, id, {}, reviewedBy);
       results.push({ id, success: true, task_id: result.task.id });
       // Made from an email: the email is linked to the new task, when the approver reads its inbox.
       if (teamMemberId) await linkApprovedSuggestionEmail(supabase, { suggestionId: id, memberId: teamMemberId, access, channel: 'api' })

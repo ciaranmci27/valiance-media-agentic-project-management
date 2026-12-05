@@ -2,7 +2,7 @@ import { inboxAgentName, syncWaitingNotification, type PlanMessage } from './pla
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { forgetStoredAnswers } from './requeued';
 import { linkMaker } from './link-maker';
-import { API_ENDPOINT_PERMISSION_SET, type AccessChannel, type AccessContext, type PermissionKey } from '@/lib/access-control';
+import { API_ENDPOINT_PERMISSION_SET, hasPermission, isModuleEnabled, type AccessChannel, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { accessAllows, accessAllowsProject, apiKeyAllows } from '@/lib/api/access';
 import { fetchAllRows } from '@/lib/supabase/fetch-all';
 import { getActorClient } from '@/lib/api/supabase-service';
@@ -24,7 +24,9 @@ import type {
 import { senderCheckOf, senderWarning, standingOf } from './sender-standing';
 import type { TriageCategory } from './outreach';
 import { comms } from '@/lib/communications/db';
-import { memberTriagesInbox, ownerColumnRead, ownersReadPersonalInboxes, readableInboxIdsFor } from './inbox-visibility';
+import { actingForOf, inboxGroupsApplied, inboxLinks, inboxOwnerOf, ownerColumnRead, ownersReadPersonalInboxes, readableInboxIdsFor, readsInbox, triagesInbox, type InboxReader, type InboxTriager } from './inbox-visibility';
+import { memoized } from '@/lib/api/request-memo';
+import { afterResponseOrNow } from '@/lib/api/after-response';
 import { pmStorage } from '@/lib/supabase/storage';
 import { BUCKETS } from '@/lib/supabase/schema';
 
@@ -709,7 +711,7 @@ export async function loadReadableThread(ctx: InboxContext, threadId: string): P
   const thread = await one<ThreadRow & Row>(comms(ctx.service).from('conversations')
     .select('id, inbox_id, channel, subject_normalized, project_id, project_source, project_address_id, summary, last_message_at').eq('id', id).maybeSingle());
   // An inbox the member cannot read looks like no thread at all.
-  if (!thread || !(await readableInboxIds(ctx)).includes(thread.inbox_id)) throw new InboxError(404, 'Thread not found');
+  if (!thread || !(await inboxStanding(ctx, thread.inbox_id)).reads) throw new InboxError(404, 'Thread not found');
   return thread;
 }
 
@@ -723,8 +725,78 @@ export async function loadReadableThread(ctx: InboxContext, threadId: string): P
 export async function loadTriageableThread(ctx: InboxContext, threadId: string): Promise<ThreadRow> {
   if (!canTriageInbox(ctx)) throw new InboxError(403, TRIAGE_DENIED);
   const thread = await loadReadableThread(ctx, threadId);
-  if (!(await memberTriagesInbox(ctx.service, ctx.memberId, ctx.access, inboxChannel(ctx), thread.inbox_id))) throw new InboxError(403, TRIAGE_DENIED);
+  if (!(await inboxStanding(ctx, thread.inbox_id)).triages) throw new InboxError(403, TRIAGE_DENIED);
   return thread;
+}
+
+/**
+ * The same check by the inbox alone, for work whose thread is already known
+ * from its own row (a plan item's message): readable (else 404 Thread not
+ * found) and the member's to act on (else 403). Asked again in the same
+ * request (a bulk action), it reads nothing.
+ */
+export async function assertTriagesInbox(ctx: InboxContext, inboxId: string): Promise<void> {
+  if (!canTriageInbox(ctx)) throw new InboxError(403, TRIAGE_DENIED);
+  if (!canReadInbox(ctx)) throw new InboxError(403, 'Forbidden');
+  const standing = await inboxStanding(ctx, inboxId);
+  if (!standing.reads) throw new InboxError(404, 'Thread not found');
+  if (!standing.triages) throw new InboxError(403, TRIAGE_DENIED);
+}
+
+/**
+ * The member as a reader and a triager on the request's channel, read once
+ * per request (lib/api/request-memo.ts): their inbox links (one read for
+ * both), and whether shared inboxes are groups yet when they manage inboxes.
+ * Mirrors readableInboxIdsFor and memberTriagesInbox (inbox-visibility.ts).
+ */
+async function inboxRoles(ctx: InboxContext): Promise<{ reader: InboxReader; triager: InboxTriager }> {
+  const channel = inboxChannel(ctx);
+  return memoized(`inbox-roles:${ctx.memberId}:${channel}`, async () => {
+    const manage = hasPermission(ctx.access, 'inbound_email.manage', channel);
+    const triage = hasPermission(ctx.access, 'inbound_email.triage', channel);
+    const moduleOn = isModuleEnabled(ctx.access, 'inbox');
+    const onlyOwnedBy = actingForOf(ctx.access);
+    // Whoever triages or manages acts on every shared inbox they read; only someone without either needs their handler roles.
+    const [links, applied] = await Promise.all([
+      inboxLinks(ctx.service, ctx.memberId, { handles: !(manage || triage) }),
+      manage ? inboxGroupsApplied(ctx.service) : Promise.resolve(true),
+    ]);
+    return {
+      reader: {
+        memberId: ctx.memberId, moduleOn, manage,
+        sharedGrants: channel === 'api' || hasPermission(ctx.access, 'inbound_email.read', 'app'),
+        // Read only when it decides (a personal inbox, below).
+        ownersReadPersonal: false,
+        owner: ctx.access.role === 'owner',
+        manageReadsShared: !applied,
+        granted: links.granted,
+        onlyOwnedBy,
+      },
+      triager: {
+        memberId: ctx.memberId, moduleOn, manage, triage,
+        personal: hasPermission(ctx.access, 'inbound_email.personal', 'app'),
+        granted: links.granted, handles: links.handles, onlyOwnedBy,
+      },
+    };
+  });
+}
+
+/** Whether the member reads an inbox, and acts on it, once per inbox per request. */
+async function inboxStanding(ctx: InboxContext, inboxId: string): Promise<{ reads: boolean; triages: boolean }> {
+  return memoized(`inbox-standing:${ctx.memberId}:${inboxChannel(ctx)}:${inboxId}`, async () => {
+    const [owner, { reader, triager }] = await Promise.all([
+      memoized(`inbox-owner:${inboxId}`, () => inboxOwnerOf(ctx.service, inboxId)),
+      inboxRoles(ctx),
+    ]);
+    if (owner === undefined || !reader.moduleOn) return { reads: false, triages: false };
+    const inbox = { id: inboxId, owner_member_id: owner };
+    let reads = readsInbox(inbox, reader);
+    // Owners read personal inboxes under the workspace switch: only then does it decide.
+    if (!reads && owner && reader.manage) {
+      reads = readsInbox(inbox, { ...reader, ownersReadPersonal: await memoized('owners-read-personal', () => ownersReadPersonalInboxes(ctx.service)) });
+    }
+    return { reads, triages: reads && triagesInbox(inbox, triager) };
+  });
 }
 
 /** Addresses that belong to us: teammates, inboxes and project addresses. They are never remembered as client senders. */
@@ -1013,7 +1085,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
     meeting = { ...meetingSummary(meetingRow, people, organizer ? seen.get(organizer) ?? '' : ''), attendees };
   }
   // The thread's actions show only where the viewer may act on this inbox (inbox-visibility.ts).
-  const canTriage = canTriageInbox(ctx) && await memberTriagesInbox(service, ctx.memberId, ctx.access, inboxChannel(ctx), thread.inbox_id);
+  const canTriage = canTriageInbox(ctx) && (await inboxStanding(ctx, thread.inbox_id)).triages;
   return {
     can_triage: canTriage,
     id: thread.id,
@@ -1327,7 +1399,9 @@ export async function answerAgentQuestion(ctx: InboxContext, threadId: string, m
       .eq('conversation_id', thread.id).eq('type', 'ask').eq('state', 'pending').eq('mode', 'live');
     if (askError) throw askError;
     const { data: asked } = await comms(ctx.service).from('messages').select('id, thread_id, inbox_id, subject').eq('id', target.id).single();
-    await syncWaitingNotification(ctx.service, asked as PlanMessage, await inboxAgentName(ctx.service, (asked as PlanMessage).inbox_id));
+    // The "needs you" notification follows once the answer is out.
+    await afterResponseOrNow('inbox: notification sync', async () =>
+      syncWaitingNotification(ctx.service, asked as PlanMessage, await inboxAgentName(ctx.service, (asked as PlanMessage).inbox_id)));
   } catch (bookkeeping) {
     console.error('[inbox] answer: plan bookkeeping failed:', bookkeeping);
   }
@@ -1376,6 +1450,70 @@ function planItemLabel(item: Row, project: (id: string) => string | null, task: 
   }
 }
 
+/** The columns of a plan item a person sees (the thread, and the answer to acting on one). */
+export const PLAN_ITEM_VIEW_COLUMNS = 'id, plan_id, position, type, intent, decision, decision_reason, state, payload, evidence, project_id, task_id, error, result';
+
+/** One plan item as the thread shows it. */
+function presentPlanItem(item: Row, project: (id: string) => string | null, task: (id: string) => string | null,
+  done: { task: (id: string) => boolean; reminder: (id: string) => boolean }): InboxPlanItem {
+  return {
+    id: item.id as string,
+    type: item.type as string,
+    intent: item.intent as string,
+    decision: item.decision as InboxPlanItem['decision'],
+    decision_reason: (item.decision_reason as string | null) ?? null,
+    state: item.state as InboxPlanItem['state'],
+    label: planItemLabel(item, project, task),
+    evidence: (item.evidence as string | null) ?? null,
+    project_id: (item.project_id as string | null) ?? null,
+    project_name: item.project_id ? project(item.project_id as string) : null,
+    task_id: (item.task_id as string | null) ?? null,
+    error: (item.error as string | null) ?? null,
+    body: planItemBody(item),
+    // What Change edits before adding: a suggested task's title and due date, a reminder's title.
+    ...(item.type === 'create_task' || item.type === 'add_reminder' ? {
+      title: (((item.payload ?? {}) as Row).title as string | undefined) ?? null,
+      ...(item.type === 'create_task' ? { due_date: (((item.payload ?? {}) as Row).due_date as string | null | undefined) ?? null } : {}),
+      ...(item.type === 'add_reminder' ? { remind_on: (((item.payload ?? {}) as Row).remind_on as string | null | undefined) ?? null } : {}),
+    } : {}),
+    // What it made, finished since: a done task or reminder is not one to wave off.
+    ...(['done', 'accepted'].includes(item.state as string) && (item.type === 'create_task' || item.type === 'add_reminder') ? {
+      target_done: item.type === 'create_task'
+        ? !!item.task_id && done.task(item.task_id as string)
+        : typeof ((item.result ?? {}) as Row).reminder_id === 'string' && done.reminder(((item.result ?? {}) as Row).reminder_id as string),
+    } : {}),
+  };
+}
+
+/**
+ * Plan items as the thread shows them (the same shape threadDetail returns),
+ * from rows read with PLAN_ITEM_VIEW_COLUMNS: what an action answers so the
+ * screen patches its copy instead of reading the thread again. Names of
+ * projects and tasks the member cannot reach are left out, as there.
+ * freshTasks: tasks this request just made (open, so never done), which
+ * are not read back.
+ */
+export async function presentPlanItems(ctx: InboxContext, rows: Row[], options: { freshTasks?: ReadonlySet<string> } = {}): Promise<InboxPlanItem[]> {
+  const fresh = options.freshTasks ?? new Set<string>();
+  const taskIds = [...new Set(rows.flatMap((item) => [item.task_id, ((item.payload ?? {}) as Row).parent_task_id] as unknown[])
+    .filter((id): id is string => typeof id === 'string' && !!id && !fresh.has(id)))];
+  const reminderIds = [...new Set(rows.filter((item) => item.type === 'add_reminder' && ['done', 'accepted'].includes(item.state as string))
+    .map((item) => ((item.result ?? {}) as Row).reminder_id).filter((id): id is string => typeof id === 'string'))];
+  const [tasks, reminders] = await Promise.all([
+    taskIds.length ? many<{ id: string; title: string; status: string; project_id: string }>(ctx.service.from('tasks')
+      .select('id, title, status, project_id').in('id', taskIds).is('deleted_at', null)) : Promise.resolve([]),
+    reminderIds.length ? many<{ id: string; status: string }>(ctx.service.from('reminders').select('id, status').in('id', reminderIds).is('deleted_at', null)) : Promise.resolve([]),
+  ]);
+  const names = await projectNames(ctx, rows.map((item) => item.project_id as string | null));
+  return rows.map((item) => presentPlanItem(item, (projectId) => projectLabel(ctx, names, projectId), (taskId) => {
+    const found = tasks.find((t) => t.id === taskId);
+    return found && inboxReaches(ctx, found.project_id) ? found.title : null;
+  }, {
+    task: (taskId) => tasks.some((t) => t.id === taskId && t.status === 'done'),
+    reminder: (reminderId) => reminders.some((r) => r.id === reminderId && r.status === 'done'),
+  }));
+}
+
 /**
  * The newest live plan per message on a thread (with the one before it, the
  * reply it replaced, when the message was planned again), and the thread's
@@ -1396,7 +1534,7 @@ async function threadPlans(ctx: InboxContext, threadId: string, messageIds: stri
   const [items, points] = await Promise.all([
     planIds.length
       ? many<Row & { plan_id: string; position: number }>(comms(ctx.service).from('plan_items')
-        .select('id, plan_id, position, type, intent, decision, decision_reason, state, payload, evidence, project_id, task_id, error, result').in('plan_id', planIds).order('position'))
+        .select(PLAN_ITEM_VIEW_COLUMNS).in('plan_id', planIds).order('position'))
       : Promise.resolve([] as (Row & { plan_id: string; position: number })[]),
     many<Row & InboxReplyPoint & { message_id: string | null }>(comms(ctx.service).from('reply_points')
       .select('id, message_id, who, what, kind, by_when, urgent, to_agent, note, state').eq('conversation_id', threadId).order('created_at')),
@@ -1413,33 +1551,7 @@ async function threadPlans(ctx: InboxContext, threadId: string, messageIds: stri
         status: one.status,
         created_at: one.created_at,
         summary: one.summary,
-        items: items.filter((item) => item.plan_id === one.id && item.type !== 'ask').map((item): InboxPlanItem => ({
-          id: item.id as string,
-          type: item.type as string,
-          intent: item.intent as string,
-          decision: item.decision as InboxPlanItem['decision'],
-          decision_reason: (item.decision_reason as string | null) ?? null,
-          state: item.state as InboxPlanItem['state'],
-          label: planItemLabel(item, project, task),
-          evidence: (item.evidence as string | null) ?? null,
-          project_id: (item.project_id as string | null) ?? null,
-          project_name: item.project_id ? project(item.project_id as string) : null,
-          task_id: (item.task_id as string | null) ?? null,
-          error: (item.error as string | null) ?? null,
-          body: planItemBody(item),
-          // What Change edits before adding: a suggested task's title and due date, a reminder's title.
-          ...(item.type === 'create_task' || item.type === 'add_reminder' ? {
-            title: (((item.payload ?? {}) as Row).title as string | undefined) ?? null,
-            ...(item.type === 'create_task' ? { due_date: (((item.payload ?? {}) as Row).due_date as string | null | undefined) ?? null } : {}),
-            ...(item.type === 'add_reminder' ? { remind_on: (((item.payload ?? {}) as Row).remind_on as string | null | undefined) ?? null } : {}),
-          } : {}),
-          // What it made, finished since: a done task or reminder is not one to wave off.
-          ...(['done', 'accepted'].includes(item.state as string) && (item.type === 'create_task' || item.type === 'add_reminder') ? {
-            target_done: item.type === 'create_task'
-              ? !!item.task_id && done.task(item.task_id as string)
-              : typeof ((item.result ?? {}) as Row).reminder_id === 'string' && done.reminder(((item.result ?? {}) as Row).reminder_id as string),
-          } : {}),
-        })),
+        items: items.filter((item) => item.plan_id === one.id && item.type !== 'ask').map((item) => presentPlanItem(item, project, task, done)),
       });
       const plan = newest.get(messageId);
       if (!plan) return null;
