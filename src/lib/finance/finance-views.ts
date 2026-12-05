@@ -89,12 +89,13 @@ export function financeViews(access: AccessContext | null | undefined): FinanceV
 
   // Own earnings is the only money view. Someone who runs the team's hours
   // (an Admin, say) comes for the timesheet first; everyone else for their pay.
+  // The entry is named for what is behind it, the same for everyone with the same tabs.
   if (teamTime && time) {
-    return { tabs: ['time', 'earnings'], entry: { href: '/finances', label: 'Time', kind: 'time' }, invoices: false };
+    return { tabs: ['time', 'earnings'], entry: { href: '/finances', label: 'Time & pay', kind: 'time' }, invoices: false };
   }
   return {
     tabs: time ? ['earnings', 'time'] : ['earnings'],
-    entry: { href: '/finances', label: 'My earnings', kind: 'earnings' },
+    entry: { href: '/finances', label: time ? 'Time & pay' : 'My earnings', kind: 'earnings' },
     invoices: false,
   };
 }

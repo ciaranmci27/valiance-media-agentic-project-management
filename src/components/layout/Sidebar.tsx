@@ -1,7 +1,7 @@
 'use client';
 
 import { GroupLabel } from '@/components/ui/GroupLabel';
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
@@ -20,6 +20,7 @@ import {
   Clock,
   Wallet,
   Inbox,
+  Search,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { ICONS } from '@/lib/icons';
@@ -48,10 +49,16 @@ import { navActive } from '@/lib/nav';
 import { activeHomeNavTab, homeNavTabs, type ProjectView } from '@/lib/project-tabs';
 import { useProjectViews } from '@/components/projects/use-project-views';
 import { AiNudgeCard } from './AiNudge';
+import { openQuickSearch } from './QuickSearch';
+import { isMacPlatform } from '@/components/chat/AskPanel';
+import { quickSearchShortcutLabel } from '@/lib/quick-search';
 import { useCustomNavItems } from '@/lib/extensions/hooks';
 import type { InboxAttention } from '@/lib/communications/inbox-view';
 import { useOwnerUpdateSignal } from '@/components/settings/updates/use-owner-updates';
 import { UpdateIndicator } from '@/components/settings/updates/UpdateIndicator';
+
+/** The platform never changes while the page is open. */
+const noSubscribe = () => () => {};
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -197,7 +204,7 @@ export function Sidebar() {
     ...(access?.role !== 'guest' && (hasPermission(access, 'team.read') || hasPermission(access, 'team.manage'))
       ? [{ href: '/team', icon: Users, label: 'Team' }] : []),
     // Named for what the page holds (financeViews, shared with the page):
-    // Finances with a money view, My earnings for pay alone, Time for the
+    // Finances with a money view, Time & pay for the timesheet with your pay, My earnings for pay alone, Time for the
     // timesheet alone (its own page at /time when no money module is on).
     ...(financeEntry ? [{ href: financeEntry.href, icon: FINANCE_ENTRY_ICONS[financeEntry.kind], label: financeEntry.label }] : []),
     ...(aiEntry ? [aiEntry] : []),
@@ -212,6 +219,8 @@ export function Sidebar() {
   const navItems = placeNavItems<NavEntry>(coreNavItems, customNavItems);
 
   const closeSidebar = () => setIsOpen(false);
+  // Read after mount: the server cannot know the platform (Ctrl K, or ⌘K on a Mac).
+  const searchShortcut = useSyncExternalStore(noSubscribe, () => quickSearchShortcutLabel(isMacPlatform()), () => quickSearchShortcutLabel(false));
 
   const renderEntry = (item: NavEntry) => {
     const isActive = item.active ?? navActive(pathname, item.href);
@@ -389,6 +398,20 @@ export function Sidebar() {
 
         {/* Main nav */}
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto sidebar-scroll">
+          {/* Quick search: the same dialog as Ctrl K / Cmd K, for mouse and phone. */}
+          <button
+            type="button"
+            onClick={() => { closeSidebar(); openQuickSearch(); }}
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Control+K Meta+K"
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+          >
+            <span className="relative flex-shrink-0 leading-none">
+              <Search size={18} aria-hidden="true" />
+            </span>
+            <span className="text-sm font-medium flex-1 text-left">Search</span>
+            <kbd className="hidden lg:inline font-sans text-[11px] text-zinc-500">{searchShortcut}</kbd>
+          </button>
           {navItems.map(renderEntry)}
 
           {/* Active projects section (Settings > Workspace > Sidebar), with either Projects style */}

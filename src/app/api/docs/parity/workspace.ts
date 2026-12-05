@@ -164,4 +164,12 @@ export const WORKSPACE_ENDPOINTS: EndpointDoc[] = [
     description: `on true sets retries up (a new scheduler secret, kept by the server and never answered; 409 says what the host lacks); false turns them off until an Owner turns them on again. ${OWNER_NOTE} Answers as GET. MCP: set_webhook_retries.`,
     body: [{ name: 'on', type: 'boolean', required: true, description: 'true turns retries on, false off' }],
   },
+
+  // ─── Quick search ───────────────────────────────────────────────────
+  {
+    method: 'GET', path: '/api/v1/search', group: 'Workspace',
+    scopes: ['any one of tasks.read, projects.read, team.read, contacts.read, inbound_email.read; each group needs its own'],
+    description: "Quick search, as Ctrl K in the app: up to five tasks (by title), projects (name), people (name or email; a guest finds only the people on their projects, by name), contacts (name, email or company) and email conversations (subject), best match first (exact, then starts with, then newest). Answers { tasks, projects, people, contacts, emails }, each a list of { id, title, detail, href } (detail: a task's project, a contact's company, an email's inbox). Each group is read as its own list route reads it: tasks and projects only on projects the member reaches, contacts without contacts.read_all only those linked to their projects, email only from inboxes they read, and nothing in Trash. A group whose scope the key lacks answers empty. An agent acting for someone else (X-Act-For) finds no email. Read only. MCP: search_workspace.",
+    queryParams: [{ name: 'q', type: 'string', description: 'The text to search for (required, up to 100 characters)' }],
+  },
 ];

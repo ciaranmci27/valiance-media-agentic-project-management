@@ -15,6 +15,7 @@ import * as workspacePersonalKeySettings from '@/app/api/v1/workspace/key-settin
 import * as workspaceWebhookRetries from '@/app/api/v1/workspace/webhook-retries/route';
 import * as auditLog from '@/app/api/v1/audit-log/route';
 import * as auditLogEntity from '@/app/api/v1/audit-log/[entityType]/[entityId]/route';
+import * as search from '@/app/api/v1/search/route';
 
 /** Pause every agent and workspace settings: the v1 route module behind each tool path (routes.ts merges these). */
 export const WORKSPACE_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unknown>>> = {
@@ -34,4 +35,6 @@ export const WORKSPACE_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, 
   // Existing routes no tool called before.
   '/api/v1/audit-log': auditLog,
   '/api/v1/audit-log/{entityType}/{entityId}': auditLogEntity,
+  // Quick search (Ctrl K)
+  '/api/v1/search': search,
 };

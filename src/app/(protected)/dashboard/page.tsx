@@ -213,6 +213,8 @@ function DashboardContent() {
     if (canReadOwnEarnings && employeeEarnings) {
       const m = computeMemberEarningsSummary(employeeEarnings, range);
       const mPrev = computeMemberEarningsSummary(employeeEarnings, prevRange);
+      // Pay leads the strip only for someone it applies to: with nothing earned or owed, their work does.
+      if (m.earned === 0 && m.owed === 0 && mPrev.earned === 0) return [];
       const trend = trendChip(m.earned, mPrev.earned, 'Last 30 days');
       return [
         { label: 'Earned', value: 0, display: money(m.earned), icon: DollarSign, context: trend.text, up: trend.up },

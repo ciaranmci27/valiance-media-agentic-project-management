@@ -334,4 +334,15 @@ export const WORKSPACE_TOOLS: PmTool[] = [
     path: '/api/v1/workspace/webhook-retries',
     request: ({ on }) => ({ body: { on } }),
   }),
+  // Quick search (Ctrl K in the app)
+  routeTool({
+    name: 'search_workspace',
+    lead: 'Search tasks, projects, people, contacts and email by name.',
+    detail: 'Matches task titles, project names, people and contact names and emails (a contact\'s company too), and email subjects. Up to five of each, best match first (exact, then starts with, then newest), each { id, title, detail, href }. Each group needs its own scope on the key: tasks.read, projects.read, team.read, contacts.read, inbound_email.read; a group you cannot read answers empty. Tasks and projects only on projects you reach, contacts without contacts.read_all only those on your projects, email only from inboxes you read. Read one with get_task, get_project, get_contact or get_email.',
+    input: z.object({ q: z.string().min(1).max(100).describe('The text to search for') }).strict(),
+    permission: ['tasks.read', 'projects.read', 'team.read', 'contacts.read', 'inbound_email.read'],
+    method: 'GET',
+    path: '/api/v1/search',
+    request: (args) => ({ query: args }),
+  }),
 ];

@@ -9,6 +9,18 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.90 (2026-12-05)
+
+### Added
+
+- Quick search: Ctrl K (Cmd K on a Mac), or Search at the top of the sidebar, finds tasks, projects, people, contacts and emails, and opens the one you pick. It finds only what you can already open.
+- API and MCP: `GET /api/v1/search?q=` and `search_workspace`, with the same rules, group by group by the key's scopes.
+
+### Changed
+
+- The sidebar entry for your time and pay is "Time & pay" for everyone who gets both.
+- A Member's Dashboard leads with pay only when they have earned or are owed something; otherwise it leads with their work.
+
 ## 2.0.89 (2026-12-05)
 
 ### Added

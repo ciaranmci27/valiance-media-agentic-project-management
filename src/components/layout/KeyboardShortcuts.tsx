@@ -6,6 +6,9 @@ import Modal from '@/components/ui/Modal';
 import { useAuth } from '@/lib/auth-context';
 import { isModuleEnabled } from '@/lib/access-control';
 import type { ModuleId } from '@/lib/modules/registry';
+import { isQuickSearchShortcut, quickSearchShortcutLabel } from '@/lib/quick-search';
+import { isMacPlatform } from '@/components/chat/AskPanel';
+import { OPEN_QUICK_SEARCH_EVENT, QuickSearch } from './QuickSearch';
 
 // A shortcut to a module's page works, and is listed, only while the module is on.
 const SHORTCUTS: { keys: string[]; description: string; module?: ModuleId }[] = [
@@ -15,6 +18,7 @@ const SHORTCUTS: { keys: string[]; description: string; module?: ModuleId }[] = 
   { keys: ['G', 'C'], description: 'Go to Contacts', module: 'contacts' },
   { keys: ['G', 'T'], description: 'Go to Team' },
   { keys: ['G', 'S'], description: 'Go to Settings' },
+  { keys: ['Ctrl K'], description: 'Search everything' },
   { keys: ['/'], description: 'Focus search' },
   { keys: ['?'], description: 'Show keyboard shortcuts' },
 ];
@@ -34,6 +38,28 @@ export function KeyboardShortcuts() {
   const { access } = useAuth();
   const [showHelp, setShowHelp] = useState(false);
   const [pendingG, setPendingG] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchLabel] = useState(() => quickSearchShortcutLabel(isMacPlatform()));
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+
+  // Ctrl K / Cmd K opens quick search from anywhere, a text box included
+  // (the one shortcut that works while typing); the sidebar's Search row
+  // sends OPEN_QUICK_SEARCH_EVENT.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || !isQuickSearchShortcut(e)) return;
+      e.preventDefault();
+      setShowHelp(false);
+      setSearchOpen((open) => !open);
+    };
+    const onOpen = () => setSearchOpen(true);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener(OPEN_QUICK_SEARCH_EVENT, onOpen);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener(OPEN_QUICK_SEARCH_EVENT, onOpen);
+    };
+  }, []);
 
   const isInputFocused = useCallback(() => {
     const active = document.activeElement;
@@ -100,6 +126,8 @@ export function KeyboardShortcuts() {
   }, [pendingG, isInputFocused, router, pathname, access]);
 
   return (
+    <>
+    <QuickSearch open={searchOpen} onClose={closeSearch} />
     <Modal
       isOpen={showHelp}
       onClose={() => setShowHelp(false)}
@@ -107,7 +135,9 @@ export function KeyboardShortcuts() {
       size="sm"
     >
       <div className="space-y-1">
-        {SHORTCUTS.filter((shortcut) => !shortcut.module || isModuleEnabled(access, shortcut.module)).map((shortcut) => (
+        {SHORTCUTS.filter((shortcut) => !shortcut.module || isModuleEnabled(access, shortcut.module)).map((shortcut) => ({
+          ...shortcut, keys: shortcut.keys.map((key) => (key === 'Ctrl K' ? searchLabel : key)),
+        })).map((shortcut) => (
           <div
             key={shortcut.description}
             className="flex items-center justify-between py-2 px-1"
@@ -127,5 +157,6 @@ export function KeyboardShortcuts() {
         ))}
       </div>
     </Modal>
+    </>
   );
 }

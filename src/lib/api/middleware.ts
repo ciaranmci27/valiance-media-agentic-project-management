@@ -75,6 +75,12 @@ export interface ApiContext<TBody = unknown, TParams = Record<string, string>> {
   scopes: string[];
   /** The person the key's agent acts for (a checked X-Act-For token), or null. */
   principalId: string | null;
+  /**
+   * Whether principalId is a personal agent's own person (its standing
+   * principal), not someone a company agent acts for with X-Act-For. Routes
+   * that read what is the agent's own by grant (inboxes) refuse the latter.
+   */
+  principalPersonal?: boolean;
   /** This request's origin, for links the answer carries (NEXT_PUBLIC_APP_URL wins where it is set). */
   origin: string;
   /** Aborted when the caller goes away: a long-poll wait (lib/api/long-poll.ts) ends early on it. */
@@ -677,6 +683,7 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         access,
         scopes,
         principalId,
+        principalPersonal: principal?.personal ?? false,
         origin: request.nextUrl.origin,
         headers: request.headers,
         signal: request.signal,
