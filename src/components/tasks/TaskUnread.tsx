@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth-context';
 import type { Task, TaskEventKind, TaskUpdate, TeamMember } from '@/lib/types';
 import { topLevelTasks } from '@/lib/subtasks';
 import { appLocale } from '@/lib/region';
+import { newTaskSender, updateSender } from '@/lib/task-unread';
 
 function timeAgo(dateStr: string): string {
   const diffMins = Math.floor((Date.now() - new Date(dateStr).getTime()) / 60000);
@@ -39,7 +40,7 @@ export function useUnreadSubtasks(): (task: Task) => Task[] {
   return (task) => (task.parent_task_id ? [] : getSubtasks(task.id).filter((subtask) => !!taskUnread(subtask)));
 }
 
-/** What the latest change did, after its maker's name. */
+/** What the latest change did, after its maker's name (or alone, capitalized, when no one is named). */
 const DID: Record<TaskEventKind, string> = {
   comment: 'commented',
   email: 'linked an email',
@@ -57,7 +58,7 @@ const DID: Record<TaskEventKind, string> = {
  * commented 20m ago." Comments, emails, meetings and files are counted by
  * name; the rest are changes.
  */
-export function describeTaskUpdate(update: TaskUpdate, team: TeamMember[]): string {
+export function describeTaskUpdate(update: TaskUpdate, team: TeamMember[], memberId: string | null = null): string {
   const k = update.kinds;
   const changes = (k.edit ?? 0) + (k.status ?? 0) + (k.subtask ?? 0) + (k.assignee ?? 0) + (k.review ?? 0);
   const parts = [
@@ -68,15 +69,19 @@ export function describeTaskUpdate(update: TaskUpdate, team: TeamMember[]): stri
     changes ? plural(changes, 'change') : null,
   ].filter((part): part is string => !!part);
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
-  const who = updateAuthor(update, team);
   const since = update.seen_at ? ' since you looked' : '';
-  return `${list}${since}. Latest: ${who} ${DID[update.last_kind]} ${timeAgo(update.last_at)}.`;
+  return `${list}${since}. Latest: ${whatHappened(update, team, memberId, false)}.`;
 }
 
-/** Who made the latest change, by name where known. */
-function updateAuthor(update: TaskUpdate, team: TeamMember[]): string {
-  return team.find((m) => m.id === update.last_member_id)?.name
-    ?? (update.last_via === 'system' ? 'The app' : 'An API key');
+/**
+ * "Planner commented 20m ago", or "Commented 20m ago" when no person or
+ * agent is behind it: never a key or the system as the one who did it.
+ */
+function whatHappened(update: TaskUpdate, team: TeamMember[], memberId: string | null, capital = true): string {
+  const who = updateSender(update, team, memberId);
+  const did = DID[update.last_kind];
+  const verb = who ? `${who} ${did}` : capital ? did.charAt(0).toUpperCase() + did.slice(1) : did;
+  return `${verb} ${timeAgo(update.last_at)}`;
 }
 
 const KIND_ICON: Record<TaskEventKind, LucideIcon> = {
@@ -108,11 +113,11 @@ export function UnreadLabel({ task }: { task: Task }) {
     const latest = changed
       .map((subtask) => ({ subtask, update: getTaskUpdate(subtask.id) }))
       .sort((a, b) => (b.update?.last_at ?? '').localeCompare(a.update?.last_at ?? ''))[0];
-    const who = latest.update ? updateAuthor(latest.update, team) : null;
+    const who = latest.update ? updateSender(latest.update, team, teamMemberId) : null;
     const text = `${who ? `${who} updated` : 'Updated'} ${changed.length === 1 ? 'a subtask' : plural(changed.length, 'subtask')}${latest.update ? ` ${timeAgo(latest.update.last_at)}` : ''}`;
     const detail = changed.map((subtask) => {
       const update = getTaskUpdate(subtask.id);
-      return `"${subtask.title}": ${taskUnread(subtask) === 'new' ? 'new subtask.' : update ? describeTaskUpdate(update, team) : 'changed since you looked.'}`;
+      return `"${subtask.title}": ${taskUnread(subtask) === 'new' ? 'new subtask.' : update ? describeTaskUpdate(update, team, teamMemberId) : 'changed since you looked.'}`;
     }).join(' ');
     return (
       <Tooltip content={<span className="block max-w-64">{detail}</span>} className="min-w-0 max-w-full">
@@ -125,16 +130,16 @@ export function UnreadLabel({ task }: { task: Task }) {
     );
   }
   const update = getTaskUpdate(task.id);
-  // New and made as me can only be one of my keys (the nightly recap).
-  const creator = task.created_by === teamMemberId ? 'your API key' : team.find((m) => m.id === task.created_by)?.name;
+  // The person or agent who made it, or Imported (lib/task-unread).
+  const creator = newTaskSender(task, team, teamMemberId);
   const detail = state === 'new'
-    ? `New to you${creator ? `, from ${creator}` : ''}${task.created_note ? `: ${task.created_note}` : ''}.`
-      + (update ? ` ${describeTaskUpdate(update, team)}` : '')
-    : update ? describeTaskUpdate(update, team) : 'Changed since you looked.';
+    ? `New to you, ${creator === 'Imported' ? 'imported' : `from ${creator}`}${task.created_note ? `: ${task.created_note}` : ''}.`
+      + (update ? ` ${describeTaskUpdate(update, team, teamMemberId)}` : '')
+    : update ? describeTaskUpdate(update, team, teamMemberId) : 'Changed since you looked.';
   const Icon = state === 'new' || !update ? CirclePlus : KIND_ICON[update.last_kind];
   const text = state === 'new' || !update
-    ? `New${creator ? ` from ${creator}` : ''}`
-    : `${updateAuthor(update, team)} ${DID[update.last_kind]} ${timeAgo(update.last_at)}`;
+    ? (creator === 'Imported' ? 'Imported' : `New from ${creator}`)
+    : whatHappened(update, team, teamMemberId);
   const more = state === 'updated' && update && update.total > 1 ? update.total - 1 : 0;
   return (
     <Tooltip content={<span className="block max-w-64">{detail}</span>} className="min-w-0 max-w-full">
@@ -200,7 +205,7 @@ export function UnreadNotice({ tasks }: { tasks: Task[] }) {
   );
 }
 
-/** How many unread tasks each project has, for the projects list and the sidebar. */
+/** How many unread tasks each project has, for the projects list. */
 export function useUnreadByProject(): Map<string, number> {
   const { tasks } = useApp();
   const cardUnread = useCardUnread();

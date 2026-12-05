@@ -238,13 +238,13 @@ export function NewSharedInboxWizard() {
   if (!relay) {
     return (
       <section className="glass-card rounded-xl p-4 lg:p-5">
-        <ReceivingNotReady canSetUp={show.receiving} />
+        <ReceivingNotReady canSetUp={show.receiving} next={EMAIL_PAGES.newShared} />
       </section>
     );
   }
 
   return (
-    <section className="glass-card rounded-xl p-4 lg:p-5" aria-label="New shared inbox">
+    <section className="glass-card rounded-xl p-4 lg:p-5" aria-label="New team inbox">
       <Stepper steps={STEPS} current={stepIndex} reached={inbox ? STEPS.length - 1 : stepIndex} onJump={(index) => { if (inbox || index <= stepIndex) go(STEPS[index].key); }} label="New team inbox" />
       <div className="mt-8">
         {step === 'how' && (

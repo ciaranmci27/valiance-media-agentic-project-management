@@ -112,7 +112,7 @@ export default function MyInboxGuide() {
       id: 'set-it-up',
       title: 'Set it up',
       icon: <Settings2 />,
-      action: setup(inbox ? 'Open your inbox setup' : 'Set up your inbox', inbox ? 'secondary' : 'primary'),
+      action: setup(inbox ? 'Open your inbox setup' : 'Connect your inbox', inbox ? 'secondary' : 'primary'),
       children: (
         <div className="space-y-5">
           <GuideSteps
@@ -217,9 +217,9 @@ function LiveState({ loading, failed, onRetry, inbox }: {
     return (
       <GuideLiveState
         tone="waiting"
-        label="Not set up yet"
+        label="Not connected"
         detail="About two minutes, start to finish."
-        action={<Button href={GUIDE_SETUP_HREFS.myInbox} size="sm">Set up your inbox</Button>}
+        action={<Button href={GUIDE_SETUP_HREFS.myInbox} size="sm">Connect your inbox</Button>}
       />
     );
   }
@@ -257,7 +257,7 @@ function LiveState({ loading, failed, onRetry, inbox }: {
   return (
     <GuideLiveState
       tone="waiting"
-      label="No mail yet"
+      label="Waiting for the first email"
       detail="Turn on forwarding, then send yourself a test."
       action={<Button href={GUIDE_SETUP_HREFS.myInbox} size="sm">Finish setup</Button>}
     />

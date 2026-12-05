@@ -27,6 +27,8 @@ export interface SettingsGroup {
   sectionHrefs?: Record<string, string>;
   /** Where someone who cannot see this group lands instead of Account (an old link to it, say). */
   fallbackHref?: string;
+  /** One line under the page title on the group's own page (not its sub-pages): what the page is about. */
+  subtitle?: string;
 }
 
 /** The pages under Settings > Email, each linked from its overview. */
@@ -71,6 +73,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     href: '/settings/email',
     label: 'Email',
     icon: Mail,
+    subtitle: 'Your inbox is your own address; only you see it. Team inboxes are shared, like support@. Your mail provider forwards a copy here, and your mail stays where it is.',
     sectionIds: ['smtp', 'my-inbox', 'email-inboxes', 'personal-inboxes', 'email-addresses', 'mail-rules', 'receiving'],
     sectionHrefs: {
       smtp: EMAIL_PAGES.sending,

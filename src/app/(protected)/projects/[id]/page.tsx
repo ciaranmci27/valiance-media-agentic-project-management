@@ -1,10 +1,9 @@
 'use client';
 
 import { useState, useEffect, useRef, type ReactNode } from 'react';
-import { useCardUnread } from '@/components/tasks/TaskUnread';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { useApp, defaultFilters } from '@/lib/store';
+import { useApp } from '@/lib/store';
 import { Header } from '@/components/layout/Header';
 import { ProjectSettings } from '@/components/projects/ProjectForm';
 import { ProjectContactsPanel } from '@/components/projects/ProjectContactsPanel';
@@ -19,6 +18,8 @@ import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { ProjectTabs, projectPanelId, projectTabId, type ProjectTab } from '@/components/projects/ProjectTabs';
 import { EmptyCard, SubNav, TabViewSwitchProvider } from '@/components/projects/TabLayout';
 import { ProjectTaskViews } from '@/components/projects/ProjectTaskViews';
+import { useBoardScope } from '@/components/projects/useBoardScope';
+import { BOARD_SCOPE_PARAM } from '@/lib/board-default';
 import { InitiativesTab } from '@/components/initiatives/InitiativesTab';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { FileAttachments } from '@/components/ui/FileAttachments';
@@ -62,14 +63,14 @@ export default function ProjectDetailPage() {
   const canReadTime = hasPermission(access, 'time.manage_own') || hasPermission(access, 'time.read_all') || hasPermission(access, 'time.manage_all');
 
   const {
-    getProject, getTasksByProject,
-    deleteProject, setFilters,
+    getProject,
+    deleteProject,
     loading, timeEntries, getInvoicesByProject, updateProject, homeOnly,
   } = useApp();
   const [turningOnTime, setTurningOnTime] = useState(false);
-  const cardUnread = useCardUnread();
 
-  useEffect(() => { setFilters(defaultFilters); }, []);
+  // Filters start fresh here, on the viewer's own tasks or everyone's (lib/board-default).
+  useBoardScope(projectId, searchParams.get(BOARD_SCOPE_PARAM));
 
   const [isContactsPanelOpen, setIsContactsPanelOpen] = useState(false);
   const undoTrash = useUndoTrash();
@@ -91,8 +92,6 @@ export default function ProjectDetailPage() {
   const clockedIn = !!teamMemberId && timeEntries.some(
     (entry) => entry.project_id === projectId && entry.member_id === teamMemberId && isRunning(entry),
   );
-  // The Tasks tab says how many of the project's tasks are new or changed for you.
-  const unreadTaskCount = getTasksByProject(projectId).filter((task) => !!cardUnread(task)).length;
 
   // The tabs this viewer sees, with their names (the sidebar uses the same
   // answer while the workspace shows only the home project).
@@ -122,7 +121,6 @@ export default function ProjectDetailPage() {
     label: tabLabel(key),
     warm: viewWarm[views[0]],
     views: views.map((view) => ({ key: view, label: viewLabel(view), warm: viewWarm[view] })),
-    ...(key === 'tasks' && { badge: { count: unreadTaskCount, label: `${unreadTaskCount} unread task${unreadTaskCount === 1 ? '' : 's'}` } }),
     ...(key === 'time' && { live: clockedIn }),
   }));
 
@@ -261,7 +259,7 @@ export default function ProjectDetailPage() {
           />
         );
       case 'tasks':
-        return <ProjectTaskViews projectId={projectId} onOpenTask={setViewingTaskId} onDeleteTask={handleDeleteTask} />;
+        return <ProjectTaskViews projectId={projectId} mineNote onOpenTask={setViewingTaskId} onDeleteTask={handleDeleteTask} />;
       case 'initiatives':
         return <InitiativesTab projectId={projectId} />;
       case 'time':

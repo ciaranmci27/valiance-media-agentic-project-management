@@ -6,7 +6,7 @@ import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { AssistantChatCard } from '@/components/assistant/AssistantChatCard';
 import { saveMyAssistant } from '@/components/assistant/assistant-api';
 import { MyInboxSetup } from '@/components/settings/email/MyInboxSetup';
-import { EMAIL_GUIDES } from '@/components/settings/email/email-links';
+import { ASSISTANT_SETUP_RETURN, EMAIL_GUIDES } from '@/components/settings/email/email-links';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Pill } from '@/components/ui/Pill';
@@ -159,7 +159,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
                 {isDemo ? (
                   <p className="text-sm text-zinc-400">Connecting an inbox is off in the demo.</p>
                 ) : (
-                  <MyInboxSetup onDone={() => void finishStep('inbox', 'done')} doneLabel="Next" guideLink={EMAIL_GUIDES.myInboxFromAssistant} />
+                  <MyInboxSetup onDone={() => void finishStep('inbox', 'done')} doneLabel="Next" guideLink={EMAIL_GUIDES.myInboxFromAssistant} returnTo={ASSISTANT_SETUP_RETURN} />
                 )}
                 <StepFooter onBack={back} busy={busy} error={error}
                   extra={<Button variant="ghost" onClick={() => void finishStep('inbox', 'skipped')} disabled={busy}>Skip for now</Button>} />

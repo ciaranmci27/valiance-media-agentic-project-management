@@ -584,7 +584,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
       className={embedded ? 'min-h-0 flex-1 overflow-hidden' : 'glass-card min-h-[520px] flex-1 overflow-hidden rounded-xl'}
     >
       <SenderRulesManager isOpen={rulesOpen} onClose={() => setRulesOpen(false)} onChanged={() => void load({ mode: 'refresh' })} />
-      {neverHadEmail ? (embedded ? emptyState : <InboxEmptyState inboxes={inboxes} />) : (
+      {neverHadEmail ? (embedded ? emptyState : <InboxEmptyState />) : (
       <div className="grid h-full grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)]">
         <div className={`h-full min-h-0 lg:border-r lg:border-white/[0.06] ${selectedId ? 'hidden lg:block' : 'block'}`}>{list}</div>
         <div className={`h-full min-h-0 flex-col ${selectedId ? 'flex' : 'hidden lg:flex'}`}>

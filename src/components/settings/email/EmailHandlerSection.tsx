@@ -311,7 +311,7 @@ export function EmailHandlerSection() {
         action={!showForm && loaded ? (
           <Button id={addButtonId} size="sm" className="flex-shrink-0 whitespace-nowrap" href={EMAIL_PAGES.newShared} icon={<Plus size={14} aria-hidden="true" />}>
             <span className="sm:hidden">New</span>
-            <span className="hidden sm:inline">New shared inbox</span>
+            <span className="hidden sm:inline">New team inbox</span>
           </Button>
         ) : null}
       />

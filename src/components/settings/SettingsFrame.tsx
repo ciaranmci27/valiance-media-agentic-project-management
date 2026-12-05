@@ -69,8 +69,8 @@ export function SettingsFrame({ children }: { children: ReactNode }) {
 
   return (
     <>
-    {/* Email's guides are linked from the cards they explain (Your email, Team inboxes), not here. */}
-    <Header title={current?.label ?? 'Settings'} />
+    {/* Email's guides are linked from the cards they explain (Your inbox, Team inboxes), not here. */}
+    <Header title={current?.label ?? 'Settings'} subtitle={current && pathname === current.href ? current.subtitle : undefined} />
     {/* One width with the Header above it (Rule 9): full width, the menu beside the page from lg. */}
     <div className="p-4 lg:p-6 lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8 lg:items-start">
       {/* Phones: the page is the whole screen, with a way back to the list of Settings pages (/settings).

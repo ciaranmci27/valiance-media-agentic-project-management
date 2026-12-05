@@ -1,18 +1,18 @@
 /**
- * Settings > Email, from where the viewer stands: what each part of the page
- * shows for this person, worked out once from what they may do (their
- * permissions, never changed here) and what is set up. Pure and client-safe,
- * so scripts/verify-email-home.ts checks it alone.
+ * Email, from where the viewer stands: what Settings > Email and the Inbox's
+ * empty state show this person, worked out once from what they may do (their
+ * permissions, never changed here) and what is set up, so the two pages can
+ * never disagree. Pure and client-safe, so scripts/verify-email-home.ts checks
+ * it alone.
  *
- *  - Your email (everyone who reads mail here): a welcoming "Set up your
- *    inbox" while they have no inbox and read no team inbox; otherwise their
- *    inbox and each team inbox they read; "not set up yet" while receiving is
- *    off and they cannot turn it on.
- *  - Team inboxes (whoever manages shared inboxes).
- *  - Mail setup (whoever sets up receiving, mail rules or sending): "Set up
- *    email in 3 steps" (receiving, your inbox, your first team inbox) that
- *    ticks itself off, then one health line, open with the broken part first
- *    when something needs a fix.
+ *  - Your inbox (whoever may connect their own): Connect your inbox, or their
+ *    own inbox(es) with how each is doing. Team inboxes never show here.
+ *  - Team inboxes: every one for whoever manages them, else the ones this
+ *    person is in (never hidden, so the model is learnable).
+ *  - While receiving is off, the Owner keeps the same buttons (each wizard
+ *    starts by turning email on); anyone else sees one calm line instead.
+ *  - The health line (whoever sets up receiving, mail rules or sending), at the
+ *    bottom, or at the top when receiving could not be checked.
  */
 
 /** A read that is loading (undefined), failed (null) or done. */
@@ -71,34 +71,6 @@ export interface EmailHomeInput {
   teamInboxes: Loaded<InboxHealthFields[]>;
   /** Sending: whether a sending account is ready. */
   sending: Loaded<{ ready: boolean }>;
-  /** Setup steps this person chose to skip (kept in their browser). */
-  skipped?: readonly SetupStepKey[];
-}
-
-export type SetupStepKey = 'receiving' | 'my_inbox' | 'team_inbox';
-
-export const SETUP_STEP_WORDS: Record<SetupStepKey, { title: string; line: string; done: string }> = {
-  receiving: {
-    title: 'Give the app a mail address',
-    line: 'Once for the company: a free Resend address in about 2 minutes, or your own domain. Every inbox forwards to it.',
-    done: 'The app can receive mail.',
-  },
-  my_inbox: {
-    title: 'Connect your inbox',
-    line: 'Forward a copy of your own mail here. Your mail stays where it is, and we never get your password.',
-    done: 'Your mail arrives here.',
-  },
-  team_inbox: {
-    title: 'Add your first team inbox',
-    line: 'An address the team shares, like support@. Choose who reads it and who sorts it.',
-    done: 'Your team shares an inbox.',
-  },
-};
-
-export interface SetupStep {
-  key: SetupStepKey;
-  done: boolean;
-  skipped: boolean;
 }
 
 export type HealthProblem =
@@ -107,98 +79,74 @@ export type HealthProblem =
   | { key: 'my_inbox'; kind: 'problem' }
   | { key: 'team_inbox'; kind: 'problem'; inboxId: string };
 
-/**
- * The single next best step for this person, which the page leads with:
- * a read the checklist needs failed (retry it), the first-run checklist, a problem to fix, the welcome into the inbox
- * wizard, the first team inbox, or (blocked) who sets email up. null: all good.
- */
-export type EmailHero = 'setup_error' | 'checklist' | 'fix_my_inbox' | 'fix_team_inbox' | 'fix_setup' | 'blocked' | 'connect_inbox' | 'first_team_inbox';
-
 export interface EmailHomeState {
-  /** Something the page decides from is still loading. */
+  /** Something the page decides from is still loading: skeletons, never an empty state. */
   loading: boolean;
-  /** null while unknown (loading, or a read failed). */
+  /** A read the page decides from failed: "Couldn't load your email setup" with Retry. */
+  failed: boolean;
+  /** null while unknown (loading, a read failed, or nothing this person reads carries it). */
   receivingSetUp: boolean | null;
+  /**
+   * The setup buttons (Connect your inbox, Add a team inbox): ready, also for
+   * an Owner while receiving is off (the wizard starts with it); blocked: one
+   * calm line instead, as receiving is off and someone else turns it on.
+   */
+  actions: 'ready' | 'blocked';
+  /** Your inbox: hidden (may not connect one), connect (none yet), list (theirs, or loading). */
+  yourInbox: 'hidden' | 'connect' | 'list';
   myInbox: MyInboxState | null;
-  /** How many team inboxes the viewer reads. */
-  sharedRead: number;
-  canManageInboxes: boolean;
+  /** Team inboxes: manage (every one, New inbox), read (the ones they are in), hidden. */
+  team: 'hidden' | 'manage' | 'read';
+  /** How many team inboxes that card lists. */
+  teamCount: number;
   /** Sets up receiving, mail rules or sending. */
   canSetup: boolean;
-  /**
-   * Your email: hidden (nothing to read here), blocked (receiving is not set
-   * up and they cannot do it), hero (nothing yet: start the inbox wizard),
-   * list (their inboxes).
-   */
-  yourEmail: 'hidden' | 'blocked' | 'hero' | 'list';
-  teamInboxes: boolean;
-  /**
-   * Mail setup: hidden, the first-run checklist, the one health line, or
-   * error: a read the checklist ticks itself from failed, so it says that
-   * (with Retry) rather than show steps as not done when they may be.
-   */
-  setup: 'hidden' | 'checklist' | 'health' | 'error';
-  /** Which read failed, for the error's words: receiving's own, or another the checklist needs. */
-  setupError: 'receiving' | 'setup' | null;
-  /** The checklist's steps this viewer has (only what they may do). */
-  steps: SetupStep[];
-  /** The step to do now. */
-  next: SetupStepKey | null;
+  /** The health line: hidden, at the bottom, or at the top when receiving could not be checked. */
+  health: 'hidden' | 'top' | 'bottom';
   /** What needs a fix, worst first: drives the health line (open, broken row first). */
   problems: HealthProblem[];
-  /** The one next best step; null while loading or when nothing waits. */
-  hero: EmailHero | null;
+}
+
+/**
+ * The relay domain from whichever read carries it first: receiving's own (for
+ * whoever sets it up), the team inboxes' or your inbox's. null once those
+ * failed; undefined while loading or when nothing read carries it.
+ */
+export function pickRelayDomain(viewer: Pick<EmailHomeViewer, 'receiving'>, reads: {
+  relay: Loaded<string>;
+  teamInboxes: Loaded<{ relay_domain: string }>;
+  myInboxes: Loaded<{ relay_domain: string }>;
+}): Loaded<string> {
+  if (viewer.receiving) return reads.relay;
+  if (reads.teamInboxes) return reads.teamInboxes.relay_domain;
+  if (reads.myInboxes) return reads.myInboxes.relay_domain;
+  return reads.teamInboxes === null || reads.myInboxes === null ? null : undefined;
 }
 
 export function emailHomeState(input: EmailHomeInput): EmailHomeState {
   const { viewer } = input;
-  const skipped = new Set(input.skipped ?? []);
   const canSetup = viewer.receiving || viewer.mailRules || viewer.smtp;
+  const team: EmailHomeState['team'] = viewer.manageInboxes ? 'manage' : viewer.sharedYoureIn ? 'read' : 'hidden';
+  const teamRead = team === 'manage' ? input.teamInboxes : team === 'read' ? input.memberships : true;
   const reads: Loaded<unknown>[] = [
-    viewer.receiving || viewer.myInbox || viewer.manageInboxes ? input.relayDomain : true,
+    viewer.receiving ? input.relayDomain : true,
     viewer.myInbox ? input.myInboxes : true,
-    viewer.sharedYoureIn ? input.memberships : true,
-    viewer.manageInboxes ? input.teamInboxes : true,
+    teamRead,
     viewer.smtp ? input.sending : true,
   ];
   const loading = reads.some((read) => read === undefined);
+  // Receiving's own read failing is the Owner's red Check on the health line, not a page error.
+  const failed = !loading && ((viewer.myInbox && input.myInboxes === null) || teamRead === null);
 
   const receivingSetUp = typeof input.relayDomain === 'string' ? input.relayDomain !== '' : null;
+  const actions: EmailHomeState['actions'] = receivingSetUp === false && !viewer.receiving ? 'blocked' : 'ready';
 
   const mine = viewer.myInbox ? input.myInboxes : null;
   const myInbox: MyInboxState | null = !mine ? null
     : mine.length === 0 ? 'none'
       : worst(mine.map(mailState));
-  const sharedRead = viewer.sharedYoureIn && input.memberships ? input.memberships.length : 0;
-
-  const steps: SetupStep[] = [];
-  if (viewer.receiving) steps.push({ key: 'receiving', done: receivingSetUp === true, skipped: false });
-  if (viewer.receiving && viewer.myInbox) steps.push({ key: 'my_inbox', done: myInbox !== null && myInbox !== 'none', skipped: skipped.has('my_inbox') });
-  if (viewer.receiving && viewer.manageInboxes) {
-    steps.push({ key: 'team_inbox', done: !!input.teamInboxes && input.teamInboxes.length > 0, skipped: skipped.has('team_inbox') });
-  }
-  const open = steps.filter((step) => !step.done && !step.skipped);
-  // The checklist is for a first run, so it waits for the reads rather than flashing.
-  const checklist = viewer.receiving && (loading || open.length > 0);
-  const setupError: EmailHomeState['setupError'] = !checklist || loading ? null
-    : input.relayDomain === null ? 'receiving'
-      : (viewer.myInbox && input.myInboxes === null) || (viewer.manageInboxes && input.teamInboxes === null) ? 'setup'
-        : null;
-  const setup: EmailHomeState['setup'] = !canSetup ? 'hidden'
-    : setupError ? 'error'
-      : checklist ? 'checklist'
-        : 'health';
-  const next = setup === 'checklist' ? open[0]?.key ?? null : null;
-
-  const readsMail = viewer.myInbox || viewer.sharedYoureIn;
-  const checklistHasInbox = setup === 'checklist' && open.some((step) => step.key === 'my_inbox');
-  const yourEmail: EmailHomeState['yourEmail'] = !readsMail ? 'hidden'
-    : loading ? 'list'
-      // Nothing to read, and nothing they can start until someone sets up receiving.
-      : receivingSetUp === false && sharedRead === 0 && (myInbox === 'none' || myInbox === null) && !viewer.receiving ? 'blocked'
-        // Nothing yet: a welcome that starts the inbox wizard (the checklist says it instead while it shows).
-        : viewer.myInbox && myInbox === 'none' && sharedRead === 0 && receivingSetUp !== false && !checklistHasInbox ? 'hero'
-          : 'list';
+  const yourInbox: EmailHomeState['yourInbox'] = !viewer.myInbox ? 'hidden' : myInbox === 'none' ? 'connect' : 'list';
+  const teamCount = Array.isArray(teamRead) ? teamRead.length : 0;
 
   const problems: HealthProblem[] = [];
   if (viewer.receiving) {
@@ -213,36 +161,11 @@ export function emailHomeState(input: EmailHomeInput): EmailHomeState {
   if (viewer.manageInboxes && input.teamInboxes) {
     for (const inbox of input.teamInboxes) if (mailState(inbox) === 'problem') problems.push({ key: 'team_inbox', kind: 'problem', inboxId: inbox.id });
   }
+  const health: EmailHomeState['health'] = !canSetup ? 'hidden'
+    : problems.some((p) => p.key === 'receiving' && p.kind === 'unknown') ? 'top'
+      : 'bottom';
 
-  const hero: EmailHero | null = loading ? null
-    : setup === 'error' ? 'setup_error'
-      : setup === 'checklist' ? 'checklist'
-      : problems.some((p) => p.key === 'my_inbox') ? 'fix_my_inbox'
-        : problems.some((p) => p.key === 'team_inbox') ? 'fix_team_inbox'
-          : problems.some((p) => p.key === 'receiving' || p.key === 'sending') ? 'fix_setup'
-            : yourEmail === 'blocked' ? 'blocked'
-              // Whoever runs team inboxes starts the team's first one before their own.
-              : viewer.manageInboxes && receivingSetUp === true && input.teamInboxes?.length === 0 ? 'first_team_inbox'
-                : yourEmail === 'hero' ? 'connect_inbox'
-                  : null;
-
-  return {
-    hero,
-    loading,
-    receivingSetUp,
-    myInbox,
-    sharedRead,
-    canManageInboxes: viewer.manageInboxes,
-    canSetup,
-    // Only one welcome on the page: the inbox one shows big only when it is the next step.
-    yourEmail: yourEmail === 'hero' && hero !== 'connect_inbox' ? 'list' : yourEmail,
-    teamInboxes: viewer.manageInboxes,
-    setup,
-    setupError,
-    steps,
-    next,
-    problems,
-  };
+  return { loading, failed, receivingSetUp, actions, yourInbox, myInbox, team, teamCount, canSetup, health, problems };
 }
 
 const SEVERITY: Record<MailState, number> = { problem: 3, waiting: 2, off: 1, receiving: 0 };
@@ -255,8 +178,8 @@ function worst(states: MailState[]): MailState {
 /** Pill words and tone for a mail state, the same on every row. */
 export const MAIL_STATE_PILL: Record<MailState, { label: string; tone: 'good' | 'waiting' | 'problem' | 'neutral' }> = {
   receiving: { label: 'Receiving', tone: 'good' },
-  waiting: { label: 'No mail yet', tone: 'waiting' },
-  problem: { label: 'Problem', tone: 'problem' },
+  waiting: { label: 'Waiting for the first email', tone: 'waiting' },
+  problem: { label: 'Needs a fix', tone: 'problem' },
   off: { label: 'Off', tone: 'neutral' },
 };
 

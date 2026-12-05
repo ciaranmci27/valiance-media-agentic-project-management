@@ -21,7 +21,13 @@ import { checkMemberName } from '@/lib/member-profile';
 import { useRead } from '@/lib/query-cache';
 import { mySignInRead } from '@/lib/reads';
 
-/** Avatar, display name and login email (an email change asks first). */
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Avatar, display name and login email. The email is shown as it is saved;
+ * Change email opens a dialog for the new address and your password, so a
+ * half-typed address never shows as yours or raises the save bar.
+ */
 export function ProfileSection() {
   const { team, updateTeamMember } = useApp();
   const { user, teamMemberId, signOut } = useAuth();
@@ -31,6 +37,7 @@ export function ProfileSection() {
   const currentMember = team.find((m) => m.id === teamMemberId);
 
   const [userName, setUserName] = useState('');
+  /** The new address typed in the Change email dialog. */
   const [userEmail, setUserEmail] = useState('');
   const [originalEmail, setOriginalEmail] = useState('');
   const [emailError, setEmailError] = useState('');
@@ -57,11 +64,9 @@ export function ProfileSection() {
   useEffect(() => {
     if (currentMember) {
       setUserName(currentMember.name || '');
-      setUserEmail(currentMember.email || '');
       setOriginalEmail(currentMember.email || '');
     } else if (user) {
       setUserName(user.user_metadata?.display_name || '');
-      setUserEmail(user.email || '');
       setOriginalEmail(user.email || '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -117,11 +122,6 @@ export function ProfileSection() {
     }
     setUserName(checked.name);
 
-    if (emailChanged) {
-      setShowEmailConfirm(true);
-      return;
-    }
-
     setProfileLoading(true);
     try {
       // The store says why when the save fails; only a saved profile says so.
@@ -135,12 +135,23 @@ export function ProfileSection() {
 
   // What the form holds against what is saved: the bar shows only while they differ.
   const savedName = currentMember?.name ?? user?.user_metadata?.display_name ?? '';
-  const emailChanged = userEmail.trim().toLowerCase() !== originalEmail.toLowerCase();
-  const dirty = userName.trim() !== savedName.trim() || emailChanged;
+  const dirty = userName.trim() !== savedName.trim();
   const discard = () => {
     setUserName(savedName);
-    setUserEmail(originalEmail);
     setNameError('');
+  };
+  const openEmailChange = () => {
+    setUserEmail('');
+    setEmailError('');
+    setCurrentPassword('');
+    setProofError(null);
+    setShowEmailConfirm(true);
+  };
+  const closeEmailChange = () => {
+    if (profileLoading) return;
+    setShowEmailConfirm(false);
+    setCurrentPassword('');
+    setProofError(null);
     setEmailError('');
   };
   // Leaving with unsaved edits asks first (the browser's own prompt; Settings has no close button to guard).
@@ -148,10 +159,13 @@ export function ProfileSection() {
 
   const handleConfirmEmailChange = async () => {
     if (!teamMemberId) return;
-    const checked = checkMemberName(userName);
-    if (!checked.ok) {
-      setShowEmailConfirm(false);
-      setNameError(checked.error);
+    const next = userEmail.trim().toLowerCase();
+    if (!EMAIL.test(next)) {
+      setEmailError('Enter a full email address, like name@company.com.');
+      return;
+    }
+    if (next === originalEmail.toLowerCase()) {
+      setEmailError('That is already your email.');
       return;
     }
     if (hasPassword && !currentPassword) {
@@ -168,7 +182,7 @@ export function ProfileSection() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           team_member_id: teamMemberId,
-          new_email: userEmail.trim().toLowerCase(),
+          new_email: next,
           ...(hasPassword ? { current_password: currentPassword } : {}),
         }),
       });
@@ -182,18 +196,18 @@ export function ProfileSection() {
           setProfileLoading(false);
           return;
         }
-        setShowEmailConfirm(false);
-        setCurrentPassword('');
-        setEmailError(data.error || 'Failed to update email');
+        // Stay in the dialog: the address is what needs fixing.
+        setEmailError(data.error || 'Could not change your email. Try again.');
         setProfileLoading(false);
         return;
       }
 
       setShowEmailConfirm(false);
       setCurrentPassword('');
-      setOriginalEmail(userEmail.trim().toLowerCase());
-      updateTeamMember(teamMemberId, { name: checked.name, email: userEmail.trim().toLowerCase() });
-      toast('success', 'Profile and email updated');
+      setOriginalEmail(next);
+      setUserEmail('');
+      updateTeamMember(teamMemberId, { email: next });
+      toast('success', 'Email changed');
     } catch {
       toast('error', 'Failed to update email');
     } finally {
@@ -217,7 +231,7 @@ export function ProfileSection() {
           />
           <div className="min-w-0 flex-1">
             <p className="font-medium text-white truncate">{userName || 'Your name'}</p>
-            <p className="text-sm text-zinc-400 truncate">{userEmail || 'your@email.com'}</p>
+            <p className="text-sm text-zinc-400 truncate">{originalEmail}</p>
           </div>
         </div>
 
@@ -235,18 +249,12 @@ export function ProfileSection() {
             required
             maxLength={100}
           />
-          <Input
-            label="Email"
-            type="email"
-            value={userEmail}
-            onChange={(e) => {
-              setUserEmail(e.target.value);
-              setEmailError('');
-            }}
-            placeholder="your@email.com"
-            error={emailError}
-            disabled={isDemoMode}
-          />
+          <div className="flex items-end gap-2">
+            <div className="min-w-0 flex-1">
+              <Input id="profile-email" label="Email" type="email" value={originalEmail} readOnly className="cursor-default text-input-text-label" />
+            </div>
+            {!isDemoMode && <Button type="button" variant="secondary" onClick={openEmailChange}>Change email</Button>}
+          </div>
         </div>
 
         <SettingsSaveBar
@@ -254,15 +262,14 @@ export function ProfileSection() {
           saving={profileLoading}
           onDiscard={discard}
           onSave={() => { void handleSaveProfile(); }}
-          message={emailChanged ? 'New email not saved' : undefined}
         />
         {guard.dialog}
       </section>
 
       <Modal
         isOpen={showEmailConfirm}
-        onClose={() => { if (!profileLoading) { setShowEmailConfirm(false); setCurrentPassword(''); setProofError(null); } }}
-        title="Change your email?"
+        onClose={closeEmailChange}
+        title="Change your email"
         size="sm"
         primaryAction={{ label: 'Change email', form: 'profile-email-confirm', busy: profileLoading }}
       >
@@ -273,8 +280,20 @@ export function ProfileSection() {
           onSubmit={(event) => { event.preventDefault(); void handleConfirmEmailChange(); }}
         >
           <p className="text-sm text-zinc-300">
-            You will sign in with <span className="break-all font-medium text-zinc-100">{userEmail.trim().toLowerCase()}</span>. We will let <span className="break-all">{originalEmail}</span> know.
+            You will sign in with the new address. We will let <span className="break-words">{originalEmail}</span> know.
           </p>
+          <Input
+            id="profile-new-email"
+            label="New email"
+            type="email"
+            value={userEmail}
+            onChange={(e) => { setUserEmail(e.target.value); setEmailError(''); }}
+            placeholder="name@company.com"
+            autoComplete="email"
+            autoFocus
+            error={emailError}
+            disabled={profileLoading}
+          />
           {hasPassword ? (
             <PasswordInput
               label="Current password"
@@ -282,7 +301,6 @@ export function ProfileSection() {
               onChange={(value) => { setCurrentPassword(value); setProofError(null); }}
               placeholder="Your password now"
               autoComplete="current-password"
-              autoFocus
               showIcon={false}
               error={proofError && !proofError.signInAgain ? proofError.message : undefined}
               disabled={profileLoading}

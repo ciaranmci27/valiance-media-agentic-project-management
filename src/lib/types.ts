@@ -500,6 +500,8 @@ export interface TeamMember {
    * Lets a picker offer only people who could see the work.
    */
   project_access?: 'all' | 'member' | 'none';
+  /** When they joined the workspace. Always on the signed-in member's own entry; others' may leave it out. */
+  created_at?: string;
 }
 
 export interface FilterState {

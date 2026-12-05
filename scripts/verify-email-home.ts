@@ -1,14 +1,17 @@
 /**
- * Settings > Email from where each person stands (src/lib/email-home.ts):
- * a member with nothing yet is welcomed into the inbox wizard, a member on a
- * workspace without receiving is told who sets it up, an Admin manages team
- * inboxes without mail setup, an Owner on a fresh install gets the 3 step
- * checklist that ticks itself off and folds into one health line, and a
- * broken part (receiving, sending, an inbox) is named so the health line
- * opens on it. Pure logic; nothing touches a database.
+ * Settings > Email and the Inbox's empty state from where each person stands
+ * (src/lib/email-home.ts), one row per state in the email spec: receiving off
+ * (the Owner keeps the same buttons, each wizard starts by turning email on;
+ * everyone else gets the calm line), on with nothing, your inbox only, team
+ * inboxes only, both, a problem, broken, loading and a failed read. Both pages
+ * read the same state, so each row is checked for both. Also: the receiving
+ * setup returns only to an inbox wizard. Pure logic; nothing touches a database.
  *
  *   npm run -s test:email-home
  */
+import { EMAIL_PAGES } from '@/components/settings/settings-groups';
+import { ASSISTANT_SETUP_RETURN, receivingHref, receivingNext } from '@/components/settings/email/email-links';
+import { aiHomeHref } from '@/lib/ai-home';
 import { emailHomeState, gmailConfirmationCode, mailHostFromAddress, mailHostFromMx, mailState, type EmailHomeInput, type EmailHomeViewer, type InboxHealthFields } from '@/lib/email-home';
 
 let passed = 0;
@@ -46,144 +49,87 @@ check('a verified forward counts as receiving before real mail', mailState(inbox
 check('an error with no mail since is a problem', mailState(inbox('a', { last_received_at: '2026-12-01T08:00:00Z', last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' })) === 'problem');
 check('mail after the error clears it', mailState(inbox('a', { last_received_at: '2026-12-01T10:00:00Z', last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' })) === 'receiving');
 
-// ── A member ─────────────────────────────────────────────────────────────
-{
-  const s = state(MEMBER);
-  check('a member with nothing yet gets the welcome that starts the wizard', s.yourEmail === 'hero', s.yourEmail);
-  check('a member never sees team inboxes or mail setup', !s.teamInboxes && s.setup === 'hidden' && s.steps.length === 0);
-}
-{
-  const s = state(MEMBER, { memberships: [receiving('support')] });
-  check('a member who reads a team inbox sees their list, not the welcome', s.yourEmail === 'list' && s.sharedRead === 1, s);
-  check('their own inbox is still unconnected', s.myInbox === 'none');
-}
-{
-  const s = state(MEMBER, { relayDomain: '' });
-  check('without receiving, a member who cannot set it up is told it is not set up yet', s.yourEmail === 'blocked', s.yourEmail);
-}
-{
-  const s = state(MEMBER, { myInboxes: [inbox('mine')] });
-  check('a forward with no mail yet reads waiting', s.myInbox === 'waiting' && s.yourEmail === 'list');
-}
-{
-  const s = state(MEMBER, { myInboxes: [receiving('a'), inbox('b', { last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' })] });
-  check('with two addresses the worst one counts', s.myInbox === 'problem', s.myInbox);
-}
-{
-  const s = state(MEMBER, { myInboxes: undefined });
-  check('still loading: no welcome flashes', s.loading && s.yourEmail === 'list');
-}
-{
-  const s = state({ ...MEMBER, myInbox: false, sharedYoureIn: false });
-  check('someone who reads no mail here sees no Your email', s.yourEmail === 'hidden');
-}
+// ── Every state in the spec (email-simple-spec.md), for Settings > Email and the Inbox alike ──
+const MANAGER_NOT_OWNER = ADMIN;
+const problemInbox = (id: string) => inbox(id, { last_received_at: '2026-12-01T08:00:00Z', last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' });
+const OFF: Partial<EmailHomeInput> = { relayDomain: '' };
+/** The Inbox page reads no sending or mail rules: the same person, without those. */
+const onInboxPage = (viewer: EmailHomeViewer): EmailHomeViewer => ({ ...viewer, mailRules: false, smtp: false });
 
-// ── An Admin ─────────────────────────────────────────────────────────────
-{
-  const s = state(ADMIN, { teamInboxes: [receiving('support')] });
-  check('an Admin manages team inboxes', s.teamInboxes && s.canManageInboxes);
-  check('an Admin gets no mail setup and no checklist', s.setup === 'hidden' && s.steps.length === 0);
+type Row = { name: string; viewer: EmailHomeViewer; input: Partial<EmailHomeInput>; want: Partial<Record<'loading' | 'failed' | 'actions' | 'yourInbox' | 'myInbox' | 'team' | 'teamCount' | 'health', unknown>> };
+const ROWS: Row[] = [
+  // Receiving off: the Owner gets the same buttons (each wizard starts by turning email on); everyone else the calm line.
+  { name: 'off, Owner, nothing yet', viewer: OWNER, input: OFF, want: { failed: false, actions: 'ready', yourInbox: 'connect', team: 'manage', teamCount: 0, health: 'bottom' } },
+  { name: 'off, Admin, nothing yet', viewer: ADMIN, input: OFF, want: { failed: false, actions: 'blocked', yourInbox: 'connect', team: 'manage', teamCount: 0, health: 'hidden' } },
+  { name: 'off, Member, nothing yet', viewer: MEMBER, input: OFF, want: { failed: false, actions: 'blocked', yourInbox: 'connect', team: 'read', teamCount: 0, health: 'hidden' } },
+  // On, nothing yet.
+  { name: 'on, Owner, nothing yet', viewer: OWNER, input: {}, want: { actions: 'ready', yourInbox: 'connect', team: 'manage', teamCount: 0, health: 'bottom' } },
+  { name: 'on, Admin, nothing yet', viewer: ADMIN, input: {}, want: { actions: 'ready', yourInbox: 'connect', team: 'manage', teamCount: 0, health: 'hidden' } },
+  { name: 'on, Member, nothing yet', viewer: MEMBER, input: {}, want: { actions: 'ready', yourInbox: 'connect', team: 'read', teamCount: 0 } },
+  // On, your inbox connected, no team inbox.
+  { name: 'on, Member, own inbox waiting', viewer: MEMBER, input: { myInboxes: [inbox('mine')] }, want: { yourInbox: 'list', myInbox: 'waiting', team: 'read', teamCount: 0 } },
+  { name: 'on, Member, own inbox receiving', viewer: MEMBER, input: { myInboxes: [receiving('mine')] }, want: { yourInbox: 'list', myInbox: 'receiving', teamCount: 0 } },
+  // On, no own inbox, some team inboxes.
+  { name: 'on, Member, in a team inbox only', viewer: MEMBER, input: { memberships: [receiving('support')] }, want: { yourInbox: 'connect', team: 'read', teamCount: 1 } },
+  { name: 'on, Admin, team inboxes only', viewer: MANAGER_NOT_OWNER, input: { teamInboxes: [receiving('support'), receiving('billing')] }, want: { yourInbox: 'connect', team: 'manage', teamCount: 2 } },
+  // On, both.
+  { name: 'on, Member, both', viewer: MEMBER, input: { myInboxes: [receiving('mine')], memberships: [receiving('support')] }, want: { yourInbox: 'list', team: 'read', teamCount: 1 } },
+  { name: 'on, Owner, both', viewer: OWNER, input: { myInboxes: [receiving('mine')], teamInboxes: [receiving('support')] }, want: { yourInbox: 'list', team: 'manage', teamCount: 1, health: 'bottom' } },
+  // On, a problem.
+  { name: 'on, Member, own inbox has a problem', viewer: MEMBER, input: { myInboxes: [problemInbox('mine')] }, want: { yourInbox: 'list', myInbox: 'problem' } },
+  // Broken: the Owner's receiving read failed (a red Check at the top); nobody else reads it.
+  { name: 'broken, Owner', viewer: OWNER, input: { relayDomain: null }, want: { failed: false, health: 'top', actions: 'ready' } },
+  // Loading: nothing decided yet, so no empty state flashes.
+  { name: 'loading, Member', viewer: MEMBER, input: { myInboxes: undefined }, want: { loading: true, failed: false, yourInbox: 'list' } },
+  { name: 'loading, Owner', viewer: OWNER, input: { relayDomain: undefined }, want: { loading: true, failed: false, health: 'bottom' } },
+  // Read failed: "Couldn't load your email setup" with Retry.
+  { name: 'read failed, Member (own inbox)', viewer: MEMBER, input: { myInboxes: null }, want: { failed: true } },
+  { name: 'read failed, Member (team inboxes)', viewer: MEMBER, input: { memberships: null }, want: { failed: true } },
+  { name: 'read failed, Admin', viewer: ADMIN, input: { teamInboxes: null }, want: { failed: true } },
+  // Who: a guest (no email permission) gets nothing.
+  { name: 'Guest', viewer: { myInbox: false, sharedYoureIn: false, manageInboxes: false, receiving: false, mailRules: false, smtp: false }, input: {}, want: { yourInbox: 'hidden', team: 'hidden', health: 'hidden' } },
+];
+for (const row of ROWS) {
+  for (const [page, viewer] of [['Settings', row.viewer], ['Inbox', onInboxPage(row.viewer)]] as const) {
+    const s = state(viewer, row.input) as unknown as Record<string, unknown>;
+    const got = Object.fromEntries(Object.keys(row.want).filter((key) => page === 'Settings' || key !== 'health').map((key) => [key, s[key]]));
+    const want = Object.fromEntries(Object.entries(row.want).filter(([key]) => page === 'Settings' || key !== 'health'));
+    check(`${page}: ${row.name}`, JSON.stringify(got) === JSON.stringify(want), { got, want });
+  }
 }
 {
-  const s = state(ADMIN, { teamInboxes: [inbox('support', { last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' })] });
+  const s = state(MEMBER, { myInboxes: [problemInbox('mine')] });
+  check('a problem with your own inbox is named, so its row leads with Fix', s.problems.some((p) => p.key === 'my_inbox'), s.problems);
+}
+{
+  const s = state(ADMIN, { teamInboxes: [receiving('ok'), problemInbox('support')] });
   check('a team inbox in trouble is named as a problem', s.problems.some((p) => p.key === 'team_inbox' && p.inboxId === 'support'), s.problems);
 }
-
-// ── An Owner ─────────────────────────────────────────────────────────────
 {
-  const s = state(OWNER, { relayDomain: '', sending: { ready: false } });
-  check('a fresh install shows the Owner the checklist', s.setup === 'checklist', s.setup);
-  check('the checklist is receiving, your inbox, your first team inbox, in that order',
-    s.steps.map((step) => step.key).join(',') === 'receiving,my_inbox,team_inbox', s.steps);
-  check('receiving is the step to do first', s.next === 'receiving', s.next);
-  check('the Owner does not also get the welcome: the checklist says it', s.yourEmail === 'list', s.yourEmail);
-  check('receiving not set up is the first problem', s.problems[0]?.key === 'receiving' && s.problems[0]?.kind === 'not_set_up', s.problems);
-}
-{
-  const s = state(OWNER, { myInboxes: [receiving('mine')] });
-  check('receiving and your inbox done: the first team inbox is next', s.setup === 'checklist' && s.next === 'team_inbox', s);
-  check('done steps tick themselves off', s.steps.filter((step) => step.done).length === 2, s.steps);
-}
-{
-  const s = state(OWNER, { myInboxes: [receiving('mine')], teamInboxes: [receiving('support')] });
-  check('all three done folds into the health line', s.setup === 'health' && s.next === null, s);
-  check('nothing broken means no problems', s.problems.length === 0, s.problems);
-}
-{
-  const s = state(OWNER, { teamInboxes: [receiving('support')], skipped: ['my_inbox'] });
-  check('an Owner who skips their own inbox still gets the health line', s.setup === 'health', s);
-  check('a skipped step is not done', s.steps.find((step) => step.key === 'my_inbox')?.done === false);
-}
-{
-  const s = state(OWNER, { myInboxes: [receiving('mine')], teamInboxes: [receiving('support')], sending: { ready: false } });
-  check('sending not set up is a problem on the health line', s.setup === 'health' && s.problems.some((p) => p.key === 'sending' && p.kind === 'not_set_up'), s.problems);
-}
-{
-  const s = state(OWNER, { myInboxes: [receiving('mine')], teamInboxes: [receiving('support')], sending: null, relayDomain: null });
+  const s = state(OWNER, { relayDomain: null, sending: null });
   check('a failed read is a problem to check, never a green Working', s.problems.map((p) => `${p.key}:${p.kind}`).join(',') === 'receiving:unknown,sending:unknown', s.problems);
 }
 {
-  const s = state(OWNER, { relayDomain: null });
-  check("a failed receiving read says Couldn't check receiving, never an unticked checklist",
-    s.setup === 'error' && s.setupError === 'receiving' && s.hero === 'setup_error' && s.next === null, s);
-}
-{
-  const s = state(OWNER, { myInboxes: null });
-  check('a failed read the checklist ticks from is an error too, not a step left to do',
-    s.setup === 'error' && s.setupError === 'setup' && s.hero === 'setup_error', s);
-}
-{
-  const s = state(MEMBER, { relayDomain: null });
-  check('a member without mail setup gets no setup error', s.setup === 'hidden' && s.setupError === null && s.hero !== 'setup_error', s);
-}
-{
-  const s = state(OWNER, { teamInboxes: undefined });
-  check('still loading: the Owner sees the checklist frame, not a health line that might be wrong', s.loading && s.setup === 'checklist');
+  const s = state(OWNER, { myInboxes: [receiving('mine')], teamInboxes: [receiving('support')], sending: { ready: false } });
+  check('sending not set up is a problem on the health line, which stays at the bottom', s.health === 'bottom' && s.problems.some((p) => p.key === 'sending' && p.kind === 'not_set_up'), s);
 }
 {
   const s = state({ ...OWNER, receiving: false, mailRules: false });
-  check('someone who only manages sending gets the health line, no checklist', s.setup === 'health' && s.steps.length === 0, s);
+  check('someone who only manages sending still gets the health line', s.health === 'bottom', s.health);
+}
+{
+  const s = state(MEMBER, { relayDomain: null, myInboxes: null });
+  check('a member never sees a receiving problem, only the read that failed', s.failed && s.health === 'hidden' && s.problems.length === 0, s);
 }
 
-// ── Role x state matrix: what leads the page for each person ──────────────
-// Guests hold no inbound_email permission (role_permissions), so nothing shows and the
-// Email group is hidden from their Settings menu like any other group they cannot use.
-const GUEST: EmailHomeViewer = { myInbox: false, sharedYoureIn: false, manageInboxes: false, receiving: false, mailRules: false, smtp: false };
-const problemInbox = (id: string) => inbox(id, { last_received_at: '2026-12-01T08:00:00Z', last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' });
-type Cell = { role: string; viewer: EmailHomeViewer; state: string; input: Partial<EmailHomeInput>; hero: string | null; yourEmail: string; team: boolean; setup: string };
-const NOT_SET_UP: Partial<EmailHomeInput> = { relayDomain: '' };
-const MATRIX: Cell[] = [
-  // Guest: no email settings at all.
-  { role: 'Guest', viewer: GUEST, state: 'any', input: {}, hero: null, yourEmail: 'hidden', team: false, setup: 'hidden' },
-  // Member.
-  { role: 'Member', viewer: MEMBER, state: 'company not set up', input: NOT_SET_UP, hero: 'blocked', yourEmail: 'blocked', team: false, setup: 'hidden' },
-  { role: 'Member', viewer: MEMBER, state: 'set up, no inbox', input: {}, hero: 'connect_inbox', yourEmail: 'hero', team: false, setup: 'hidden' },
-  { role: 'Member', viewer: MEMBER, state: 'inbox waiting for first email', input: { myInboxes: [inbox('mine')] }, hero: null, yourEmail: 'list', team: false, setup: 'hidden' },
-  { role: 'Member', viewer: MEMBER, state: 'inbox receiving', input: { myInboxes: [receiving('mine')] }, hero: null, yourEmail: 'list', team: false, setup: 'hidden' },
-  { role: 'Member', viewer: MEMBER, state: 'inbox has a problem', input: { myInboxes: [problemInbox('mine')] }, hero: 'fix_my_inbox', yourEmail: 'list', team: false, setup: 'hidden' },
-  { role: 'Member', viewer: MEMBER, state: 'reads a team inbox, no own inbox', input: { memberships: [receiving('support')] }, hero: null, yourEmail: 'list', team: false, setup: 'hidden' },
-  // Admin.
-  { role: 'Admin', viewer: ADMIN, state: 'company not set up', input: NOT_SET_UP, hero: 'blocked', yourEmail: 'blocked', team: true, setup: 'hidden' },
-  { role: 'Admin', viewer: ADMIN, state: 'set up, no team inboxes', input: {}, hero: 'first_team_inbox', yourEmail: 'list', team: true, setup: 'hidden' },
-  { role: 'Admin', viewer: ADMIN, state: 'some team inboxes, no own inbox', input: { teamInboxes: [receiving('support')] }, hero: 'connect_inbox', yourEmail: 'hero', team: true, setup: 'hidden' },
-  { role: 'Admin', viewer: ADMIN, state: 'a team inbox has a problem', input: { teamInboxes: [problemInbox('support')], myInboxes: [receiving('mine')] }, hero: 'fix_team_inbox', yourEmail: 'list', team: true, setup: 'hidden' },
-  { role: 'Admin', viewer: ADMIN, state: 'everything working', input: { teamInboxes: [receiving('support')], myInboxes: [receiving('mine')] }, hero: null, yourEmail: 'list', team: true, setup: 'hidden' },
-  // Owner.
-  { role: 'Owner', viewer: OWNER, state: 'fresh install', input: { ...NOT_SET_UP, sending: { ready: false } }, hero: 'checklist', yourEmail: 'list', team: true, setup: 'checklist' },
-  { role: 'Owner', viewer: OWNER, state: 'receiving set up, nothing else', input: {}, hero: 'checklist', yourEmail: 'list', team: true, setup: 'checklist' },
-  { role: 'Owner', viewer: OWNER, state: 'everything done', input: { teamInboxes: [receiving('support')], myInboxes: [receiving('mine')] }, hero: null, yourEmail: 'list', team: true, setup: 'health' },
-  { role: 'Owner', viewer: OWNER, state: 'done, sending not set up', input: { teamInboxes: [receiving('support')], myInboxes: [receiving('mine')], sending: { ready: false } }, hero: 'fix_setup', yourEmail: 'list', team: true, setup: 'health' },
-  { role: 'Owner', viewer: OWNER, state: 'done, own inbox has a problem', input: { teamInboxes: [receiving('support')], myInboxes: [problemInbox('mine')] }, hero: 'fix_my_inbox', yourEmail: 'list', team: true, setup: 'health' },
-  { role: 'Owner', viewer: OWNER, state: 'done, a team inbox has a problem', input: { teamInboxes: [problemInbox('support')], myInboxes: [receiving('mine')] }, hero: 'fix_team_inbox', yourEmail: 'list', team: true, setup: 'health' },
-];
-for (const cell of MATRIX) {
-  const s = state(cell.viewer, cell.input);
-  const got = { hero: s.hero, yourEmail: s.yourEmail, team: s.teamInboxes, setup: s.setup };
-  const want = { hero: cell.hero, yourEmail: cell.yourEmail, team: cell.team, setup: cell.setup };
-  check(`${cell.role}, ${cell.state}`, JSON.stringify(got) === JSON.stringify(want), { got, want });
+// ── The receiving setup returns to the wizard that sent you, and nowhere else ──
+check('receiving returns to your inbox wizard', receivingNext(EMAIL_PAGES.mine) === EMAIL_PAGES.mine);
+check('receiving returns to the new team inbox wizard', receivingNext(EMAIL_PAGES.newShared) === EMAIL_PAGES.newShared);
+check('receiving returns to the assistant setup wizard (AI Agents > Your AI)', ASSISTANT_SETUP_RETURN === aiHomeHref('assistant') && receivingNext(aiHomeHref('assistant')) === aiHomeHref('assistant'));
+for (const bad of ['/ai', '/ai?tab=assistant&x=1', '/ai?tab=company', null, '', 'https://evil.test/settings/email/inbox', '//evil.test', '/settings/email/inbox?x=1', '/settings/email/inbox/../../x', '/dashboard', EMAIL_PAGES.receiving, 'javascript:alert(1)']) {
+  check(`receiving never returns to ${JSON.stringify(bad)}`, receivingNext(bad) === null, receivingNext(bad));
 }
-check('only one big welcome on any page: the inbox welcome shows only as the next step',
-  MATRIX.every((cell) => { const s = state(cell.viewer, cell.input); return s.yourEmail !== 'hero' || s.hero === 'connect_inbox'; }));
+check('a wizard links to receiving with itself as next', receivingHref(EMAIL_PAGES.mine) === `${EMAIL_PAGES.receiving}?next=${encodeURIComponent(EMAIL_PAGES.mine)}`, receivingHref(EMAIL_PAGES.mine));
 
 // ── Where mail lives ─────────────────────────────────────────────────────
 check('free mail addresses name their host', mailHostFromAddress('Sam@Gmail.com') === 'gmail' && mailHostFromAddress('a@hotmail.com') === 'microsoft'

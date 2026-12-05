@@ -1,5 +1,6 @@
 import { findGuide, guideHref } from '@/components/guides/registry';
 import type { AccessContext } from '@/lib/access-control';
+import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 
 /**
  * The guides Settings > Email and its wizards link to. The registry decides
@@ -17,7 +18,7 @@ export const EMAIL_GUIDES = {
 
 /** The quiet link in each Settings > Email card's header: the card's own guide, and the words. */
 export const EMAIL_CARD_GUIDES = {
-  yourEmail: { slug: 'my-inbox', label: 'How your inbox works' },
+  yourInbox: { slug: 'my-inbox', label: 'How your inbox works' },
   teamInboxes: { slug: 'shared-inboxes', label: 'How team inboxes work' },
 } as const;
 
@@ -37,3 +38,17 @@ export function emailGuideFor(access: AccessContext | null | undefined, managesI
   const slug = order.find((each) => findGuide(each, access));
   return slug ? guideHref(slug) : null;
 }
+
+/** The assistant setup wizard's page (AI Agents > Your AI), whose inbox step is also an inbox wizard. */
+export const ASSISTANT_SETUP_RETURN = '/ai?tab=assistant';
+
+/** The wizards the receiving setup may return to once email is on (exact paths only): an inbox needs receiving first. */
+const RECEIVING_RETURNS: readonly string[] = [EMAIL_PAGES.mine, EMAIL_PAGES.newShared, ASSISTANT_SETUP_RETURN];
+
+/** Where the receiving setup goes when it is done: one of the inbox wizards, never any other address. */
+export function receivingNext(value: string | null | undefined): string | null {
+  return value && RECEIVING_RETURNS.includes(value) ? value : null;
+}
+
+/** The receiving setup, as the first step of an inbox wizard: it comes back to that wizard when done. */
+export const receivingHref = (next: string) => `${EMAIL_PAGES.receiving}?next=${encodeURIComponent(next)}`;

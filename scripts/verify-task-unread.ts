@@ -6,6 +6,10 @@
  * all read clears many, skipping what the member cannot see. The migration
  * applies to the schema as it was and runs twice.
  *
+ * Who unread is for (lib/task-unread): only tasks assigned to me, made by me
+ * or commented on by me, only for what happened after I joined, and a card
+ * never names a key or the system as who it is from.
+ *
  * Runs on PGlite (real Postgres) over the whole real schema; nothing touches
  * a live database.
  *
@@ -15,6 +19,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { actAs, applyMigrationsFrom, createFullSchemaDatabase, schemaBeforeMigration } from './full-schema-db';
+import { isMyTask, newTaskSender, taskUnreadFor, updateSender } from '@/lib/task-unread';
+import type { Task } from '@/lib/types';
 
 const MIGRATION = '20261025011928_task_unread_updates.sql';
 const OWNER_USER = '00000000-0000-0000-0000-0000000000d1';
@@ -201,7 +207,54 @@ async function run(db: PGlite, label: string) {
     (await attempt(db, 'SELECT pm.mark_tasks_seen(array_fill($1::uuid, ARRAY[1001]))', [task])) !== null);
 }
 
+// Who unread is for: pure rules, the same ones every card, banner and filter reads.
+function whoUnreadIsFor() {
+  const me = 'member-me';
+  const sam = 'member-sam';
+  const joinedAt = '2026-11-01T00:00:00Z';
+  const viewer = { memberId: me, joinedAt };
+  const team = [{ id: me, name: 'Ciaran' }, { id: sam, name: 'Sam' }, { id: 'agent-1', name: 'Planner' }];
+  const task = (over: Partial<Task> = {}): Task => ({
+    id: 't1', project_id: 'p1', title: 'Fix the footer', description: '', status: 'todo', priority: 'medium',
+    assignee_ids: [], due_date: null, tags: [], comments: [], acceptance_criteria: [], blocked_by_ids: [],
+    created_by: sam, created_via: 'app', created_at: '2026-11-20T10:00:00Z', updated_at: '2026-11-20T10:00:00Z',
+    ...over,
+  });
+  const later = { last_at: '2026-11-21T10:00:00Z' };
+
+  check('pure: a task someone else made for someone else is never new to me',
+    taskUnreadFor(task(), viewer, { seen: false }) === null);
+  check('pure: nor changed', taskUnreadFor(task(), viewer, { seen: true, update: later }) === null);
+  check('pure: assigned to me, it is new', taskUnreadFor(task({ assignee_ids: [me] }), viewer, { seen: false }) === 'new');
+  check('pure: assigned to me and changed since I looked, it is updated',
+    taskUnreadFor(task({ assignee_ids: [me] }), viewer, { seen: true, update: later }) === 'updated');
+  check('pure: one I commented on is updated when it changes',
+    taskUnreadFor(task({ comments: [{ id: 'c1', user_id: me, text: 'On it', created_at: '2026-11-20T11:00:00Z' }] }), viewer, { seen: true, update: later }) === 'updated');
+  check('pure: one my key made is mine', isMyTask(task({ created_by: me, created_via: 'mcp' }), me));
+  check('pure: one I made in the app is never new to me',
+    taskUnreadFor(task({ created_by: me, created_via: 'app' }), viewer, { seen: false }) === null);
+  check('pure: a subtask of my task counts for me',
+    taskUnreadFor(task({ id: 's1', parent_task_id: 't1' }), viewer, { seen: true, update: later, parent: task({ assignee_ids: [me] }) }) === 'updated');
+  check('pure: a task made before I joined is not new',
+    taskUnreadFor(task({ assignee_ids: [me], created_at: '2026-10-01T00:00:00Z' }), viewer, { seen: false }) === null);
+  check('pure: a change made before I joined is not news',
+    taskUnreadFor(task({ assignee_ids: [me], created_at: '2026-10-01T00:00:00Z' }), viewer, { seen: true, update: { last_at: '2026-10-15T00:00:00Z' } }) === null);
+  check('pure: a change after I joined, on an older task, is',
+    taskUnreadFor(task({ assignee_ids: [me], created_at: '2026-10-01T00:00:00Z' }), viewer, { seen: false, update: later }) === 'updated');
+  check('pure: before tracking began a task is never new',
+    taskUnreadFor(task({ assignee_ids: [me], created_via: 'unknown' }), viewer, { seen: false }) === null);
+
+  check('pure: a new task names the person who made it', newTaskSender(task(), team, me) === 'Sam');
+  check('pure: one my own key made is Imported, never "your API key"',
+    newTaskSender(task({ created_by: me, created_via: 'mcp' }), team, me) === 'Imported');
+  check('pure: one with no one behind it is Imported', newTaskSender(task({ created_by: null, created_via: 'system' }), team, me) === 'Imported');
+  check('pure: a change names the agent behind it', updateSender({ last_member_id: 'agent-1' }, team, me) === 'Planner');
+  check('pure: my own key\'s change is mine', updateSender({ last_member_id: me }, team, me) === 'You');
+  check('pure: a system change names no one', updateSender({ last_member_id: null }, team, me) === null);
+}
+
 async function main() {
+  whoUnreadIsFor();
   {
     const db = await createFullSchemaDatabase({ schemaSql: schemaBeforeMigration(MIGRATION) });
     await db.exec('RESET ROLE');

@@ -62,7 +62,7 @@ export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
     rows.push(relay === undefined
       ? { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving', meta: 'Checking', broken: false }
       : relay === null
-        ? { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving', meta: 'Could not check receiving', broken: problem('receiving'), fix: 'Check' }
+        ? { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving', meta: "We couldn't check that the app can receive mail.", broken: problem('receiving'), fix: 'Fix' }
         : !relay
           ? { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving', meta: 'Not set up yet. Do this first: every inbox needs it.', broken: problem('receiving'), fix: 'Set up receiving' }
           : { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving', meta: <span className="break-all">Mail arrives on {relay}</span>, broken: false, summary: `Receiving on ${relay}` });

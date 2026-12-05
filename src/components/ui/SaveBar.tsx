@@ -57,7 +57,7 @@ export function SaveBar({
       role="region"
       aria-label="Unsaved changes"
       className={`flex flex-shrink-0 items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3 animate-slideInUp ${
-        placement === 'screen' ? 'sticky bottom-0 z-(--z-sticky) bg-surface-raised/95 shadow-overlay rounded-b-xl' : ''
+        placement === 'screen' ? 'sticky bottom-0 z-(--z-sticky) bg-surface-raised/95 backdrop-blur-sm rounded-b-xl' : ''
       } ${className}`}
     >
       <p className="min-w-0 truncate text-xs text-zinc-400" aria-live="polite">{message}</p>

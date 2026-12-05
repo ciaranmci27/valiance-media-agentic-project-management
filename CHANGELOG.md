@@ -9,6 +9,16 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.88 (2026-12-05)
+
+### Changed
+
+- Settings > Email shows two kinds of inbox: Your inbox (your own address, only you see it) and Team inboxes (shared, like support@). Each card's empty state is its setup; the 3-step checklist is gone. Turning on email for the company is the first step of whichever inbox wizard an Owner starts, and returns to it. The empty Inbox shows the same rows from the same state.
+- An inbox still waiting for its first email can be removed from its wizard.
+- "New" marks only tasks that are yours (assigned, created or commented on), changed after you joined. The sidebar Projects entry and the Tasks tab no longer show counts, and imported tasks never name an API key as their sender.
+- A project's board and list open on your own tasks, with "Showing your tasks · Show everyone". Your choice is kept per project, and your last choice is your default elsewhere. A link with `?assignee=me|all|<ids>` wins and is not saved.
+- Your email changes through a Change email dialog that checks the new address and your password; the save bar is for your name only and sits flush on its card.
+
 ## 2.0.87 (2026-12-05)
 
 ### Added

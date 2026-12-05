@@ -12,7 +12,7 @@ import { CopyValueButton, relativeTime } from '@/components/settings/EmailConnec
 import { currentError } from '@/components/settings/email/inbox-status';
 import { useDemo } from '@/lib/demo-context';
 import { useApp } from '@/lib/store';
-import { EMAIL_PAGES } from '@/components/settings/settings-groups';
+import { receivingHref } from '@/components/settings/email/email-links';
 import { inboxClient, inboxSettingsClient } from '@/lib/communications/inbox-client';
 import { MAIL_HOST_WORDS, gmailConfirmationCode, mailHostFromAddress, mailHostFromMx, type MailHost } from '@/lib/email-home';
 import type { InboxSettings } from '@/lib/communications/inbox-types';
@@ -373,18 +373,28 @@ export function ReceivingStatus({ inbox, testAddress }: { inbox: LiveFields; tes
 }
 
 /**
- * A wizard's first screen while the company has no mail address yet: says so
- * plainly, and gives an Owner the Set up button, anyone else the Owners to ask.
+ * The line anyone but an Owner reads while email is off, in place of a setup
+ * button: who turns it on, by name (the Settings cards, the Inbox, a wizard).
  */
-export function ReceivingNotReady({ canSetUp }: { canSetUp: boolean }) {
+export function useTurnOnLine(): string {
   const { team } = useApp();
   const owners = team.filter((m) => m.role === 'owner' && m.status !== 'suspended').map((m) => m.name);
-  const ask = owners.length === 0 ? 'an Owner' : owners.length === 1 ? owners[0] : `${owners.slice(0, -1).join(', ')} or ${owners[owners.length - 1]}`;
+  const ask = owners.length === 0 ? '' : owners.length === 1 ? owners[0] : `${owners.slice(0, -1).join(', ')} or ${owners[owners.length - 1]}`;
+  return `Email isn't turned on for the company yet. An Owner turns it on${ask ? `: ask ${ask}` : ''}.`;
+}
+
+/**
+ * An inbox wizard's first step while email is off for the company: an Owner
+ * turns it on here (the receiving setup, which comes back to this wizard when
+ * done, `next`); anyone else reads who does.
+ */
+export function ReceivingNotReady({ canSetUp, next }: { canSetUp: boolean; next: string }) {
+  const line = useTurnOnLine();
   return (
-    <EmptyState icon={<MailOpen />} title="Your company's email isn't connected yet"
+    <EmptyState icon={<MailOpen />} title={canSetUp ? 'First, turn on email for your company' : "Email isn't turned on yet"}
       description={canSetUp
-        ? 'The app needs its own mail address before anyone can forward mail to it. You set this up once for the whole company: about 2 minutes.'
-        : `An Owner sets this up once for the whole company, then you can connect your inbox here. Ask ${ask}.`}
-      action={canSetUp ? <Button size="sm" href={EMAIL_PAGES.receiving}>Set up the mail address</Button> : undefined} />
+        ? 'One time, about 2 minutes. Every inbox forwards to the address it gives you; then you carry on here.'
+        : line}
+      action={canSetUp ? <Button size="sm" href={receivingHref(next)}>Turn on email</Button> : undefined} />
   );
 }

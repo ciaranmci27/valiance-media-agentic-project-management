@@ -124,7 +124,7 @@ export default function SharedInboxesGuide() {
       id: 'set-one-up',
       title: 'Set one up',
       icon: <Settings2 />,
-      action: <Button href={GUIDE_SETUP_HREFS.sharedInbox} size="sm">Set up a team inbox</Button>,
+      action: <Button href={GUIDE_SETUP_HREFS.sharedInbox} size="sm">Add a team inbox</Button>,
       children: (
         <GuideSteps
           steps={[
@@ -202,7 +202,7 @@ function LiveSummary({ loading, failed, onRetry, inboxes, canSetUp }: {
         tone="waiting"
         label="Not in one yet"
         detail={canSetUp ? 'Set one up for your team in a few minutes.' : 'An Owner or Admin adds you to a team inbox.'}
-        action={canSetUp ? <Button href={GUIDE_SETUP_HREFS.sharedInbox} size="sm">Set up a team inbox</Button> : undefined}
+        action={canSetUp ? <Button href={GUIDE_SETUP_HREFS.sharedInbox} size="sm">Add a team inbox</Button> : undefined}
       />
     );
   }
@@ -213,7 +213,7 @@ function LiveSummary({ loading, failed, onRetry, inboxes, canSetUp }: {
     return <GuideLiveState tone="off" label={`${off.length} off`} detail={`${count} ${off.map((inbox) => inbox.name).join(', ')} ${off.length === 1 ? 'is' : 'are'} switched off.`} />;
   }
   if (waiting.length > 0) {
-    return <GuideLiveState tone="waiting" label="No mail yet" detail={`${count} ${waiting.map((inbox) => inbox.name).join(', ')} ${waiting.length === 1 ? 'is' : 'are'} waiting for the first email.`} />;
+    return <GuideLiveState tone="waiting" label="Waiting for the first email" detail={`${count} ${waiting.map((inbox) => inbox.name).join(', ')} ${waiting.length === 1 ? 'is' : 'are'} waiting for the first email.`} />;
   }
   return <GuideLiveState tone="done" label="Receiving" detail={count} />;
 }
@@ -234,7 +234,7 @@ function YourInboxes({ loading, failed, onRetry, inboxes, canSetUp }: {
         icon={<Inbox />}
         title="You're not in a team inbox yet"
         description={canSetUp ? 'Set one up and add your team.' : 'An Owner or Admin adds you, and it shows here.'}
-        action={canSetUp ? <Button href={GUIDE_SETUP_HREFS.sharedInbox} size="sm">Set up a team inbox</Button> : undefined}
+        action={canSetUp ? <Button href={GUIDE_SETUP_HREFS.sharedInbox} size="sm">Add a team inbox</Button> : undefined}
       />
     );
   }

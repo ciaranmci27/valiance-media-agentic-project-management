@@ -109,6 +109,7 @@ import {
 } from '@/lib/supabase/queries';
 import { toast } from '@/components/ui/Toast';
 import { subtasksByParent } from '@/lib/subtasks';
+import { taskUnreadFor } from '@/lib/task-unread';
 import { isTelemetryEvent } from '@/lib/agent-events';
 import { AGENT_TURNS_CACHE_TABLE } from '@/lib/agent-runs';
 import { clearReads, invalidateAllReads, invalidateTables, loadRead, useRead } from '@/lib/query-cache';
@@ -1765,6 +1766,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Subtasks: a subtask is a task with a parent, so the task list holds them.
   const subtaskMap = useMemo(() => subtasksByParent(tasks), [tasks]);
+  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const getSubtasks = (taskId: string) => subtaskMap.get(taskId) ?? [];
   const addSubtask = async (parentId: string, title: string): Promise<Task | null> => {
     const parent = tasks.find(t => t.id === parentId);
@@ -4539,11 +4541,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return true;
   };
 
+  // Only my tasks (assigned to me, made by me, or I commented) and only
+  // since I joined: lib/task-unread holds the rule.
+  const unreadViewer = { memberId: teamMemberId, joinedAt: team.find((m) => m.id === teamMemberId)?.created_at ?? null };
   const taskUnread = (task: Task): 'new' | 'updated' | null => {
     if (skipSupabase || !seenTaskIds) return null;
-    const mine = task.created_via === 'app' && task.created_by === teamMemberId;
-    if (!seenTaskIds.has(task.id) && task.created_via && task.created_via !== 'unknown' && !mine) return 'new';
-    return taskUpdates.has(task.id) ? 'updated' : null;
+    const parent = task.parent_task_id ? taskById.get(task.parent_task_id) : undefined;
+    return taskUnreadFor(task, unreadViewer, { seen: seenTaskIds.has(task.id), update: taskUpdates.get(task.id), parent });
   };
 
   const getTaskUpdate = (taskId: string) => taskUpdates.get(taskId);

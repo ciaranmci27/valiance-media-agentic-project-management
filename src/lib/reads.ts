@@ -18,7 +18,7 @@ import { toLocalDateString } from '@/lib/date-utils';
 import { inboxClient, inboxSettingsClient } from '@/lib/communications/inbox-client';
 import { comms } from '@/lib/communications/db';
 import {
-  INBOX_TABLES, type InboxMembershipList, type InboxTab, type MyInboxList, type InboxThreadDetail, type InboxThreadList, type InboxThreadSummary, type TaskSourceEmails,
+  INBOX_TABLES, type InboxMembershipList, type InboxSettingsList, type InboxTab, type MyInboxList, type InboxThreadDetail, type InboxThreadList, type InboxThreadSummary, type TaskSourceEmails,
 } from '@/lib/communications/inbox-types';
 import { listTaskFiles, taskFileCandidates, type TaskFileCandidates, type TaskFileView } from '@/lib/task-files/client';
 import { invalidateTables, peekRead, useRead, warmReads, type Read } from '@/lib/query-cache';
@@ -1972,6 +1972,24 @@ export function myInboxesRead(isDemo: boolean): Read<MyInboxList> {
     key: `my-inboxes:${isDemo ? 'demo' : 'live'}`,
     tables: ['communications.inboxes', 'communications.inbox_access'],
     load: () => inboxSettingsClient(isDemo).myInboxes(),
+  };
+}
+
+/** Every team inbox, for whoever manages them (the Inbox's empty state; Settings > Email reads the same route). */
+export function teamInboxesRead(isDemo: boolean): Read<InboxSettingsList> {
+  return {
+    key: `team-inboxes:${isDemo ? 'demo' : 'live'}`,
+    tables: ['communications.inboxes', 'communications.inbox_access', 'business_settings'],
+    load: () => inboxSettingsClient(isDemo).list(),
+  };
+}
+
+/** The company's receiving address ('' while email is off), for whoever sets it up. */
+export function relayDomainRead(isDemo: boolean): Read<string> {
+  return {
+    key: `relay-domain:${isDemo ? 'demo' : 'live'}`,
+    tables: ['business_settings'],
+    load: () => inboxSettingsClient(isDemo).relayDomain().then((data) => data.relay_domain),
   };
 }
 

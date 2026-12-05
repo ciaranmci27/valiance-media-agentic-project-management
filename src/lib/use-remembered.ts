@@ -3,7 +3,7 @@
 import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
 
 /** The saved value, when there is one this browser kept and `accept` takes. */
-function readSaved<T>(key: string, accept: (value: unknown) => value is T): { found: true; value: T } | { found: false } {
+export function readSaved<T>(key: string, accept: (value: unknown) => value is T): { found: true; value: T } | { found: false } {
   if (typeof window === 'undefined') return { found: false };
   try {
     const raw = window.localStorage.getItem(key);
@@ -12,6 +12,15 @@ function readSaved<T>(key: string, accept: (value: unknown) => value is T): { fo
     return accept(parsed) ? { found: true, value: parsed } : { found: false };
   } catch {
     return { found: false };
+  }
+}
+
+/** Saves a view choice; storage that is blocked or full only means it is not remembered. */
+export function writeSaved(key: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Not remembered.
   }
 }
 
@@ -32,11 +41,7 @@ export function useRemembered<T>(key: string, initial: T, accept: (value: unknow
   const set = useCallback<Dispatch<SetStateAction<T>>>((next) => {
     setValue((prev) => {
       const resolved = typeof next === 'function' ? (next as (p: T) => T)(prev) : next;
-      try {
-        window.localStorage.setItem(key, JSON.stringify(resolved));
-      } catch {
-        // Not remembered.
-      }
+      writeSaved(key, resolved);
       return resolved;
     });
   }, [key]);

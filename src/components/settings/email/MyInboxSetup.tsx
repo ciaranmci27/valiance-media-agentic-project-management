@@ -6,6 +6,7 @@ import { EMAIL_GUIDES } from '@/components/settings/email/email-links';
 import { Bot, Inbox, ShieldCheck } from 'lucide-react';
 import { EmailJourney } from '@/components/guides/EmailJourney';
 import { Button } from '@/components/ui/Button';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -13,7 +14,7 @@ import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
 import { CopyAddress, ForwardingGuide, ReceivingNotReady, ReceivingStatus, receivingState } from '@/components/settings/email/ForwardingGuide';
 import { aiHomeHref } from '@/lib/ai-home';
-import { useSettingsAccess } from '@/components/settings/settings-groups';
+import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-groups';
 import { useRead } from '@/lib/query-cache';
 import { myAssistantRead } from '@/lib/reads';
 import { useApp } from '@/lib/store';
@@ -54,7 +55,7 @@ const PROMISES = [
   'Stop forwarding any time, and nothing new arrives.',
 ];
 
-export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLink = EMAIL_GUIDES.myInboxFromSetup }: {
+export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLink = EMAIL_GUIDES.myInboxFromSetup, returnTo = EMAIL_PAGES.mine }: {
   /** Called from the last step; left out, the last step offers the Inbox instead. */
   onDone?: (inbox: InboxSettings) => void;
   doneLabel?: string;
@@ -62,6 +63,8 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
   intro?: boolean;
   /** The full guide's link; its Back returns to the wizard this one sits in. */
   guideLink?: string;
+  /** Where turning email on (receiving setup) comes back to: this wizard's page (an allowed receivingNext path). */
+  returnTo?: string;
 }) {
   const steps = intro ? STEPS : STEPS.filter((s) => s.key !== 'how');
   const { isDemoMode } = useDemo();
@@ -87,6 +90,7 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
   const [sorts, setSorts] = useState(true);
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   const load = useCallback(async (quiet = false) => {
     try {
@@ -146,6 +150,26 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
     }
   };
 
+  // Changed your mind before any mail arrived: the address goes, and the wizard starts again.
+  // (Once it holds mail it is turned off instead, on the connected inbox's page.)
+  const remove = async () => {
+    if (busy || !inbox) return;
+    setBusy(true);
+    setServerError(null);
+    try {
+      await client.removeMine(inbox.id);
+      announceInboxChange();
+      toast('success', `${inbox.address} removed`);
+      setInbox(null);
+      setAddress(me?.email ?? '');
+      setStep(intro ? 'how' : 'address');
+    } catch (error) {
+      setServerError(errorMessage(error, 'Could not remove it'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const saveAssistant = async () => {
     if (busy || !inbox) return;
     const handler = assistant && sorts ? assistant.id : null;
@@ -169,7 +193,7 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
   if (!loaded) return <div aria-busy="true" aria-label="Loading your inbox" className="h-64 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" />;
 
   // No company mail address yet: nothing to forward to, so say who sets it up (an inbox already made keeps going).
-  if (relay === '' && !inbox) return <ReceivingNotReady canSetUp={show.receiving} />;
+  if (relay === '' && !inbox) return <ReceivingNotReady canSetUp={show.receiving} next={returnTo} />;
 
   const index = steps.findIndex((s) => s.key === step);
   const domain = (inbox?.address ?? address).split('@')[1]?.trim() || undefined;
@@ -218,7 +242,8 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
               <ForwardingGuide personal publicAddress={inbox.address} relayAddress={inbox.routing_address} inboxId={inbox.id} receiving={receivingState(inbox) === 'receiving'} />
               <ReceivingStatus inbox={inbox} testAddress={inbox.address} />
             </div>
-            <StepFooter onBack={() => setStep('address')} onNext={() => setStep('assistant')} nextLabel={waiting ? 'Do this later' : 'Next'} />
+            <StepFooter onBack={() => setStep('address')} onNext={() => setStep('assistant')} nextLabel={waiting ? 'Do this later' : 'Next'} error={serverError}
+              extra={!inbox.last_received_at ? <Button variant="ghost" onClick={() => setConfirmRemove(true)} disabled={busy}>Remove this address</Button> : undefined} />
           </StepPanel>
         )}
 
@@ -256,6 +281,15 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
           </StepPanel>
         )}
       </div>
+      <ConfirmDialog
+        isOpen={confirmRemove}
+        onClose={() => setConfirmRemove(false)}
+        onConfirm={() => { setConfirmRemove(false); void remove(); }}
+        title={`Remove ${inbox?.address ?? 'this address'}?`}
+        message="It holds no mail yet, so nothing is lost. Stop forwarding to its relay address at your mail host too."
+        confirmLabel="Remove"
+        variant="danger"
+      />
     </div>
   );
 }

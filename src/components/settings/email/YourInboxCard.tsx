@@ -1,0 +1,83 @@
+'use client';
+
+import { UserRound } from 'lucide-react';
+import { emailCardGuide } from '@/components/settings/email/email-links';
+import { useTurnOnLine } from '@/components/settings/email/ForwardingGuide';
+import { useAuth } from '@/lib/auth-context';
+import { Button } from '@/components/ui/Button';
+import { ICONS } from '@/lib/icons';
+import { Card } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { EMAIL_PAGES } from '@/components/settings/settings-groups';
+import { ActionRow, RowList, RowsLoading, StatePill, inboxHref, type Read } from '@/components/settings/email/overview-rows';
+import { mailState, type EmailHomeState, type InboxHealthFields } from '@/lib/email-home';
+import { OWNERS_READ_PERSONAL_LINE, type MyInboxList } from '@/lib/communications/inbox-types';
+
+/**
+ * Settings > Email, Your inbox: the viewer's own address, never a team inbox
+ * (emailHomeState yourInbox). None yet: Connect your inbox (an Owner's wizard
+ * starts by turning email on while it is off; anyone else reads who does).
+ * Connected: each of their own inboxes with its state, Fix first when one
+ * has a problem. The Inbox's empty state shows the same rows (YourInboxRows).
+ */
+
+/** Problems first, so the fix is the first thing seen. */
+export const sortProblemsFirst = <T extends InboxHealthFields>(list: T[]) => [...list].sort((a, b) => Number(mailState(b) === 'problem') - Number(mailState(a) === 'problem'));
+
+/**
+ * An inbox's line under its name: the next step while it waits for its first
+ * email, else its address. Your own inbox is titled by its address already.
+ */
+export function inboxMeta(inbox: InboxHealthFields & { address: string }, own = false) {
+  const waiting = mailState(inbox) === 'waiting';
+  if (own) return waiting ? 'Send yourself a test email to check it.' : undefined;
+  return <span className="break-words">{waiting ? `Send a test email to ${inbox.address}` : inbox.address}</span>;
+}
+
+/** The viewer's own inboxes as rows, with Fix on one that has a problem: Settings and the Inbox's empty state. */
+export function YourInboxRows({ inboxes, open = true }: { inboxes: (InboxHealthFields & { address: string })[]; open?: boolean }) {
+  return (
+    <>
+      {sortProblemsFirst(inboxes).map((item) => (
+        <ActionRow key={item.id} icon={<UserRound />} title={<span className="break-words">{item.address}</span>} state={<StatePill inbox={item} />}
+          // Named by its address: a personal inbox is named after its person, and the card already says Your inbox.
+          meta={inboxMeta(item, true)}
+          actions={mailState(item) === 'problem'
+            ? <Button size="sm" href={EMAIL_PAGES.mine} aria-label="Fix your inbox">Fix</Button>
+            : open ? <>
+              {/* On a phone the state needs the room; the Guide's Open your inbox setup reaches the same page. */}
+              <span className="hidden sm:contents"><Button size="sm" variant="ghost" href={EMAIL_PAGES.mine} aria-label="Your inbox settings">Settings</Button></span>
+              <Button size="sm" variant="secondary" href={inboxHref(item.id)} aria-label="Open your inbox in Inbox">Open</Button>
+            </> : undefined} />
+      ))}
+    </>
+  );
+}
+
+export function YourInboxCard({ state, mine }: { state: EmailHomeState; mine: Read<MyInboxList> }) {
+  const { access } = useAuth();
+  const turnOnLine = useTurnOnLine();
+  // How your inbox works: in the card's header, only when this person may read that guide.
+  const inboxGuide = emailCardGuide('yourInbox', access);
+  const guideLink = inboxGuide ? <Button size="sm" variant="secondary" icon={<ICONS.guide size={14} aria-hidden="true" />} href={inboxGuide.href} aria-label={inboxGuide.label}>Guide</Button> : undefined;
+
+  return (
+    <Card fill title="Your inbox" icon={<UserRound />} id="your-inbox" description="Your own address. Only you see its mail here." action={guideLink}>
+      {state.loading || !mine ? (
+        <RowsLoading label="Loading your inbox" />
+      ) : state.yourInbox === 'connect' ? (
+        <EmptyState compact icon={<UserRound />} title="Not connected"
+          description={state.actions === 'blocked' ? turnOnLine : 'Your mail provider forwards a copy here. Your mail stays where it is.'}
+          action={state.actions === 'ready' ? <Button size="sm" href={EMAIL_PAGES.mine}>Connect your inbox</Button> : undefined} />
+      ) : (
+        // A short list sets its own height; a long one scrolls in its own area (Rule 14).
+        <div className={mine.inboxes.length > 6 ? 'card-scroll' : undefined}>
+          <RowList label="Your inbox">
+            <YourInboxRows inboxes={mine.inboxes} />
+          </RowList>
+          {mine.owners_read_personal && <p className="mt-3 text-xs text-zinc-400">{OWNERS_READ_PERSONAL_LINE}.</p>}
+        </div>
+      )}
+    </Card>
+  );
+}

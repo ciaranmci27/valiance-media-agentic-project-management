@@ -10,17 +10,23 @@ import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { IconButton } from '@/components/ui/IconButton';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
-import { LinkRow, RowList, RowsLoading, StatePill, plural, type Read } from '@/components/settings/email/overview-rows';
+import { ActionRow, LinkRow, RowList, RowsLoading, StatePill, inboxHref, plural, type Read } from '@/components/settings/email/overview-rows';
+import { inboxMeta, sortProblemsFirst } from '@/components/settings/email/YourInboxCard';
+import { useTurnOnLine } from '@/components/settings/email/ForwardingGuide';
 import { useRemembered } from '@/lib/use-remembered';
-import { mailState } from '@/lib/email-home';
-import type { InboxMember, InboxSettingsList, PersonalInboxHealth, YourAddressList } from '@/lib/communications/inbox-types';
+import type { EmailHomeState } from '@/lib/email-home';
+import type { InboxMember, InboxMembershipList, InboxSettingsList, PersonalInboxHealth, YourAddressList } from '@/lib/communications/inbox-types';
 
 /**
- * Settings > Email, for whoever manages shared inboxes (Owners and Admins):
- * every shared inbox with its address, how many read it and its state, each
+ * Settings > Email, Team inboxes (emailHomeState team). Whoever manages shared
+ * inboxes (Owners and Admins) sees every shared inbox with its address, how many read it and its state, each
  * opening its settings (who reads it, who sorts it, its rules). For Owners,
  * a quiet line on teammates' own inboxes at the bottom, and a one-time note on
  * an inbox whose people the email groups update added so nobody lost access.
+ * Anyone else sees the ones they are in, each "You're in this", or that they
+ * are in none yet: never hidden, so the two kinds of inbox are learnable.
+ * While email is off, anyone but an Owner reads who turns it on instead of
+ * the buttons.
  */
 
 /** Where an inbox's settings open on the Team inboxes page; `members` opens who reads it. */
@@ -41,26 +47,31 @@ function whoReads(members: InboxMember[] | undefined): string | null {
   return [people > 0 && plural(people, 'person', 'people'), groups > 0 && plural(groups, 'group', 'groups')].filter(Boolean).join(', ');
 }
 
-export function TeamInboxesCard({ inboxes, members, isOwner, personal, addresses, lead = false, onRetry }: {
-  inboxes: Read<InboxSettingsList>;
+export function TeamInboxesCard({ state, inboxes, memberships, members, isOwner, personal, addresses }: {
+  state: EmailHomeState;
+  /** Every team inbox, for whoever manages them (state.team 'manage'). */
+  inboxes?: Read<InboxSettingsList>;
+  /** The team inboxes this person is in (state.team 'read'). */
+  memberships?: Read<InboxMembershipList>;
   members: Record<string, InboxMember[]>;
   isOwner: boolean;
   /** Teammates' own inboxes (Owners only): left out, no line. */
   personal?: PersonalInboxHealth[];
   /** Addresses, for someone without Mail setup (where they live otherwise): left out, no line. */
   addresses?: Read<YourAddressList>;
-  /** The first team inbox is this person's next step (emailHomeState hero): the empty state leads with it. */
-  lead?: boolean;
-  onRetry: () => void;
 }) {
   const { access } = useAuth();
+  const turnOnLine = useTurnOnLine();
+  const manage = state.team === 'manage';
+  const ready = state.actions === 'ready';
   // How team inboxes work: in the card's header, only when this person may read that guide.
   const guide = emailCardGuide('teamInboxes', access);
   const [dismissed, setDismissed] = useRemembered<string[]>(DISMISSED_KEY, [], isStringList);
   // Only Owners review who the update added (the list counts them for Owners alone).
   const reviewAdded = isOwner && (inboxes?.added_by_update ?? 0) > 0;
   // An inbox with a problem comes first, so the fix is the first thing seen.
-  const list = [...(inboxes?.inboxes ?? [])].sort((a, b) => Number(mailState(b) === 'problem') - Number(mailState(a) === 'problem'));
+  const list = sortProblemsFirst(inboxes?.inboxes ?? []);
+  const theirs = sortProblemsFirst(memberships?.inboxes ?? []);
 
   const footLines: ({ href: string; label: string; value: string } | false | null | undefined)[] = [
     personal && { href: EMAIL_PAGES.personal, label: "Teammates' own inboxes", value: personal.length === 0 ? 'none connected' : `${personal.length} connected` },
@@ -74,17 +85,30 @@ export function TeamInboxesCard({ inboxes, members, isOwner, personal, addresses
       action={(
         <>
           {guide && <Button size="sm" variant="secondary" icon={<ICONS.guide size={14} aria-hidden="true" />} href={guide.href} aria-label={guide.label}>Guide</Button>}
-          <Button size="sm" variant="secondary" href={EMAIL_PAGES.newShared} icon={<Plus size={14} aria-hidden="true" />}>New inbox</Button>
+          {manage && ready && state.teamCount > 0 && <Button size="sm" variant="secondary" href={EMAIL_PAGES.newShared} icon={<Plus size={14} aria-hidden="true" />}>New inbox</Button>}
         </>
       )}>
-      {inboxes === undefined ? (
+      {state.loading || (manage ? !inboxes : !memberships) ? (
         <RowsLoading label="Loading team inboxes" />
-      ) : inboxes === null ? (
-        <EmptyState variant="error" compact title="Couldn't load team inboxes" description="Check your connection and try again." onRetry={onRetry} />
+      ) : !manage ? (
+        theirs.length === 0 ? (
+          <EmptyState compact icon={<Inbox />} title="You're not in a team inbox"
+            description="An Admin can add you." />
+        ) : (
+          <div className={theirs.length > 6 ? 'card-scroll' : undefined}>
+            <RowList label="Team inboxes you're in">
+              {theirs.map((item) => (
+                <ActionRow key={item.id} icon={<Inbox />} title={item.name} state={<StatePill inbox={item} />}
+                  meta={<>{inboxMeta(item)}<span className="block">You&apos;re in this</span></>}
+                  actions={<Button size="sm" variant="secondary" href={inboxHref(item.id)} aria-label={`Open ${item.name} in Inbox`}>Open</Button>} />
+              ))}
+            </RowList>
+          </div>
+        )
       ) : list.length === 0 ? (
-        <EmptyState compact icon={<Inbox />} title={lead ? 'Create your first team inbox' : 'No team inboxes yet'}
-          description="For support@, billing@ or any address the team shares. Choose who reads it and who sorts it: about 5 minutes."
-          action={lead ? <Button size="sm" href={EMAIL_PAGES.newShared}>Create a team inbox</Button> : undefined} />
+        <EmptyState compact icon={<Inbox />} title="No team inboxes yet"
+          description={ready ? 'For support@, billing@ or any address the team shares. Choose who reads it and who sorts it: about 5 minutes.' : turnOnLine}
+          action={ready ? <Button size="sm" href={EMAIL_PAGES.newShared}>Add a team inbox</Button> : undefined} />
       ) : (
         <div className={list.length > 6 ? 'card-scroll' : undefined}>
           <RowList label="Team inboxes">

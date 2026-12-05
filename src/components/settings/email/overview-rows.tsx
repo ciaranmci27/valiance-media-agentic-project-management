@@ -16,7 +16,7 @@ export const plural = (count: number, one: string, many: string) => `${count} ${
 /** Where an inbox opens in the Inbox. */
 export const inboxHref = (inboxId: string) => `/inbox?inbox=${encodeURIComponent(inboxId)}`;
 
-/** An inbox's state on its row: Receiving, No mail yet, Problem or Off. */
+/** An inbox's state on its row: Receiving, Waiting for the first email, Needs a fix or Off. */
 export function StatePill({ inbox }: { inbox: InboxHealthFields }) {
   const pill = MAIL_STATE_PILL[mailState(inbox)];
   return <Pill tone={pill.tone} dot>{pill.label}</Pill>;

@@ -133,12 +133,12 @@ check('a guide without a wizard ignores ?from=setup', guideBack(guideOf('company
 check('the wizards link their guide with ?from=setup', EMAIL_GUIDES.myInboxFromSetup === '/guides/my-inbox?from=setup' && EMAIL_GUIDES.sharedFromSetup === '/guides/shared-inboxes?from=setup');
 
 // Settings > Email: one quiet link per card, each to that card's own guide, by the registry's rules.
-check('Your email links Your inbox', emailCardGuide('yourEmail', member)?.href === '/guides/my-inbox' && emailCardGuide('yourEmail', member)?.label === 'How your inbox works');
+check('Your inbox links its guide', emailCardGuide('yourInbox', member)?.href === '/guides/my-inbox' && emailCardGuide('yourInbox', member)?.label === 'How your inbox works');
 check('Team inboxes links Team inboxes', emailCardGuide('teamInboxes', admin)?.href === '/guides/shared-inboxes' && emailCardGuide('teamInboxes', admin)?.label === 'How team inboxes work');
-check('a reader without a personal inbox gets no Your inbox link', emailCardGuide('yourEmail', reader) === null && !!emailCardGuide('teamInboxes', reader));
-check('no email permission: no card links', emailCardGuide('yourEmail', noEmail) === null && emailCardGuide('teamInboxes', noEmail) === null);
-check('Inbox module off: no card links, even for an Owner', emailCardGuide('yourEmail', inboxOff) === null && emailCardGuide('teamInboxes', inboxOff) === null);
-check('a guest gets no card links', emailCardGuide('yourEmail', guest) === null && emailCardGuide('teamInboxes', guest) === null);
+check('a reader without a personal inbox gets no Your inbox link', emailCardGuide('yourInbox', reader) === null && !!emailCardGuide('teamInboxes', reader));
+check('no email permission: no card links', emailCardGuide('yourInbox', noEmail) === null && emailCardGuide('teamInboxes', noEmail) === null);
+check('Inbox module off: no card links, even for an Owner', emailCardGuide('yourInbox', inboxOff) === null && emailCardGuide('teamInboxes', inboxOff) === null);
+check('a guest gets no card links', emailCardGuide('yourInbox', guest) === null && emailCardGuide('teamInboxes', guest) === null);
 check('each card guide is in the registry', Object.values(EMAIL_CARD_GUIDES).every((guide) => GUIDES.some((each) => each.slug === guide.slug)));
 
 // The AI tabs' header links, by the registry's rules.
@@ -214,10 +214,10 @@ check('iCloud steps name Settings, then Forwarding (not General)', /open Setting
 const guideButton = (size: string, href: string, label: string) => `variant="secondary" icon={<ICONS.guide size={${size}} aria-hidden="true" />} href={${href}} aria-label={${label}}>Guide</Button>`;
 const settingsFrame = readFileSync(join(root, 'src/components/settings/SettingsFrame.tsx'), 'utf8');
 check('the Settings page header links no email guide (the cards do)', !/How email works|emailGuideFor/.test(settingsFrame));
-const yourEmailCard = readFileSync(join(root, 'src/components/settings/email/YourEmailCard.tsx'), 'utf8');
-check('Your email links its guide in the card header', /emailCardGuide\('yourEmail'/.test(yourEmailCard) && yourEmailCard.includes(guideButton('14', 'inboxGuide.href', 'inboxGuide.label'))
-  && (yourEmailCard.match(/action=\{guideLink\}/g) ?? []).length === 3);
-check('Your email has no second inbox guide link in its body', !/EMAIL_GUIDES\.myInbox\b/.test(yourEmailCard));
+const yourInboxCard = readFileSync(join(root, 'src/components/settings/email/YourInboxCard.tsx'), 'utf8');
+check('Your inbox links its guide in the card header', /emailCardGuide\('yourInbox'/.test(yourInboxCard) && yourInboxCard.includes(guideButton('14', 'inboxGuide.href', 'inboxGuide.label'))
+  && (yourInboxCard.match(/action=\{guideLink\}/g) ?? []).length === 1);
+check('Your inbox has no second inbox guide link in its body', !/EMAIL_GUIDES\.myInbox\b/.test(yourInboxCard));
 const teamCard = readFileSync(join(root, 'src/components/settings/email/TeamInboxesCard.tsx'), 'utf8');
 check('Team inboxes links its guide in the card header', /emailCardGuide\('teamInboxes'/.test(teamCard) && teamCard.includes(guideButton('14', 'guide.href', 'guide.label')));
 check('Team inboxes has no second guide link in its body', !/EMAIL_GUIDES\.shared\b/.test(teamCard));

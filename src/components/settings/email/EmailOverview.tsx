@@ -6,13 +6,10 @@ import { Mail } from 'lucide-react';
 import { Card, CardRow } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { EMAIL_PAGES, settingsHrefForSection, useSettingsAccess } from '@/components/settings/settings-groups';
-import { YourEmailCard } from '@/components/settings/email/YourEmailCard';
-import { emailGuideFor } from '@/components/settings/email/email-links';
+import { YourInboxCard } from '@/components/settings/email/YourInboxCard';
 import { TeamInboxesCard } from '@/components/settings/email/TeamInboxesCard';
 import { MailSetupCard, type SmtpState } from '@/components/settings/email/MailSetupCard';
-import { EmailSetupChecklist } from '@/components/settings/email/EmailSetupChecklist';
-import { emailHomeState, type SetupStepKey } from '@/lib/email-home';
-import { useRemembered } from '@/lib/use-remembered';
+import { emailHomeState, pickRelayDomain } from '@/lib/email-home';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { inboxClient, inboxSettingsClient } from '@/lib/communications/inbox-client';
@@ -21,20 +18,18 @@ import type { InboxSenderRule } from '@/lib/communications/inbox-rules';
 import type { Read } from '@/components/settings/email/overview-rows';
 
 /**
- * Settings > Email, the mail you read first and the controls below, as where
- * this person stands says (emailHomeState: their permissions, read through
- * useSettingsAccess and never changed here, and what is set up):
- * - Your email (everyone who reads mail): a welcome into the inbox wizard
- *   while they have nothing, else their own inbox and the team inboxes they read;
- * - Team inboxes (inbound_email.manage, Owners and Admins): every shared inbox,
- *   each opening its settings;
- * - Mail setup (inbound_email.setup and smtp.manage, Owners by default): on a
- *   first run "Set up email in 3 steps" at the top, ticking itself off; then
- *   one health line at the bottom, open with the broken part first.
+ * Settings > Email, as where this person stands says (emailHomeState: their
+ * permissions, read through useSettingsAccess and never changed here, and what
+ * is set up). The Inbox's empty state reads the same state:
+ * - Your inbox (inbound_email.personal): Connect your inbox, or their own inboxes;
+ * - Team inboxes: every shared inbox for whoever manages them (inbound_email.manage),
+ *   else the ones this person is in;
+ * - the health line (inbound_email.setup and smtp.manage, Owners by default) at
+ *   the bottom, open with the broken part first; at the top when receiving
+ *   could not be checked.
+ * While receiving is off, an Owner's buttons open the wizards, which start by
+ * turning email on; anyone else reads one calm line in each card instead.
  */
-
-const SKIPPED_KEY = 'pm.email.setup-skipped';
-const isSkipList = (value: unknown): value is SetupStepKey[] => Array.isArray(value) && value.every((v) => v === 'my_inbox' || v === 'team_inbox');
 
 async function readSmtp(): Promise<SmtpState> {
   const response = await fetch('/api/smtp', { cache: 'no-store' });
@@ -86,7 +81,8 @@ export function EmailOverview() {
       });
     };
     settle(show.myInbox, () => settings.myInboxes(), setMine);
-    settle(show.sharedYoureIn, () => settings.memberships(), setMemberships);
+    // Whoever manages team inboxes sees every one, so only someone who reads them needs their own list.
+    settle(show.sharedYoureIn && !show.emailInboxes, () => settings.memberships(), setMemberships);
     settle(show.emailInboxes, () => settings.list(), setInboxes);
     settle(show.emailInboxes, () => settings.yourAddresses(), setAddresses);
     settle(show.mailRules && !isDemoMode, () => inbox.senderRules().then((data) => data.rules), setRules);
@@ -101,21 +97,28 @@ export function EmailOverview() {
     setAttempt((n) => n + 1);
   };
 
-  const [skipped, setSkipped] = useRemembered<SetupStepKey[]>(SKIPPED_KEY, [], isSkipList);
   const state = emailHomeState({
     viewer: {
       myInbox: show.myInbox, sharedYoureIn: show.sharedYoureIn, manageInboxes: show.emailInboxes,
       receiving: show.receiving, mailRules: show.mailRules, smtp: show.smtp,
     },
-    // Whichever read carries the relay domain first: receiving's own, the team inboxes' or your inbox's.
-    relayDomain: show.receiving ? relay : inboxes ? inboxes.relay_domain : mine ? mine.relay_domain : inboxes === null || mine === null ? null : undefined,
+    relayDomain: pickRelayDomain(show, { relay, teamInboxes: inboxes, myInboxes: mine }),
     myInboxes: mine ? mine.inboxes : mine,
     memberships: memberships ? memberships.inboxes : memberships,
     teamInboxes: inboxes ? inboxes.inboxes : inboxes,
     sending: smtp ? { ready: smtp.encryptionConfigured && smtp.accounts.length > 0 } : smtp,
-    skipped,
   });
-  const yourEmail = state.yourEmail !== 'hidden';
+  const health = state.health !== 'hidden' && (
+    <MailSetupCard
+      problems={state.problems}
+      relay={show.receiving ? relay : false}
+      smtp={show.smtp ? smtp : false}
+      rules={show.mailRules ? (isDemoMode ? 'demo' : rules) : false}
+      addresses={show.emailInboxes ? addresses : false}
+    />
+  );
+  const yourInbox = state.yourInbox !== 'hidden';
+  const team = state.team !== 'hidden';
 
   return (
     <div className="space-y-6">
@@ -123,69 +126,32 @@ export function EmailOverview() {
         <p role="alert" className="rounded-lg bg-amber-500/[0.14] px-4 py-3 text-sm leading-relaxed text-amber-300">{setupError}</p>
       )}
 
-      {state.setup === 'error' && (
-        // A read the checklist ticks itself from failed: say so, rather than show steps as not done.
-        <Card title="Mail setup" icon={<Mail />} id="email-setup">
-          <EmptyState variant="error" compact
-            title={state.setupError === 'receiving' ? "Couldn't check receiving" : "Couldn't check your email setup"}
-            description="Check your connection and try again." onRetry={retry} />
+      {state.health === 'top' && health}
+
+      {state.failed ? (
+        <Card title="Your email setup" icon={<Mail />} id="your-inbox">
+          <EmptyState variant="error" compact title="Couldn't load your email setup" description="Check your connection and try again." onRetry={retry} />
         </Card>
-      )}
-
-      {state.setup === 'checklist' && (
-        <EmailSetupChecklist state={state} onSkip={(key) => setSkipped((current) => [...new Set([...current, key])])} />
-      )}
-
-      {state.setup === 'health' && state.hero === 'fix_setup' && (
-        <MailSetupCard
-          problems={state.problems}
-          relay={show.receiving ? relay : false}
-          smtp={show.smtp ? smtp : false}
-          rules={show.mailRules ? (isDemoMode ? 'demo' : rules) : false}
-          addresses={show.emailInboxes ? addresses : false}
-        />
-      )}
-
-      {(yourEmail || show.emailInboxes) && (
-        <CardRow className={yourEmail && show.emailInboxes ? 'lg:grid-cols-2' : ''}>
-          {yourEmail && (
-            <YourEmailCard
-              mode={state.yourEmail}
-              guide={emailGuideFor(access, show.emailInboxes)}
-              hideConnect={state.setup === 'checklist' && state.next !== null && state.steps.some((step) => step.key === 'my_inbox' && !step.done && !step.skipped)}
-              showMine={show.myInbox}
-              showShared={show.sharedYoureIn}
-              mine={mine}
-              memberships={memberships}
-              managed={inboxes?.inboxes}
-              isOwner={isOwner}
-              onRetry={retry}
-            />
+      ) : (yourInbox || team) && (
+        <CardRow className={yourInbox && team ? 'lg:grid-cols-2' : ''}>
+          {yourInbox && (
+            <YourInboxCard state={state} mine={mine} />
           )}
-          {show.emailInboxes && (
+          {team && (
             <TeamInboxesCard
-              inboxes={inboxes}
+              state={state}
+              inboxes={state.team === 'manage' ? inboxes : undefined}
+              memberships={state.team === 'read' ? memberships : undefined}
               members={inboxes?.members ?? {}}
               isOwner={isOwner}
               personal={show.personalInboxes ? inboxes?.personal : undefined}
               addresses={mailSetup ? undefined : addresses}
-              lead={state.hero === 'first_team_inbox'}
-              onRetry={retry}
             />
           )}
         </CardRow>
       )}
 
-
-      {state.setup === 'health' && state.hero !== 'fix_setup' && (
-        <MailSetupCard
-          problems={state.problems}
-          relay={show.receiving ? relay : false}
-          smtp={show.smtp ? smtp : false}
-          rules={show.mailRules ? (isDemoMode ? 'demo' : rules) : false}
-          addresses={show.emailInboxes ? addresses : false}
-        />
-      )}
+      {state.health === 'bottom' && health}
     </div>
   );
 }

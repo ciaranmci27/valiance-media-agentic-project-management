@@ -35,7 +35,6 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Logo } from '@/components/ui/Logo';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { LivePulse } from '@/components/ui/LivePulse';
-import { useUnreadByProject } from '@/components/tasks/TaskUnread';
 import { inboxAttentionRead, inboxLandingRead, unreadNotificationsRead, useIntent, useWarmActiveProjects, useWarmProject } from '@/lib/reads';
 import { useRead, warmRead } from '@/lib/query-cache';
 import { CountBadge, type CountBadgeTone } from '@/components/ui/CountBadge';
@@ -65,7 +64,6 @@ export function Sidebar() {
   const customNavItems = useCustomNavItems();
   const brand = useBrand();
 
-  const unreadByProject = useUnreadByProject();
   // Active projects open instantly: their Overview reads are warmed after
   // boot, and again on pointing at a project here.
   const warmProject = useWarmProject();
@@ -164,7 +162,6 @@ export function Sidebar() {
   const bellCount = unreadNotifications;
   const bellRef = useRef<HTMLButtonElement>(null);
   const bell = useBell();
-  const unreadTasks = [...unreadByProject.values()].reduce((sum, n) => sum + n, 0);
   const financeEntry = financeViews(access).entry;
 
   // <name> only (Settings > Workspace > Projects): no Projects entry; the
@@ -174,19 +171,17 @@ export function Sidebar() {
   const homeProject = homeOnly ? getProject(homeOnly.id) : undefined;
   const homeViews = useProjectViews(homeProject);
   const homeActive = homeProject ? activeHomeNavTab(pathname, searchParams.get('tab'), homeProject.id, homeViews.layout, homeViews.customTabs) : null;
-  const homeUnread = homeProject ? unreadByProject.get(homeProject.id) ?? 0 : 0;
   const homeEntries: NavEntry[] = homeProject ? homeNavTabs(homeProject.id, homeViews.layout).map(({ tab, href }) => ({
     href,
     icon: homeTabIcon(tab, homeViews.customTabs),
     label: homeViews.tabLabel(tab),
     active: homeActive === tab,
-    ...(tab === 'tasks' && { count: { value: homeUnread, label: `${plural(homeUnread, 'unread task')} in ${homeProject.name}`, tone: 'brand' as const } }),
   })) : [];
   const projectsEntries: NavEntry[] = homeOnly
     ? homeEntries
     : hasPermission(access, 'projects.read') || hasPermission(access, 'projects.read_all')
-      ? [{ href: '/projects', icon: FolderKanban, label: 'Projects',
-          count: { value: unreadTasks, label: `${plural(unreadTasks, 'unread task')} across your projects`, tone: 'brand' as const } }] : [];
+      // No unread count: news about your tasks shows on their cards and the board's banner.
+      ? [{ href: '/projects', icon: FolderKanban, label: 'Projects' }] : [];
 
   const coreNavItems: NavEntry[] = [
     { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },

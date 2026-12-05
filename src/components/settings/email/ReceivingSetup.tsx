@@ -16,6 +16,7 @@ import { secretStatus, secretsRead } from '@/components/settings/secrets-data';
 import { CopyAddress } from '@/components/settings/email/ForwardingGuide';
 import { HOSTNAME_PATTERN } from '@/components/settings/email/InboxForm';
 import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-groups';
+import { receivingNext } from '@/components/settings/email/email-links';
 import { CopyValueButton } from '@/components/settings/EmailConnectChecklist';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -28,7 +29,8 @@ import type { MxStatus } from '@/lib/communications/inbox-types';
  * inbox. Choose the relay domain mail arrives on, add its MX record (copy
  * buttons, a live check that turns green), and connect the receiving key.
  * Once all three hold, it folds to one line, "Receiving is set up", with
- * Change. Saving the keys is an Owner's: they are secrets saved with the app
+ * Change. Opened from an inbox wizard (?next=, only an inbox wizard's path),
+ * it returns there once done. Saving the keys is an Owner's: they are secrets saved with the app
  * key, never handled by anyone else or by an agent.
  */
 
@@ -65,6 +67,9 @@ export function ReceivingSetup() {
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [mx, setMx] = useState<Mx>({ state: 'idle' });
+  // Opened as an inbox wizard's first step (?next=): once receiving works, carry on with that inbox.
+  const [next, setNext] = useState<string | null>(null);
+  useEffect(() => { setNext(receivingNext(new URLSearchParams(window.location.search).get('next'))); }, []);
 
   const load = useCallback(async () => {
     setLoadFailed(false);
@@ -142,7 +147,7 @@ export function ReceivingSetup() {
 
   const header = (
     <>
-      <SettingsSectionHeader icon={Inbox} title="Give the app a mail address"
+      <SettingsSectionHeader icon={Inbox} title="Turn on email for your company"
         description="Forwarding needs somewhere to forward to. This gives the app an address mail can arrive at: done once for the whole company." />
       <EmailLayers current={relay ? 2 : 1} relay={relay} />
     </>
@@ -166,7 +171,8 @@ export function ReceivingSetup() {
             <p className="mt-0.5 break-all text-xs text-zinc-400">Mail arrives on {relay}. New inboxes get an address there.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {show.emailInboxes && <Button size="sm" href={EMAIL_PAGES.newShared}>New shared inbox</Button>}
+            {next ? <Button size="sm" href={next}>{next === EMAIL_PAGES.newShared ? 'Continue to your team inbox' : next === EMAIL_PAGES.mine ? 'Continue to your inbox' : 'Continue setting up your assistant'}</Button>
+              : show.emailInboxes && <Button size="sm" href={EMAIL_PAGES.newShared}>New team inbox</Button>}
             <Button size="sm" variant="secondary" icon={<Pencil size={13} aria-hidden="true" />} onClick={() => { setEditing(true); goTo(0); }}>Change</Button>
           </div>
         </div>
@@ -265,7 +271,7 @@ export function ReceivingSetup() {
               <EmptyState compact icon={<Inbox />} title="An Owner saves the receiving key"
                 description="It is a secret saved with the app key, so only an Owner adds it. Everything else here is done." />
             )}
-            <StepFooter onBack={() => goTo(1)} onNext={() => { if (finished) { setEditing(false); goTo(0); } else router.push(EMAIL_PAGES.overview); }} nextLabel={finished ? 'Finish' : 'Finish later'} />
+            <StepFooter onBack={() => goTo(1)} onNext={() => { if (finished && next) router.push(next); else if (finished) { setEditing(false); goTo(0); } else router.push(EMAIL_PAGES.overview); }} nextLabel={finished ? (next ? 'Continue' : 'Finish') : 'Finish later'} />
           </StepPanel>
         )}
       </div>

@@ -2,7 +2,7 @@
 
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { useMemo, useRef, useState } from 'react';
-import { ChevronRight, FolderInput, LayoutGrid, LayoutTemplate, Plus } from 'lucide-react';
+import { ChevronRight, FolderInput, LayoutGrid, LayoutTemplate, Plus, UserRound } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -21,6 +21,7 @@ import { UnreadNotice, useCardUnread } from '@/components/tasks/TaskUnread';
 import { NewTaskPanel } from '@/components/tasks/NewTaskPanel';
 import { TaskMoveDialog } from '@/components/tasks/MoveTaskDialog';
 import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { TemplatePicker } from '@/components/templates/UseTemplateButton';
 import { UseTemplatePanel } from '@/components/templates/UseTemplatePanel';
 import { ProjectTemplatesPanel } from '@/components/templates/ProjectTemplatesPanel';
@@ -44,12 +45,15 @@ const NO_INITIATIVES = new Map<string, string>();
  * filters, Add task), the bulk menu for a list selection, and the views.
  * The project's Tasks tab shows every task; an initiative's Board passes a
  * predicate that keeps its tasks and the initiative new tasks start in.
- * Filters are the store's (the page resets them when it opens). Opening a
+ * Filters are the store's (the page sets them when it opens: on the
+ * viewer's own tasks or everyone's, useBoardScope). Opening a
  * task and the single-task delete confirm belong to the page, which owns
  * the task panel.
  */
-export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = null, emptyTitle = 'No tasks yet', emptyDescription, onOpenTask, onDeleteTask }: {
+export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = null, emptyTitle = 'No tasks yet', emptyDescription, mineNote = false, onOpenTask, onDeleteTask }: {
   projectId: string;
+  /** Say so while only the viewer's own tasks show, with a way to everyone's (the project's Tasks tab). */
+  mineNote?: boolean;
   /** Which of the project's tasks these views show; all of them when left out. */
   taskFilter?: (task: Task) => boolean;
   /** The initiative a new task starts in (an initiative's own board). Its board shows no initiative filter or tags. */
@@ -138,6 +142,12 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
       t.description.toLowerCase().includes(search)
     );
   }
+
+  // Exactly the viewer's own tasks, as the Tasks tab opens for most people.
+  const showingMine = mineNote && !!teamMemberId
+    && filters.assigneeIds.length === 1 && filters.assigneeIds[0] === teamMemberId;
+  const nothingMine = showingMine && !everyProjectTask.some((t) => t.assignee_ids.includes(teamMemberId!));
+  const showEveryone = () => setFilters({ ...filters, assigneeIds: [] });
 
   if (!project) return null;
 
@@ -436,6 +446,14 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
 
       <UnreadNotice tasks={allProjectTasks} />
 
+      {showingMine && !nothingMine && (
+        <p className="mb-3 flex flex-wrap items-center gap-x-1 text-xs text-zinc-400">
+          <span>Showing your tasks</span>
+          <span aria-hidden="true">·</span>
+          <Button variant="ghost" size="sm" className="!px-1.5 !py-0.5" onClick={showEveryone}>Show everyone</Button>
+        </p>
+      )}
+
       {/* Task Views */}
       {allProjectTasks.length === 0 ? (
         <EmptyCard
@@ -444,6 +462,14 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
           description={canCreateTasks
             ? emptyDescription?.canCreate ?? 'Use Add task to create the first one.'
             : emptyDescription?.cannot ?? 'Tasks for this project will list here.'}
+        />
+      ) : nothingMine ? (
+        <EmptyState
+          framed
+          icon={<UserRound />}
+          title="Nothing assigned to you here"
+          description="Tasks assigned to you in this project show here."
+          action={<Button variant="secondary" size="sm" onClick={showEveryone}>Show everyone</Button>}
         />
       ) : projectTasks.length === 0 ? (
         <div className="glass-card rounded-xl"><NoMatches>No tasks match.</NoMatches></div>
