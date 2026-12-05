@@ -8,6 +8,7 @@
 import type { CandidateReason } from './mapping';
 import type { TriageCategory } from './outreach';
 import type { SenderStanding, SenderSignal } from './sender-standing';
+import type { MailHost } from '@/lib/email-home';
 
 /**
  * Views (where a thread lives: Inbox, FYI, Updates, Codes, Filtered), then
@@ -309,6 +310,8 @@ export interface InboxMessage {
   meeting_package: MeetingPackageKind | null;
   status: MessageStatus;
   subject: string;
+  /** The Message-ID header without angle brackets: how the person's own mail finds this email; null when it arrived without one. Left out by the demo and older servers. */
+  internet_message_id?: string | null;
   received_at: string;
   sent_at: string | null;
   from: InboxPerson | null;
@@ -468,6 +471,13 @@ export interface InboxThreadDetail {
    * by the demo and older servers, where the inbox's handler decides.
    */
   reply_drafter?: { id: string; name: string } | null;
+  /**
+   * Where the inbox's own mail lives (gmail, google-workspace, microsoft,
+   * icloud, other), from its address or its domain's MX records; null when
+   * not known. Picks "Reply in Gmail" or "Reply in Outlook". Left out by the
+   * demo and older servers.
+   */
+  mail_host?: MailHost | null;
 }
 
 /** A reply the agent drafted on request: copied into a person's own mail, never sent. */

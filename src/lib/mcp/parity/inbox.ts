@@ -78,7 +78,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_inbox_thread',
     lead: 'Read one Inbox conversation as the app shows it.',
-    detail: "Every email, oldest first, with what the agent made of each (triage, plans and their items with ids, replies owed), attachments, linked tasks, the projects it is filed on, can_triage (whether you may act on it) and its newest reply draft. Bounded: the HTML part is left out where the text has the words, and long text is cut (*_truncated). A conversation in an inbox you cannot read is 404.",
+    detail: "Every email, oldest first, with what the agent made of each (triage, plans and their items with ids, replies owed), attachments, linked tasks, the projects it is filed on, can_triage (whether you may act on it), its newest reply draft, mail_host (where the inbox's own mail lives) and each email's internet_message_id. Bounded: the HTML part is left out where the text has the words, and long text is cut (*_truncated). A conversation in an inbox you cannot read is 404.",
     input: z.object({ thread_id: threadId }).strict(),
     permission: 'inbound_email.read',
     method: 'GET',

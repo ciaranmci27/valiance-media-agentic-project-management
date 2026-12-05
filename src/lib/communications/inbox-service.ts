@@ -1,4 +1,5 @@
 import { inboxAgentName, syncWaitingNotification, type PlanMessage } from './plans';
+import { realMessageId } from '@/lib/communications/email/reply-link';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { forgetStoredAnswers } from './requeued';
 import { linkMaker } from './link-maker';
@@ -10,6 +11,7 @@ import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
 import { domainOf, normalizeAddress, organizationalDomain } from './email/addresses';
 import { attachmentKind } from './attachments';
 import { normalizeContentId } from './email/display';
+import { inboxMailHost } from './email/mail-host';
 import { isPublicEmailDomain, validateClientDomain } from './email/public-domains';
 import type { CandidateReason } from './mapping';
 import { attentionCounts, CODE_PIN_MINUTES, codeIn, draftWaiting, matchesSearch, snippetOf, tabCounts, threadFlags, threadInTab, type DraftState, type InboxAttention, type MessageState, type ThreadFlags } from './inbox-view';
@@ -860,10 +862,12 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
   const thread = await loadReadableThread(ctx, threadId);
   const service = ctx.service;
   const messages = await many<Row>(comms(service).from('messages')
-    .select(`id, channel, status, subject, received_at, sent_at, text_body, html_body, new_text, is_forward, auth, auto_mail_reason, kind, topic, sort_action, sort_reason, sender_rule_id, superseded_by, reviewed_at, reviewed_by, forwarded_by_member_id, ${ROUTING_COLUMNS}`)
+    .select(`id, channel, status, subject, received_at, sent_at, text_body, html_body, new_text, is_forward, internet_message_id, auth, auto_mail_reason, kind, topic, sort_action, sort_reason, sender_rule_id, superseded_by, reviewed_at, reviewed_by, forwarded_by_member_id, ${ROUTING_COLUMNS}`)
     .eq('thread_id', thread.id).neq('status', 'receiving').order('received_at', { ascending: true }).order('id'));
   const ids = messages.map((message) => message.id as string);
   const [inbox] = await inboxSummaries(service, [thread.inbox_id]);
+  // Looked up alongside the reads below; a slow DNS answer is just "not known".
+  const mailHost = inbox?.address ? inboxMailHost(inbox.address) : Promise.resolve(null);
   const [recipients, attachments, triageRows, links, candidates, reminderRows, answerRows, meetingRow] = await Promise.all([
     readIn<Row & { message_id: string; kind: string; address: string; name: string; contact_id: string | null; position: number }>(ids, (chunk, from, to, count) =>
       ctxSelect(comms(service), 'participants', 'id, message_id, kind, address, name, contact_id, position', count).in('message_id', chunk).order('id').range(from, to)),
@@ -951,6 +955,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
       meeting_package: channel === 'meeting' ? meetingPackageOf(row.subject as string) : null,
       status,
       subject: (row.subject as string) ?? '',
+      internet_message_id: realMessageId(row.internet_message_id as string | null),
       received_at: row.received_at as string,
       sent_at: (row.sent_at as string | null) ?? null,
       from: peopleOf(id, 'from')[0] ?? null,
@@ -1088,6 +1093,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
   const canTriage = canTriageInbox(ctx) && (await inboxStanding(ctx, thread.inbox_id)).triages;
   return {
     can_triage: canTriage,
+    mail_host: await mailHost,
     id: thread.id,
     inbox: inbox ?? { id: thread.inbox_id, name: 'Inbox', address: '', enabled: true, handler: null, owner: null },
     channel: thread.channel ?? 'email',

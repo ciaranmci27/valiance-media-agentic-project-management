@@ -607,7 +607,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
               </div>
               <h2 className="text-sm font-semibold text-white">Pick a thread</h2>
               <p className="max-w-xs text-xs text-zinc-400">
-                Read the email and what the agent did with it. Reply from your own mail; nothing is sent from here.
+                Read the email and what the agent did with it.
               </p>
             </div>
           )}

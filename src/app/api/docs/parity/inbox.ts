@@ -37,7 +37,7 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/inbox/threads/:threadId', group: GROUP, scopes: READ,
-    description: 'One conversation, as the Inbox shows it: every email oldest first with its triage, attachments and linked tasks, the projects it is filed on, its plans (items with ids; each email\'s newest live plan, with summary and, when it was planned again after a send back or an answer, earlier: the plan it replaced, read only), replies owed, can_triage (whether the key\'s member may act on it) reply_draft (its newest) and reply_drafter (who writes a draft asked for here, or null). 404 for a conversation in an inbox the key cannot read. MCP: get_inbox_thread (bounded text).',
+    description: 'One conversation, as the Inbox shows it: every email oldest first with its triage, attachments and linked tasks, the projects it is filed on, its plans (items with ids; each email\'s newest live plan, with summary and, when it was planned again after a send back or an answer, earlier: the plan it replaced, read only), replies owed, can_triage (whether the key\'s member may act on it) reply_draft (its newest), reply_drafter (who writes a draft asked for here, or null) and mail_host (where the inbox\'s own mail lives: gmail, google-workspace, microsoft, icloud, other, or null when not known). Each email carries internet_message_id (its Message-ID header, without angle brackets; null when it arrived without one), how a mailbox finds it. 404 for a conversation in an inbox the key cannot read. MCP: get_inbox_thread (bounded text).',
     params: [threadParam],
   },
   {

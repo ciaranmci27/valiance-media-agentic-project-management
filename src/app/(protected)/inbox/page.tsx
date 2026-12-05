@@ -9,8 +9,8 @@ import { isModuleEnabled } from '@/lib/access-control';
 export default function InboxPage() {
   const { access } = useAuth();
   const subtitle = isModuleEnabled(access, 'agents')
-    ? 'Email about your projects, sorted by your agents. Read only: reply from your own mail.'
-    : 'Email about your projects, sorted by project. Read only: reply from your own mail.';
+    ? 'Email about your projects, sorted by your agents.'
+    : 'Email about your projects, sorted by project.';
 
   return (
     // A full-height column: the inbox fills what the header leaves, with the

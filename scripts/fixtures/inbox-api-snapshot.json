@@ -29059,6 +29059,7 @@
  "threads": [
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Billing/pa-cross@oldco.example>",
    "inbox": {
     "id": "<ids.inboxB>",
@@ -29101,6 +29102,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Across inboxes",
+     "internet_message_id": "pa-cross@oldco.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -29174,6 +29176,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Billing/two-inboxes@agency.example>",
    "inbox": {
     "id": "<ids.inboxB>",
@@ -29204,6 +29207,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Homepage banner",
+     "internet_message_id": "two-inboxes@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -29273,6 +29277,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/attach-8-again@acme-roofing.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -29318,6 +29323,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Photos and the signed quote",
+     "internet_message_id": "attach-8-again@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -29442,6 +29448,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Photos and the signed quote",
+     "internet_message_id": "attach-8@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -29566,6 +29573,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Photos and the signed quote",
+     "internet_message_id": "dead-file@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -29690,6 +29698,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Photos and the signed quote",
+     "internet_message_id": "flaky@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -29790,6 +29799,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Photos and the signed quote",
+     "internet_message_id": "old-file@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -29930,6 +29940,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -29984,6 +29995,7 @@
      "meeting_package": null,
      "status": "needs_human",
      "subject": "RE: Invoice question",
+     "internet_message_id": "BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -30078,6 +30090,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -30141,6 +30154,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Re: Homepage banner",
+     "internet_message_id": "CAF2xGmail-reply-1@mail.gmail.com",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -30292,6 +30306,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "RE: Re: [EXTERNAL] Homepage banner",
+     "internet_message_id": "followup-2@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -30372,6 +30387,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Homepage banner",
+     "internet_message_id": "forwarded@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -30444,6 +30460,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Homepage banner",
+     "internet_message_id": "orig-1@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -30530,6 +30547,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Re: Homepage banner",
+     "internet_message_id": "pa-reply@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -30596,6 +30614,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Homepage banner",
+     "internet_message_id": "two-inboxes@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -30668,6 +30687,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Homepage banner",
+     "internet_message_id": "upper@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -30756,6 +30776,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/client-footer-1@birchpartners.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -30807,6 +30828,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "New landing page for the spring sale",
+     "internet_message_id": "client-footer-1@birchpartners.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -30887,6 +30909,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/cs-desk@gmail.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -30944,6 +30967,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Through the desk",
+     "internet_message_id": "cs-desk@gmail.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -31023,6 +31047,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/cs-one@gmail.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -31073,6 +31098,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Leaky tap quote",
+     "internet_message_id": "cs-one@gmail.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -31152,6 +31178,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/cs-two@gmail.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -31209,6 +31236,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Side gig invoice",
+     "internet_message_id": "cs-two@gmail.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -31288,6 +31316,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-agent@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -31318,6 +31347,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: New homepage copy",
+     "internet_message_id": "fw-agent@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -31391,6 +31421,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-apple@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -31441,6 +31472,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: Logo feedback",
+     "internet_message_id": "fw-apple@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -31524,6 +31556,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-client@cliffbuilders.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -31574,6 +31607,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: Hosting renewal",
+     "internet_message_id": "fw-client@cliffbuilders.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -31651,6 +31685,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-desk@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -31701,6 +31736,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: Desk copy",
+     "internet_message_id": "fw-desk@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -31784,6 +31820,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-eml@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -31834,6 +31871,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: Invoice question",
+     "internet_message_id": "fw-eml@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -31930,6 +31968,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-far@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -31980,6 +32019,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: Launch plan",
+     "internet_message_id": "fw-far@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -32052,6 +32092,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-gmail@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -32102,6 +32143,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Fwd: New homepage copy",
+     "internet_message_id": "fw-gmail@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -32199,6 +32241,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-html@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -32249,6 +32292,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: Photos",
+     "internet_message_id": "fw-html@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -32332,6 +32376,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-outlook@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -32382,6 +32427,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "FW: Kickoff notes",
+     "internet_message_id": "fw-outlook@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -32465,6 +32511,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-prospect@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -32495,6 +32542,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Fwd: Marketing and DTC help",
+     "internet_message_id": "fw-prospect@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -32575,6 +32623,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Re: Marketing and DTC help",
+     "internet_message_id": "prospect-reply@prospect.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -32659,6 +32708,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-suspended@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -32689,6 +32739,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: New homepage copy",
+     "internet_message_id": "fw-suspended@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -32762,6 +32813,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-unknown@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -32804,6 +32856,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: Cold pitch",
+     "internet_message_id": "fw-unknown@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -32887,6 +32940,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fw-unverified@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -32920,6 +32974,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Fwd: New homepage copy",
+     "internet_message_id": "fw-unverified@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -32983,6 +33038,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/fwd-3@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -33013,6 +33069,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Fwd: Site down?",
+     "internet_message_id": "fwd-3@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -33108,6 +33165,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/guess@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -33150,6 +33208,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Question about the site",
+     "internet_message_id": "guess@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -33230,6 +33289,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/html-only-4@mail.gmail.com>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -33267,6 +33327,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "New logo files",
+     "internet_message_id": "html-only-4@mail.gmail.com",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -33359,6 +33420,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/oversized-10@birchpartners.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -33410,6 +33472,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Drone footage for the site",
+     "internet_message_id": "oversized-10@birchpartners.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -33498,6 +33561,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Drone footage for the site",
+     "internet_message_id": "oversized-10b@birchpartners.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -33603,6 +33667,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/own-domain@acme-roofing.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -33648,6 +33713,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Domain catch-all",
+     "internet_message_id": "own-domain@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -33727,6 +33793,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/pa-cross@oldco.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -33769,6 +33836,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Across inboxes",
+     "internet_message_id": "pa-cross@oldco.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -33842,6 +33910,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/pa-new@acme-roofing.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -33911,6 +33980,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Rebrand kickoff notes",
+     "internet_message_id": "pa-new@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34004,6 +34074,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/pa-shelved@oldco.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -34046,6 +34117,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Are you still there?",
+     "internet_message_id": "pa-shelved@oldco.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34119,6 +34191,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/pa-two-a@oldco.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -34161,6 +34234,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Two addresses A",
+     "internet_message_id": "pa-two-a@oldco.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34234,6 +34308,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/pa-two-b@oldco.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -34276,6 +34351,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Two addresses B",
+     "internet_message_id": "pa-two-b@oldco.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34349,6 +34425,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/public-domain@acme-roofing.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -34394,6 +34471,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Personal",
+     "internet_message_id": "public-domain@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34478,6 +34556,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/quiet@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -34508,6 +34587,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Pitch decks for this week",
+     "internet_message_id": "quiet@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34607,6 +34687,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/related@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -34649,6 +34730,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Thanks for the copy",
+     "internet_message_id": "related@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34739,6 +34821,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/settle-1@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -34769,6 +34852,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Which plan?",
+     "internet_message_id": "settle-1@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34852,6 +34936,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Re: Which plan?",
+     "internet_message_id": "settle-2@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -34939,6 +35024,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/stranger@unknown-co.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -34969,6 +35055,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Question about our site",
+     "internet_message_id": "stranger@unknown-co.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -35042,6 +35129,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/team-cc-two@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -35099,6 +35187,7 @@
      "meeting_package": null,
      "status": "handled",
      "subject": "Joint call",
+     "internet_message_id": "team-cc-two@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -35190,6 +35279,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/team-cc@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -35240,6 +35330,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Next steps on the site",
+     "internet_message_id": "team-cc@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -35317,6 +35408,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/tt-1@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -35367,6 +35459,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Weekly update",
+     "internet_message_id": "tt-1@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -35439,6 +35532,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Re: Weekly update",
+     "internet_message_id": "tt-3@verastudio.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -35522,6 +35616,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/tt-2@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -35572,6 +35667,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Weekly update",
+     "internet_message_id": "tt-2@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -35644,6 +35740,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/unlisted@acme-roofing.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -35689,6 +35786,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Invoice question",
+     "internet_message_id": "unlisted@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -35773,6 +35871,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/verify-10@agency.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -35803,6 +35902,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Inbox check VM-7K2Q",
+     "internet_message_id": "verify-10@agency.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {
@@ -35866,6 +35966,7 @@
   },
   {
    "can_triage": true,
+   "mail_host": null,
    "id": "<thread:Planner/your-address@acme-roofing.example>",
    "inbox": {
     "id": "<ids.inboxA>",
@@ -35911,6 +36012,7 @@
      "meeting_package": null,
      "status": "new",
      "subject": "Seminar banner",
+     "internet_message_id": "your-address@acme-roofing.example",
      "received_at": "<time>",
      "sent_at": "<time>",
      "from": {

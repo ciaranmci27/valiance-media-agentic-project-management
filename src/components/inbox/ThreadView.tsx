@@ -9,7 +9,7 @@ import { appLocale } from '@/lib/region';
 import Link from 'next/link';
 import {
   AlertTriangle, ArrowDown, ArrowLeft, AlignLeft, Bell, Bot, Check, CheckCircle2, ChevronDown, Copy, Download, ExternalLink, Eye, FileText, Filter, Flame, Forward, Hash, HelpCircle, History, Image as ImageIcon, Inbox, MoreHorizontal,
-  CircleSlash, CornerUpLeft, FolderInput, Link2, ListChecks, Loader2, MessageSquare, MessageSquareReply, Paperclip, PenLine, Plus, RefreshCw, RotateCcw, ShieldOff, Square, SquareCheck, Tag, Trash2, Undo2, Unlink, Video, X,
+  CircleSlash, CornerUpLeft, FolderInput, Link2, ListChecks, Loader2, MessageSquare, MessageSquareReply, Paperclip, PenLine, Plus, RefreshCw, Reply, RotateCcw, ShieldOff, Square, SquareCheck, Tag, Trash2, Undo2, Unlink, Video, X,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -29,6 +29,7 @@ import { INBOX_TABLES, MEETING_PACKAGE_LABELS, skippedReasonLabel, type AgentWor
 import { hasQuotedHtml, inlineImageIds, linkParts, opensAsHtml } from '@/lib/communications/email/display';
 import { FilePreviewModal } from '@/components/ui/FilePreviewModal';
 import { outreachReason } from '@/lib/communications/outreach';
+import { replyLink, type ReplyLink } from '@/lib/communications/email/reply-link';
 import { EmailBodyFrame } from './EmailBodyFrame';
 import { ProjectChips, ThreadStateDot, SenderStandingNote, SenderWarningPill, formatBytes, formatFullTime, formatListTime } from './inbox-badges';
 import { ThreadProjectDialog } from './ThreadProjectDialog';
@@ -1145,6 +1146,14 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
                   busy={busy !== null}
                   onDownload={(attachment) => void downloadAttachment(attachment)}
                   draft={draftUnderNewest && message.id === newestId ? cardDraft : undefined}
+                  reply={message.channel === 'meeting' ? null : replyLink({
+                    inboxAddress: detail.inbox.address,
+                    mailHost: detail.mail_host,
+                    internetMessageId: message.internet_message_id,
+                    subject: message.subject,
+                    replyTo: (message.original_sender ?? message.from)?.address,
+                    ownCopy: !!detail.inbox.owner && detail.inbox.owner.id === teamMemberId && !message.is_forward,
+                  })}
                 />
               </li>
             );
@@ -1441,7 +1450,7 @@ function EmailText({ text }: { text: string }) {
   );
 }
 
-function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent, onMoveToInbox, onAlwaysFilter, onRule, onSenderCheck, decision, inMeetingCard, onDownload, onPreview, draft }: {
+function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent, onMoveToInbox, onAlwaysFilter, onRule, onSenderCheck, decision, inMeetingCard, onDownload, onPreview, draft, reply }: {
   /** "This is really them" or "Report as fake", for people who may act on the thread. */
   onSenderCheck?: (verdict: 'real' | 'fake' | 'undo') => void;
   message: InboxMessage;
@@ -1464,6 +1473,8 @@ function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent
   inMeetingCard?: boolean;
   /** The reply draft that answers this email, shown inside the agent's card. */
   draft?: CardDraft;
+  /** Opens this email, or a reply to it, in the person's own mail: the Inbox never sends. */
+  reply?: ReplyLink | null;
   onDownload: (attachment: InboxAttachment) => void;
   onPreview?: (attachment: InboxAttachment) => void;
 }) {
@@ -1571,6 +1582,14 @@ function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent
           {!meetingPackage && <SenderStandingNote trust={message.trust} sender={message.from} onCheck={onSenderCheck} />}
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">
+          {reply && (
+            // Phones show the icon alone; the name stays on the link for screen readers.
+            <Button size="sm" variant="ghost" className="!-my-1 !px-2 !py-1" href={reply.href} aria-label={reply.label}
+              {...(reply.newTab ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+              icon={<Reply size={12} aria-hidden="true" />}>
+              <span className="hidden sm:inline">{reply.label}</span>
+            </Button>
+          )}
           <time dateTime={message.received_at} className="hidden text-xs tabular-nums text-zinc-400 sm:block">{formatFullTime(message.received_at)}</time>
           <Tooltip content={meetingPackage ? 'Copy meeting ID' : 'Copy email ID'}>
             <button

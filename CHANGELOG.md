@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.89 (2026-12-05)
+
+### Added
+
+- Each email in an Inbox thread has Reply in Gmail, Reply in Outlook or Reply in your mail. Gmail opens the exact email on your own inbox; a team inbox, a forward or Outlook opens a reply to the sender with "Re: <subject>"; anything else uses your mail app.
+- API and MCP: a thread's emails carry `internet_message_id` (null when the email arrived without one), and the thread carries `mail_host` (gmail, google-workspace, microsoft, icloud, other, or null).
+
+### Changed
+
+- The Inbox says "read only" once, at the foot of a thread.
+
 ## 2.0.88 (2026-12-05)
 
 ### Changed
