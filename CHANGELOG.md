@@ -9,6 +9,11 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.92 (2026-12-05)
+
+### Changed
+- Core checks pass again: quick search (`/api/v1/search`, `/api/workspace/search`) is listed as always on, because it covers tasks, projects, people, contacts and email and each group already follows its own module switch. Since 2.0.90 the module-guards test failed on these two routes, so an install's update pull request showed failed checks.
+
 ## 2.0.91 (2026-12-05)
 
 ### Changed

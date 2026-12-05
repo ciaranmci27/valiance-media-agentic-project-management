@@ -238,6 +238,9 @@ export const CORE_ROUTES: string[] = [
   'api/storage/file',
   // The notice about a comment or file just added, written by the server from the record.
   'api/workspace/announce',
+  // Quick search across tasks, projects, people, contacts and email: each group asks for its own
+  // permission through accessAllows, which follows the module switch (lib/api/workspace-search.ts).
+  'api/v1/search', 'api/workspace/search',
   // How long new agent keys last (Owner only), with AI agents on or off.
   'api/workspace/key-settings',
   // The audit log: Settings > Security (Owner only) and its export (audit.export).
