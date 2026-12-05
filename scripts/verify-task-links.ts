@@ -128,7 +128,11 @@ for (const [name, link] of Object.entries(LINKS)) {
   check(`${name}: schema.sql ends with the same definition`, bodyOf(schema, name) === now);
 }
 const banner = '-- ============================================================\n-- TASK LINKS (20261206600000_task_links.sql)\n-- ============================================================\n';
-check('schema.sql ends with the migration under its banner', schema.endsWith(banner + mine));
+// Found by its banner: later migrations add their own sections after it.
+const at = schema.indexOf(banner);
+const section = at < 0 ? '' : schema.slice(at + banner.length, at + banner.length + mine.length);
+const next = at < 0 ? '' : schema.slice(at + banner.length + mine.length);
+check('schema.sql carries the migration under its banner', at >= 0 && section === mine && (next === '' || next.startsWith('\n-- ====') || next.startsWith('-- ====')));
 
 if (failures.length) {
   console.error(`task-links: ${failures.length} failed, ${passed} passed`);

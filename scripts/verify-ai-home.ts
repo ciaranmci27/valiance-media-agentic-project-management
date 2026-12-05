@@ -180,6 +180,13 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('an agent sees nothing', !aiHomeAccess({ ...base, role: 'agent', manageAgents: true }).entry);
   check('with AI agents off nobody sees the AI home', !aiHomeAccess({ ...base, role: 'owner', manageAgents: true, agentsOn: false }).entry);
   check('a part someone cannot see falls back to their first', aiTabFrom('setup', member) === 'assistant' && aiTabFrom(null, member) === 'assistant' && aiTabFrom('company', manager) === 'company' && aiTabFrom(null, owner) === 'assistant');
+  // Budgets: whoever manages AI budgets (agents.budgets), with the AI agents module on; not tied to managing agents.
+  check('budgets: shown to someone who manages AI budgets', aiHomeAccess({ ...base, role: 'admin', manageBudgets: true }).budgets === true
+    && aiHomeAccess({ ...base, role: 'owner', manageAgents: true, manageBudgets: true }).budgets === true);
+  check('budgets: hidden without the permission, even for someone who manages agents', !aiHomeAccess({ ...base, role: 'admin', manageAgents: true }).budgets && !member.budgets);
+  check('budgets: hidden with AI agents off, and never for an agent', !aiHomeAccess({ ...base, role: 'owner', manageBudgets: true, agentsOn: false }).budgets
+    && !aiHomeAccess({ ...base, role: 'agent', manageBudgets: true }).budgets);
+  check('budgets: ?tab=budgets opens it only for who sees it', aiTabFrom('budgets', aiHomeAccess({ ...base, role: 'admin', manageBudgets: true })) === 'budgets' && aiTabFrom('budgets', member) === 'assistant');
 }
 
 // ── Needs you: every source, each thing once, counts that agree ─────────

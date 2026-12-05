@@ -12,6 +12,7 @@ import { SETTINGS_ENDPOINTS } from './settings';
 import { APP_CHAT_ENDPOINTS } from './app-chat';
 import { IMPORT_ENDPOINTS } from './import';
 import { APP_CHAT_FILES_ENDPOINTS } from './app-chat-files';
+import { BUDGETS_ENDPOINTS } from './budgets';
 
 /** The API and MCP parity routes (2026-11-27), one file per area. Each names its own scopes. */
 export const PARITY_ENDPOINTS: EndpointDoc[] = [
@@ -28,4 +29,5 @@ export const PARITY_ENDPOINTS: EndpointDoc[] = [
   ...APP_CHAT_ENDPOINTS,
   ...IMPORT_ENDPOINTS,
   ...APP_CHAT_FILES_ENDPOINTS,
+  ...BUDGETS_ENDPOINTS,
 ];

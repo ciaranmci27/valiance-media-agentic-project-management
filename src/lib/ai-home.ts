@@ -17,6 +17,8 @@ import { BLOCKED_COMMENT_PREFIX, type BlockedCommentSignal } from '@/lib/autonom
  *    manage agents; and company knowledge (?view=knowledge), what every
  *    person and agent here should know, which every member but a guest
  *    reads (the only view for those who do not manage agents).
+ *  - Budgets (?tab=budgets): monthly AI budgets for roles, people and
+ *    agents, and this month's standing, for whoever manages AI budgets.
  *  - Setup (?tab=setup): assistants on or off and who gets one, the agent
  *    service, chat apps and a pointer to keys. Owners.
  *
@@ -28,7 +30,7 @@ import { BLOCKED_COMMENT_PREFIX, type BlockedCommentSignal } from '@/lib/autonom
 export const AI_HOME = '/ai';
 export const HIRE_HREF = '/ai/agents/new';
 
-export const AI_TABS = ['assistant', 'company', 'setup'] as const;
+export const AI_TABS = ['assistant', 'company', 'budgets', 'setup'] as const;
 export type AiTab = (typeof AI_TABS)[number];
 
 export const COMPANY_VIEWS = ['agents', 'runs', 'analytics', 'knowledge'] as const;
@@ -103,6 +105,8 @@ export interface AiHomeViewer {
   assistantsOn: boolean;
   /** agents.manage */
   manageAgents: boolean;
+  /** agents.budgets (left out: no). */
+  manageBudgets?: boolean;
 }
 
 export interface AiHomeAccess {
@@ -116,6 +120,8 @@ export interface AiHomeAccess {
   company: boolean;
   /** Company AI's agents, Needs you, runs and analytics: people who manage agents. */
   companyAgents: boolean;
+  /** Budgets: monthly AI budgets and this month's standing, for whoever manages AI budgets. */
+  budgets: boolean;
   setup: boolean;
 }
 
@@ -124,17 +130,19 @@ export interface AiHomeAccess {
  * an assistant (Owners turn them back on from Setup); the part still holds
  * the AI tools a person connects and what agents wait on them for. Company
  * AI's agents are for people who manage agents; its knowledge for every
- * person but a guest (as the server reads it). Setup is for Owners. Nothing
+ * person but a guest (as the server reads it). Budgets are for whoever
+ * manages AI budgets (agents.budgets). Setup is for Owners. Nothing
  * shows while the AI agents module is off.
  */
 export function aiHomeAccess(viewer: AiHomeViewer): AiHomeAccess {
   const person = !!viewer.role && viewer.role !== 'agent';
-  if (!viewer.agentsOn || !person) return { entry: false, assistant: false, assistantContent: false, company: false, companyAgents: false, setup: false };
+  if (!viewer.agentsOn || !person) return { entry: false, assistant: false, assistantContent: false, company: false, companyAgents: false, budgets: false, setup: false };
   const assistant = true;
   const company = viewer.role !== 'guest';
   const companyAgents = company && viewer.manageAgents;
+  const budgets = viewer.manageBudgets === true;
   const setup = viewer.role === 'owner';
-  return { entry: assistant || company || setup, assistant, assistantContent: viewer.assistantsOn, company, companyAgents, setup };
+  return { entry: assistant || company || setup, assistant, assistantContent: viewer.assistantsOn, company, companyAgents, budgets, setup };
 }
 
 // ── Where this person stands with AI ────────────────────────────────────

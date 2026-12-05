@@ -592,6 +592,8 @@ export function settingsSummary(schema: readonly SettingsField[], values: Settin
 export const NEVER_AGENT_SCOPES: readonly PermissionKey[] = [
   'meetings.write', 'agent_events.export', 'audit.export', 'context.memory', 'assistants.provision', 'agents.host', 'settings.manage',
   'inbound_email.personal', 'compensation.manage', 'payouts.manage',
+  // An agent never raises its own cap (or anyone's): budgets are people's (403 people_only).
+  'agents.budgets',
 ];
 /** Scopes that let a key set up other keys and webhooks: shown with a warning. */
 export const SENSITIVE_SCOPES: readonly PermissionKey[] = ['api_keys.manage_all', 'webhooks.manage', 'credentials.manage', 'credentials.reveal_shared', 'invoices.manage', 'invoices.record_payments'];

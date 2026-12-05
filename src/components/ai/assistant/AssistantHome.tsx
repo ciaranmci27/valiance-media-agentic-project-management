@@ -16,7 +16,9 @@ import { aiHomeHref } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { myIdentitiesRead } from '@/lib/reads';
+import { myAiBudgetRead, myIdentitiesRead } from '@/lib/reads';
+import { myBudgetLine, myBudgetPill } from '@/lib/ai-budgets-ui';
+import type { AiBudgetUsage } from '@/lib/ai-budgets';
 import {
   BROKEN_WORDS, fixerWords, HOLD_WORDS, HOST_DOWN_WORDS, PERSON_STATE_WORDS, type BrokenReason, type HoldReason, type MyAssistantView,
 } from '@/lib/assistant';
@@ -54,6 +56,8 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
   const { access } = useAuth();
   const isOwner = access?.role === 'owner';
   const identities = useRead(myIdentitiesRead(isDemoMode)).data;
+  // Your AI budget this month (you with your assistants): shown from 80%.
+  const budget = useRead(myAiBudgetRead(isDemoMode)).data?.budget ?? null;
   const label = view.label || 'Assistant';
   const switches = assistant.preferences.switches;
   const enabledChats = useMemo(() => view.connections.filter((connection) => connection.enabled), [view.connections]);
@@ -86,7 +90,7 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
   if (!progress.finished) {
     return (
       <div className="space-y-6">
-        <StatusLines assistant={assistant} isOwner={isOwner} problemsOnly />
+        <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} problemsOnly />
         {hasNeeds && needs}
         {hasUpdates && updates}
         <AssistantSetupWizard view={view} assistant={assistant} progress={progress} label={label} isDemo={isDemoMode} />
@@ -100,7 +104,7 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
     <div className="space-y-6">
       {needs}
       {updates}
-      <StatusLines assistant={assistant} isOwner={isOwner} />
+      <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} />
       <HowToUseMe
         agent={{ id: assistant.id, name: assistant.name }}
         does={does}
@@ -131,9 +135,12 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
  * One line of state, and when it is not working or on hold, why and who fixes
  * it. `problemsOnly` (during setup) leaves out the state line: the wizard
  * already names the assistant, and "Not working" before it is set up only confuses.
+ * From 80% of your AI budget, a pill on the state line and one line of how
+ * much is used and when it starts again (lib/ai-budgets-ui).
  */
-function StatusLines({ assistant, isOwner, problemsOnly = false }: { assistant: Assistant; isOwner: boolean; problemsOnly?: boolean }) {
+function StatusLines({ assistant, isOwner, budget, problemsOnly = false }: { assistant: Assistant; isOwner: boolean; budget: AiBudgetUsage | null; problemsOnly?: boolean }) {
   const broken = assistant.state === 'broken';
+  const budgetPill = budget ? myBudgetPill(budget) : null;
   return (
     <>
       {!problemsOnly && <p className="flex items-center gap-2 text-sm text-zinc-400">
@@ -142,7 +149,14 @@ function StatusLines({ assistant, isOwner, problemsOnly = false }: { assistant: 
         <span className="font-medium text-zinc-200">{assistant.name}</span>
         <span aria-hidden="true">·</span>
         <span>{PERSON_STATE_WORDS[assistant.state]}</span>
+        {budgetPill && <Pill tone={budgetPill.tone} dot>{budgetPill.label}</Pill>}
       </p>}
+      {budget && budgetPill && (
+        <p role="status" className="flex flex-wrap items-center gap-2 text-sm text-zinc-400">
+          {problemsOnly && <Pill tone={budgetPill.tone} dot>{budgetPill.label}</Pill>}
+          <span>{myBudgetLine(budget)}</span>
+        </p>
+      )}
       {/* During setup a broken connection is not an alarm: the person has not met it yet and
           cannot fix it. A calm note says who is on it and that setup can go on meanwhile. */}
       {broken && assistant.reason && problemsOnly && (

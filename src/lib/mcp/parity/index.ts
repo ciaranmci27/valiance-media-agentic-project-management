@@ -13,6 +13,7 @@ import { EMAIL_TOOLS } from './email';
 import { SETTINGS_TOOLS } from './settings';
 import { APP_CHAT_TOOLS } from './app-chat';
 import { IMPORT_TOOLS } from './import';
+import { BUDGETS_TOOLS } from './budgets';
 
 /**
  * The tools that close the API and MCP parity gaps (2026-11-27), one file per
@@ -36,4 +37,5 @@ export const PARITY_TOOLS: PmTool[] = [
   ...SETTINGS_TOOLS,
   ...APP_CHAT_TOOLS,
   ...IMPORT_TOOLS,
+  ...BUDGETS_TOOLS,
 ];

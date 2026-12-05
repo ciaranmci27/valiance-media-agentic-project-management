@@ -69,8 +69,10 @@ async function migrationChecks() {
   await old.exec('RESET ROLE');
   const agent = (await old.query<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Old', 'old@example.com', 'agent') RETURNING id")).rows[0].id;
   await old.query('INSERT INTO pm.agent_limits (agent_id, budget_usd) VALUES ($1, 20)', [agent]);
-  await applyMigrationsFrom(old, MIGRATION);
+  // Once more first, then every migration from it in order (each twice): a later one that
+  // replaces the same function (20261206700000_ai_budgets.sql) must still run last.
   await old.exec(MIGRATION_SQL);
+  await applyMigrationsFrom(old, MIGRATION);
   const kept = (await old.query<Loose>('SELECT budget_usd, write_rate_per_minute, send_rate_per_minute FROM pm.agent_limits WHERE agent_id = $1', [agent])).rows[0];
   check('upgrade: an agent from before keeps its limits and gains no new ones; running it twice is safe', Number(kept.budget_usd) === 20 && kept.write_rate_per_minute === null && kept.send_rate_per_minute === null, kept);
   const fresh = await createFullSchemaDatabase();

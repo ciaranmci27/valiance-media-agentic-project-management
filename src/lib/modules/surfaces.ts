@@ -156,6 +156,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'chat_connection_agents', 'chat_channel_routes',
       // Per-agent limits and the per-agent request windows.
       'agent_limits', 'agent_rate_limit_windows', 'agent_write_windows',
+      // Monthly AI budgets by role, person or agent, and each budget's month (its 80% and 100% notices).
+      'ai_budgets', 'ai_budget_periods',
       // What an AI setup session asked for that waits on its Owner's yes.
       'ai_setup_confirms',
       // A subtask an agent handed to another, and an Owner's own agent profiles and templates.
@@ -174,7 +176,9 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
     // holds a waiting run (the run feed reads it as the caller).
     rpcs: ['agent_question_stats', 'agent_run_has_open_question',
       // The runs and agents' blocked comments that wait on the signed-in person (Needs you).
-      'my_blocked_runs', 'my_blocked_comments'],
+      'my_blocked_runs', 'my_blocked_comments',
+      // Whether an agent is the signed-in person's own assistant (the ai_budget_periods row policy).
+      'is_own_assistant'],
     routes: [
       // AI provider plans saved from Analytics (the v1 twin sits under api/v1/workspace).
       'api/workspace/provider-plans',
@@ -199,6 +203,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'api/v1/me/assistant', 'api/v1/me/personal-agents',
       // The kill switch for every agent.
       'api/workspace/agents-pause',
+      // Monthly AI budgets, this month's use, and the caller's own budget.
+      'api/v1/ai-budgets', 'api/workspace/ai-budgets',
       // An Owner's hour of AI-guided agent setup.
       'api/workspace/ai-setup',
       // An Owner's own agent profiles and templates, and their export and import.

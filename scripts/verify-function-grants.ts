@@ -32,6 +32,8 @@ const MEMBER_FUNCTIONS = [
   'can_manage_inbox', 'can_read_activity', 'can_read_all_tasks', 'can_read_inbox',
   'can_read_message', 'can_read_task_row', 'can_see_reminder', 'current_team_member_id',
   'current_team_member_role', 'has_permission', 'module_enabled',
+  // A person reads their own assistants' AI budget standing (20261206700000).
+  'is_own_assistant',
   'contact_is_live', 'credential_is_live', 'file_entity_is_live', 'invoice_is_live',
   'lead_is_live', 'portal_update_is_live', 'project_is_live', 'retainer_is_live',
   'task_is_live', 'time_entry_is_live',

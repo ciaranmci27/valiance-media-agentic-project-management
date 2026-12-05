@@ -24,6 +24,7 @@ import { AgentOrgChart } from './AgentOrgChart';
 import { AgentUpdatesCard } from './AgentUpdatesCard';
 import { CompanyKnowledge } from './CompanyKnowledge';
 import { SetupTab } from './SetupTab';
+import { BudgetsTab } from './budgets/BudgetsTab';
 import { YourAssistantTab } from './YourAssistantTab';
 import { CompanySetupCard, useAiServerLive } from './company/CompanySetupCard';
 import { NeedsYouStrip } from './company/NeedsYouStrip';
@@ -37,6 +38,7 @@ const KNOWLEDGE_SUBTITLE = 'The company agents you can ask, and what everyone he
 const SUBTITLES: Record<AiTab, string> = {
   assistant: 'Your own AI: what it needs from you, and the tools you connect.',
   company: 'The company\'s agents, who they work for, and what they need from people.',
+  budgets: 'Monthly AI budgets for roles, people and agents, and what each has used.',
   setup: 'Turn on assistants, connect your AI server and chat apps.',
 };
 
@@ -64,7 +66,7 @@ function runFiltersFrom(params: URLSearchParams): RunFeedFilters {
  * Knowledge as views, ?view=; the Agents view opens with the first-run
  * checklist or health line for an Owner and Needs you as one strip, so it
  * shows once; people who do not manage agents get who they can ask and
- * Knowledge) and Setup. A part someone cannot see falls back to their
+ * Knowledge), Budgets (whoever manages AI budgets) and Setup. A part someone cannot see falls back to their
  * first. Tab and view switches are instant (pushState, no server trip) and
  * each part stays mounted once opened. A task opens over it (the shell's peek, ?task= in the URL).
  */
@@ -168,6 +170,7 @@ export function AiHomePage() {
       const count = needs + updates;
       return { key, label: 'Company AI', ...(count ? { badge: { count, label: aiBadgeLabel(needs, updates) } } : {}) };
     }
+    if (key === 'budgets') return { key, label: 'Budgets' };
     return { key, label: 'Setup' };
   });
 
@@ -236,6 +239,7 @@ export function AiHomePage() {
             {viewPanel('knowledge', <CompanyKnowledge />)}
           </div>
         ))}
+        {panel('budgets', <BudgetsTab />)}
         {panel('setup', <SetupTab />)}
       </div>
 

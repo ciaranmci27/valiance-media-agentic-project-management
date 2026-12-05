@@ -58,6 +58,9 @@ import type { AiSetupView } from '@/lib/ai-setup';
 import { GOOGLE_NOT_LINKED, type AccountSignInView, type SignInMethodsView } from '@/lib/sign-in';
 import type { ProjectsModeView } from '@/lib/home-project';
 import type { AssistantActivity, AssistantServiceView, AssistantSetupView, AssistantStatusRow, MyAssistantView } from '@/lib/assistant';
+import type { AiBudgetUsage } from '@/lib/ai-budgets';
+import type { AiBudgetList, MyAiBudget } from '@/lib/api/ai-budgets';
+import { DEMO_AI_BUDGETS, DEMO_AI_BUDGET_USAGE, DEMO_MY_AI_BUDGET } from '@/lib/ai-budgets-demo';
 import {
   DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_ASSISTANT_SETUPS, DEMO_ASSISTANT_STATUS, DEMO_CHAT_CONNECTIONS, DEMO_MY_ASSISTANT, DEMO_MY_ASSISTANT_ACTIVITY,
 } from '@/lib/assistant-demo';
@@ -1526,6 +1529,53 @@ export function myAssistantActivityRead(isDemo = false): Read<AssistantActivity>
     tables: ['tasks', 'task_events', 'agent_runs', 'agent_activities', 'communications.plans', 'communications.reply_drafts'],
     ttlMs: 60_000,
     load: async () => (isDemo ? DEMO_MY_ASSISTANT_ACTIVITY : workspaceApi<AssistantActivity>('/api/workspace/assistant/activity')),
+  };
+}
+
+// ── AI budgets ──────────────────────────────────────────────────────────
+
+/** Tables whose changes make AI budgets and their standing stale. */
+export const AI_BUDGET_TABLES = ['ai_budgets', 'ai_budget_periods', 'agent_limits', 'team_members'] as const;
+
+/** AI > Budgets: every budget, by role, person and agent (agents.budgets). */
+export function aiBudgetsRead(isDemo: boolean): Read<AiBudgetList> {
+  return {
+    key: `ai-budgets${isDemo ? ':demo' : ''}`,
+    tables: AI_BUDGET_TABLES,
+    load: async () => (isDemo ? DEMO_AI_BUDGETS : workspaceApi<AiBudgetList>('/api/workspace/ai-budgets')),
+  };
+}
+
+/**
+ * AI > Budgets, This month: every budget's standing, worst first (about).
+ * Read whole (pages of 100), since the counts above it need every row.
+ */
+export function aiBudgetUsageRead(isDemo: boolean): Read<{ rows: AiBudgetUsage[]; migration_pending: boolean }> {
+  return {
+    key: `ai-budget-usage${isDemo ? ':demo' : ''}`,
+    tables: [...AI_BUDGET_TABLES, 'agent_spend_facts'],
+    ttlMs: 60_000,
+    load: async () => {
+      if (isDemo) return { rows: DEMO_AI_BUDGET_USAGE, migration_pending: false };
+      const rows: AiBudgetUsage[] = [];
+      for (let page = 1; page <= 20; page++) {
+        const answer = await workspaceApi<{ rows: AiBudgetUsage[]; meta?: { total_pages?: number }; migration_pending: boolean }>(`/api/workspace/ai-budgets/usage?page=${page}&limit=100`);
+        rows.push(...(answer.rows ?? []));
+        if (answer.migration_pending) return { rows: [], migration_pending: true };
+        if (page >= (answer.meta?.total_pages ?? 1)) break;
+      }
+      return { rows, migration_pending: false };
+    },
+  };
+}
+
+/** The signed-in person's own AI budget this month (the Your assistant card). */
+export function myAiBudgetRead(isDemo: boolean): Read<MyAiBudget> {
+  return {
+    key: `my-ai-budget${isDemo ? ':demo' : ''}`,
+    tables: [...AI_BUDGET_TABLES, 'agent_spend_facts'],
+    ttlMs: 5 * 60_000,
+    load: async () => (isDemo ? DEMO_MY_AI_BUDGET : workspaceApi<MyAiBudget>('/api/workspace/ai-budgets/mine')),
   };
 }
 

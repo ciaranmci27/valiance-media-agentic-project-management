@@ -73,8 +73,9 @@ function schemaWithoutSection(): string {
 }
 
 // Later sections that replace a function this one makes or reads
-// (agent_run_stats, agent_spend_facts, agent_limit_state) are held back too.
-const LATER_RUN_STATS = /\nCREATE OR REPLACE FUNCTION pm\.(agent_run_stats|agent_spend_facts|agent_limit_state)\([\s\S]*?\nGRANT EXECUTE ON FUNCTION pm\.\1\([^\n]*\n/g;
+// (agent_run_stats, agent_spend_facts, agent_limit_state), or make one that
+// reads it (agent_spend_by_model, 20261206700000), are held back too.
+const LATER_RUN_STATS = /\nCREATE OR REPLACE FUNCTION pm\.(agent_run_stats|agent_spend_facts|agent_limit_state|agent_spend_by_model)\([\s\S]*?\nGRANT EXECUTE ON FUNCTION pm\.\1\([^\n]*\n/g;
 
 /** The later sections' replacements of pm.agent_run_stats that schemaWithoutSection held back. */
 function laterRunStats(): string {

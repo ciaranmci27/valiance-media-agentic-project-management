@@ -72,6 +72,7 @@ export const PERMISSIONS = [
   'payouts.manage',
   'agents.manage',
   'agents.hire',
+  'agents.budgets',
   'agents.act_for',
   'chat.notify',
   'project_context.read',
@@ -129,6 +130,9 @@ export const API_ENDPOINT_PERMISSIONS = [
   // Hiring an agent (POST /api/v1/agents/hire, with team.manage): Owners by role, grantable.
   // Keys of Owners that could hire (team.manage) gained it in 20261205200000_email_groups.sql.
   'agents.hire',
+  // Monthly AI budgets (/api/v1/ai-budgets): Owners by role, Admins by default (20261206700000_ai_budgets.sql),
+  // grantable. People only: an agent's key is refused (403 people_only), so an agent never raises its own cap.
+  'agents.budgets',
   // Team pay (Finances > Payroll): pay rates and adjustments, and payouts. People only: an
   // agent's key is refused (403 people_only). No role holds either on the API by default.
   'compensation.manage', 'payouts.manage',
@@ -470,6 +474,7 @@ export const PERMISSION_GROUPS: Array<{
     permissions: [
       { key: 'agents.manage', label: 'Manage agents', description: 'Set up AI agents, their rules and the projects they work on.' },
       { key: 'agents.hire', label: 'Hire agents', description: 'Hire a new AI agent onto the team (also needs Manage team). Owners by default.' },
+      { key: 'agents.budgets', label: 'Manage AI budgets', description: 'Set monthly AI budgets and extend them when they run out.' },
       { key: 'agents.act_for', label: 'Act for a person', description: 'Let an AI agent work on behalf of the person who asked it, limited to what both of them may do.' },
       { key: 'chat.notify', label: 'Message people unasked', description: 'Let a company AI agent message a person in chat who did not ask it, such as an alert or a report. Without it, it only answers people who write to it.' },
       { key: 'project_context.read', label: 'View project context', description: 'Read the saved notes and context on projects they can open.' },

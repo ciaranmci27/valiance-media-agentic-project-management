@@ -24,6 +24,7 @@ import { requireAgentsEnabled } from './agents';
 import { afterResponse } from './after-response';
 import { enforceCopiesLimit } from './agent-copies';
 import { checkBudgetAfterUsage, enforceRunSpend, enforceRunStart, runSpendCap, runSpendExceeded } from './agent-limits';
+import { evaluateAiBudgets } from './ai-budgets';
 import { gateAgentWork, notifyAgentManagers } from './agent-access';
 import { assertProjectWritable } from './request-gate';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
@@ -651,6 +652,7 @@ export async function updateRun(ctx: RunsContext, id: string, input: UpdateAgent
   if (changes.cost_usd !== undefined || changes.tokens_in !== undefined || changes.tokens_out !== undefined) {
     const agentId = row.agent_id as string;
     afterResponse('run budget check', async () => { await checkBudgetAfterUsage(ctx.db, agentId); });
+    afterResponse('run ai budget check', async () => { await evaluateAiBudgets(ctx.db, agentId); });
   }
   // Past what one run may spend: stopped (cancelled), and the caller is told so.
   if (changes.cost_usd !== undefined) {

@@ -118,7 +118,7 @@ export const AI_SETUP_KEY_SCOPES: readonly PermissionKey[] = [
  */
 export const AI_SETUP_CONFIRM_SCOPES: readonly PermissionKey[] = [
   'billing.manage', 'invoices.manage', 'invoices.record_payments', 'payouts.manage', 'compensation.manage',
-  'team.manage', 'agents.hire', 'groups.manage', 'access.manage', 'project_members.manage',
+  'team.manage', 'agents.hire', 'agents.budgets', 'groups.manage', 'access.manage', 'project_members.manage',
   'settings.manage', 'smtp.manage', 'inbound_email.setup',
   'agents.act_for', 'approvals.decide', 'chat.notify',
   'api_keys.manage_all', 'webhooks.manage', 'credentials.manage', 'credentials.reveal_shared',

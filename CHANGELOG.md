@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.93 (2026-12-05)
+
+### Added
+- **AI budgets.** AI > Budgets sets a monthly AI budget for everyone with a role (each person with their assistants, on their own), for one person with their assistants, or for one agent. When more than one applies, the lowest counts. It shows this month's use, the people and agents nearest their limit first. Amounts are about: priced from the tokens each model used, since most AI servers report tokens rather than cost.
+- People are told once at 80% and once at 100% of their budget, and whoever manages budgets is told when someone's budget is used up. Your assistant shows "80% used" and how much is left this month.
+- New permission **Manage AI budgets** (`agents.budgets`): Owners by role, Admins by default, grantable to any role or person. Agents never hold it, so an agent cannot raise its own budget.
+- API and MCP: `GET/PUT /api/v1/ai-budgets` (`list_ai_budgets`, `set_ai_budget`), `GET /api/v1/ai-budgets/usage` (`get_ai_budget_usage`) and `GET /api/v1/ai-budgets/mine` (`get_my_ai_budget`).
+
+### Database
+- 20261206700000_ai_budgets.sql
+
 ## 2.0.92 (2026-12-05)
 
 ### Changed

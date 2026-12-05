@@ -73,6 +73,7 @@ export function useAiHub(): AiHub {
     agentsOn,
     assistantsOn,
     manageAgents: hasPermission(access, 'agents.manage'),
+    manageBudgets: hasPermission(access, 'agents.budgets'),
   }), [access, agentsOn, assistantsOn]);
 
   return useMemo(() => {

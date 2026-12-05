@@ -83,7 +83,9 @@ const MEMBER_ID_TARGETS = ['list_time_entries', 'list_api_keys', 'list_webhook_e
   // Whose pay changes (Team pay): the payee, never the caller.
   'schedule_pay_rate', 'add_pay_adjustment', 'record_payout',
   // Who joins a shared inbox: the person added, never the caller (add_me_to_email_inbox adds the caller).
-  'set_email_inbox_member'];
+  'set_email_inbox_member',
+  // Whose AI budget is set or read: the person or agent budgeted, never the caller.
+  'set_ai_budget', 'get_ai_budget_usage'];
 
 async function main() {
   // The catalog, before anything runs.

@@ -47,6 +47,8 @@ const MEMBER_TABLES: Record<string, string> = {
   agent_owner_groups: 'SELECT', agent_owners: 'SELECT', agent_runs: 'SELECT',
   // Who can use an agent (20261127001000): written by the server; team.read and the agent read it.
   agent_audience: 'SELECT',
+  // AI budgets (20261206700000): written by the server; managers read them, a person their own standing.
+  ai_budgets: 'SELECT', ai_budget_periods: 'SELECT',
   // In-app chat pings (20261204950000): each person reads only their own rows, no text; live sync needs SELECT.
   chat_timelines: 'SELECT',
   analytics_tracking_starts: 'SELECT', answers: 'SELECT', api_audit_log: 'SELECT',

@@ -158,6 +158,7 @@ export const PERMISSION_PLACEMENT: Record<PermissionKey, GridPlacement> = {
   'data.import': { power: 20 },
   'agents.hire': { power: 21 },
   'inbound_email.setup': { power: 22 },
+  'agents.budgets': { power: 23 },
 };
 
 const DESCRIPTIONS = new Map<string, string>(PERMISSION_GROUPS.flatMap((group) => group.permissions.map((p) => [p.key, p.description] as const)));
