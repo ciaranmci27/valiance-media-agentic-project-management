@@ -214,6 +214,11 @@ export interface AccessContext {
    * person's together (intersectAccess), never more than either.
    */
   principal_id?: string;
+  /**
+   * With principal_id: that person's role. The guest rule (lib/team/guest-reach)
+   * holds an agent acting for a guest to what the guest may see.
+   */
+  principal_role?: TeamRole;
 }
 
 export const EMPTY_ACCESS_CONTEXT: AccessContext | null = null;
@@ -363,6 +368,7 @@ export function intersectAccess(agent: AccessContext, principal: AccessContext):
     project_ids: projectIds,
     ...(agent.modules ? { modules: agent.modules } : {}),
     principal_id: principal.member_id,
+    principal_role: principal.principal_role ?? principal.role,
   };
 }
 

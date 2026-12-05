@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { accessAllows, requireSessionAccess, resolveProjectAccessLevels } from '@/lib/api/access';
 import { plainDbError } from '@/lib/api/plain-error';
+import { guestPeerIds, guestVisibleMember, isGuestReader } from '@/lib/team/guest-reach';
 
 export async function GET() {
   const auth = await requireSessionAccess();
@@ -19,26 +20,25 @@ export async function GET() {
   const { data: everyone, error } = await service.from('team_members').select('*').order('name');
   if (error) return plainDbError(error);
 
-  // A guest (a client, a contractor) sees only the people they work with: members
-  // of the projects they are on, plus themselves, with no email or timezone.
-  const isGuest = access.role === 'guest';
-  let data = everyone;
-  if (isGuest) {
-    const { data: mine } = await service.from('project_members').select('project_id').eq('member_id', memberId);
-    const projectIds = (mine || []).map((row) => row.project_id as string);
-    const { data: shared } = projectIds.length
-      ? await service.from('project_members').select('member_id').in('project_id', projectIds)
-      : { data: [] as { member_id: string }[] };
-    const visible = new Set([memberId, ...(shared || []).map((row) => row.member_id as string)]);
-    data = (everyone || []).filter((member) => visible.has(member.id));
+  // A guest (a client) sees only the people on their projects, plus
+  // themselves, and of the others only name, picture and kind
+  // (lib/team/guest-reach): no email, title, role or reach.
+  if (isGuestReader(access)) {
+    const peers = await guestPeerIds(service, access);
+    const self = (everyone || []).filter((member) => member.id === memberId);
+    const selfAccess = (await resolveProjectAccessLevels(service, self)).get(memberId) ?? 'none';
+    const directory = (everyone || []).filter((member) => peers.has(member.id))
+      .map((member) => (member.id === memberId ? { ...member, project_access: selfAccess } : guestVisibleMember(member)));
+    return NextResponse.json({ data: directory });
   }
   // A reach level only, never the permission list behind it.
-  const projectAccess = await resolveProjectAccessLevels(service, data || []);
-  const directory = (data || []).map((member) => {
+  const projectAccess = await resolveProjectAccessLevels(service, everyone || []);
+  const directory = (everyone || []).map((member) => {
     const entry = management || member.id === memberId ? member : {
       id: member.id,
       name: member.name,
-      ...(isGuest ? {} : { email: member.email, timezone: member.timezone }),
+      email: member.email,
+      timezone: member.timezone,
       avatar: member.avatar,
       role: member.role,
       status: member.status,

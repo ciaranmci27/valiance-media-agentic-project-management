@@ -174,6 +174,7 @@ export default function TeamMemberProfilePage() {
           member={member}
           lastActiveAt={profile.last_active_at}
           isSelf={profile.is_self}
+          showRole={profile.view !== 'guest'}
           onReactivate={live && canSuspend(live) && !isDemoMode ? () => void reactivate(live) : undefined}
         />
 

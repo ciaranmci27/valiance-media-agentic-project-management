@@ -13,6 +13,7 @@ import { notRespondingAgents } from './unanswered';
 import { appChatFileViews, claimAppChatFiles, reuseAppChatFiles, signAppChatFiles } from './app-files';
 import { filesPreview } from './app-files-shared';
 import { chatProviderLabel, type ChatConnectionKind } from './types';
+import { guestPeerIds, isGuestReader } from '@/lib/team/guest-reach';
 import {
   APP_CHAT_AWAY_HOURLY_LIMIT, APP_CHAT_AWAY_MS, APP_CHAT_DEFAULT_EXAMPLES, APP_CHAT_PAGE, APP_CHAT_PROVIDER, APP_CHAT_REF_KINDS, APP_CHAT_REF_NAME_MAX, APP_CHAT_WORDS, APP_TYPING_LASTS_SECONDS,
   type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchHit, type AppChatSendInput, type AppChatSettingsView,
@@ -514,9 +515,12 @@ async function resolveRefs(service: SupabaseClient, person: AppChatPerson, refs:
   const seen = new Set<string>();
   const unique = refs.filter((ref) => { const key = refKey(ref.kind, ref.id); if (seen.has(key)) return false; seen.add(key); return true; });
   const [records, agentAccess] = await Promise.all([loadRefRecords(service, unique), resolveMemberAccess(service, agentId)]);
+  // A guest (a client) points only at the people on their projects (lib/team/guest-reach).
+  const peers = isGuestReader(person.access) && unique.some((ref) => ref.kind === 'person') ? await guestPeerIds(service, person.access) : null;
   return unique.map((ref) => {
     const record = records.get(refKey(ref.kind, ref.id));
     if (!opensRef(person.access, person.channel, record)) throw notFound(REF_MISSING[ref.kind]);
+    if (ref.kind === 'person' && peers && !peers.has(ref.id)) throw notFound(REF_MISSING.person);
     return {
       kind: ref.kind, id: ref.id, name: record!.name.slice(0, APP_CHAT_REF_NAME_MAX), path: record!.path,
       agent_can_open: opensRef(agentAccess, 'api', record),
@@ -590,6 +594,8 @@ export async function listAppChatRefs(service: SupabaseClient, person: AppChatPe
     agentAccess = await resolveMemberAccess(service, options.agentId);
   }
 
+  // A guest (a client) points only at the people on their projects (lib/team/guest-reach).
+  const peers = isGuestReader(person.access) ? await guestPeerIds(service, person.access) : null;
   let wanted: AppChatRefInput[] = [];
   if (options.ids != null && options.ids !== '') {
     const ids = [...new Set(options.ids.split(',').map((id) => id.trim().toLowerCase()).filter((id) => UUID.test(id)))].slice(0, 20);
@@ -608,11 +614,13 @@ export async function listAppChatRefs(service: SupabaseClient, person: AppChatPe
     };
     if (projects && projects.length === 0 && !accessAllows(person.access, 'team.read', person.channel)) return { results: [] };
     const canTeam = accessAllows(person.access, 'team.read', person.channel);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a team_members builder
+    const peerFilter = (query: any) => (peers ? query.in('id', [...peers]) : query);
     const [tasks, projectRows, initiatives, people] = term ? await Promise.all([
       projects?.length === 0 ? none : inProjects(service.from('tasks').select('id').is('deleted_at', null).ilike('title', pattern)).order('updated_at', { ascending: false }).limit(REF_FOUND.task * 3),
       projects?.length === 0 ? none : projectQuery().ilike('name', pattern).order('updated_at', { ascending: false }).limit(REF_FOUND.project),
       projects?.length === 0 ? none : inProjects(service.from('initiatives').select('id').is('deleted_at', null).ilike('name', pattern)).order('updated_at', { ascending: false }).limit(REF_FOUND.initiative * 3),
-      canTeam ? service.from('team_members').select('id').neq('role', 'agent').eq('status', 'active').ilike('name', pattern).order('name').limit(REF_FOUND.person) : none,
+      canTeam ? peerFilter(service.from('team_members').select('id').neq('role', 'agent').eq('status', 'active').ilike('name', pattern)).order('name').limit(REF_FOUND.person) : none,
     ]) : await Promise.all([
       (async () => {
         const { data: assigned, error } = await service.from('task_assignees').select('task_id').eq('member_id', person.id).limit(500);
@@ -637,6 +645,7 @@ export async function listAppChatRefs(service: SupabaseClient, person: AppChatPe
   const counts: Record<string, number> = {};
   const open = wanted.map((ref) => records.get(refKey(ref.kind, ref.id))).filter((record): record is RefRecord => {
     if (!record || !opensRef(person.access, person.channel, record)) return false;
+    if (record.kind === 'person' && peers && !peers.has(record.id)) return false;
     counts[record.kind] = (counts[record.kind] ?? 0) + 1;
     return counts[record.kind] <= caps[record.kind];
   });
@@ -658,7 +667,9 @@ export async function listAppChatRefs(service: SupabaseClient, person: AppChatPe
 
   return {
     results: open.map((record) => ({
-      kind: record.kind, id: record.id, name: record.name, path: record.path, meta: record.meta, status: record.status,
+      kind: record.kind, id: record.id, name: record.name, path: record.path,
+      // A guest reads a person's name only, never their title or role.
+      meta: peers && record.kind === 'person' ? null : record.meta, status: record.status,
       assignee: assignees.get(record.id) ?? null, due_date: record.dueDate, avatar: record.avatar,
       agent_can_open: options.agentId ? opensRef(agentAccess, 'api', record) : null,
     })),

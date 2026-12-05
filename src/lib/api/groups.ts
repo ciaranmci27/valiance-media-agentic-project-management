@@ -9,6 +9,7 @@ import { sanitizeSearch } from './pagination';
 import { readAll } from './read-all';
 import { findAgentTemplate } from '@/lib/agent-templates';
 import { ApiError, forbidden, notFound } from './errors';
+import { guestVisibleRole, isGuestReader } from '@/lib/team/guest-reach';
 import { readPage } from './pagination';
 
 /**
@@ -44,7 +45,7 @@ function fail(error: { code?: string; message?: string } | null | undefined): ne
 
 /** May read every live group: team.read or team.manage, and not a guest. */
 export function readsAllGroups(caller: AgentCaller): boolean {
-  if (caller.access.role === 'guest') return false;
+  if (isGuestReader(caller.access)) return false;
   return caller.access.role === 'owner' || callerHolds(caller, 'team.read') || callerHolds(caller, 'team.manage');
 }
 
@@ -321,12 +322,14 @@ export async function listGroupMembers(service: SupabaseClient, caller: AgentCal
     .order('created_at')
     .order('member_id'), filters);
   if (error) fail(error);
+  // A guest (a client), or an agent acting for one, reads the group's people by name, picture and kind only (lib/team/guest-reach).
+  const guest = isGuestReader(caller.access);
   const rows = ((data ?? []) as Row[]).map((row): GroupMemberView => ({
     member_id: row.member_id,
     name: row.member?.name ?? '',
     avatar_url: row.member?.avatar || null,
-    title: row.member?.title ?? null,
-    team_role: row.member?.role ?? 'member',
+    title: guest ? null : row.member?.title ?? null,
+    team_role: guest ? guestVisibleRole(row.member?.role) : row.member?.role ?? 'member',
     status: row.member?.status === 'suspended' ? 'suspended' : 'active',
     role: row.role === 'lead' ? 'lead' : 'member',
     added_at: row.created_at,

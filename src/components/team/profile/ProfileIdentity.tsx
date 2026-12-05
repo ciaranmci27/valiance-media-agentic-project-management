@@ -48,11 +48,14 @@ export function ProfileIdentity({
   member,
   lastActiveAt,
   isSelf,
+  showRole = true,
   onReactivate,
 }: {
   member: ProfileMember;
   lastActiveAt?: string | null;
   isSelf: boolean;
+  /** False for a guest's view: a client sees who someone is, never their role. */
+  showRole?: boolean;
   /** Present when the viewer may reactivate this person. */
   onReactivate?: () => void;
 }) {
@@ -98,7 +101,7 @@ export function ProfileIdentity({
               <p className="text-sm text-zinc-300 break-words">{member.title}</p>
             ) : null}
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
-              <RoleChip role={member.role} />
+              {showRole && <RoleChip role={member.role} />}
               <MemberStatusChip status={member.status} />
               {isSelf && <Badge variant="info">You</Badge>}
             </div>

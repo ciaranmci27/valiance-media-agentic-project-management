@@ -9,6 +9,18 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.85 (2026-12-04)
+
+### Changed
+
+- Guests (clients) see only the people on their own projects, by name and photo, and never staff emails, titles, roles or task counts. This holds in the app, the API, MCP, member profiles, groups and chat references, and for an agent acting for a guest.
+- Guests no longer see Team or the company AI entries; an assistant an Owner gave them still shows under its own name.
+- A guest's database session can no longer read internal groups, group members, agent owners or agent audiences.
+
+### Database
+
+- `20261206300000_guest_privacy.sql`
+
 ## 2.0.84 (2026-12-04)
 
 ### Added

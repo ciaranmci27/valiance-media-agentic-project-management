@@ -263,6 +263,19 @@ export function assistantTabLabel(assistantsOn: boolean, label: string | null | 
   return `Your ${word.charAt(0).toLowerCase()}${word.slice(1)}`;
 }
 
+/**
+ * The sidebar's AI entry and the AI home's title: "AI Agents" for staff who
+ * see the AI home. A guest (a client) never sees agents or the company's AI:
+ * only their own assistant, when an Owner gave them one, under its own name
+ * ("Your assistant"); with none, no entry at all. Null: no entry.
+ */
+export function aiNavEntry(viewer: AiHomeViewer, mine: { hasAssistant: boolean; assistantLabel: string | null | undefined }): { label: string } | null {
+  const access = aiHomeAccess(viewer);
+  if (!access.entry) return null;
+  if (viewer.role !== 'guest') return { label: 'AI Agents' };
+  return access.assistantContent && mine.hasAssistant ? { label: assistantTabLabel(true, mine.assistantLabel) } : null;
+}
+
 /** The tab a ?tab= opens: the one asked for when this person sees it, else the first they do (null: none). */
 export function aiTabFrom(value: string | null | undefined, access: AiHomeAccess): AiTab | null {
   const visible = AI_TABS.filter((tab) => access[tab]);

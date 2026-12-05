@@ -53,6 +53,7 @@ import { loadAgentAccess } from './agent-access';
 import { audienceSummaries, audienceWords, writeManagersOnlyAudience, type AudienceSummary } from './agent-hierarchy';
 import { readAll } from './read-all';
 import { ApiError, forbidden, notFound } from './errors';
+import { isGuestReader } from '@/lib/team/guest-reach';
 import { capSetupScopes, recordSetupConfirm, unrecordedConfirm, type NeedsOwnerConfirm } from './ai-setup-guard';
 import { readPage } from './pagination';
 import { assertPersonCaller } from './people-only';
@@ -210,6 +211,8 @@ const NO_MATCH = ['00000000-0000-0000-0000-000000000000'];
  */
 export async function listAgents(service: SupabaseClient, viewer: AgentCaller, filters: AgentFilters): Promise<{ rows: AgentListItem[]; total: number }> {
   requireAgentsEnabled(viewer.access);
+  // A guest (a client), or an agent acting for one, never sees the company's agents, on any channel.
+  if (isGuestReader(viewer.access)) throw forbidden('Guests do not see the agents');
   const scope: { ids: string[] | null } = { ids: null };
   const narrow = (next: string[]) => { scope.ids = scope.ids === null ? next : scope.ids.filter((id) => next.includes(id)); };
   if (filters.owner) {

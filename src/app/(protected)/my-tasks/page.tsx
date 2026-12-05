@@ -485,7 +485,10 @@ function RadarPageContent() {
                 framed
                 icon={<ListTodo />}
                 title="All clear"
-                description="Nothing needs you, nothing is in your hands, and no agent work is headed your way. The moment that changes, it shows here."
+                description={isAgentsEnabled && access?.role !== 'guest'
+                  ? 'Nothing needs you, nothing is in your hands, and no agent work is headed your way. The moment that changes, it shows here.'
+                  // A guest (a client) never reads about agents.
+                  : 'Nothing needs you and nothing is in your hands. The moment that changes, it shows here.'}
               />
             )}
             {!allClear && (

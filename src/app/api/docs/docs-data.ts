@@ -196,7 +196,7 @@ export const endpoints: EndpointDoc[] = [
   },
 
   // ─── Team Members ─────────────────────────────────────────────────
-  { method: 'GET', path: '/api/v1/team-members', description: 'List all team members (human users and agent accounts). Returns paginated results.', group: 'Team Members',
+  { method: 'GET', path: '/api/v1/team-members', description: 'List all team members (human users and agent accounts). Returns paginated results. A guest\'s key (a client) lists only the people on the guest\'s projects, each as id, name, avatar, role (agent or member, never the role behind it) and status.', group: 'Team Members',
     queryParams: [
       { name: 'page', type: 'number', description: 'Page number (default 1)' },
       { name: 'limit', type: 'number', description: 'Items per page (default 25, max 100)' },
@@ -214,7 +214,7 @@ export const endpoints: EndpointDoc[] = [
       { name: 'email_notification_prefs', type: 'object', required: false, description: 'Email notification preferences. JSON object mapping category keys to booleans (default: all disabled).' },
     ],
   },
-  { method: 'GET', path: '/api/v1/team-members/:id', description: 'Get a single team member by ID', group: 'Team Members',
+  { method: 'GET', path: '/api/v1/team-members/:id', description: 'Get a single team member by ID. A guest\'s key reads only someone on the guest\'s projects (404 otherwise), as id, name, avatar, role (agent or member) and status.', group: 'Team Members',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Team member ID' }],
   },
   { method: 'PATCH', path: '/api/v1/team-members/:id', description: 'Update a team member. Only include fields you want to change. agent_role (a role label for people, agents only) and description are optional. The agent rules (agent_self_assign, agent_close_policy, agent_create_policy, agent_escalate_to) apply to agent members only (422 otherwise); their defaults are how agents behaved before the rules. A retired agent\'s status changes only through POST /api/v1/agents/:id/restore (409 agent_retired here).', group: 'Team Members',

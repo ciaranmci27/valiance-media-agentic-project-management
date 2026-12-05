@@ -168,6 +168,25 @@ export default function TeamPage() {
     },
   ];
 
+  // A guest (a client) never sees the team: the people on their projects
+  // are on each project's Overview, and the server answers them no one else.
+  if (access?.role === 'guest') {
+    return (
+      <div className="animate-fadeIn min-h-screen">
+        <Header title="People" />
+        <div className="p-4 lg:p-6">
+          <EmptyState
+            framed
+            icon={<User />}
+            title="People are on each project"
+            description="Open a project to see who works on it with you, on its Overview."
+            action={<Button href="/projects" variant="secondary" size="sm">Open Projects</Button>}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="animate-fadeIn min-h-screen">
       <Header

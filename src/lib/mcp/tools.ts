@@ -1879,7 +1879,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_team',
     lead: 'List team members and their roles.',
-    detail: 'Use the ids for assignees.',
+    detail: 'Use the ids for assignees. A guest sees only the people on their projects: id, name, avatar, role (agent or member) and status.',
     input: z.object({ search: z.string().min(1).max(200).optional(), page, limit: limit(50) }).strict(),
     permission: 'team.read',
     method: 'GET',

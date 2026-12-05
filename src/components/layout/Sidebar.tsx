@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { ICONS } from '@/lib/icons';
-import { AI_HOME, aiBadgeLabel } from '@/lib/ai-home';
+import { AI_HOME, aiBadgeLabel, aiNavEntry } from '@/lib/ai-home';
 import { useAiHub } from '@/lib/use-ai-hub';
 import { bellCountLabel } from '@/lib/notifications';
 import { BellPopover, useBell } from '@/components/notifications/BellPopover';
@@ -137,8 +137,13 @@ export function Sidebar() {
   // updates (agents' own notices, listed there). The bell never counts either,
   // so the two numbers never share a fact.
   const aiHub = useAiHub();
-  const aiEntry: NavEntry | null = aiHub.access.entry
-    ? { href: AI_HOME, icon: ICONS.agent, label: 'AI Agents', count: { value: aiHub.badge, label: aiBadgeLabel(aiHub.count, aiHub.updates), tone: 'brand' } }
+  // A guest gets their own assistant only, under its name, and only when they have one (aiNavEntry).
+  const aiNav = aiNavEntry(
+    { role: access?.role, agentsOn: isModuleEnabled(access, 'agents'), assistantsOn: aiHub.access.assistantContent, manageAgents: hasPermission(access, 'agents.manage') },
+    { hasAssistant: !!aiHub.assistant?.assistant, assistantLabel: aiHub.assistant?.label },
+  );
+  const aiEntry: NavEntry | null = aiNav
+    ? { href: AI_HOME, icon: ICONS.agent, label: aiNav.label, count: { value: aiHub.badge, label: aiBadgeLabel(aiHub.count, aiHub.updates), tone: 'brand' } }
     : null;
   // Radar's badge answers "does anything need me?" before the click: the
   // same useNeedsYou My Tasks lists, so they cannot disagree. Suggestions are
@@ -193,7 +198,8 @@ export function Sidebar() {
       ? [{ href: '/leads', icon: Target, label: 'Leads' }] : []),
     ...(hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all')
       ? [{ href: '/contacts', icon: UserCircle, label: 'Contacts' }] : []),
-    ...(hasPermission(access, 'team.read') || hasPermission(access, 'team.manage')
+    // A guest (a client) meets the people on their projects in each project's Overview, never the team.
+    ...(access?.role !== 'guest' && (hasPermission(access, 'team.read') || hasPermission(access, 'team.manage'))
       ? [{ href: '/team', icon: Users, label: 'Team' }] : []),
     // Named for what the page holds (financeViews, shared with the page):
     // Finances with a money view, My earnings for pay alone, Time for the

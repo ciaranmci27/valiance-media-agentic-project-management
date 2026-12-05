@@ -6,6 +6,7 @@ import { startOfDayInTz, workedClock } from '@/lib/time-entry-utils';
 import type { WeekStart } from '@/lib/region';
 import { getRegion } from '@/lib/region/server';
 import type { TeamActivity, TimeSegment } from '@/lib/types';
+import { guestProjectIds, guestVisibleRole, isGuestReader } from '@/lib/team/guest-reach';
 
 /**
  * A team member's profile, assembled on the server under the viewer's rights.
@@ -17,7 +18,7 @@ import type { TeamActivity, TimeSegment } from '@/lib/types';
  *  - colleague: anyone else who may read the team (team.read). Identity, role,
  *    the projects both can open and open tasks in them. No hours, activity or
  *    usage.
- *  - guest: a Guest sees only people on a project they share: name, role and
+ *  - guest: a Guest sees only people on a project they share: name, kind and
  *    the shared projects. Anyone else is not found, so the answer never says
  *    the person exists.
  *
@@ -283,7 +284,8 @@ async function resolveContext(service: SupabaseClient, access: AccessContext, ta
   if (membershipError) throw membershipError;
   if (!target) return null;
 
-  const reach = projectReach(access);
+  // A guest (or an agent acting for one) reaches only the live projects they are a member of, on every channel.
+  const reach = isGuestReader(access) ? await guestProjectIds(service, access) : projectReach(access);
   type MembershipRow = { project_id: string; project: ProfileProject | ProfileProject[] | null };
   const projects = ((memberships ?? []) as unknown as MembershipRow[])
     .map((row) => (Array.isArray(row.project) ? row.project[0] : row.project))
@@ -292,12 +294,14 @@ async function resolveContext(service: SupabaseClient, access: AccessContext, ta
     .sort((a, b) => Number(a.status !== 'active') - Number(b.status !== 'active') || a.name.localeCompare(b.name));
 
   let view: ProfileView;
-  if (isSelf || manages) view = 'full';
-  else if (access.role === 'guest') {
-    // A guest knows only the people on the projects they are on.
+  if (isSelf) view = 'full';
+  else if (isGuestReader(access)) {
+    // A guest (a client) knows only the people on the projects they are on,
+    // whatever else they were granted (lib/team/guest-reach).
     if (projects.length === 0) return null;
     view = 'guest';
-  } else view = 'colleague';
+  } else if (manages) view = 'full';
+  else view = 'colleague';
 
   const row = target as unknown as TargetRow;
   return { view, isSelf, target: row, tz: safeTimezone(row.timezone), reach, projects };
@@ -309,7 +313,7 @@ function memberFor(context: ProfileContext, access: AccessContext): ProfileMembe
     id: target.id,
     name: target.name,
     avatar: target.avatar,
-    role: target.role,
+    role: view === 'guest' ? guestVisibleRole(target.role) : target.role,
     status: target.status === 'suspended' ? 'suspended' : 'active',
   };
   if (view === 'guest') return member;

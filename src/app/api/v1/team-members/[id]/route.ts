@@ -8,9 +8,14 @@ import { agentRulesColumns } from '@/lib/api/agent-rules';
 import { provisionForPeople } from '@/lib/api/personal-agents';
 import { AGENT_RULE_FIELDS, type AgentRulesUpdate } from '@/lib/agent-rules';
 import { agentRoleChangeProblem } from '@/lib/team/invite-rules';
+import { guestPeerIds, guestVisibleMember, isGuestReader } from '@/lib/team/guest-reach';
 
-export const GET = withApi(async ({ supabase, params, access }) => {
-  const selection = accessAllows(access, 'team.manage', 'api')
+export const GET = withApi(async ({ supabase, params, access, teamMemberId }) => {
+  // A guest (a client) reads only the people on their projects, by name,
+  // picture and kind (lib/team/guest-reach); anyone else is not found.
+  const guest = isGuestReader(access);
+  if (guest && !(await guestPeerIds(supabase, access)).has(params.id)) throw notFound('Team member');
+  const selection = accessAllows(access, 'team.manage', 'api') && !guest
     ? '*'
     : 'id, name, email, avatar, role, status, timezone, created_at, updated_at';
   const { data, error } = await supabase
@@ -21,7 +26,8 @@ export const GET = withApi(async ({ supabase, params, access }) => {
 
   if (error) throw error;
   if (!data) throw notFound('Team member');
-  return success(data);
+  const row = data as unknown as { id: string };
+  return success(guest && row.id !== teamMemberId ? guestVisibleMember(row) : data);
 }, { permission: 'team.read' });
 
 export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId, access }) => {

@@ -78,6 +78,8 @@ export function AiHomePage() {
   const manageCompany = hub.access.companyAgents;
   const canHire = state.canHire;
   const assistantsOn = hub.access.assistantContent;
+  // A guest (a client) sees their own assistant here, under its name, never "agents".
+  const pageTitle = access?.role === 'guest' ? assistantTabLabel(assistantsOn, hub.assistant?.label) : 'AI Agents';
 
   const trashTask = async (id: string) => {
     closeTask();
@@ -166,7 +168,7 @@ export function AiHomePage() {
   return (
     <div className="animate-fadeIn min-h-screen">
       <Header
-        title="AI Agents"
+        title={pageTitle}
         subtitle={<span className="hidden sm:inline">{active === 'company' && !manageCompany ? KNOWLEDGE_SUBTITLE : SUBTITLES[active]}</span>}
         actions={(
           <div className="flex items-center gap-2">

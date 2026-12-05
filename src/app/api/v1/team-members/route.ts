@@ -7,19 +7,24 @@ import { forbidden } from '@/lib/api/errors';
 import { accessAllows } from '@/lib/api/access';
 import { canInviteRole } from '@/lib/team/invite-rules';
 import { autoProvisionOnJoin } from '@/lib/api/personal-agents';
+import { guestPeerIds, guestVisibleMember, isGuestReader } from '@/lib/team/guest-reach';
 
-export const GET = withApi(async ({ supabase, searchParams, access }) => {
+export const GET = withApi(async ({ supabase, searchParams, access, teamMemberId }) => {
   const { page, limit, offset } = parsePagination(searchParams);
   const search = searchParams.get('search');
+  // A guest (a client) lists only the people on their projects, by name,
+  // picture and kind (lib/team/guest-reach), whatever their key carries.
+  const guest = isGuestReader(access);
 
-  const selection = accessAllows(access, 'team.manage', 'api')
+  const selection = accessAllows(access, 'team.manage', 'api') && !guest
     ? '*'
     : 'id, name, email, avatar, role, status, timezone, created_at, updated_at';
   let query = supabase.from('team_members').select(selection, { count: 'exact' });
+  if (guest) query = query.in('id', [...await guestPeerIds(supabase, access)]);
 
   if (search) {
     const s = sanitizeSearch(search);
-    query = query.or(`name.ilike.%${s}%,email.ilike.%${s}%`);
+    query = guest ? query.ilike('name', `%${s}%`) : query.or(`name.ilike.%${s}%,email.ilike.%${s}%`);
   }
 
   const { data, count, error } = await readPage(query
@@ -27,7 +32,9 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
     .order('id'), { offset, limit });
 
   if (error) throw error;
-  return paginated(data || [], { page, limit, total: count || 0 });
+  const rows = ((data || []) as unknown as Array<{ id: string }>)
+    .map((row) => (guest && row.id !== teamMemberId ? guestVisibleMember(row) : row));
+  return paginated(rows, { page, limit, total: count || 0 });
 }, { permission: 'team.read' });
 
 export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, access }) => {

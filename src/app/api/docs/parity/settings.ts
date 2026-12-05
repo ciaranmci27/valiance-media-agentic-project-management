@@ -99,7 +99,7 @@ export const SETTINGS_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/team-members/:id/profile', group: 'Team Members', scopes: ['team.read (or team.manage)'],
-    description: "A member's profile by the app's own rules, on the API channel: view full for yourself or with team.manage (work, hours with Time on and time.read_all, usage for people), colleague with team.read, guest for a guest. Someone out of reach is 404, never 403. The activity section is left out: read it from GET /api/v1/activities. MCP: get_member_profile.",
+    description: "A member's profile by the app's own rules, on the API channel: view full for yourself or with team.manage (work, hours with Time on and time.read_all, usage for people), colleague with team.read, guest for a guest (name, avatar, role as agent or member, and the shared projects; only someone on the guest's projects). Someone out of reach is 404, never 403. The activity section is left out: read it from GET /api/v1/activities. MCP: get_member_profile.",
     params: [idParam('The team member')],
   },
   {

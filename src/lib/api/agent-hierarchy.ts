@@ -4,6 +4,7 @@ import { loadAgentAccess, missingHierarchy } from './agent-access';
 import { callerHolds, canManageAgent, type AgentCaller } from './agent-owners';
 import { requireAgentsEnabled } from './agents';
 import { ApiError, forbidden, notFound } from './errors';
+import { isGuestReader } from '@/lib/team/guest-reach';
 
 /**
  * Reading and setting an agent's place in the chart and who can use it
@@ -407,6 +408,8 @@ async function retiredAgents(db: SupabaseClient): Promise<Map<string, string>> {
 /** The chart of company agents, top orchestrators first, each followed by the agents under it. Personal agents are left out. */
 export async function agentTree(db: SupabaseClient, caller: AgentCaller): Promise<{ agents: AgentTreeNode[]; max_levels: number }> {
   requireAgentsEnabled(caller.access);
+  // A guest (a client), or an agent acting for one, never sees the company's agents, on any channel.
+  if (isGuestReader(caller.access)) throw forbidden('Guests do not see the agents');
   const read = (columns: string) => db.from('team_members').select(columns).eq('role', 'agent').is('delegate_of', null).order('name');
   let { data, error } = await read('id, name, title, avatar, status, orchestrator_id, reachable_directly, ask_first');
   let before = false;
