@@ -168,10 +168,25 @@ export function normalizeRemote(url: string): string {
   return resolve(trimmed).replace(/\\/g, '/').toLowerCase();
 }
 
+/**
+ * The heap the type-check gets, in MB. tsc needs about 3 GB for this app; Node's default cap is near
+ * 2 GB on a 7 GB machine (a private repo's GitHub runner), where tsc aborted with exit 134. Kept in
+ * step with NODE_OPTIONS in .github/workflows/core-checks.yml and core-update.yml.
+ */
+export const TYPECHECK_HEAP_MB = 6144;
+
+/** The environment a check step runs with: the type-check gets the larger heap, every other step the environment as it is. */
+export function checkStepEnv(name: string, env: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+  if (name !== 'type-check') return env;
+  const heap = `--max-old-space-size=${TYPECHECK_HEAP_MB}`;
+  const current = (env.NODE_OPTIONS ?? '').replace(/--max-old-space-size=\d+/g, '').trim();
+  return { ...env, NODE_OPTIONS: current ? `${current} ${heap}` : heap };
+}
+
 /** Shell commands are fixed strings (no user input); a shell finds npm and npx on Windows. */
-function runCommand(root: string, command: string): { code: number; output: string; durationMs: number } {
+function runCommand(root: string, command: string, env: Record<string, string | undefined> = process.env): { code: number; output: string; durationMs: number } {
   const started = Date.now();
-  const result = spawnSync(command, { cwd: root, shell: true, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const result = spawnSync(command, { cwd: root, shell: true, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: env as NodeJS.ProcessEnv });
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   return { code: result.status ?? 1, output, durationMs: Date.now() - started };
 }
@@ -441,7 +456,7 @@ function runChecks(root: string, log: (line: string) => void): CheckResult[] {
     // server saw. After a merge they can name routes the release removed, so
     // they are cleared before type-checking (Next.js writes them again).
     if (step.name === 'type-check') clearGeneratedTypes(root);
-    const run = runCommand(root, step.command);
+    const run = runCommand(root, step.command, checkStepEnv(step.name));
     const ok = run.code === 0;
     results.push({ name: step.name, command: step.command, ok, exitCode: run.code, durationMs: run.durationMs, output: tail(run.output) });
     log(`  ${step.name}: ${ok ? 'passed' : `FAILED (exit ${run.code})`}`);

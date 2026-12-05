@@ -79,6 +79,9 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Type-check
+        env:
+          # tsc needs about 3 GB; Node caps its heap near 2 GB on a private repo's 7 GB runner (TYPECHECK_HEAP_MB in scripts/upgrade.ts).
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npx tsc --noEmit
 
       - name: Core files

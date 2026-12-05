@@ -92,6 +92,7 @@ jobs:
           # upgrade.ts sends it only to the upstream URL and drops it from the
           # environment before installing and running the checks.
           PM_UPSTREAM_TOKEN: ${{ secrets.PM_UPSTREAM_TOKEN }}
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

@@ -9,6 +9,14 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.91 (2026-12-05)
+
+### Changed
+- **Updates no longer stop at "Run the checks" on a private repository.** The type-check now needs about 3 GB of memory, and GitHub's runner for a private repository caps Node near 2 GB, so the check aborted ("Aborted (core dumped)", exit 134) although the code was fine. The type-check now gets a 6 GB heap in Settings > Updates (`core-update.yml`), the Core checks workflow (`core-checks.yml`) and `npm run upgrade`.
+
+### Breaking
+- **If an update to an earlier version stopped at "type-check: Aborted (core dumped)",** your repository still runs the old update workflow, which this release replaces. Take this release once from the command line, giving the type-check the larger heap for that run (your current `npm run upgrade` does not set it yet): `NODE_OPTIONS=--max-old-space-size=6144 npm run upgrade -- --to v2.0.91` (PowerShell: run `$env:NODE_OPTIONS='--max-old-space-size=6144'` first), on a machine with at least 8 GB of memory. Then push the branch and open its pull request (or push to your default branch). Later updates work from Settings > Updates again.
+
 ## 2.0.90 (2026-12-05)
 
 ### Added

@@ -21,7 +21,7 @@ import { isAllowedInstallChange, isClientOwned } from './lib/core-paths';
 import { checkCustomSql, customSchemaFor } from './lib/custom-sql';
 import { git, gitRun } from './lib/git';
 import { mergeJson, mergeJsonText, type Json } from './lib/json-merge';
-import { clearGeneratedTypes, isAuthFailure, normalizeRemote, upgrade, upstreamAccessMessage, upstreamAuthEnv, type UpgradeSummary } from './upgrade';
+import { checkStepEnv, clearGeneratedTypes, isAuthFailure, normalizeRemote, TYPECHECK_HEAP_MB, upgrade, upstreamAccessMessage, upstreamAuthEnv, type UpgradeSummary } from './upgrade';
 
 const APP = join(__dirname, '..');
 
@@ -117,6 +117,23 @@ function jsonMergeCases() {
 /* ------------------------------------------------------------------ */
 
 /** Stale Next.js route types are cleared before type-checking; the rest of .next stays. */
+// The type-check needs about 3 GB. A private repo's GitHub runner has 7 GB, where Node caps its heap near
+// 2 GB by default, so tsc aborted ("Aborted (core dumped)", exit 134) and updates stopped at "Run the checks".
+function typecheckMemoryCases() {
+  const raised = `--max-old-space-size=${TYPECHECK_HEAP_MB}`;
+  check('type-check heap is at least 6 GB', TYPECHECK_HEAP_MB >= 6144, TYPECHECK_HEAP_MB);
+  check('upgrade: the type-check step runs with the raised heap', (checkStepEnv('type-check', {}).NODE_OPTIONS ?? '').includes(raised), checkStepEnv('type-check', {}));
+  check('upgrade: an existing NODE_OPTIONS is kept beside it', /--trace-warnings/.test(checkStepEnv('type-check', { NODE_OPTIONS: '--trace-warnings' }).NODE_OPTIONS ?? '')
+    && (checkStepEnv('type-check', { NODE_OPTIONS: '--trace-warnings' }).NODE_OPTIONS ?? '').includes(raised));
+  check('upgrade: other steps keep the environment as it is', checkStepEnv('tests', { NODE_OPTIONS: '--trace-warnings' }).NODE_OPTIONS === '--trace-warnings');
+  const checks = readFileSync(join(APP, '.github', 'workflows', 'core-checks.yml'), 'utf8');
+  const typeCheckStep = checks.slice(checks.indexOf('- name: Type-check'), checks.indexOf('- name: Core files'));
+  check('core-checks.yml: the Type-check step raises the heap', typeCheckStep.includes(raised), typeCheckStep);
+  const update = readFileSync(join(APP, '.github', 'workflows', 'core-update.yml'), 'utf8');
+  const mergeStep = update.slice(update.indexOf('- name: Merge the release and run the checks'), update.indexOf('- name: Report the result'));
+  check('core-update.yml: the merge and checks step raises the heap', mergeStep.includes(raised), mergeStep.slice(0, 400));
+}
+
 function generatedTypesCases() {
   const root = mkdtempSync(join(tmpdir(), 'pm-next-types-'));
   try {
@@ -678,6 +695,7 @@ function privateUpstreamCases() {
 
 try {
   jsonMergeCases();
+  typecheckMemoryCases();
   generatedTypesCases();
   rulesCases();
   upstreamTokenUnitCases();

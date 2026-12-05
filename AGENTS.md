@@ -115,7 +115,7 @@ After a release with a `### Database` section in `CHANGELOG.md`, apply its migra
 
 | Command | Covers |
 |---|---|
-| `npx tsc --noEmit` | Types across the app, `src/custom` and `scripts` |
+| `npx tsc --noEmit` | Types across the app, `src/custom` and `scripts`. Needs about 3 GB of memory: on a machine with 8 GB or less, run it with `NODE_OPTIONS=--max-old-space-size=6144` (`npm run upgrade` and the workflows already do) |
 | `npx eslint src/custom` | ESLint with the Next.js rules, on this install's own code |
 | `npm run check:core` | No core file changed; custom migrations stay in schema `pm_custom` (files dated before 2.0: `custom`). In the source monorepo it says there is nothing to check. |
 | `npm run check:design` | Screens follow `DESIGN.md` Rules: no banned markup in core or `src/custom` |
