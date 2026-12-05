@@ -5,7 +5,7 @@ import { setReadData, peekRead } from '@/lib/query-cache';
 import { cancel, dismissFailure, enqueue, outboxEntries, registerOutboxKind, retry, useOutboxKind, type OutboxEntry } from '@/lib/action-outbox';
 import { appChatThreadRead, appChatUnreadRead, appChatsRead, APP_CHAT_TABLES } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { excerptInMessage } from './plain-text';
+import { excerptInMessageWords } from './plain-text';
 import type { AppChatContext, AppChatMessageView, AppChatQuoteView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread } from './app-chat';
 import type { AppChatFileInput, AppChatFileView } from './app-files-shared';
 
@@ -199,6 +199,9 @@ export async function checkChatRefs(ids: readonly string[], agentId: string | nu
 
 // ── Quotes in a draft ────────────────────────────────────────────────────
 
+/** What a quote is checked against: a message's text and the replies under its quotes. */
+type OwnWords = { text: string; quotes?: unknown };
+
 /** Who wrote a message on screen in this conversation (the thread in the cache), or null when it is not loaded. */
 export function chatMessageFrom(agentId: string, messageId: string): 'me' | 'agent' | null {
   const from = peekRead(appChatThreadRead(agentId))?.messages.find((message) => message.id === messageId)?.from;
@@ -213,22 +216,22 @@ export function chatMessageFrom(agentId: string, messageId: string): 'me' | 'age
  * says if it is gone).
  */
 export async function goneChatQuotes<T extends Pick<AppChatQuoteView, 'message_id' | 'excerpt'>>(agentId: string, quotes: readonly T[]): Promise<T[]> {
-  const loaded = new Map((peekRead(appChatThreadRead(agentId))?.messages ?? []).map((message) => [message.id.toLowerCase(), message.text]));
+  const loaded = new Map<string, OwnWords>((peekRead(appChatThreadRead(agentId))?.messages ?? []).map((message) => [message.id.toLowerCase(), message]));
   const ids = [...new Set(quotes.map((quote) => quote.message_id.toLowerCase()))].filter((id) => !loaded.has(id));
-  const fetched = new Map<string, string | null>();
+  const fetched = new Map<string, OwnWords | null>();
   await Promise.all(ids.map(async (id) => {
     try {
       const page = await workspaceApi<AppChatThread>(`/api/workspace/app-chat/conversations/${agentId}?around=${encodeURIComponent(id)}`);
-      fetched.set(id, page.messages.find((message) => message.id.toLowerCase() === id)?.text ?? null);
+      fetched.set(id, page.messages.find((message) => message.id.toLowerCase() === id) ?? null);
     } catch (error) {
       if ((error as { status?: number })?.status === 404) fetched.set(id, null);
     }
   }));
   return quotes.filter((quote) => {
     const id = quote.message_id.toLowerCase();
-    const text = loaded.has(id) ? loaded.get(id) : fetched.get(id);
-    if (text === undefined) return false;
-    // Your own messages show as typed, so their raw text counts too.
-    return text === null || !excerptInMessage(quote.excerpt, text, (quote as { from?: string }).from === 'me');
+    const message = loaded.has(id) ? loaded.get(id) : fetched.get(id);
+    if (message === undefined) return false;
+    // Your own messages show as typed, so their raw text counts too; a reply under one of its quotes is its words as well.
+    return message === null || !excerptInMessageWords(quote.excerpt, message, (quote as { from?: string }).from === 'me');
   });
 }

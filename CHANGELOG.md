@@ -9,6 +9,26 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.87 (2026-12-05)
+
+### Added
+
+- Chat opens at your first unread answer, under a "New" line, when it starts more than a screen up; otherwise at the bottom.
+- You can quote a reply written under a quote, and a message that is only quotes and replies.
+- API and MCP: the chats list returns `open_agent_id`, the agent a first visit opens (the one you talked to last, else your assistant).
+
+### Changed
+
+- New reminder, expired-question and suspended-member bells link to the task's own page, `/tasks/<id>`. Links stored before still open the task.
+- Admins manage shared inboxes by default (`inbound_email.manage`), held back one release after shared inboxes became groups so that managing never read every inbox on older code.
+- A message being sent shows a small clock after a second, and a failed one reads "Not sent · Retry · Remove". The message box keeps focus after Send, so the phone keyboard stays up.
+- A photo in chat that fails to load shows as a file you can open or download.
+- A picked choice card in guided setups is a thin brand ring and light tint, without the glow.
+
+### Database
+
+- `20261206600000_task_links.sql`
+
 ## 2.0.86 (2026-12-05)
 
 ### Added

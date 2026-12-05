@@ -13,10 +13,13 @@ import type { AppChatQuoteView } from '@/lib/chat/app-chat';
  *
  * Blocks carry data-quote-block: a selection inside one offers no Quote
  * (quote the source instead). Replies carry data-search-text, so search
- * lights up a match in them.
+ * lights up a match in them, and data-quotable: a reply is the message's own
+ * words, so it can be quoted in turn (the server checks it the same way).
  */
-export function MessageQuotes({ quotes, onJump }: {
+export function MessageQuotes({ quotes, onJump, quotable = false }: {
   quotes: readonly AppChatQuoteView[];
+  /** The message is saved and can be quoted: its replies take a selection's Quote button. */
+  quotable?: boolean;
   /** Brings the source into view and lights up the words; false when the message is no longer there. */
   onJump: (quote: AppChatQuoteView) => Promise<boolean>;
 }) {
@@ -26,7 +29,7 @@ export function MessageQuotes({ quotes, onJump }: {
       {quotes.map((quote, index) => (
         <div key={`${quote.message_id}:${index}`}>
           <QuoteBlock quote={quote} onJump={onJump} />
-          {quote.note && <p data-search-text="" className="mt-1 whitespace-pre-wrap break-words">{quote.note}</p>}
+          {quote.note && <p data-search-text="" data-quotable={quotable ? '' : undefined} className="mt-1 whitespace-pre-wrap break-words">{quote.note}</p>}
         </div>
       ))}
     </div>

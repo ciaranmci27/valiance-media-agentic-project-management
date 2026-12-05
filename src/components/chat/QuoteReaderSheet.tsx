@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { Quote } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { MARKDOWN_PROSE, markdownToHtml } from '@/components/ui/Markdown';
-import { quoteExcerpt } from '@/lib/chat/plain-text';
+import { excerptInMessageWords, quoteExcerpt } from '@/lib/chat/plain-text';
 import type { AppChatQuoteDraft } from '@/lib/chat/compose';
 
 /**
@@ -16,18 +16,28 @@ import type { AppChatQuoteDraft } from '@/lib/chat/compose';
  * selected become a quote bubble above the message box (ComposerHandle.addQuote).
  * Escape or a tap outside closes it; focus stays inside while it is open.
  *
+ * A message that quotes others shows its own words only: each reply under
+ * a quote, then its text. A selection must lie in one of them (the quoted
+ * words, and words across two replies, are not the message's own), as the
+ * server checks it.
+ *
  * Opened by the long-press sheet's "Quote part" (MessageActions).
  */
 export function QuoteReaderSheet({ message, onQuote, onClose }: {
   /** The message: its id, its Markdown, and who wrote it (author is shown for the agent; yours read "You"). */
-  message: { id: string; text: string; from: 'me' | 'agent'; author: string };
+  message: { id: string; text: string; quotes?: readonly { note: string }[]; from: 'me' | 'agent'; author: string };
   /** The selection as a quote; the sheet closes after. Pass the composer's addQuote. */
   onQuote: (quote: AppChatQuoteDraft) => void;
   onClose: () => void;
 }) {
   const sheet = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => markdownToHtml(message.text), [message.text]);
+  const replies = message.quotes;
+  const html = useMemo(() => {
+    // Each reply, then the text, every part through the same sanitizer.
+    const own = (replies ?? []).map((quote) => quote.note.trim()).filter(Boolean).map((note) => markdownToHtml(note)).join('');
+    return own + (message.text.trim() ? markdownToHtml(message.text) : '');
+  }, [message.text, replies]);
   // One object per html: a new one makes React write innerHTML again, which drops the selection being made.
   const inner = useMemo(() => ({ __html: html }), [html]);
   const [selected, setSelected] = useState('');
@@ -53,11 +63,13 @@ export function QuoteReaderSheet({ message, onQuote, onClose }: {
       }
       const range = selection.getRangeAt(0);
       if (!inside(range.commonAncestorContainer)) { setSelected(''); return; }
-      setSelected(quoteExcerpt(selection.toString()));
+      const excerpt = quoteExcerpt(selection.toString());
+      // With replies, only words inside one of them or the text: else no Quote (the server would refuse it).
+      setSelected(replies?.length && !excerptInMessageWords(excerpt, { text: message.text, quotes: replies }, true) ? '' : excerpt);
     };
     document.addEventListener('selectionchange', onChange);
     return () => document.removeEventListener('selectionchange', onChange);
-  }, []);
+  }, [replies, message.text]);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;

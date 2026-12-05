@@ -1889,13 +1889,22 @@ export function agentRunFamilyRead(runId: string, isDemo = false): Read<AgentRun
  */
 export const APP_CHAT_TABLES = ['chat_timelines'] as const;
 
+/** The list's open_agent_id from its newest read: the server's pick of the chat to open when nothing names one. */
+let appChatsOpen: string | null = null;
+export const appChatsOpenAgent = () => appChatsOpen;
+
 /** The person's chats: every agent they may write to, the last message and unread count with each. */
 export function appChatsRead(isDemo: boolean): Read<AppChatSummary[]> {
   return {
     key: `app-chats${isDemo ? ':demo' : ''}`,
     tables: [...APP_CHAT_TABLES, 'team_members', 'agent_audience'],
     ttlMs: 60_000,
-    load: async () => (isDemo ? [] : (await workspaceApi<{ chats: AppChatSummary[] }>('/api/workspace/app-chat/conversations')).chats ?? []),
+    load: async () => {
+      if (isDemo) return [];
+      const data = await workspaceApi<{ chats: AppChatSummary[]; open_agent_id?: string | null }>('/api/workspace/app-chat/conversations');
+      appChatsOpen = data.open_agent_id ?? null;
+      return data.chats ?? [];
+    },
   };
 }
 

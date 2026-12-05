@@ -76,6 +76,23 @@ export function excerptInMessage(excerpt: string, messageText: string | null | u
     || (asTyped && quoteMatchKey(messageText ?? '').includes(key));
 }
 
+/**
+ * Whether an excerpt is in a message's own words: its text, or a reply its
+ * person wrote under one of its quotes (each reply on its own, shown as
+ * typed). Never a quoted excerpt: those are another message's words, quoted
+ * from there. Used everywhere a quote is checked (the server, a restored
+ * draft, the phone's Quote part).
+ */
+export function excerptInMessageWords(excerpt: string, message: { text?: string | null; quotes?: unknown }, asTyped = false): boolean {
+  if (excerptInMessage(excerpt, message.text, asTyped)) return true;
+  return readStoredQuotes(message.quotes).some((quote) => !!quote.note.trim() && excerptInMessage(excerpt, quote.note, true));
+}
+
+/** The words a whole-message quote takes: its text, else (a message of quotes only) the first reply under a quote. */
+export function ownWords(message: { text?: string | null; quotes?: unknown }): string {
+  return quotePlainText(message.text).length ? message.text ?? '' : readStoredQuotes(message.quotes).find((quote) => quotePlainText(quote.note).length)?.note ?? '';
+}
+
 /** An excerpt from text: whitespace collapsed, at most APP_CHAT_QUOTE_MAX characters, cut on a word with "..." when longer. */
 export function quoteExcerpt(plain: string): string {
   const flat = plain.replace(/\s+/g, ' ').trim();

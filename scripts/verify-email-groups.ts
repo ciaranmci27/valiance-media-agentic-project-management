@@ -76,7 +76,7 @@ async function asWho<T>(db: PGlite, who: Who, work: () => Promise<T>): Promise<T
 const reads = (db: PGlite, who: Who) => asWho(db, who, async () =>
   (await q<{ id: string }>(db, 'SELECT id FROM pm.inboxes WHERE pm.can_read_inbox(id) ORDER BY id')).map((r) => r.id));
 
-/** The next release's 20261205250000_email_groups_admin_default.sql: Admins manage shared inboxes by default. */
+/** 2.0.87's 20261206600000_task_links.sql, section 4: Admins manage shared inboxes by default. */
 const grantAdminManage = (db: PGlite) => q(db, `INSERT INTO pm.role_permissions (role, permission_key, access_channel) VALUES
   ('admin', 'inbound_email.manage', 'app'), ('admin', 'inbound_email.manage', 'api') ON CONFLICT DO NOTHING`);
 
@@ -119,6 +119,9 @@ async function migration() {
   const schema = readFileSync(SCHEMA_PATH, 'utf8');
   const at = schema.indexOf(BANNER);
   const sql = readFileSync(join(__dirname, '..', 'supabase', 'migrations', MIGRATION), 'utf8');
+  const followUp = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261206600000_task_links.sql'), 'utf8');
+  check('2.0.87 grants Admins inbound_email.manage on the app and the API, safe to run twice',
+    /\('admin', 'inbound_email\.manage', 'app'\),\s*\('admin', 'inbound_email\.manage', 'api'\)\s*ON CONFLICT DO NOTHING;/.test(followUp));
   check('schema.sql ends with the migration under its banner, word for word', at > 0 && schema.slice(at).includes(sql.trim()));
   const db = await createFullSchemaDatabase({ schemaSql: schema.slice(0, schema.lastIndexOf('-- ====', at)) });
   try {
@@ -141,7 +144,7 @@ async function migration() {
     await db.exec(sql);
     check('this release grants Admins nothing: managing reads every shared inbox on the code before it', !/'admin',\s*'inbound_email\.manage'/.test(sql)
       && !await holdsRole('admin', 'inbound_email.manage'));
-    // What the next release's follow-up does: Admins manage shared inboxes by default.
+    // What 2.0.87's follow-up does: Admins manage shared inboxes by default.
     await grantAdminManage(db);
     await db.exec(sql);
 
@@ -242,12 +245,13 @@ async function service() {
     const status = async (work: () => Promise<unknown>) => {
       try { await work(); return 0; } catch (error) { const e = error as { status?: number; statusCode?: number; reason?: string }; return e.status ?? e.statusCode ?? -1; }
     };
-    // This release: an Admin does not manage shared inboxes by default, and nothing of them opens to them.
+    // A workspace that took inbound_email.manage away from Admins: nothing of the shared inboxes opens to them.
+    await q(db, `DELETE FROM pm.role_permissions WHERE role = 'admin' AND permission_key = 'inbound_email.manage'`);
     const plainAdmin = await ctxOf(ids.admin);
-    check('admin: without inbound_email.manage (this release\'s default) Settings refuses them and they read nothing',
+    check('admin: without inbound_email.manage Settings refuses them and they read nothing',
       await status(() => settings.listInboxSettings(plainAdmin)) === 403 && await status(() => members.setInboxMember(plainAdmin, ids.support, { member_id: ids.gina, role: 'member' })) === 403
       && (await inbox.readableInboxIds(plainAdmin)).length === 0);
-    // The rest as after the next release's follow-up, which gives Admins inbound_email.manage.
+    // The rest as after 2.0.87's follow-up, which gives Admins inbound_email.manage.
     await grantAdminManage(db);
     const [owner, admin, max, gina] = await Promise.all([ctxOf(ids.owner), ctxOf(ids.admin), ctxOf(ids.max), ctxOf(ids.gina)]);
     const readsNow = async (ctx: typeof owner) => inbox.readableInboxIds(await ctxOf(ctx.memberId));

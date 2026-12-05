@@ -1,13 +1,13 @@
 'use client';
 
-import { forwardRef, memo, useCallback, useMemo, useState, type ReactNode } from 'react';
-import { Pencil, RefreshCw } from 'lucide-react';
+import { forwardRef, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Clock, Pencil, RefreshCw } from 'lucide-react';
 import type { QuestionView } from '@/lib/questions';
 import { idsIn, type AppChatAgent, type AppChatMessageView, type AppChatQuoteView, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
 import { discardAppChat, retryAppChat } from '@/lib/chat/app-chat-client';
 import { APP_CHAT_FILES_GONE } from '@/lib/chat/app-files-shared';
 import { sendFailure, singleRecord, splitQuote } from '@/lib/chat/chat-ui';
-import { quotePlainText } from '@/lib/chat/plain-text';
+import { ownWords, quotePlainText } from '@/lib/chat/plain-text';
 import type { AppChatQuoteDraft } from '@/lib/chat/compose';
 import { chatProviderLabel } from '@/lib/chat/types';
 import { formatFull, formatTime } from '@/lib/time-format';
@@ -53,8 +53,8 @@ export const itemKey = (message: Pick<AppChatMessageView, 'id' | 'client_id'>) =
 const BUBBLE_MINE = 'bg-brand-500/[0.22] text-zinc-100 ring-1 ring-inset ring-brand-400/20';
 export const BUBBLE_AGENT = 'bg-white/[0.05] text-zinc-200 ring-1 ring-inset ring-white/[0.07]';
 
-/** Whether a message's words can be quoted: saved, not a line the app said, with words. */
-export const quotable = (message: ThreadItem) => message.from !== 'app' && !message.delivery && quotePlainText(message.text).length > 0;
+/** Whether a message's words can be quoted: saved, not a line the app said, with words of its own (its text or a reply under one of its quotes). */
+export const quotable = (message: ThreadItem) => message.from !== 'app' && !message.delivery && quotePlainText(ownWords(message)).length > 0;
 
 export const MessageGroup = memo(function MessageGroup({ from, messages, agent, refs, questions, actions, tabbable, current, flash }: {
   from: 'me' | 'agent';
@@ -103,11 +103,35 @@ export const MessageGroup = memo(function MessageGroup({ from, messages, agent, 
   && a.messages.length === b.messages.length && a.messages.every((m, i) => m === b.messages[i])
   && a.messages.every((m) => a.refs.get(m.id) === b.refs.get(m.id)));
 
-/** Under a group: who and when, the channel when it was not the app, and for your newest message how it stands. */
+/** A send still going after this long shows its clock; a fast one never flickers. */
+const SLOW_SEND_MS = 1000;
+
+/** Whether a message sending since `at` has taken longer than SLOW_SEND_MS (false when not sending). */
+function useSlowSend(at: string | null): boolean {
+  const [slowFor, setSlowFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!at) return;
+    const left = Date.parse(at) + SLOW_SEND_MS - Date.now();
+    const timer = window.setTimeout(() => setSlowFor(at), Math.max(0, left));
+    return () => window.clearTimeout(timer);
+  }, [at]);
+  return !!at && slowFor === at;
+}
+
+const Dot = () => <span aria-hidden="true">·</span>;
+const META_ACTION = 'inline-flex items-center gap-1 rounded px-1 font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
+
+/**
+ * Under a group: who and when, the channel when it was not the app, and for
+ * your newest message how it stands. Sending shows nothing for the first
+ * second, then a small clock; not sent reads "Not sent · Retry · Remove"
+ * (Edit instead of Retry when the server refused what it says).
+ */
 function GroupMeta({ mine, last, channel, agentName, onEdit }: { mine: boolean; last: ThreadItem; channel: string | null; agentName: string | null; onEdit: (message: ThreadItem) => void }) {
+  const slow = useSlowSend(last.delivery === 'sending' ? last.at : null);
   // Refused for what it says (a quote no longer there, too long): the reason, and Edit instead of a Retry that would fail the same way.
   const refused = last.delivery === 'failed' && last.error !== APP_CHAT_FILES_GONE && sendFailure(last.sendStatus) === 'edit';
-  const state = last.delivery === 'sending' ? 'Sending'
+  const state = last.delivery === 'sending' ? null
     : last.delivery === 'failed' ? (last.error === APP_CHAT_FILES_GONE ? `Not sent. ${APP_CHAT_FILES_GONE}.` : refused && last.error ? `Not sent: ${last.error}` : 'Not sent')
       : mine && last.hold === 'approval' ? 'Needs approval'
         : mine && last.status === 'not_sent' ? 'Not sent'
@@ -123,22 +147,31 @@ function GroupMeta({ mine, last, channel, agentName, onEdit }: { mine: boolean; 
           <span>via {chatProviderLabel(channel)}</span>
         </span>
       )}
-      {state && <span className={last.delivery === 'failed' || state === 'Not sent' ? 'text-red-300' : ''}>{state}</span>}
+      {slow && (
+        <span className="inline-flex items-center" role="img" aria-label="Sending">
+          <Clock size={11} aria-hidden="true" />
+        </span>
+      )}
+      {state && last.delivery !== 'failed' && <span className={state === 'Not sent' ? 'text-red-300' : ''}>{state}</span>}
       {last.delivery === 'failed' && (
-        <>
+        // One run in reading order (the row itself runs right to left for your messages): Not sent · Retry · Remove.
+        <span className="inline-flex items-center gap-1.5">
+          <span className="text-red-300">{state}</span>
+          <Dot />
           {refused ? (
-            <button type="button" onClick={() => onEdit(last)} className="inline-flex items-center gap-1 rounded px-1 font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+            <button type="button" onClick={() => onEdit(last)} className={META_ACTION}>
               <Pencil size={11} aria-hidden="true" /> Edit
             </button>
           ) : (
-            <button type="button" onClick={() => retryAppChat(itemKey(last))} className="inline-flex items-center gap-1 rounded px-1 font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+            <button type="button" onClick={() => retryAppChat(itemKey(last))} className={META_ACTION}>
               <RefreshCw size={11} aria-hidden="true" /> Retry
             </button>
           )}
+          <Dot />
           <button type="button" onClick={() => discardAppChat(itemKey(last))} className="rounded px-1 text-zinc-400 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
             Remove
           </button>
-        </>
+        </span>
       )}
     </div>
   );
@@ -196,13 +229,13 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, agentN
             data-bubble=""
             tabIndex={tabbable ? 0 : -1}
             {...longPress}
-            className={`min-w-0 max-w-full select-text px-3.5 py-2 text-sm leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-brand-500 [-webkit-touch-callout:none] ${shape} ${mine ? BUBBLE_MINE : BUBBLE_AGENT} ${message.delivery === 'sending' ? 'opacity-70' : ''} ${message.delivery === 'failed' ? 'ring-red-400/40' : ''} ${flash ? 'chat-flash' : ''}`}
+            className={`min-w-0 max-w-full select-text px-3.5 py-2 text-sm leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-brand-500 [-webkit-touch-callout:none] ${shape} ${mine ? BUBBLE_MINE : BUBBLE_AGENT} ${message.delivery === 'failed' ? 'ring-red-400/40' : ''} ${flash ? 'chat-flash' : ''}`}
           >
             <span className="sr-only">{author}, {formatTime(message.at)}: </span>
             {legacy.quote && (
               <p data-quote-block="" className="mb-1.5 line-clamp-4 whitespace-pre-wrap rounded-lg bg-white/[0.08] px-2.5 py-1.5 text-xs text-zinc-300">{legacy.quote}</p>
             )}
-            {quotes.length > 0 && <MessageQuotes quotes={quotes} onJump={actions.jumpToQuote} />}
+            {quotes.length > 0 && <MessageQuotes quotes={quotes} onJump={actions.jumpToQuote} quotable={canQuote} />}
             {showText && (
               <div data-quotable={canQuote ? '' : undefined} data-search-text="" className={quotes.length ? 'mt-1.5' : ''}>
                 {mine
@@ -223,7 +256,7 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, agentN
       {sheet.open && <ActionSheet text={message.text} actions={menu} onClose={sheet.close} />}
       {reading && (
         <QuoteReaderSheet
-          message={{ id: message.id, text: message.text, from: mine ? 'me' : 'agent', author }}
+          message={{ id: message.id, text: message.text, quotes, from: mine ? 'me' : 'agent', author }}
           onQuote={actions.addQuote}
           onClose={() => setReading(false)}
         />

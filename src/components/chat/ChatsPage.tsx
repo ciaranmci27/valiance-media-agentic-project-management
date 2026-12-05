@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Search, Settings2 } from 'lucide-react';
-import { useRead, loadRead } from '@/lib/query-cache';
-import { appChatSettingsRead, appChatThreadRead, appChatsRead } from '@/lib/reads';
+import { useRead, loadRead, warmRead } from '@/lib/query-cache';
+import { appChatSettingsRead, appChatThreadRead, appChatsOpenAgent, appChatsRead } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { formatAgo } from '@/lib/time-format';
 import { chatProviderLabel } from '@/lib/chat/types';
@@ -44,6 +44,8 @@ import { isMacPlatform, readLast } from './AskPanel';
  * closes it. Ctrl/Cmd+F with nothing else focused searches the open
  * conversation (inside the conversation, the thread hears it itself).
  */
+const WIDE = '(min-width: 1024px)';
+
 export function ChatsPage() {
   const router = useRouter();
   const pathname = usePathname();
@@ -62,16 +64,29 @@ export function ChatsPage() {
   // The named chat opens at once (its thread reads on its own); once the list is in, only one of yours.
   const selected = agentParam && (!chats || list.some((chat) => chat.agent.id === agentParam)) ? agentParam : null;
   // On a wide screen something is always open: the first chat when none is named.
-  const [wide, setWide] = useState(true);
+  // Read at once (the page renders only in the browser, after sign-in), so a phone never paints the split first.
+  const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches);
   useEffect(() => {
-    const media = window.matchMedia('(min-width: 1024px)');
+    const media = window.matchMedia(WIDE);
     const update = () => setWide(media.matches);
     update();
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
   const [last] = useState(() => readLast());
-  const fallback = chats ? (list.find((chat) => chat.agent.id === last) ?? list[0])?.agent.id ?? null : last;
+  // ?agent= and the last one opened win; else the server's pick (open_agent_id), else the first.
+  const fallback = chats ? (list.find((chat) => chat.agent.id === last) ?? list.find((chat) => chat.agent.id === appChatsOpenAgent()) ?? list[0])?.agent.id ?? null : last;
+  // A first visit (nothing named, nothing remembered) on a wide screen: the server's pick starts reading the
+  // moment the list answers, not a render later.
+  const firstVisit = useRef(!agentParam && !last && wide);
+  useEffect(() => {
+    if (!firstVisit.current) return;
+    firstVisit.current = false;
+    void warmRead(appChatsRead(false)).then((answer) => {
+      const id = appChatsOpenAgent();
+      if (answer && id) void warmRead(appChatThreadRead(id));
+    });
+  }, []);
   const open = selected ?? (wide ? fallback : null);
   const openChat = list.find((chat) => chat.agent.id === open) ?? null;
   const { data: openThread } = useRead(open ? appChatThreadRead(open) : null);

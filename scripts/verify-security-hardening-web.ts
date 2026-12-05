@@ -100,7 +100,7 @@ function sinks() {
     'src/components/ui/ThemeProvider.tsx': 1, // brand CSS variables, hex colors only (cleanShades, isHexColor)
     'src/components/ui/Markdown.tsx': 1, // marked + DOMPurify with a Markdown-only allowlist
     'src/components/chat/ChatMarkdown.tsx': 2, // a chat message through markdownToHtml (marked + DOMPurify, the same allowlist), written again from that same sanitized string before the pills are redrawn
-    'src/components/chat/QuoteReaderSheet.tsx': 1, // the quoted message through markdownToHtml (marked + DOMPurify)
+    'src/components/chat/QuoteReaderSheet.tsx': 1, // the quoted message (its text and its replies under quotes) through markdownToHtml (marked + DOMPurify)
     'src/components/ui/FilePreviewModal.tsx': 1, // marked + DOMPurify, styles and forms dropped
   };
   const found: Record<string, number> = {};

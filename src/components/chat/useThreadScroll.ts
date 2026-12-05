@@ -2,10 +2,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { plainPreview } from '@/lib/chat/app-chat';
+import { UNREAD_OPEN_GAP, unreadOpenTop } from '@/lib/chat/chat-ui';
 import { itemKey, type ThreadItem } from './MessageBubble';
 
 /**
  * How a conversation scrolls:
+ * - Opening: at the New divider (64px below the top) when the first unread
+ *   starts more than a screen above the bottom (unreadOpenTop), else at the
+ *   bottom.
  * - Anchored to the bottom: a new message keeps the newest in view while you
  *   are there; scrolled up, a new answer counts on Jump to latest instead.
  * - More than a screen up (or reading a far stretch), Jump to latest shows.
@@ -19,12 +23,14 @@ import { itemKey, type ThreadItem } from './MessageBubble';
 const NEAR_BOTTOM = 96;
 const LOAD_OLDER_MARGIN = 800;
 
-export function useThreadScroll({ items, windowed, resetKey, agentName, canLoadOlder, onLoadOlder }: {
+export function useThreadScroll({ items, windowed, resetKey, opening, agentName, canLoadOlder, onLoadOlder }: {
   items: readonly ThreadItem[];
   /** Showing a far stretch that does not reach the newest. */
   windowed: boolean;
   /** The conversation: a new one starts at the bottom again. */
   resetKey: string;
+  /** The conversation's current answer is in: only then may it open at the New divider (a cached page shown first stays pinned to the bottom). */
+  opening: boolean;
   agentName: string | null;
   canLoadOlder: boolean;
   onLoadOlder: () => void;
@@ -35,6 +41,8 @@ export function useThreadScroll({ items, windowed, resetKey, agentName, canLoadO
   const content = useRef<HTMLOListElement>(null);
   const atBottom = useRef(true);
   const firstPaint = useRef(true);
+  /** The conversation whose opening paint is done: only that one may open at the New divider (Jump to latest's repaint never does). */
+  const openedFor = useRef<string | null>(null);
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const [farUp, setFarUp] = useState(false);
   const [unseen, setUnseen] = useState(0);
@@ -65,7 +73,6 @@ export function useThreadScroll({ items, windowed, resetKey, agentName, canLoadO
     setAway(false);
   }, []);
 
-  useEffect(() => { firstPaint.current = true; }, [resetKey]);
 
   /** Remembers where the first visible message sits, so the next change of the list keeps it there. */
   const keepAnchor = useCallback(() => {
@@ -88,13 +95,32 @@ export function useThreadScroll({ items, windowed, resetKey, agentName, canLoadO
       return;
     }
     if (!items.length || windowed) return;
+    if (el && opening && openedFor.current !== resetKey) {
+      // A conversation's first paint with messages: at the New divider when it is far up, else at the bottom.
+      openedFor.current = resetKey;
+      firstPaint.current = true;
+      const divider = el.querySelector<HTMLElement>('[data-unread-divider]');
+      const box = el.getBoundingClientRect();
+      const top = unreadOpenTop({ dividerTop: divider ? divider.getBoundingClientRect().top - box.top + el.scrollTop : null, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
+      if (top !== null && divider) {
+        firstPaint.current = false;
+        atBottom.current = false;
+        el.scrollTop = top;
+        // Again once the groups around it have drawn at their real size (off-screen ones only guess theirs).
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (!divider.isConnected || atBottom.current) return;
+          el.scrollTop += divider.getBoundingClientRect().top - el.getBoundingClientRect().top - UNREAD_OPEN_GAP;
+        }));
+        return;
+      }
+    }
     if (el && (firstPaint.current || atBottom.current)) {
       // Pinned to the newest (the scroll event that follows settles Jump to latest).
       firstPaint.current = false;
       el.scrollTop = el.scrollHeight;
       atBottom.current = true;
     }
-  }, [items, windowed]);
+  }, [items, windowed, resetKey, opening]);
 
   // The box growing or shrinking (a long message, chips, the keyboard) keeps the newest in view when you were there.
   useEffect(() => {

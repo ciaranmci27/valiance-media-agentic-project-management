@@ -226,6 +226,16 @@ async function main() {
     const noteOnly = await send(keys.ana, { agent_id: nova, text: '', quotes: [{ message_id: novaAnswer, excerpt: 'on track', note: 'Great' }] });
     const nothing = await send(keys.ana, { agent_id: nova, text: '', quotes: [{ message_id: novaAnswer, excerpt: 'on track', note: '' }] });
     check('quote: text may be empty when a quote has a reply, not otherwise', noteOnly.status === 201 && nothing.status === 422, { noteOnly: noteOnly.body, nothing: nothing.body });
+    // A reply under a quote is the message's own words: quotable, on a quote-only message too; the quoted words are not.
+    const noteOnlyId = noteOnly.body?.data?.message?.id;
+    const ofReply = await send(keys.ana, { agent_id: nova, text: 'Agreed', quotes: [{ message_id: noteOnlyId, excerpt: 'great', note: '' }] });
+    const ofMixed = await send(keys.ana, { agent_id: nova, text: 'Yes', quotes: [{ message_id: quotedId, excerpt: 'who owns this', note: '' }, { message_id: quotedId, excerpt: 'send me the summary', note: '' }] });
+    const ofQuoted = await send(keys.ana, { agent_id: nova, text: 'No', quotes: [{ message_id: noteOnlyId, excerpt: 'on track', note: '' }] });
+    const acrossReplies = await send(keys.ana, { agent_id: nova, text: 'No', quotes: [{ message_id: quotedId, excerpt: 'next week Who owns', note: '' }] });
+    check('quote: a reply under a quote can be quoted, on a quote-only message and beside text', ofReply.status === 201 && ofMixed.status === 201
+      && ofReply.body?.data?.message?.quotes?.[0]?.from === 'me', { ofReply: ofReply.body, ofMixed: ofMixed.body });
+    check('quote: the quoted words inside a message, or words across two replies, are not its own', ofQuoted.status === 422 && reason(ofQuoted) === 'quote_not_found'
+      && acrossReplies.status === 422, { ofQuoted: ofQuoted.body, acrossReplies: acrossReplies.body });
     const tooLong = await send(keys.ana, { agent_id: nova, text: 'a'.repeat(5000), quotes: [{ message_id: novaAnswer, excerpt: 'on track', note: 'b'.repeat(3100) }] });
     check('quote: text and replies together stay within 8000 characters', tooLong.status === 422, tooLong.body?.error);
     const both = await send(keys.ana, { agent_id: nova, text: 'x', quote_of: novaAnswer, quotes: [{ message_id: novaAnswer, excerpt: 'on track', note: '' }] });

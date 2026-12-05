@@ -1,35 +1,33 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, RefreshCw } from 'lucide-react';
+import { ArrowDown } from 'lucide-react';
 import { useRead } from '@/lib/query-cache';
 import { appChatThreadRead, useOpenQuestions } from '@/lib/reads';
 import { useAuth } from '@/lib/auth-context';
-import { useApp } from '@/lib/store';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { formatDay } from '@/lib/time-format';
 import {
-  APP_CHAT_SEEN_EVERY_MS, APP_CHAT_UNCLAIMED_TYPING_MS, chatWait, noticeParts, groupChatMessages,
+  APP_CHAT_SEEN_EVERY_MS, groupChatMessages,
   type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatMessageView, type AppChatQuoteView, type AppChatRef, type AppChatRefItem, type AppChatThread, type AppChatWait,
 } from '@/lib/chat/app-chat';
 import { markAppChatRead, sendAppChat, takeBackAppChat, useOutbox } from '@/lib/chat/app-chat-client';
-import { findQuoteRange, joinPages, refsOfMessage, sortMessages } from '@/lib/chat/chat-ui';
-import { openLink } from '@/lib/panels';
-import { AgentAvatar } from '@/components/agent/AgentAvatar';
+import { findQuoteRange, firstUnreadId, joinPages, refsOfMessage, sortMessages } from '@/lib/chat/chat-ui';
+import { ownWords } from '@/lib/chat/plain-text';
 import { Button } from '@/components/ui/Button';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { GroupLabel } from '@/components/ui/GroupLabel';
 import { IconButton } from '@/components/ui/IconButton';
-import { chatPresence } from './chat-ui';
 import { Composer, type ChatPrefill, type ComposerHandle } from './Composer';
 import { copyText } from './ChatMarkdown';
 import { AttachButton, AttachTray, ChatDropZone } from './Attachments';
 import { addChatFiles, restoreChatFiles, takeChatFiles, trayStatus, useChatTray } from '@/lib/chat/app-files-client';
-import { BUBBLE_AGENT, itemKey, MessageGroup, quotable, type BubbleActions, type ThreadItem } from './MessageBubble';
+import { itemKey, MessageGroup, quotable, type BubbleActions, type ThreadItem } from './MessageBubble';
 import { ensureHighlightStyles, highlightsSupported, rangesIn, ThreadSearch } from './ThreadSearch';
 import { SelectionQuote } from './SelectionQuote';
 import { useThreadScroll } from './useThreadScroll';
+import { useLiveRefs } from './useLiveRefs';
+import { AgentIntro, AppLine, DayLabel, NewDivider, ThreadSkeleton } from './ThreadPieces';
+import { ThreadWait } from './ThreadWait';
 import './chat.css';
 
 /**
@@ -39,6 +37,8 @@ import './chat.css';
  * mention, / for actions, quotes above the box). Shared by the Ask panel
  * and AI > Chats.
  *
+ * - Opening: with answers unread far up, at the first of them under a New
+ *   divider (kept until the conversation is left); else at the bottom.
  * - Refs: records an answer names are pills in its words; nothing clicked
  *   here navigates away (a task opens beside the chat).
  * - Quotes: select words in a message to quote them (SelectionQuote), or
@@ -77,7 +77,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   onSearchClose?: () => void;
 }) {
   const { teamMemberId } = useAuth();
-  const { data: thread, loading, failed, reload } = useRead(appChatThreadRead(agentId));
+  const { data: thread, loading, failed, reload, settled } = useRead(appChatThreadRead(agentId));
   const outbox = useOutbox(agentId);
   const agent = thread?.agent ?? agentHint ?? null;
   const agentName = agent?.name ?? null;
@@ -127,7 +127,21 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   const itemsRef = useRef(items);
   useLayoutEffect(() => { itemsRef.current = items; }, [items]);
 
-  const groups = useMemo(() => groupChatMessages(items), [items]);
+  // ── The New divider: the first message not read when the conversation opened, kept until it is left.
+  // Taken from the first current answer, never a cached page shown while a newer one loads (it may predate the unread answers).
+  const [unreadMark, setUnreadMark] = useState<{ agentId: string; id: string | null } | null>(null);
+  if (thread && settled && unreadMark?.agentId !== agentId) setUnreadMark({ agentId, id: firstUnreadId(thread.messages, thread.read_at) });
+  const newId = unreadMark?.agentId === agentId ? unreadMark.id : null;
+
+  const groups = useMemo(() => {
+    const all = groupChatMessages(items);
+    // The divider sits between two bubbles of one run: the run splits there.
+    const at = newId ? all.findIndex((group) => group.messages.findIndex((m) => m.id === newId) > 0) : -1;
+    if (at < 0) return all;
+    const group = all[at];
+    const cut = group.messages.findIndex((m) => m.id === newId);
+    return [...all.slice(0, at), { ...group, messages: group.messages.slice(0, cut) }, { ...group, key: newId!, day: null, messages: group.messages.slice(cut) }, ...all.slice(at + 1)];
+  }, [items, newId]);
   const hasMore = windowed ? windowed.hasMore : olderMore ?? thread?.has_more ?? false;
 
   // ── Records named in answers: the page's, with a task's status live from the app.
@@ -153,7 +167,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   // ── Scrolling.
   const loadOlderRef = useRef<() => void>(() => {});
   const scroll = useThreadScroll({
-    items, windowed: !!windowed, resetKey: agentId, agentName,
+    items, windowed: !!windowed, resetKey: agentId, opening: !!thread && settled, agentName,
     canLoadOlder: hasMore && !loadingOlder, onLoadOlder: () => loadOlderRef.current(),
   });
   const { scroller, sentinel, content, atBottom, firstPaint, farUp, setFarUp, unseen, announce, scrollToBottom, keepAnchor } = scroll;
@@ -290,7 +304,8 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     quoteWhole: (message) => {
       if (!quotable(message)) return;
       const from = message.from === 'me' ? 'me' : 'agent';
-      composer.current?.quote({ id: message.id, text: message.text, from, author: from === 'me' ? 'You' : reach.current.agentName ?? 'Agent' });
+      // A message of quotes only is quoted by its first reply (its own words; the quoted ones are another message's).
+      composer.current?.quote({ id: message.id, text: ownWords(message), from, author: from === 'me' ? 'You' : reach.current.agentName ?? 'Agent' });
     },
     jumpToQuote: async (quote: AppChatQuoteView) => {
       const ok = await reach.current.reveal(quote.message_id);
@@ -470,6 +485,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
             {groups.map((group) => (
               <li key={group.key} className="chat-group">
                 {group.day && <DayLabel day={group.day} />}
+                {newId && group.messages[0]?.id === newId && <NewDivider />}
                 {group.from === 'app'
                   ? <AppLine message={group.messages[0]} />
                   : (
@@ -543,211 +559,5 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
         />
       </div>
     </ChatDropZone>
-  );
-}
-
-/** The records with a task's status as the app has it now (a task marked done reads done here at once). */
-function useLiveRefs(items: Record<string, AppChatRefItem>): Record<string, AppChatRefItem> {
-  const { allTasks } = useApp();
-  const statusKey = useMemo(() => {
-    const ids = new Set(Object.values(items).filter((item) => item.kind === 'task').map((item) => item.id));
-    if (!ids.size) return '';
-    return allTasks.filter((task) => ids.has(task.id.toLowerCase())).map((task) => `${task.id.toLowerCase()}=${task.status}`).sort().join('|');
-  }, [items, allTasks]);
-  return useMemo(() => {
-    if (!statusKey) return items;
-    const live = new Map(statusKey.split('|').map((pair) => pair.split('=') as [string, string]));
-    let out: Record<string, AppChatRefItem> | null = null;
-    for (const [id, status] of live) {
-      const item = items[id];
-      if (item && item.status !== status) (out ??= { ...items })[id] = { ...item, status };
-    }
-    return out ?? items;
-  }, [items, statusKey]);
-}
-
-// ── Pieces ───────────────────────────────────────────────────────────────
-
-function ThreadSkeleton() {
-  return (
-    <div className="space-y-4 py-2" aria-hidden="true">
-      <div className="h-10 w-2/3 animate-pulse rounded-2xl bg-white/[0.05]" />
-      <div className="ml-auto h-8 w-1/2 animate-pulse rounded-2xl bg-white/[0.05]" />
-      <div className="h-16 w-3/4 animate-pulse rounded-2xl bg-white/[0.05]" />
-    </div>
-  );
-}
-
-function DayLabel({ day }: { day: string }) {
-  const [y, m, d] = day.split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  const today = new Date();
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  const label = same(date, today) ? 'Today' : same(date, yesterday) ? 'Yesterday' : formatDay(date);
-  return (
-    <div className="my-3 flex items-center gap-3" role="separator" aria-label={label}>
-      <span className="h-px flex-1 bg-white/[0.06]" />
-      <GroupLabel as="span" className="">{label}</GroupLabel>
-      <span className="h-px flex-1 bg-white/[0.06]" />
-    </div>
-  );
-}
-
-/** A line the app itself said (held, not available, asks its managers first); its link opens in place (a task beside the chat). */
-function AppLine({ message }: { message: AppChatMessageView }) {
-  // With a link, the path on its last line is the link: the words alone are shown.
-  const words = message.link ? noticeParts(message.text).text : message.text;
-  return (
-    <p className="mx-auto max-w-[85%] text-center text-xs leading-relaxed text-zinc-400" data-message-id={message.id} data-from="app">
-      {words}
-      {message.link && (
-        <>
-          {' '}
-          <a
-            href={message.link.path}
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-              event.preventDefault();
-              openLink(message.link!.path);
-            }}
-            className="whitespace-nowrap font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-brand-500"
-          >
-            {message.link.label}
-          </a>
-        </>
-      )}
-    </p>
-  );
-}
-
-/**
- * Under your newest message, how it stands: the agent's typing bubble from
- * Send until the answer lands, or one plain line when it cannot answer now.
- * Owns the clock, so its ticks never redraw the thread; tells the thread
- * the kind (the composer's away hint, keeping the bottom in view).
- */
-function ThreadWait({ agent, items, workingUntil: until, onKind, onRetry }: {
-  agent: AppChatAgent;
-  items: readonly ThreadItem[];
-  workingUntil: string | null;
-  onKind: (kind: AppChatWait['kind'] | null) => void;
-  onRetry: () => void;
-}) {
-  const [now, setNow] = useState(() => Date.now());
-  const workingUntil = until ? Date.parse(until) : 0;
-  useEffect(() => {
-    if (!(workingUntil > Date.now())) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(workingUntil - Date.now() + 50, 60_000));
-    return () => window.clearTimeout(timer);
-  }, [workingUntil, now]);
-  const working = workingUntil > now;
-  const wait = useMemo(() => chatWait({ messages: items, working, agent, now }), [items, working, agent, now]);
-  // Unclaimed dots end APP_CHAT_UNCLAIMED_TYPING_MS after you send: one timer to that moment.
-  const newestMineAt = useMemo(() => {
-    for (let i = items.length - 1; i >= 0; i--) if (items[i].from === 'me') return items[i].at;
-    return null;
-  }, [items]);
-  useEffect(() => {
-    if (wait?.kind !== 'typing' || wait.claimed || !newestMineAt) return;
-    const left = Date.parse(newestMineAt) + APP_CHAT_UNCLAIMED_TYPING_MS - Date.now();
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, left) + 50);
-    return () => window.clearTimeout(timer);
-  }, [wait, newestMineAt]);
-  const kind = wait?.kind ?? null;
-  const report = useRef(onKind);
-  useLayoutEffect(() => { report.current = onKind; }, [onKind]);
-  useLayoutEffect(() => { report.current(kind); }, [kind]);
-  useEffect(() => () => report.current(null), []);
-  // When the dots go (the answer landed), they fade out for a moment rather than vanish.
-  const [leaving, setLeaving] = useState(false);
-  const [lastKind, setLastKind] = useState(kind);
-  if (kind !== lastKind) {
-    setLastKind(kind);
-    if (lastKind === 'typing' && !kind) setLeaving(true);
-  }
-  useEffect(() => {
-    if (!leaving) return;
-    const timer = window.setTimeout(() => setLeaving(false), 160);
-    return () => window.clearTimeout(timer);
-  }, [leaving]);
-  if (wait) return <WaitRow agent={agent} wait={wait} onRetry={onRetry} />;
-  return leaving ? <TypingBubble agent={agent} claimed={false} leaving /> : null;
-}
-
-/** The agent's typing bubble: fades and grows in, and fades out when it goes. */
-function TypingBubble({ agent, claimed, leaving = false }: { agent: AppChatAgent; claimed: boolean; leaving?: boolean }) {
-  return (
-    <div className={`${leaving ? 'chat-typing-out' : 'chat-typing-in'} mt-3 flex items-end gap-2`}>
-      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" />
-      <div className={`inline-flex h-9 items-center gap-[5px] rounded-2xl rounded-bl-md px-3.5 ${BUBBLE_AGENT}`} aria-hidden="true">
-        <span className="chat-dot h-2 w-2 rounded-full bg-zinc-400" />
-        <span className="chat-dot h-2 w-2 rounded-full bg-zinc-400" />
-        <span className="chat-dot h-2 w-2 rounded-full bg-zinc-400" />
-      </div>
-      <span className="sr-only" role="status" aria-live="polite">{leaving ? '' : claimed ? `${agent.name} is working on it` : `${agent.name} has your message`}</span>
-    </div>
-  );
-}
-
-const AWAY_WORDS: Record<Extract<AppChatWait, { kind: 'away' }>['why'], string> = {
-  paused: 'is paused right now',
-  on_hold: 'is on hold right now',
-  getting_ready: 'is getting ready',
-  offline: 'is offline right now',
-};
-
-function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatWait; onRetry: () => void }) {
-  if (wait.kind === 'unanswered') {
-    return (
-      <div className="animate-fadeIn mt-3 flex items-center gap-2" role="status">
-        <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
-        <p className="min-w-0 text-xs leading-relaxed text-zinc-400">{agent.name} couldn&apos;t answer this.</p>
-        <Button variant="ghost" size="sm" icon={<RefreshCw size={13} />} onClick={onRetry}>Try again</Button>
-      </div>
-    );
-  }
-  if (wait.kind === 'away') {
-    return (
-      <div className="animate-fadeIn mt-3 flex items-center gap-2" role="status">
-        <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
-        <p className="min-w-0 text-xs leading-relaxed text-zinc-400">
-          {agent.name} {AWAY_WORDS[wait.why]}. It will answer when it&apos;s back.
-        </p>
-      </div>
-    );
-  }
-  return <TypingBubble agent={agent} claimed={wait.claimed} />;
-}
-
-/** The first look at an agent: who it is and three ways to start (the first about the page's task or project, when one is set). */
-function AgentIntro({ agent, examples, onPick }: { agent: AppChatAgent; examples: string[]; onPick: (text: string) => void }) {
-  return (
-    <div className="flex min-h-full flex-col items-center justify-center px-2 py-8 text-center">
-      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="lg" {...chatPresence(agent)} />
-      <h3 className="mt-3 text-base font-semibold text-white">{agent.name}</h3>
-      <p className="mt-0.5 text-xs text-zinc-400">{agent.role ?? (agent.kind === 'assistant' ? 'Your assistant' : 'Company AI')}{agent.state_words ? ` · ${agent.state_words}` : ''}</p>
-      <p className="mt-3 max-w-xs text-sm text-zinc-400">
-        {agent.kind === 'assistant'
-          ? 'Ask about your work, or have it remember and remind. It answers right here.'
-          : `Ask ${agent.name} anything it can help with. It answers right here, for you.`}
-      </p>
-      <p className="mt-1 max-w-xs text-xs text-zinc-500">Type @ to point at a task, project or person, or / for quick actions.</p>
-      {examples.length > 0 && (
-        <ul className="mt-5 w-full max-w-sm space-y-2">
-          {examples.slice(0, 3).map((example) => (
-            <li key={example}>
-              <button
-                type="button"
-                onClick={() => onPick(example)}
-                className="w-full rounded-xl bg-white/[0.03] px-3.5 py-2.5 text-left text-sm text-zinc-300 ring-1 ring-inset ring-white/[0.07] transition-colors hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-              >
-                {example}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }

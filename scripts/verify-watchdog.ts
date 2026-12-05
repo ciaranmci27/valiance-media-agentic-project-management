@@ -332,7 +332,7 @@ async function questionChecks(s: Seed) {
     && patBell[0].message === 'Ship Friday?' && patBell[0].cleared_at === null, patBell);
   const novaBell = (await bells(s, 'question', novas)).filter((b) => b.cleared_at === null && b.user_id !== s.owner);
   check('questions: an agent\'s question goes to its owners, linking to the task', novaBell.length === 1 && novaBell[0].user_id === s.pat
-    && novaBell[0].title === "Nova's question to Olivia expired without an answer" && novaBell[0].link === `/projects/${s.project}?task=${task}`, novaBell);
+    && novaBell[0].title === "Nova's question to Olivia expired without an answer" && novaBell[0].link === `/tasks/${task}`, novaBell);
   const again = await watchdog(s);
   check('questions: the next run repeats nothing', again.questions_expired === 0 && again.askers_told === 0 && (await events(s, 'question.expired')).length === 2, again);
 

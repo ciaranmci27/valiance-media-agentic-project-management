@@ -6,8 +6,8 @@
  *   this session pushed, else drops the param.
  * - No code outside chat builds /projects/<pid>?task=<id> or
  *   /projects/<pid>/tasks/<id> links any more.
- * - Stored links keep the old form until the SQL link migration ships
- *   (after 2.0.86): the old forms still open the task (taskIdFromHref).
+ * - Bells written from 2.0.87 on link /tasks/<id> (20261206600000_task_links);
+ *   links stored before keep the old form and still open the task.
  *
  *   npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-task-links.ts
  */
@@ -82,6 +82,53 @@ const offenders = walk(join(ROOT, 'src'))
     .map((line, i) => (OLD_LINK.test(line) && !line.includes('/api/') ? `${file}:${i + 1}` : null))
     .filter((hit): hit is string => !!hit));
 check('src: no task link builds /projects/<pid>?task= or /projects/<pid>/tasks/<id>', offenders.length === 0, offenders);
+
+const MIGRATIONS = join(ROOT, 'supabase', 'migrations');
+const MIGRATION = '20261206600000_task_links.sql';
+
+// ── The SQL link migration ─────────────────────────────────────────────
+
+/** The last CREATE OR REPLACE FUNCTION pm.<name>( statement in a SQL text (public. read as pm.), or null. */
+function bodyOf(sql: string, name: string): string | null {
+  const text = sql.replaceAll('public.', 'pm.').replaceAll('search_path = public', 'search_path = pm');
+  const start = text.lastIndexOf(`CREATE OR REPLACE FUNCTION pm.${name}(`);
+  if (start < 0) return null;
+  const end = text.indexOf('\n$$;', start);
+  return end < 0 ? null : text.slice(start, end + 4);
+}
+
+const mine = readFileSync(join(MIGRATIONS, MIGRATION), 'utf8');
+const earlier = readdirSync(MIGRATIONS).filter((file) => file.endsWith('.sql') && file < MIGRATION).sort()
+  .map((file) => readFileSync(join(MIGRATIONS, file), 'utf8'));
+const schema = readFileSync(join(ROOT, 'supabase', 'schema.sql'), 'utf8');
+
+const LINKS: Record<string, { before: string; after: string }> = {
+  send_due_reminders: {
+    before: "WHEN due.task_id IS NOT NULL THEN '/projects/' || due.project_id::text || '?task=' || due.task_id::text",
+    after: "WHEN due.task_id IS NOT NULL THEN '/tasks/' || due.task_id::text",
+  },
+  run_watchdog: {
+    before: "v_link := '/projects/' || r.project_id || '?task=' || r.task_id;",
+    after: "v_link := '/tasks/' || r.task_id;",
+  },
+  close_asks_of_suspended_member: {
+    before: "v_link := '/projects/' || r.project_id || '?task=' || r.task_id;",
+    after: "v_link := '/tasks/' || r.task_id;",
+  },
+};
+for (const [name, link] of Object.entries(LINKS)) {
+  const previous = earlier.map((sql) => bodyOf(sql, name)).filter((body): body is string => !!body).pop();
+  const now = bodyOf(mine, name);
+  const before = (previous ?? '').split('\n');
+  const after = (now ?? '').split('\n');
+  const changed = after.map((line, index) => (line === before[index] ? null : { before: before[index], after: line }))
+    .filter((change): change is { before: string; after: string } => !!change);
+  check(`${name}: the newest previous body with only the link line changed`, !!previous && !!now && before.length === after.length
+    && changed.length === 1 && changed[0].before.trim() === link.before && changed[0].after.trim() === link.after, changed);
+  check(`${name}: schema.sql ends with the same definition`, bodyOf(schema, name) === now);
+}
+const banner = '-- ============================================================\n-- TASK LINKS (20261206600000_task_links.sql)\n-- ============================================================\n';
+check('schema.sql ends with the migration under its banner', schema.endsWith(banner + mine));
 
 if (failures.length) {
   console.error(`task-links: ${failures.length} failed, ${passed} passed`);

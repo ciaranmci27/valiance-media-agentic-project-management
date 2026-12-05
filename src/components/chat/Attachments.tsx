@@ -199,12 +199,15 @@ export function MessageFiles({ messageId, files, mine, onExpired }: {
   messageId: string | null;
   files: readonly AppChatFileView[];
   mine: boolean;
-  /** A photo did not load (its signed link ran out); by default the thread is read again. */
+  /** A photo did not load (its signed link ran out, or the file is not a picture a browser shows); by default the thread is read again once. Until a link loads it shows as a file row. */
   onExpired?: () => void;
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const asked = useRef(false);
-  const photos = files.filter((file) => showsInline(file.mime_type) && !!file.url);
+  // Photos whose link did not load: shown as a file row (its icon and name, opening or downloading like any file).
+  // By link, so a fresh signed link after the thread reads again gets another try.
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  const photos = files.filter((file) => showsInline(file.mime_type) && !!file.url && !broken.has(file.url));
   const others = files.filter((file) => !photos.includes(file));
   if (files.length === 0) return null;
   const shown = photos.slice(0, 4);
@@ -236,7 +239,7 @@ export function MessageFiles({ messageId, files, mine, onExpired }: {
                 src={file.url!}
                 alt={file.name ?? ''}
                 loading="lazy"
-                onError={failedLoad}
+                onError={() => { setBroken((current) => new Set(current).add(file.url!)); failedLoad(); }}
                 className={shown.length === 1 ? 'block max-h-[240px] w-auto max-w-full object-cover' : 'h-full w-full object-cover'}
               />
               {extra > 0 && i === shown.length - 1 && (

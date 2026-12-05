@@ -1,11 +1,11 @@
 'use client';
 
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, AtSign } from 'lucide-react';
 import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, type AppChatAgent, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
-import { chatMessageFrom, checkChatRefs, goneChatQuotes, searchChatRefs } from '@/lib/chat/app-chat-client';
+import { chatMessageFrom, checkChatRefs, goneChatQuotes } from '@/lib/chat/app-chat-client';
 import {
-  DRAFT_SAVE_MS, addQuoteDraft, quoteDraftKey, arrowMove, clearDraft, draftKey, enterAction, mentionAt, readDraft, sendCheck, slashAt, slashMatches, wholeMessageExcerpt, withoutTrigger, writeDraft,
+  DRAFT_SAVE_MS, addQuoteDraft, quoteDraftKey, arrowMove, clearDraft, draftKey, enterAction, readDraft, sendCheck, wholeMessageExcerpt, withoutTrigger, writeDraft,
   type AppChatQuoteDraft, type QuoteDraft, type SlashAction,
 } from '@/lib/chat/compose';
 import { Button } from '@/components/ui/Button';
@@ -15,6 +15,7 @@ import { Textarea } from '@/components/ui/inputs/Textarea';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { RefChip, RefPicker, SlashList, SuggestedChip } from './RefPicker';
 import { QuoteDrafts } from './QuoteDrafts';
+import { CompositionWatcher, sameRef, useRefMenu } from './useRefMenu';
 
 /**
  * The message box under a conversation. Type @ to point the message at a
@@ -82,31 +83,11 @@ export interface ComposerSend {
 const toRef = (item: AppChatRefItem | AppChatRef): AppChatRef => ({
   kind: item.kind, id: item.id, name: item.name, path: item.path, agent_can_open: item.agent_can_open !== false,
 });
-const sameRef = (a: Pick<AppChatRef, 'kind' | 'id'>, b: Pick<AppChatRef, 'kind' | 'id'>) => a.kind === b.kind && a.id === b.id;
 const storage = () => { try { return window.localStorage; } catch { return null; } };
 /** A touch screen (no hover, a finger): Enter starts a line there. */
 const touchScreen = () => typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
 const QUOTE_UNDO_MS = 5000;
 
-/** Where the caret sits inside a textarea, in px from its top left (a mirror of its text up to the caret). */
-function caretPoint(box: HTMLTextAreaElement, position: number): { left: number; top: number; height: number } {
-  const style = window.getComputedStyle(box);
-  const mirror = document.createElement('div');
-  for (const prop of ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'tabSize', 'textTransform', 'wordSpacing'] as const) {
-    mirror.style[prop] = style[prop];
-  }
-  Object.assign(mirror.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', top: '0', left: '-9999px' });
-  mirror.textContent = box.value.slice(0, position);
-  const marker = document.createElement('span');
-  marker.textContent = '​';
-  mirror.appendChild(marker);
-  document.body.appendChild(mirror);
-  const point = { left: marker.offsetLeft, top: marker.offsetTop - box.scrollTop, height: parseFloat(style.lineHeight) || 20 };
-  document.body.removeChild(mirror);
-  return point;
-}
-
-const MENU_WIDTH = 340;
 const FULL_LINE = `Up to ${APP_CHAT_QUOTES_MAX} quotes per message`;
 
 export const Composer = forwardRef<ComposerHandle, {
@@ -156,7 +137,6 @@ export const Composer = forwardRef<ComposerHandle, {
   useLayoutEffect(() => { quoteCount.current = quotes.length; });
   const box = useRef<HTMLTextAreaElement>(null);
   const holder = useRef<HTMLDivElement>(null);
-  const anchor = useRef<HTMLSpanElement>(null);
   const listId = useId();
   const trimmed = text.trim();
 
@@ -252,53 +232,9 @@ export const Composer = forwardRef<ComposerHandle, {
   // ── The @ picker and the / menu.
   const [caret, setCaret] = useState(0);
   const [composing, setComposing] = useState(false);
-  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
-  const mention = composing ? null : mentionAt(text, caret);
-  const slash = composing || mention ? null : slashAt(text, caret);
-  const triggerStart = mention ? mention.start : slash ? 0 : null;
-  const menu: 'mention' | 'slash' | null = triggerStart === null || triggerStart === dismissedAt ? null : mention ? 'mention' : 'slash';
-  const menuKey = `${menu}:${mention?.query ?? ''}:${slash?.query ?? ''}`;
-  const [activeAt, setActiveAt] = useState({ key: '', index: 0 });
-  // The first option is active again whenever the list changes.
-  const active = activeAt.key === menuKey ? activeAt.index : 0;
-  const setActive = (next: number | ((index: number) => number)) => setActiveAt({ key: menuKey, index: typeof next === 'function' ? next(active) : next });
-  const query = mention?.query.trim() ?? '';
-  const [found, setFound] = useState<{ q: string; items: AppChatRefItem[] } | null>(null);
-  const searchSeq = useRef(0);
-  useEffect(() => {
-    if (menu !== 'mention') return;
-    const seq = ++searchSeq.current;
-    const timer = window.setTimeout(() => {
-      searchChatRefs(query, agentId)
-        .then((items) => { if (seq === searchSeq.current) setFound({ q: query, items }); })
-        .catch(() => { if (seq === searchSeq.current) setFound({ q: query, items: [] }); });
-    }, query ? 150 : 0);
-    return () => window.clearTimeout(timer);
-  }, [menu, query, agentId]);
-  const options = useMemo(() => (found?.items ?? []).filter((item) => !refs.some((ref) => sameRef(ref, item))), [found, refs]);
-  const actions = useMemo(() => (slash ? slashMatches(slash.query) : []), [slash]);
-  const count = menu === 'mention' ? options.length : menu === 'slash' ? actions.length : 0;
-  // A closed menu opens again for the next @ or /, never for the one closed.
-  if (triggerStart === null && dismissedAt !== null) setDismissedAt(null);
-  const full = refs.length >= APP_CHAT_REFS_MAX;
-
-  // The menu's anchor: at the caret, kept inside the composer's width.
-  const [menuWidth, setMenuWidth] = useState(MENU_WIDTH);
-  useLayoutEffect(() => {
-    const el = box.current;
-    const point = anchor.current;
-    const wrap = holder.current;
-    if (!menu || !el || !point || !wrap || triggerStart === null) return;
-    const at = caretPoint(el, triggerStart);
-    const boxRect = el.getBoundingClientRect();
-    const wrapRect = wrap.getBoundingClientRect();
-    const width = Math.min(MENU_WIDTH, wrapRect.width - 16);
-    const left = Math.max(8, Math.min(boxRect.left - wrapRect.left + at.left, wrapRect.width - width - 8));
-    point.style.left = `${left}px`;
-    point.style.top = `${boxRect.top - wrapRect.top + Math.max(0, at.top)}px`;
-    point.style.height = `${at.height}px`;
-    setMenuWidth(width);
-  }, [menu, triggerStart, text]);
+  const { anchor, mention, slash, triggerStart, menu, active, setActive, setDismissedAt, query, found, options, actions, count, full, menuWidth } = useRefMenu({
+    text, caret, composing, refs, agentId, box, holder,
+  });
 
   const place = (next: string, nextCaret: number) => {
     setText(next);
@@ -625,7 +561,16 @@ export const Composer = forwardRef<ComposerHandle, {
             place(text.slice(0, at) + insert + text.slice(at), at + insert.length);
           }}
         />
-        <Button type="submit" variant="primary" aria-label="Send" disabled={check.problem === 'empty' || tooLong || !agent || !!files?.blocked} className="h-9 w-9 flex-shrink-0 px-0!">
+        <Button
+          type="submit"
+          variant="primary"
+          aria-label="Send"
+          disabled={check.problem === 'empty' || tooLong || !agent || !!files?.blocked}
+          className="h-9 w-9 flex-shrink-0 px-0!"
+          // Pressing Send never takes focus from the field, so a phone keeps its keyboard up between messages.
+          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
+        >
           <ArrowUp size={16} aria-hidden="true" />
         </Button>
       </form>
@@ -657,19 +602,3 @@ export const Composer = forwardRef<ComposerHandle, {
     </div>
   );
 });
-
-/** IME composition (Japanese, Chinese, Korean) and caret moves by keys: the menus wait for the finished word. */
-function CompositionWatcher({ target, onChange, onSelect }: { target: React.RefObject<HTMLTextAreaElement | null>; onChange: (composing: boolean) => void; onSelect: () => void }) {
-  useEffect(() => {
-    const el = target.current;
-    if (!el) return;
-    const start = () => onChange(true);
-    const end = () => { onChange(false); onSelect(); };
-    const keyup = (event: KeyboardEvent) => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) onSelect(); };
-    el.addEventListener('compositionstart', start);
-    el.addEventListener('compositionend', end);
-    el.addEventListener('keyup', keyup);
-    return () => { el.removeEventListener('compositionstart', start); el.removeEventListener('compositionend', end); el.removeEventListener('keyup', keyup); };
-  }, [target, onChange, onSelect]);
-  return null;
-}

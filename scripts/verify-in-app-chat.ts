@@ -200,6 +200,7 @@ async function main() {
       && listed[0] === s.nova && listed.includes(s.finance) && !listed.includes(s.vault) && !listed.includes(s.bens) && !listed.includes(s.plain)
       && listed.includes(s.ledger) && listed.includes(s.paused)
       && list.body.data.chats[0].agent.kind === 'assistant', list.body);
+    check('list: with nothing said yet, open_agent_id is her assistant', list.body?.data?.open_agent_id === s.nova, list.body?.data?.open_agent_id);
 
     // ── To her assistant ────────────────────────────────────────────────
     const toNova = await send(s.keys.ana, { agent_id: s.nova, text: 'What should I work on next?', client_id: 'client-0001' });
@@ -321,6 +322,7 @@ async function main() {
     const dmList = await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', s.keys.ana);
     const dmLast = dmList.body?.data?.chats?.find((chat: Loose) => chat.agent.id === s.finance)?.last_message;
     check('list: that DM answer is the last message with Finance Bot', dmLast?.text === 'DM answer: about 40k' && dmLast?.provider === 'slack', dmLast);
+    check('list: open_agent_id is the agent she talked to last, on any channel', dmList.body?.data?.open_agent_id === s.finance, dmList.body?.data?.open_agent_id);
     const dmSearch = await call(searchRoute.GET, 'GET', '/api/v1/chat/app/search?q=40k', s.keys.ana);
     check('search: finds the company DM answer', (dmSearch.body?.data?.results ?? []).some((r: Loose) => r.message.text === 'DM answer: about 40k'), dmSearch.body);
 

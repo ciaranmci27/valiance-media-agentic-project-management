@@ -26,10 +26,10 @@
  */
 import type { AppChatMessageView, AppChatRefItem, AppChatThread, AppChatThreadSince } from '../src/lib/chat/app-chat';
 import {
-  findMatches, findQuoteRange, foldForSearch, joinPages, mergeHits, mergeSince, recordOfHref, searchLoaded, searchStatus, sendFailure, singleRecord, splitQuote,
+  findMatches, findQuoteRange, firstUnreadId, foldForSearch, joinPages, mergeHits, mergeSince, recordOfHref, searchLoaded, searchStatus, sendFailure, singleRecord, splitQuote, unreadOpenTop,
 } from '../src/lib/chat/chat-ui';
 import { wholeMessageExcerpt } from '../src/lib/chat/compose';
-import { chatPlainText, excerptInMessage } from '../src/lib/chat/plain-text';
+import { chatPlainText, excerptInMessage, excerptInMessageWords, ownWords } from '../src/lib/chat/plain-text';
 
 let passed = 0;
 const failures: string[] = [];
@@ -224,10 +224,48 @@ check('a selection over your own typed link validates', excerptInMessage('[docs]
 check('an answer\'s link address is still not part of its words', !excerptInMessage('x.com/a', typed));
 check('words not in your message still fail', !excerptInMessage('3. Ship', typed, true));
 
+// ── Opening at the first unread ────────────────────────────────────────
+
+const opened = [
+  msg('o1', '2026-12-01T10:00:00Z'), msg('o2', '2026-12-01T10:01:00Z', { from: 'me' }),
+  msg('o3', '2026-12-01T10:02:00Z', { provider: 'telegram' }), msg('o4', '2026-12-01T10:03:00Z'), msg('o5', '2026-12-01T10:04:00Z', { from: 'app' }),
+];
+check('first unread: the first answer in the app after read_at', firstUnreadId(opened, '2026-12-01T10:00:30.000+00:00') === 'o4');
+check('first unread: never read, the first answer in the app', firstUnreadId(opened, null) === 'o1');
+check('first unread: a line the app said counts, your own and other channels do not', firstUnreadId(opened, '2026-12-01T10:03:00Z') === 'o5'
+  && firstUnreadId([msg('m', '2026-12-02T00:00:00Z', { from: 'me' }), msg('t', '2026-12-02T00:00:01Z', { provider: 'slack' })], null) === null);
+check('first unread: all read, none', firstUnreadId(opened, '2026-12-01T10:04:00Z') === null);
+check('open: the divider more than a screen above the bottom opens 64px under it', unreadOpenTop({ dividerTop: 1000, scrollHeight: 3000, clientHeight: 800 }) === 936);
+check('open: within one screen of the bottom, at the bottom', unreadOpenTop({ dividerTop: 2300, scrollHeight: 3000, clientHeight: 800 }) === null
+  && unreadOpenTop({ dividerTop: 2200, scrollHeight: 3000, clientHeight: 800 }) === null);
+check('open: no divider, at the bottom; near the top, never above it', unreadOpenTop({ dividerTop: null, scrollHeight: 3000, clientHeight: 800 }) === null
+  && unreadOpenTop({ dividerTop: 30, scrollHeight: 3000, clientHeight: 800 }) === 0);
+
+// ── Quotes of a message that quotes (its replies are its own words) ────
+
+const quoting = { text: '', quotes: [{ message_id: 'm1', excerpt: 'You have 4 in progress', note: 'Move the Acme one', from: 'agent', author: 'Atlas' }, { message_id: 'm1', excerpt: 'on track', note: 'Who owns it?', from: 'agent', author: 'Atlas' }] };
+check('a reply under a quote validates as the message\'s words', excerptInMessageWords('acme one', quoting) && excerptInMessageWords('Who owns it', quoting));
+check('the quoted words of a message are not its own', !excerptInMessageWords('4 in progress', quoting) && !excerptInMessageWords('on track', quoting));
+check('words across two replies do not validate', !excerptInMessageWords('Acme one Who owns', quoting));
+check('the text still validates beside replies', excerptInMessageWords('send it', { ...quoting, text: 'And send it today' }));
+check('a whole quote of a quote-only message takes its first reply', ownWords(quoting) === 'Move the Acme one' && ownWords({ ...quoting, text: 'Hi' }) === 'Hi');
+
 // ── A send the server refused ──────────────────────────────────────────
 
 check('a dropped connection or a server error offers Retry', sendFailure(0) === 'retry' && sendFailure(undefined) === 'retry' && sendFailure(503) === 'retry' && sendFailure(429) === 'retry' && sendFailure(408) === 'retry');
 check('a refused message (4xx) is edited or removed, never retried as is', sendFailure(422) === 'edit' && sendFailure(400) === 'edit' && sendFailure(403) === 'edit');
+
+// ── The New divider waits for the current answer ───────────────────
+
+{
+  const { readFileSync } = require('node:fs') as typeof import('node:fs');
+  const { join } = require('node:path') as typeof import('node:path');
+  const src = (file: string) => readFileSync(join(__dirname, '..', 'src', 'components', 'chat', file), 'utf8');
+  const thread = src('ChatThread.tsx');
+  const scroll = src('useThreadScroll.ts');
+  check('the New divider is taken from a settled read, never a stale cached page', /if \(thread && settled && unreadMark\?\.agentId !== agentId\)/.test(thread));
+  check('the opening scroll waits for the settled read too', thread.includes('opening: !!thread && settled') && scroll.includes('if (el && opening && openedFor.current !== resetKey)'));
+}
 
 // ── Older pasted quotes ────────────────────────────────────────────────
 

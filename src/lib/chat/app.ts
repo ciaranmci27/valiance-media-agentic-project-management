@@ -20,7 +20,7 @@ import {
   type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchResult, type AppChatSendInput, type AppChatSettingsView,
   type AppChatSummary, type AppChatThread, type AppChatThreadSince, noticeParts,
 } from './app-chat';
-import { chatPlainText, excerptInMessage, previewWords, quoteExcerpt, readStoredQuotes, refIdsIn, type StoredChatQuote } from './plain-text';
+import { chatPlainText, excerptInMessageWords, previewWords, quoteExcerpt, readStoredQuotes, refIdsIn, type StoredChatQuote } from './plain-text';
 
 /**
  * In-app chat, the server side (vocabulary in app-chat.ts). The app is one
@@ -740,8 +740,14 @@ async function refItemsFor(service: SupabaseClient, person: AppChatPerson, rows:
 
 // ── Reads ────────────────────────────────────────────────────────────────
 
-/** The person's chats: every agent they may write to (their assistant first), the last message with each, and how many answers are unread. */
-export async function listAppChats(service: SupabaseClient, person: AppChatPerson): Promise<{ chats: AppChatSummary[] }> {
+/**
+ * The person's chats: every agent they may write to (their assistant first),
+ * the last message with each, and how many answers are unread; and
+ * open_agent_id, the one to open when nothing names one (the agent they
+ * talked to last, on any channel, else their assistant), so a first visit
+ * reads that thread without waiting to pick it.
+ */
+export async function listAppChats(service: SupabaseClient, person: AppChatPerson): Promise<{ chats: AppChatSummary[]; open_agent_id: string | null }> {
   assertAppPerson(person);
   const [{ assistant, company }, timelines, appIds, connections] = await Promise.all([
     reachableRows(service, person.id), timelinesOf(service, person.id), appConnectionIds(service), allConnections(service),
@@ -777,7 +783,14 @@ export async function listAppChats(service: SupabaseClient, person: AppChatPerso
   chats.sort((a, b) => Number(b.agent.kind === 'assistant') - Number(a.agent.kind === 'assistant')
     || (b.last_message?.at ?? '').localeCompare(a.last_message?.at ?? '')
     || a.agent.name.localeCompare(b.agent.name));
-  return { chats };
+  return { chats, open_agent_id: defaultOpenChat(chats) };
+}
+
+/** The chat to open when nothing names one: the agent talked to last, else the person's assistant, else none. */
+export function defaultOpenChat(chats: readonly Pick<AppChatSummary, 'agent' | 'last_message'>[]): string | null {
+  let latest: Pick<AppChatSummary, 'agent' | 'last_message'> | null = null;
+  for (const chat of chats) if (chat.last_message && (!latest?.last_message || chat.last_message.at > latest.last_message.at)) latest = chat;
+  return latest?.agent.id ?? chats.find((chat) => chat.agent.kind === 'assistant')?.agent.id ?? null;
 }
 
 /** Answers in the app (and app notices) after the person last read each conversation. */
@@ -1132,13 +1145,14 @@ function jsonbTextLength(value: unknown): number {
  * What a new message quotes, checked: each quoted message is in this
  * person's own conversation with this agent (their timeline: never a
  * channel others read, never a line the app said), and each excerpt is in
- * that message by its match key; else 422 quote_not_found, the same for a
- * message that does not exist, so nobody learns what exists. Nothing of a
- * message they can't see is ever stored. The quote keeps who wrote it.
+ * that message's own words by its match key (its text, or a reply written
+ * under one of its quotes: excerptInMessageWords); else 422
+ * quote_not_found, the same for a message that does not exist, so nobody
+ * learns what exists. Nothing of a message they can't see is ever stored. The quote keeps who wrote it.
  */
 async function resolveQuotes(service: SupabaseClient, person: AppChatPerson, agent: Row, quotes: NonNullable<AppChatSendInput['quotes']>): Promise<StoredChatQuote[]> {
   const ids = [...new Set(quotes.map((quote) => quote.message_id.toLowerCase()))];
-  const { data, error } = await service.from('chat_messages').select('id, connection_id, direction, member_id, agent_id, is_request, is_direct, reply_to_id, dedupe_key, text').in('id', ids);
+  const { data, error } = await service.from('chat_messages').select('id, connection_id, direction, member_id, agent_id, is_request, is_direct, reply_to_id, dedupe_key, text, quotes').in('id', ids);
   if (error) fail(error);
   const rows = (data ?? []) as Row[];
   const connections = await allConnections(service);
@@ -1148,7 +1162,7 @@ async function resolveQuotes(service: SupabaseClient, person: AppChatPerson, age
   return quotes.map((quote, index) => {
     const source = byId.get(quote.message_id.toLowerCase());
     if (!source || source.member_id !== person.id || source.agent_id !== agent.id || isNotice(source)
-      || !inTimeline(source, connections, direct) || !excerptInMessage(quote.excerpt, source.text, source.direction === 'inbound')) throw quoteNotHere(index);
+      || !inTimeline(source, connections, direct) || !excerptInMessageWords(quote.excerpt, source, source.direction === 'inbound')) throw quoteNotHere(index);
     const from = source.direction === 'inbound' ? 'me' as const : 'agent' as const;
     return { message_id: source.id as string, excerpt: quote.excerpt, note: quote.note, from, author: from === 'me' ? mine : String(agent.name ?? 'Agent') };
   });

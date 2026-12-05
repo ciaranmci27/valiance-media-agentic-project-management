@@ -13,7 +13,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_app_chats',
     lead: 'List your chats with AI agents in the app.',
-    detail: `Every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline, not_responding), the last message with it on any channel, and how many of its answers in the app you have not read. ${PEOPLE}`,
+    detail: `Every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline, not_responding), the last message with it on any channel, and how many of its answers in the app you have not read; open_agent_id names the chat to open when none is named (the agent you talked to last, else your assistant). ${PEOPLE}`,
     input: z.object({}).strict(),
     permission: 'notifications.manage_own',
     peopleOnly: true,
@@ -37,7 +37,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'send_app_chat_message',
     lead: 'Write to your assistant or a company agent, as in the app.',
-    detail: `agent_id from list_app_chats. The agent hears it as any chat message and answers in the app. context names a task (task_id) or project (project_id) you can open that it is about; refs (at most ${APP_CHAT_REFS_MAX}, from list_app_chat_refs) what it points at, each one you can open; quotes (at most ${APP_CHAT_QUOTES_MAX}) parts of messages of this conversation it quotes, each { message_id, excerpt (the quoted words, plain text), note (your reply to it) }, and text is then the general message (422 quote_not_found for words not in that message); quote_of (deprecated: use quotes) quotes one whole message. client_id makes a retry the same message. Answers the message and its delivery: sent, held (your assistant is paused), awaiting_approval (its managers were asked first) or not_sent. At most ${APP_CHAT_TEXT_MAX} characters with the replies under quotes; text may be empty when a quote has a reply. ${PEOPLE}`,
+    detail: `agent_id from list_app_chats. The agent hears it as any chat message and answers in the app. context names a task (task_id) or project (project_id) you can open that it is about; refs (at most ${APP_CHAT_REFS_MAX}, from list_app_chat_refs) what it points at, each one you can open; quotes (at most ${APP_CHAT_QUOTES_MAX}) parts of messages of this conversation it quotes, each { message_id, excerpt (the quoted words, plain text), note (your reply to it) }, and text is then the general message (422 quote_not_found for words not in that message's text or a reply under one of its own quotes); quote_of (deprecated: use quotes) quotes one whole message. client_id makes a retry the same message. Answers the message and its delivery: sent, held (your assistant is paused), awaiting_approval (its managers were asked first) or not_sent. At most ${APP_CHAT_TEXT_MAX} characters with the replies under quotes; text may be empty when a quote has a reply. ${PEOPLE}`,
     input: z.object({
       agent_id: z.uuid(),
       text: z.string().max(APP_CHAT_TEXT_MAX).default(''),

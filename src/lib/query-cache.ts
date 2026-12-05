@@ -182,6 +182,18 @@ export function clearReads() {
   keys.forEach(notify);
 }
 
+/**
+ * The cached answer is current: loaded within its TTL, not marked stale and
+ * not being refreshed (or its refresh failed, so nothing newer is coming).
+ * A screen that decides something once per open (where to scroll, what was
+ * unread) waits for this instead of deciding from a cached page.
+ */
+export function readSettled(read: Read<unknown>): boolean {
+  const entry = entries.get(read.key);
+  if (!entry || inflight.has(read.key)) return false;
+  return (!entry.stale && Date.now() - entry.at < (read.ttlMs ?? DEFAULT_TTL_MS)) || failures.has(read.key);
+}
+
 export interface ReadState<T> {
   data: T | undefined;
   /** Nothing to show yet: paint a skeleton, never a guess. */
@@ -190,6 +202,8 @@ export interface ReadState<T> {
   revalidating: boolean;
   /** The load failed and there is nothing cached to show. */
   failed: boolean;
+  /** The answer shown is current: within its TTL and not marked stale (or its refresh failed, so nothing newer is coming). */
+  settled: boolean;
   /** Read again now, keeping what is shown. */
   reload: () => void;
 }
@@ -238,8 +252,10 @@ export function useRead<T>(read: Read<T> | null): ReadState<T> {
 
   const entry = key ? entries.get(key) : undefined;
   const failed = !!key && !entry && failures.has(key) && !inflight.has(key);
+  const settled = !!read && readSettled(read);
   return {
     data: entry?.data as T | undefined,
+    settled,
     loading: !!key && !entry && !failed,
     revalidating: !!entry && inflight.has(key!),
     failed,

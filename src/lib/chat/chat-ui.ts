@@ -84,6 +84,40 @@ export function mergeSince(cached: AppChatThread, since: AppChatThreadSince): Ap
   return same ? cached : next;
 }
 
+// ── Opening at the first unread ──────────────────────────────────────────
+
+/** How far below the top the New divider sits when a conversation opens at it. */
+export const UNREAD_OPEN_GAP = 64;
+
+/**
+ * The first message you have not read when the conversation opens: an
+ * answer or a line the app said, in the app (what the unread count counts),
+ * after read_at (never read: every one is). Null when nothing is unread.
+ * Taken once on open and kept until the conversation is left, so marking it
+ * read does not move the New divider.
+ */
+export function firstUnreadId(messages: readonly (Pick<AppChatMessageView, 'id' | 'from' | 'at' | 'provider'> & { delivery?: string })[], readAt: string | null): string | null {
+  const read = readAt ? Date.parse(readAt) : Number.NEGATIVE_INFINITY;
+  for (const message of messages) {
+    if (message.from === 'me' || message.delivery || message.provider !== 'app') continue;
+    if (Date.parse(message.at) > read) return message.id;
+  }
+  return null;
+}
+
+/**
+ * Where a conversation opens, in scroll pixels: at the New divider, UNREAD_OPEN_GAP
+ * below the top, when it starts more than one screen above the bottom;
+ * else null (open at the bottom, the first unread is already in view there).
+ * dividerTop is the divider's offset from the top of the scrolled content.
+ */
+export function unreadOpenTop(input: { dividerTop: number | null; scrollHeight: number; clientHeight: number }): number | null {
+  const { dividerTop, scrollHeight, clientHeight } = input;
+  if (dividerTop === null || !(clientHeight > 0)) return null;
+  if (scrollHeight - dividerTop <= clientHeight) return null;
+  return Math.max(0, dividerTop - UNREAD_OPEN_GAP);
+}
+
 // ── Search ───────────────────────────────────────────────────────────────
 
 /** One character as search compares it: accents off, lower case (may be more than one character, or none for a lone mark). */

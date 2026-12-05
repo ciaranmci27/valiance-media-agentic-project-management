@@ -6,7 +6,7 @@
  *
  * Run: npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-query-cache.ts
  */
-import { loadRead, peekRead, type Read } from '../src/lib/query-cache';
+import { invalidateTables, loadRead, peekRead, readSettled, type Read } from '../src/lib/query-cache';
 
 let passed = 0;
 const failures: string[] = [];
@@ -22,6 +22,7 @@ function fakeServer(key: string) {
   const pending: Array<() => void> = [];
   const read: Read<string> = {
     key,
+    tables: ['fake_rows'],
     load: () => {
       calls++;
       const answer = value; // what the server held when the request reached it
@@ -66,6 +67,14 @@ async function main() {
   shared.answer([0]);
   await one;
   check('a fresh cached answer is used without a request', (await loadRead(shared.read)) === 'before the write' && shared.calls() === 1, shared.calls());
+  check('settled: a fresh cached answer is current', readSettled(shared.read));
+  invalidateTables(shared.read.tables ?? []);
+  check('settled: a cached page marked stale is not (a chat opened on it would miss the unread answers)', !readSettled(shared.read));
+  const refreshing = loadRead(shared.read);
+  check('settled: not while its refresh runs', !readSettled(shared.read));
+  shared.answer([1]);
+  await refreshing;
+  check('settled: once the refresh is in', readSettled(shared.read));
 
   if (failures.length) {
     console.error(`query cache: ${passed} checks passed, ${failures.length} failed:\n - ${failures.join('\n - ')}`);
