@@ -11,6 +11,7 @@ import {
   type RunDisplayStatus,
 } from '@/lib/agent-runs';
 import type { QuestionView } from '@/lib/questions';
+import { ASSISTANT_CREATE_ACTION } from '@/lib/assistant-setup';
 import { pendingSuggestionsInReach } from '@/lib/suggestion-reach';
 import type { Project, Task, TaskReview, TaskSuggestion, TeamMember } from '@/lib/types';
 
@@ -82,6 +83,15 @@ export interface AgentNeedsYou {
   total: number;
 }
 
+/**
+ * The one approval a person (not an agent) asks that lands in AI's Needs
+ * you: a member asking for an assistant, asked to each Owner. It goes to the
+ * Owner's own list (Your AI), never Company AI's, which is agents' asks.
+ */
+export function isPersonRequest(q: Pick<QuestionView, 'action'>): boolean {
+  return q.action?.type === ASSISTANT_CREATE_ACTION;
+}
+
 const newestFirst = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
 
 /**
@@ -114,7 +124,7 @@ export function buildAgentNeedsYou(input: {
 
   const questions = input.needsYou
     .flatMap((item) => (item.kind === 'question' && item.openQuestion ? [item.openQuestion] : []))
-    .filter((q) => agentIds.has(q.asked_by))
+    .filter((q) => agentIds.has(q.asked_by) || isPersonRequest(q))
     .sort((a, b) => newestFirst(a.created_at, b.created_at));
 
   const blocked = input.needsYou

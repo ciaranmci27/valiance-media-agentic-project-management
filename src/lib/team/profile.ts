@@ -7,6 +7,7 @@ import type { WeekStart } from '@/lib/region';
 import { getRegion } from '@/lib/region/server';
 import type { TeamActivity, TimeSegment } from '@/lib/types';
 import { guestProjectIds, guestVisibleRole, isGuestReader } from '@/lib/team/guest-reach';
+import { taskPath } from '@/lib/task-path';
 
 /**
  * A team member's profile, assembled on the server under the viewer's rights.
@@ -502,7 +503,7 @@ async function loadActivity(
       project_id: row.project_id,
       text: row.title,
       href: row.project_id
-        ? row.reference_type === 'task' && row.reference_id ? `/projects/${row.project_id}?task=${row.reference_id}` : `/projects/${row.project_id}`
+        ? row.reference_type === 'task' && row.reference_id ? taskPath(row.reference_id) : `/projects/${row.project_id}`
         : null,
     }));
   }

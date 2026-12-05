@@ -2,6 +2,7 @@ import type { EndpointDoc } from '../docs-data';
 
 const OWNER = ['team.manage, on an Owner\'s key'];
 const OWN_READ = ['tasks.read, on a person\'s own key or connected AI tool (agents are refused)'];
+const OWN_MEMORY = ['context.memory, on a person\'s own key or connected AI tool (agents are refused)'];
 const OWN_WRITE = ['tasks.manage_assigned, on a person\'s own key or connected AI tool (agents are refused)'];
 const CONNECTION_ID = { name: 'id', type: 'uuid', required: true, description: 'Chat connection ID' };
 const CHANNEL_ID = { name: 'channelId', type: 'uuid', required: true, description: "The channel mapping's id, from the connection's channels" };
@@ -50,6 +51,7 @@ export const ASSISTANTS_ENDPOINTS: EndpointDoc[] = [
       { name: 'avatar_tone', type: 'number|null', required: false, description: '1 to 8' },
       { name: 'switches', type: 'object', required: false, description: 'sort_inbox, create_tasks, draft_replies, remind_me, remember: each true or false' },
       { name: 'paused', type: 'boolean', required: false, description: 'Pause or resume it' },
+      { name: 'setup', type: 'object', required: false, description: "The setup wizard's progress: { step: meet|may_do|inbox|chat|try, state: done|skipped|null } (only inbox and chat can be skipped; null clears it), or { reset: true } to start again. Read back as assistant.setup { steps, finished_at }" },
     ],
   },
   {
@@ -63,6 +65,31 @@ export const ASSISTANTS_ENDPOINTS: EndpointDoc[] = [
   {
     method: 'GET', path: '/api/v1/me/assistant/activity', group: 'Personal Agents', scopes: OWN_READ,
     description: "What the person's own assistant did in the last 30 days, newest first: items (kind, text, at, href, undo or null) and drafts (its reply drafts ready for the person). 404 when they have no assistant. An agent's key is refused (403 people_only). MCP: list_my_assistant_activity.",
+  },
+  {
+    method: 'GET', path: '/api/v1/me/assistant/request', group: 'Personal Agents', scopes: OWN_READ,
+    description: "Where the key's person's ask for an assistant stands, as AI > Your assistant shows it: { state, at, reason }. state none (they may ask), pending (an Owner has not decided yet), declined (an Owner rejected their last ask; they may ask again) or unavailable, with reason has_assistant, assistants_off, owner (an Owner makes their own), no_owner, agents_off or guest (assistants are for team members). An agent's key is refused (403 people_only). MCP: get_my_assistant_request.",
+  },
+  {
+    method: 'POST', path: '/api/v1/me/assistant/request', group: 'Personal Agents', scopes: OWN_WRITE,
+    description: "Asks every active Owner for the person's own assistant: each gets an approval (kind approval, action assistant.create with details { person_id }) in Needs you, and approving it gives the person their assistant and closes the same ask to the other Owners. Asking again while an ask is open changes nothing (created false). 409 has_assistant, owner, no_owner; 423 assistants_off; 403 guest (assistants are for team members). assistant.create is the app's own: POST /api/v1/approvals refuses it (422 reserved_action_type). Answers the same view as GET, with created. An agent's key is refused (403 people_only). MCP: request_my_assistant.",
+  },
+  {
+    method: 'GET', path: '/api/v1/me/assistant/memory', group: 'Personal Agents', scopes: OWN_MEMORY,
+    description: "Everything the key's person's assistant remembers about them: every note the app holds as its memory of them (context scope member), grouped (key and label: About you, How you like things done, Decisions you made, Links, Words you use, From before), newest first, each { id, content, written_by (you or assistant), created_at, updated_at }. Answers { remembering, total, groups, forgotten }: forgotten lists notes forgotten in the last 24 hours that can still be restored ({ count, ids, forgotten_at, gone_at, groups }); remembering is the \"Remember things for me\" switch, null without an assistant. An agent's key is refused (403 people_only): a personal assistant reads the same notes with GET /api/v1/context while its person allows it. MCP: list_my_assistant_memory.",
+  },
+  {
+    method: 'POST', path: '/api/v1/me/assistant/memory/forget', group: 'Personal Agents', scopes: OWN_MEMORY,
+    description: "Forgets the person's own memories: entry_ids, or all true for every one. Ids that are not theirs are skipped, never touched. Forgotten notes leave the assistant's context at once and are deleted for good after 24 hours; until then POST /api/v1/me/assistant/memory/restore brings them back. Answers { forgotten }. An agent's key is refused (403 people_only). MCP: forget_my_assistant_memory.",
+    body: [
+      { name: 'entry_ids', type: 'uuid[]', required: false, description: 'The notes to forget (1 to 500); send this or all' },
+      { name: 'all', type: 'true', required: false, description: 'Forget every note; send this or entry_ids' },
+    ],
+  },
+  {
+    method: 'POST', path: '/api/v1/me/assistant/memory/restore', group: 'Personal Agents', scopes: OWN_MEMORY,
+    description: "Brings forgotten memories back (the Undo of forget), within 24 hours. Only the person's own. Answers { restored }. An agent's key is refused (403 people_only). MCP: restore_my_assistant_memory.",
+    body: [{ name: 'entry_ids', type: 'uuid[]', required: true, description: 'The notes forgotten (1 to 500)' }],
   },
   {
     method: 'GET', path: '/api/v1/me/personal-agents', group: 'Personal Agents', scopes: OWN_READ,

@@ -210,7 +210,7 @@ export function TaskSourceEmailsSection({ data, taskId, projectId, heading = tru
       )}
       {taskId && data.emails.length > 0 && (
         <Link
-          href={inProject ? `/projects/${projectId}?tab=communication&email_task=${taskId}` : `/inbox?task=${taskId}`}
+          href={inProject ? `/projects/${projectId}?tab=communication&email_task=${taskId}` : `/inbox?for_task=${taskId}`}
           className="inline-flex items-center gap-1 rounded text-xs font-medium text-brand-300 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           {inProject ? 'Open in Communication' : 'Open in the Inbox'}

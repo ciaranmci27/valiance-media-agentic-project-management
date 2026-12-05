@@ -2,41 +2,46 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Quote } from 'lucide-react';
+import { Copy, Quote, TextSelect } from 'lucide-react';
 import { IconButton } from '@/components/ui/IconButton';
 import { plainPreview } from '@/lib/chat/app-chat';
 
 /**
  * What you can do with one message:
- * - On a pointer screen, a small bar beside the bubble on hover or keyboard
- *   focus (the hover action bar): Copy (its Markdown as written) and Quote.
+ * - On a pointer screen, a small bar inside the bubble's top corner on hover
+ *   or keyboard focus (the hover action bar): Copy (its Markdown as written)
+ *   and Quote (the whole message). Part of it: select the words (SelectionQuote).
  * - On a touch screen, a long press on the bubble opens an action sheet from
- *   the bottom with the same actions and Cancel (the long-press action sheet).
+ *   the bottom with the same actions, then Quote part (the message in a
+ *   reader sheet where the phone's own selection works), and Cancel.
  */
 
 export interface MessageAction {
-  id: 'copy' | 'quote';
+  id: 'copy' | 'quote' | 'quote-part';
   label: string;
   icon: ReactNode;
   run: () => void;
 }
 
-export function messageActions({ onCopy, onQuote }: { onCopy: () => void; onQuote?: () => void }): MessageAction[] {
+/** A message's actions, in order. Quote part is for the long-press sheet only (a pointer selects words instead). */
+export function messageActions({ onCopy, onQuote, onQuotePart }: { onCopy: () => void; onQuote?: () => void; onQuotePart?: () => void }): MessageAction[] {
   return [
     { id: 'copy', label: 'Copy', icon: <Copy />, run: onCopy },
     ...(onQuote ? [{ id: 'quote' as const, label: 'Quote', icon: <Quote />, run: onQuote }] : []),
+    ...(onQuotePart ? [{ id: 'quote-part' as const, label: 'Quote part', icon: <TextSelect />, run: onQuotePart }] : []),
   ];
 }
 
-/** The hover action bar: over the bubble's top corner (it takes no room in the line), hidden until the bubble is hovered or holds focus; never on touch screens. */
+/** The hover action bar: inside the bubble's top corner (never over the bubble above), hidden until the bubble is hovered or holds focus; never on touch screens. Quote part stays in the long-press sheet. */
 export function HoverActions({ actions, mine }: { actions: MessageAction[]; mine: boolean }) {
   return (
     <div
       role="toolbar"
       aria-label="Message actions"
-      className={`pointer-events-none absolute -top-4 z-10 flex items-center gap-0.5 rounded-lg bg-surface-overlay/90 p-0.5 opacity-0 shadow-[var(--shadow-overlay)] ring-1 ring-inset ring-white/[0.08] transition-opacity duration-150 group-hover/bubble:pointer-events-auto group-hover/bubble:opacity-100 group-focus-within/bubble:pointer-events-auto group-focus-within/bubble:opacity-100 [@media(hover:none)]:hidden ${mine ? 'left-1' : 'right-1'}`}
+      data-message-actions=""
+      className={`pointer-events-none absolute top-1 z-10 flex items-center gap-0.5 rounded-lg bg-surface-overlay/90 p-0.5 opacity-0 shadow-[var(--shadow-overlay)] ring-1 ring-inset ring-white/[0.08] transition-opacity duration-150 group-hover/bubble:pointer-events-auto group-hover/bubble:opacity-100 group-focus-within/bubble:pointer-events-auto group-focus-within/bubble:opacity-100 [@media(hover:none)]:hidden ${mine ? 'left-1' : 'right-1'}`}
     >
-      {actions.map((action) => (
+      {actions.filter((action) => action.id !== 'quote-part').map((action) => (
         <IconButton key={action.id} size="sm" icon={action.icon as React.ReactElement<{ size?: number }>} label={action.label} onClick={action.run} />
       ))}
     </div>
@@ -99,7 +104,7 @@ export function ActionSheet({ text, actions, onClose }: { text: string; actions:
     return () => { document.removeEventListener('keydown', onKey, true); previous?.focus?.(); };
   }, [onClose]);
   return createPortal(
-    <div className="fixed inset-0 z-[70] flex items-end justify-center" role="presentation">
+    <div className="fixed inset-0 z-(--z-sheet) flex items-end justify-center" role="presentation">
       <div className="absolute inset-0 animate-fadeIn bg-black/40" onClick={() => { if (ready) onClose(); }} aria-hidden="true" />
       <div ref={sheet} role="dialog" aria-modal="true" aria-label="Message actions" className="chat-sheet-in relative w-full max-w-md rounded-t-2xl bg-surface-overlay px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[var(--shadow-overlay)]">
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-white/[0.16]" aria-hidden="true" />

@@ -125,6 +125,8 @@ const invalid = (message: string, details?: Record<string, unknown>) => new ApiE
 
 /** The ask-first approval's action type, made only by the app (agent-access.ts). */
 const AGENT_USE_ACTION = 'agent.use';
+/** Giving a person their assistant, asked only by the app (lib/api/assistant-setup.ts). */
+const ASSISTANT_CREATE_ACTION = 'assistant.create';
 
 /** A database that does not have the questions table yet (new code before its migration). */
 export const missingQuestionsTable = (error: { code?: string; message?: string } | null) =>
@@ -679,11 +681,24 @@ export async function askQuestion(ctx: QuestionsContext, input: AskQuestionInput
  * decision is approved or rejected.
  */
 export async function requestApproval(ctx: QuestionsContext, input: RequestApprovalInput): Promise<QuestionView> {
-  const { action, question, ...rest } = input;
+  const { action } = input;
   // agent.use is the app's own ask-first approval (agent-access.ts): nobody asks for one by hand.
   if (action.type === AGENT_USE_ACTION) {
     throw invalid(`action.type ${AGENT_USE_ACTION} is the app's own: give the agent the work instead, and the app asks its managers when it asks first.`, { reason: 'reserved_action_type' });
   }
+  if (action.type === ASSISTANT_CREATE_ACTION) {
+    throw invalid(`action.type ${ASSISTANT_CREATE_ACTION} is the app's own: a person asks for their assistant with POST /api/v1/me/assistant/request.`, { reason: 'reserved_action_type' });
+  }
+  return requestAppApproval(ctx, input);
+}
+
+/**
+ * An approval the app itself asks for (a person asking an Owner for their
+ * assistant): requestApproval without the reserved types check. Never
+ * reached from a route's body directly.
+ */
+export async function requestAppApproval(ctx: QuestionsContext, input: RequestApprovalInput): Promise<QuestionView> {
+  const { action, question, ...rest } = input;
   return createQuestion(ctx, {
     ...rest,
     question: question ?? action.summary,
@@ -755,6 +770,9 @@ async function performsOf(ctx: QuestionsContext, input: AskQuestionInput, kind: 
     return validatePerforms(ctx.db, { type: action.type, details: action.details, summary: action.summary }, 'approve');
   }
   if (!input.action) return null;
+  if (input.action.type === ASSISTANT_CREATE_ACTION) {
+    throw invalid(`action.type ${ASSISTANT_CREATE_ACTION} is the app's own: a person asks for their assistant with POST /api/v1/me/assistant/request.`, { reason: 'reserved_action_type' });
+  }
   const choices = input.choices ?? [];
   if (choices.length === 0) throw invalid('A question that performs an action needs choices: one of them does it (action.on_choice).', { reason: 'action_needs_choices' });
   const onChoice = input.action.on_choice ?? choices[0];
@@ -1099,8 +1117,14 @@ export async function answerQuestion(ctx: QuestionsContext, id: string, input: A
     // Done as the answerer; if it fails, the answer is undone and the question stays open.
     let result: Record<string, unknown>;
     try {
-      result = await performAction(ctx.db, performs);
+      result = await performAction(ctx.db, performs, { memberId: ctx.memberId, access: ctx.access, scopes: ctx.channel === 'api' ? ctx.scopes ?? [] : null, questionId: id });
     } catch (error) {
+      // Asked for an assistant, then left the team: nothing is left to
+      // approve, so the ask (and any other Owner's) closes instead of reopening.
+      if (performs.type === ASSISTANT_CREATE_ACTION && error instanceof ApiError && (error.details as { reason?: string } | undefined)?.reason === 'not_a_person') {
+        await closeGoneAsk(ctx, id, answered.answered_by, row.asked_by);
+        throw new ApiError(409, 'CONFLICT', 'They are no longer active on the team, so their ask is closed.', { reason: 'asker_gone' });
+      }
       await reopen();
       throw error;
     }
@@ -1110,6 +1134,16 @@ export async function answerQuestion(ctx: QuestionsContext, id: string, input: A
     stored = after as QuestionRow;
   }
   return (await present(ctx, await withPlaces(ctx, [stored as unknown as QuestionRow])))[0];
+}
+
+/** An ask for an assistant whose asker left: this one (just answered by this call) and the rest close. */
+async function closeGoneAsk(ctx: QuestionsContext, id: string, answeredBy: string, personId: string) {
+  const { error } = await ctx.db.from('questions')
+    .update({ status: 'cancelled', answer_choice: null, answer_text: null, answered_by: null, answered_at: null, cancelled_by: ctx.memberId, cancelled_at: new Date().toISOString() })
+    .eq('id', id).eq('status', 'answered').eq('answered_by', answeredBy);
+  if (error) console.error('[questions] could not close an ask whose asker left', id, error);
+  const { closeAssistantAsks } = await import('./personal-hire');
+  await closeAssistantAsks(ctx.db, personId, ctx.memberId);
 }
 
 /** Withdraws an open question: the asker, the Owner, or a team manager. */

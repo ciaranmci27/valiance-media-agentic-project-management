@@ -1,6 +1,7 @@
 'use client';
 
-import { CalendarClock, CalendarDays, CornerDownRight, Link2, Sparkles } from 'lucide-react';
+import { CalendarClock, CalendarDays, CornerDownRight, Link2 } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { parseDateOnly } from '@/lib/date-utils';
 import { appLocale } from '@/lib/region';
 import type { TemplateDateWarning, TemplatePastDue } from '@/lib/task-templates';
@@ -40,7 +41,7 @@ export function RunPreviewList({ tasks, roles, pastDue = [], addedBy, dimmed = f
           <li key={task.key ?? task.title} className={`rounded-lg px-3 py-2 ${added ? 'bg-brand-500/[0.08] ring-1 ring-inset ring-brand-500/25' : 'bg-white/[0.03]'}`}>
             {added && (
               <p className="mb-1 inline-flex items-center gap-1 text-[11px] font-medium text-brand-200">
-                <Sparkles size={11} aria-hidden="true" />Added by {addedBy || 'an agent'}
+                <ICONS.ai size={11} aria-hidden="true" />Added by {addedBy || 'an agent'}
               </p>
             )}
             <PlannedRow task={task} roles={roles} past={past.has(pastKey(task))} />

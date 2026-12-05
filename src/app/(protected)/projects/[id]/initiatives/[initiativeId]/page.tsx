@@ -20,7 +20,6 @@ import { useTrashTask } from '@/components/tasks/useTrashTask';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { toast } from '@/components/ui/Toast';
 import { LinkedText } from '@/components/ui/LinkedText';
-import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
 import { Bone, EmptyCard, Skeleton, useKeptViews } from '@/components/projects/TabLayout';
 import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { Card } from '@/components/ui/Card';
@@ -52,7 +51,7 @@ export default function InitiativePage() {
   const initiativeId = params.initiativeId as string;
   const { isDemoMode } = useDemo();
   const { access } = useAuth();
-  const { getProject, tasks, team, setFilters, loading } = useApp();
+  const { getProject, tasks, team, setFilters } = useApp();
   const read = useRead(initiativeRead(projectId, initiativeId, isDemoMode));
   const [editing, setEditing] = useState(false);
   const [changingDates, setChangingDates] = useState(false);
@@ -65,14 +64,8 @@ export default function InitiativePage() {
   const initiative = detail?.initiative;
   const backHref = `/projects/${encodeURIComponent(projectId)}?tab=initiatives`;
 
-  // The open task is the URL's ?task=, as on the project page.
-  const { taskId: viewingTaskId, openTask, closeTask } = useTaskUrlParam();
-  const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId && t.project_id === projectId) ?? null : null;
-  useEffect(() => {
-    if (!viewingTaskId || loading || viewingTask) return;
-    toast('error', 'That task no longer exists, or you do not have access to it');
-    closeTask();
-  }, [viewingTaskId, loading, viewingTask, closeTask]);
+  // A task opens over the page (the shell's peek).
+  const { openTask } = useTaskUrlParam();
 
   const board = useMemo(() => inInitiative(initiativeId), [initiativeId]);
   const progress = initiativeProgress(tasks.filter((t) => t.project_id === projectId), initiativeId);
@@ -317,8 +310,6 @@ export default function InitiativePage() {
       {editing && (
         <InitiativePanel projectId={projectId} initiative={live} onClose={() => setEditing(false)} />
       )}
-
-      <TaskDetailPanel task={viewingTask} onClose={closeTask} onDelete={(id) => { closeTask(); void trashTask(id); }} />
 
     </div>
   );

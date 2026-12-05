@@ -25,7 +25,12 @@ export interface AiHub {
   assistant: MyAssistantView | null;
   /** Company AI's Needs you: the Agents Needs you answer (questions, approvals, stuck work, reviews, suggestions). */
   company: { needs: AgentNeedsYou; items: HubItem[] };
-  /** Your assistant's Needs you: what waits on this person. */
+  /**
+   * Your assistant's Needs you: what waits on this person. For someone who
+   * manages agents (and so sees Company AI's Needs you) only what is asked
+   * of them by name, their stuck tasks and their assistant's drafts; the
+   * rest is Company AI's (myNeeds, addressedOnly).
+   */
   mine: { needs: AgentNeedsYou; drafts: AssistantDraft[]; items: HubItem[] };
   /** Both lists as one, each thing once, in hub order: what Notifications lists as Needs you and the bell counts. */
   all: HubItem[];
@@ -73,14 +78,16 @@ export function useAiHub(): AiHub {
   return useMemo(() => {
     const me = teamMemberId || null;
     const companyItems = homeAccess.companyAgents ? companyHubItems(needsYou.agents) : [];
-    const mineItems = homeAccess.assistant ? myHubItems({ needs: needsYou.agents, drafts, me, myAssistantId }) : [];
+    // Someone who sees Company AI's Needs you gets only what is asked of them by name here, so the lists never repeat each other.
+    const addressedOnly = homeAccess.companyAgents;
+    const mineItems = homeAccess.assistant ? myHubItems({ needs: needsYou.agents, drafts, me, myAssistantId, addressedOnly }) : [];
     const byKey = new Map([...companyItems, ...mineItems].map((item) => [item.key, item]));
     const unread = homeAccess.entry ? unreadAgentUpdates(updates, subjects, byKey) : 0;
     return {
       access: homeAccess,
       assistant,
       company: { needs: needsYou.agents, items: companyItems },
-      mine: { needs: myNeeds(needsYou.agents, me, myAssistantId), drafts, items: mineItems },
+      mine: { needs: myNeeds(needsYou.agents, me, myAssistantId, { addressedOnly }), drafts, items: mineItems },
       all: hubOrder([...byKey.values()]),
       count: hubCount(companyItems, mineItems),
       updates: unread,

@@ -23,12 +23,15 @@ import type { TeamMember } from '@/lib/types';
  */
 /** The id of an inbox's Edit button, where focus returns when its form closes. */
 export const inboxEditButtonId = (inboxId: string) => `inbox-edit-${inboxId}`;
+/** The id of an inbox's row, where a link to it (?inbox=<id>) lands. */
+export const inboxRowId = (inboxId: string) => `inbox-${inboxId}`;
 
 export function InboxCard({
   inbox,
   team,
   groups = [],
   projects = [],
+  highlighted = false,
   toggling,
   editing,
   onEdit,
@@ -39,6 +42,8 @@ export function InboxCard({
   team: TeamMember[];
   groups?: { id: string; name: string }[];
   projects?: { id: string; name: string }[];
+  /** A link opened it: marked until the page is left. */
+  highlighted?: boolean;
   /** Its switch is saving: the switch and Edit keep focus but take no input. */
   toggling: boolean;
   /** Its edit form is open: the switch waits until the form is saved or closed. */
@@ -76,7 +81,8 @@ export function InboxCard({
   const switchLocked = toggling || editing;
 
   return (
-    <li className="px-4 py-4 space-y-3">
+    <li id={inboxRowId(inbox.id)} tabIndex={-1}
+      className={`px-4 py-4 space-y-3 scroll-mt-6 focus:outline-none ${highlighted ? 'bg-brand-500/[0.06] ring-1 ring-inset ring-brand-500/30 first:rounded-t-lg last:rounded-b-lg' : ''}`}>
       <div className="flex items-start gap-3">
         <div className="flex-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -92,7 +98,7 @@ export function InboxCard({
           {toggling && (
             <Loader2 size={14} className="animate-spin text-zinc-400 motion-reduce:animate-none" role="status" aria-label={`Saving ${inbox.name}`} />
           )}
-          {onMembers && <IconButton icon={<Users />} size="sm" label={`Members of ${inbox.name}`} onClick={onMembers} />}
+          {onMembers && <IconButton icon={<Users />} size="sm" label={`Who reads ${inbox.name}`} onClick={onMembers} />}
           <Tooltip content="Edit">
             <button
               type="button"
@@ -125,12 +131,12 @@ export function InboxCard({
 
       <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
         <div className="min-w-0">
-          <dt className="text-zinc-400">Handled by</dt>
+          <dt className="text-zinc-400">Sorted by</dt>
           <dd className="text-zinc-200 break-words">{handlerLabel}</dd>
         </div>
         {alsoHandled.length > 0 && (
           <div className="min-w-0">
-            <dt className="text-zinc-400">Also handled by</dt>
+            <dt className="text-zinc-400">Also sorted by</dt>
             <dd className="text-zinc-200 break-words">{alsoHandled.join(', ')}</dd>
           </div>
         )}
@@ -146,11 +152,11 @@ export function InboxCard({
           </dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-zinc-400">{handler ? 'Other members' : 'Members'}</dt>
+          <dt className="text-zinc-400">{handler ? 'Also reads it' : 'Who reads it'}</dt>
           <dd className="text-zinc-200 break-words">
             {onMembers ? (
               <button type="button" onClick={onMembers} className="rounded text-left text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-                {others.length ? others.join(', ') : 'Nobody else yet. Add members'}
+                {others.length ? others.join(', ') : 'Nobody else yet. Add people'}
               </button>
             ) : others.length ? others.join(', ') : 'Nobody else'}
           </dd>

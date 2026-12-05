@@ -8,6 +8,7 @@ import { CHAT_ATTACHMENT_KINDS, type AssistantChatMessage, type ChatActFor, type
 import { assertChatLease, ensureConversation, messageLease } from './claims';
 import { clearWorkingAfter } from './working';
 import { APP_CHAT_PROVIDER } from './app-chat';
+import { composeQuotedText, readStoredQuotes } from './plain-text';
 
 /**
  * What an agent does with chat: reads the messages routed to it (the poll,
@@ -40,6 +41,8 @@ const MEDIA_COLUMNS = `${COMPANY_COLUMNS}, attachments, reply_to_id`;
 const MESSAGE_COLUMNS = `${MEDIA_COLUMNS}, chat_conversation_id, claim_instance, claimed_at, claim_expires_at`;
 /** With what an in-app message is about (20261204950000). */
 const APP_COLUMNS = `${MESSAGE_COLUMNS}, app_context`;
+/** With what an in-app message quotes (20261206500000). */
+const QUOTE_COLUMNS = `${APP_COLUMNS}, quotes`;
 /** Earlier messages in the conversation the webhook and the poll carry. */
 export const THREAD_CONTEXT = 10;
 
@@ -59,7 +62,8 @@ const missingColumn = (error: { code?: string } | null | undefined) => !!error &
  * message then reads as a request).
  */
 async function selectMessages(build: (columns: string) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>): Promise<Row[]> {
-  let { data, error } = await build(APP_COLUMNS);
+  let { data, error } = await build(QUOTE_COLUMNS);
+  if (missingColumn(error)) ({ data, error } = await build(APP_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(MESSAGE_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(MEDIA_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(COMPANY_COLUMNS));
@@ -176,11 +180,16 @@ function present(row: Row, found: Lookups): AssistantChatMessage {
   const connection = found.connections.get(row.connection_id);
   const kind = connection?.kind ?? 'personal';
   const context = appContextOf(row, found.openContexts);
+  const quotes = readStoredQuotes(row.quotes);
+  // What it quotes goes with its words too (composeQuotedText), so a harness that reads only text reads the quotes and the replies to them.
+  const words = composeQuotedText(row);
+  // The first quoted message, for harnesses that read quote_of (deprecated: read quotes).
+  const quoteOf = context?.quoteOf ?? quotes[0]?.message_id ?? null;
   return {
     id: row.id,
     status: row.status,
     // What an in-app message is about goes with its words, so a harness that reads only text knows it too.
-    text: context?.line ? `${row.text}\n\n[${context.line}]` : row.text,
+    text: context?.line ? `${words}\n\n[${context.line}]` : words,
     created_at: row.created_at,
     provider: connection?.provider ?? 'unknown',
     connection_id: row.connection_id,
@@ -202,7 +211,8 @@ function present(row: Row, found: Lookups): AssistantChatMessage {
     claim: messageLease(row),
     ...(context?.view ? { context: context.view } : {}),
     ...(context?.refs.length ? { refs: context.refs } : {}),
-    ...(context?.quoteOf ? { quote_of: context.quoteOf } : {}),
+    ...(quoteOf ? { quote_of: quoteOf } : {}),
+    ...(quotes.length ? { quotes: quotes.map((quote) => ({ message_id: quote.message_id, from: quote.from === 'me' ? 'person' as const : 'agent' as const, author: quote.author, excerpt: quote.excerpt, note: quote.note })) } : {}),
   };
 }
 
@@ -272,7 +282,7 @@ async function threadBefore(service: SupabaseClient, message: Row, kind: ChatCon
     ? (row: Row) => row.agent_id === message.agent_id
     : (row: Row) => row.direction === 'outbound' || row.member_id === message.member_id;
   return rows.filter(keep).slice(0, THREAD_CONTEXT).reverse()
-    .map((row) => ({ id: row.id, direction: row.direction, text: row.text, created_at: row.created_at, ...(kind === 'company' ? { is_request: row.is_request !== false } : {}) }));
+    .map((row) => ({ id: row.id, direction: row.direction, text: composeQuotedText(row), created_at: row.created_at, ...(kind === 'company' ? { is_request: row.is_request !== false } : {}) }));
 }
 
 /**
@@ -337,6 +347,8 @@ export async function chatMessagePayload(service: SupabaseClient, messageId: str
     channel: message.channel,
     has_attachments: message.attachments.length > 0,
     attachment_count: message.attachments.length,
+    // How many quotes it carries (ids only here, as everything else: read the message for their words).
+    quote_count: message.quotes?.length ?? 0,
     in_reply_to: message.in_reply_to,
     thread: { id: row.thread_id ?? null, message_ids: thread.map((item) => item.id) },
     person: message.person,

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Info, Layers, Lock, RefreshCw, Sparkles } from 'lucide-react';
+import { Info, Layers, Lock, RefreshCw, StickyNote } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -454,7 +454,7 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
 function GuidanceNote({ text }: { text: string }) {
   return (
     <div className="flex gap-2 rounded-lg bg-white/[0.04] px-3 py-2.5">
-      <Sparkles size={14} className="mt-0.5 flex-shrink-0 text-brand-300" aria-hidden="true" />
+      <StickyNote size={14} className="mt-0.5 flex-shrink-0 text-brand-300" aria-hidden="true" />
       <div className="min-w-0">
         <p className="text-[11px] font-medium text-zinc-400">From the template</p>
         <p className="mt-0.5 whitespace-pre-line text-sm text-zinc-300">{text}</p>

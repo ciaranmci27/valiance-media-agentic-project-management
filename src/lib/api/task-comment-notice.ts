@@ -2,6 +2,7 @@ import { accessAllows, accessAllowsProject } from '@/lib/api/access';
 import { getServiceClient } from '@/lib/api/supabase-service';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { deliverTeamNotice, type CanSee, type TeamNotice } from '@/lib/api/team-notice';
+import { taskPath } from '@/lib/task-path';
 
 const shorten = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}...` : text);
 
@@ -38,7 +39,7 @@ export async function announceTaskComment(comment: { id: string; task_id?: strin
     notice: {
       title: `New comment on "${t.title}"`,
       message: `${actor}: "${shorten(comment.text, 60)}"`,
-      link: `/projects/${t.project_id}?task=${t.id}`,
+      link: taskPath(t.id),
       entity_type: 'task',
       entity_id: t.id,
       category: 'task_comments',

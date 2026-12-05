@@ -1,6 +1,7 @@
 import type { TeamActivity } from '@/lib/types';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import type { ModuleId } from '@/lib/modules/registry';
+import { taskPath } from '@/lib/task-path';
 
 /**
  * The team activity log stores each row as a sentence that starts with its
@@ -36,7 +37,7 @@ export function teamActivityHref(activity: TeamActivity, access?: AccessContext 
   const taskId = typeof meta.task_id === 'string' ? meta.task_id : null;
   const on = (mod?: ModuleId) => !mod || isModuleEnabled(access, mod);
   if (activity.project_id) {
-    if (taskId) return `/projects/${activity.project_id}?task=${taskId}`;
+    if (taskId) return taskPath(taskId);
     const target = PROJECT_TAB_BY_ENTITY[activity.entity_type];
     return target && on(target.module) ? `/projects/${activity.project_id}?tab=${target.tab}` : `/projects/${activity.project_id}`;
   }

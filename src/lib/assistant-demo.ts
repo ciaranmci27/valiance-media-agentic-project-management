@@ -86,6 +86,8 @@ export const DEMO_MY_ASSISTANT: MyAssistantView = {
     id: SAGE, name: 'Sage', avatar_tone: 3, state: 'working', reason: null, host_down: false, fixer: 'settings',
     preferences: { ...DEFAULT_PREFERENCES, switches: { ...DEFAULT_PREFERENCES.switches, sort_inbox: true } },
     has_personal_inbox: true,
+    // Set up already, so the demo opens on How to use Sage.
+    setup: { steps: { meet: 'done', may_do: 'done', inbox: 'done', chat: 'done', try: 'done' }, finished_at: minutesAgo(7 * 24 * 60) },
   },
   connections: [
     { id: 'a5a5a5a5-4001-4000-8000-000000000001', provider: 'slack', provider_label: 'Slack', display_name: 'Acme Studio', bot_handle: 'assistant', workspace_id: 'T0ACME', open_url: null, enabled: true },

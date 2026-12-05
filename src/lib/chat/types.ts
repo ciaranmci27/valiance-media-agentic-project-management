@@ -426,8 +426,16 @@ export interface AssistantChatMessage {
   context?: { kind: 'task' | 'project'; id: string; name: string; path: string };
   /** Sent from the app pointing at records (@-mentions): each with its kind, name, where it opens and whether you (the agent) may open it; also listed at the end of text. Absent otherwise. */
   refs?: { kind: 'task' | 'project' | 'initiative' | 'person'; id: string; name: string; path: string; agent_can_open: boolean }[];
-  /** The earlier message in this conversation it quotes (the quoted words are in text). Absent otherwise. */
+  /** The first earlier message in this conversation it quotes. Absent otherwise. Deprecated: read quotes. */
   quote_of?: string;
+  /**
+   * Sent from the app quoting parts of earlier messages in this conversation,
+   * in order: each quoted message, who wrote it (the person or an agent) and
+   * their name, the quoted words, and the person's reply tied to that quote.
+   * text carries them too, as "> <author> wrote:" quote lines, each reply,
+   * then the general message. Absent otherwise.
+   */
+  quotes?: { message_id: string; from: 'person' | 'agent'; author: string; excerpt: string; note: string }[];
 }
 
 /** The words the app sends on its own. Plain and short; the link is the one-time link. */

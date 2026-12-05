@@ -5,6 +5,7 @@ import { Card, CardRow } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import type { ProfileProject, ProfileWork as Work } from '@/lib/team/profile';
 import { formatDueDate } from './format';
+import { taskPath } from '@/lib/task-path';
 
 /** A card title's count, the calm way (as on /design). */
 const count = (n: number) => <span className="text-xs font-normal tabular-nums text-zinc-500">{n}</span>;
@@ -92,7 +93,7 @@ export function ProfileWork({
               return (
                 <li key={task.id}>
                   <Link
-                    href={`/projects/${task.project_id}?task=${task.id}`}
+                    href={taskPath(task.id)}
                     className={`flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 ${ROW}`}
                   >
                     <span className="flex-1 min-w-0">

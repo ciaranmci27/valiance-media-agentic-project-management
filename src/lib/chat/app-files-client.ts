@@ -19,7 +19,8 @@ import {
 export interface TrayFile {
   id: string;
   agentId: string;
-  file: File;
+  /** The file chosen, or null for one already uploaded and put back (a refused message, edited): it can't be uploaded again. */
+  file: File | null;
   name: string;
   size: number;
   /** The browser's guess, for the tile only: the server checks the bytes. */
@@ -116,7 +117,7 @@ async function upload(item: TrayFile): Promise<void> {
       xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(xhr.status === 413 ? 'Too large' : 'Not uploaded')));
       xhr.onerror = () => reject(new Error('Not uploaded'));
       xhr.onabort = () => reject(new DOMException('Cancelled', 'AbortError'));
-      xhr.send(item.file);
+      xhr.send(item.file!);
     });
     patch(item.id, { state: 'done', progress: 1, uploadId: link.upload_id });
   } catch (error) {
@@ -125,6 +126,27 @@ async function upload(item: TrayFile): Promise<void> {
   } finally {
     requests.delete(item.id);
   }
+}
+
+/**
+ * Files a refused message carried, back in the tray as uploaded (the server
+ * checks quotes and words before it claims files, so their upload ids still
+ * go with the next message). Kept to the tray's room; returns how many.
+ */
+export function restoreChatFiles(agentId: string, files: readonly AppChatFileInput[], previews: readonly AppChatFileView[] = []): number {
+  const room = Math.max(0, APP_CHAT_FILES_MAX - tray.filter((item) => item.agentId === agentId).length);
+  const back = files.slice(0, room).map((file, index): TrayFile => {
+    const view = previews[index];
+    return {
+      id: localId(), agentId, file: null, name: file.name, size: view?.size ?? 0, mime: view?.mime_type ?? '',
+      // The local preview may be gone (revoked, or a reload): the tile shows the file's kind instead.
+      preview: null, state: 'done', progress: 1, uploadId: file.upload_id, error: null,
+    };
+  });
+  if (!back.length) return 0;
+  tray = [...tray, ...back];
+  emit();
+  return back.length;
 }
 
 /** Takes a file out of the tray, cancelling its upload. */
@@ -139,7 +161,7 @@ export function removeChatFile(id: string): void {
 /** Uploads a failed file again. */
 export function retryChatFile(id: string): void {
   const item = tray.find((entry) => entry.id === id);
-  if (!item || item.state !== 'failed') return;
+  if (!item || item.state !== 'failed' || !item.file) return;
   const again: TrayFile = { ...item, state: 'uploading', progress: 0, error: null, uploadId: null };
   tray = tray.map((entry) => (entry.id === id ? again : entry));
   emit();

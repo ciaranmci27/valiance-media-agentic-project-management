@@ -361,7 +361,7 @@ function EditMemberForm({ member, onClose }: { member: TeamMember; onClose: () =
                     ref={tzDropdownRef}
                     role="dialog"
                     aria-label="Choose timezone"
-                    className="fixed z-[9999] flex flex-col overflow-hidden bg-surface-raised border border-white/[0.08] rounded-lg shadow-lg"
+                    className="fixed z-(--z-popover) flex flex-col overflow-hidden bg-surface-raised border border-white/[0.08] rounded-lg shadow-lg"
                     style={{
                       top: tzDropdownPos.top,
                       left: tzDropdownPos.left,

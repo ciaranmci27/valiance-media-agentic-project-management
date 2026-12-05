@@ -3,7 +3,8 @@
 import { Pill } from '@/components/ui/Pill';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, Bell, CircleSlash, Flame, Inbox as InboxIcon, KeyRound, ListChecks, Mail, MessageSquare, Paperclip, PenLine, RefreshCw, Search, Sparkles, SquareCheck, Video, X } from 'lucide-react';
+import { AlertTriangle, Bell, CircleSlash, Flame, Inbox as InboxIcon, KeyRound, ListChecks, Mail, MessageSquare, Paperclip, PenLine, RefreshCw, Search, SquareCheck, Video, X } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { useAuth } from '@/lib/auth-context';
@@ -89,7 +90,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
 
   const [inboxId, setInboxId] = useState('');
   const [projectFilter, setProjectFilter] = useState(projectId ?? '');
-  // The inbox for one task (/inbox?task=<id>, from the task's Communication).
+  // The inbox for one task (/inbox?for_task=<id>, from the task's Communication; not ?task=, which opens the task itself).
   const [taskFilter, setTaskFilter] = useState('');
   const [tab, setTab] = useState<InboxTab>('all');
   const [searchInput, setSearchInput] = useState('');
@@ -131,7 +132,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     if (isInboxTab(status)) setTab(status);
     setInboxId(params.get('inbox') ?? '');
     if (!lockedProject) setProjectFilter(params.get('project') ?? '');
-    setTaskFilter(params.get('task') ?? '');
+    setTaskFilter(params.get('for_task') ?? '');
     const q = params.get('q') ?? '';
     setSearchInput(q);
     setSearch(q);
@@ -164,7 +165,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     set('inbox', inboxId);
     set('status', tab === 'all' ? null : tab);
     set('project', lockedProject ? null : projectFilter);
-    set('task', taskFilter);
+    set('for_task', taskFilter);
     set('q', search.trim());
     window.history.replaceState(null, '', url.toString());
   }, [embedded, urlReady, selectedId, focusMessageId, inboxId, tab, projectFilter, taskFilter, lockedProject, search]);
@@ -495,7 +496,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
                                     <span className="truncate">{project.name}</span>
                                     {isAgentChoice(project.source) && (
                                       <>
-                                        <Sparkles size={10} className="flex-shrink-0 text-amber-300" aria-hidden="true" />
+                                        <ICONS.ai size={10} className="flex-shrink-0 text-amber-300" aria-hidden="true" />
                                         <span className="sr-only">({project.source}, needs confirming)</span>
                                       </>
                                     )}

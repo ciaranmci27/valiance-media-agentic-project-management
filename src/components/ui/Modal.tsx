@@ -4,6 +4,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Loader2, X } from 'lucide-react';
 import { Button } from './Button';
+import { useDialogOpen } from './panel-stack';
+import { lockPageScroll } from '@/lib/panels';
 
 /**
  * The one primary action of a dialog (DESIGN.md Rule 15): a verb that names
@@ -61,16 +63,16 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
       onClose();
     };
 
-    if (isOpen) {
-      document.addEventListener('keydown', handleEscape);
-      document.body.style.overflow = 'hidden';
-    }
-
+    if (!isOpen) return;
+    document.addEventListener('keydown', handleEscape);
+    // Counted with the panel stack's lock: closing this never frees the page under an open panel.
+    const release = lockPageScroll();
     return () => {
       document.removeEventListener('keydown', handleEscape);
-      document.body.style.overflow = 'unset';
+      release();
     };
   }, [isOpen, onClose]);
+  useDialogOpen(isOpen);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -91,7 +93,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
   return createPortal(
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-(--z-dialog) flex items-center justify-center p-4"
       onClick={(e) => e.target === overlayRef.current && onClose()}
     >
       {/* Backdrop */}

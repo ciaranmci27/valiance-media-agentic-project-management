@@ -174,7 +174,7 @@ export function Tooltip({
     <div
       ref={tooltipRef}
       role="tooltip"
-      className={`fixed z-[9999] pointer-events-none transition-[opacity,transform] duration-150 ease-out ${
+      className={`fixed z-(--z-tooltip) pointer-events-none transition-[opacity,transform] duration-150 ease-out ${
         isVisible ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
       }`}
       style={{ top: coords.top, left: coords.left }}

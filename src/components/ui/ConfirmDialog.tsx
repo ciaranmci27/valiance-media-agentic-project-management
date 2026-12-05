@@ -4,6 +4,8 @@ import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Trash2 } from 'lucide-react';
 import { Button } from './Button';
+import { useDialogOpen } from './panel-stack';
+import { lockPageScroll } from '@/lib/panels';
 
 interface ConfirmDialogProps {
   isOpen: boolean;
@@ -81,20 +83,24 @@ export function ConfirmDialog({
   };
 
   useEffect(() => {
+    // Escape answers the dialog on top only, and is marked handled so a panel under it stays open.
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const open = document.querySelectorAll('[aria-modal="true"]');
+      if (open[open.length - 1] !== dialogRef.current) return;
+      e.preventDefault();
+      onClose();
     };
-
-    if (isOpen) {
-      document.addEventListener('keydown', handleEscape);
-      document.body.style.overflow = 'hidden';
-    }
-
+    if (!isOpen) return;
+    document.addEventListener('keydown', handleEscape);
+    // Counted with the panel stack's lock: closing this never frees the page under an open panel.
+    const release = lockPageScroll();
     return () => {
       document.removeEventListener('keydown', handleEscape);
-      document.body.style.overflow = 'unset';
+      release();
     };
   }, [isOpen, onClose]);
+  useDialogOpen(isOpen);
 
   const handleClose = () => {
     onClose();
@@ -115,7 +121,7 @@ export function ConfirmDialog({
   const dialog = (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+      className="fixed inset-0 z-(--z-dialog) flex items-center justify-center p-4"
       onClick={(e) => e.target === overlayRef.current && handleClose()}
     >
       <div className="absolute inset-0 bg-black/50 animate-fadeIn" />

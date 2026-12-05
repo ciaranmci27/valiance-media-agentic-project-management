@@ -10,7 +10,6 @@ import { ShowMore } from '@/components/ui/ShowMore';
 import { SubNav } from '@/components/ui/Tabs';
 import { toast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/projects/TabLayout';
-import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
 import { UpdateRow } from '@/components/notifications/UpdateRow';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -20,11 +19,11 @@ import { useGroupedUpdates, useNotificationsScope, useUpdates } from '@/lib/use-
 import { useNeedsYouActions } from '@/lib/needs-you-actions';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
 import { UpdateGroupRow } from '@/components/notifications/UpdateGroupRow';
-import { useTaskUrlParam } from '@/lib/use-task-url';
 import {
   NO_UPDATE_FILTERS, notificationsNeedsHref, notificationsSummary, notificationsView, safeNotificationLink, updateFilterCount,
   type NotificationGroup, type NotificationView, type NotificationsView, type UpdateFilters,
 } from '@/lib/notifications';
+import { openLink } from '@/lib/panels';
 
 /** How many Updates show at first, and how many each Show more adds. */
 const STEP = 24;
@@ -47,7 +46,7 @@ export default function NotificationsPage() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { team, tasks, projects, visibleProjects, deleteTask, restoreRecord } = useApp();
+  const { team, tasks, projects, visibleProjects } = useApp();
   const { teamMemberId, access } = useAuth();
   const scope = useNotificationsScope();
   const view = notificationsView(searchParams.get('view'));
@@ -57,8 +56,6 @@ export default function NotificationsPage() {
   const grouped = useGroupedUpdates(filters, scope);
   const actions = useNeedsYouActions();
   const [shown, setShown] = useState(STEP);
-  const { taskId: viewingTaskId, closeTask } = useTaskUrlParam();
-  const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) ?? null : null;
   const filterCount = updateFilterCount(filters);
   const projectChoices = useMemo(() => [...visibleProjects].sort((x, y) => x.name.localeCompare(y.name)), [visibleProjects]);
 
@@ -81,7 +78,7 @@ export default function NotificationsPage() {
   // Only a path in this app is followed, whatever the row holds.
   const follow = (n: NotificationView) => {
     const link = safeNotificationLink(n.link);
-    if (link) router.push(link);
+    if (link) openLink(link);
   };
 
   const openOne = (n: NotificationView) => {
@@ -120,11 +117,6 @@ export default function NotificationsPage() {
       return;
     }
     toast('success', 'Back in Updates', { action: { label: 'Undo', onClick: () => void updates.setDone(n.id, true) } });
-  };
-
-  const trashTask = async (id: string) => {
-    closeTask();
-    if (await deleteTask(id)) toast('success', 'Moved to Trash', { action: { label: 'Undo', onClick: () => void restoreRecord('tasks', id) } });
   };
 
   /** What a group is about, by name: its task's title or its project's name, when this person can see it. */
@@ -255,7 +247,6 @@ export default function NotificationsPage() {
         </div>
       </div>
 
-      <TaskDetailPanel task={viewingTask} onClose={closeTask} onDelete={(id) => void trashTask(id)} />
     </div>
   );
 }

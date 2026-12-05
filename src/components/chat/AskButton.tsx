@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -12,6 +12,8 @@ import { ICONS } from '@/lib/icons';
 import { ASK_STATE_EVENT, isMacPlatform, readLast } from './AskPanel';
 import { askShortcut } from '@/lib/chat/app-chat';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { useLayers } from '@/components/ui/panel-stack';
+import { fabProbePoints, hidesControl, INTERACTIVE_SELECTOR } from '@/lib/panels';
 
 /**
  * Ask, as a round button floating bottom right on every page: opens the Ask
@@ -19,9 +21,15 @@ import { Tooltip } from '@/components/ui/Tooltip';
  * anyone with someone to ask (their assistant, or a company agent they may
  * reach), never on AI > Chats or while the panel is open. A dot when an
  * answer landed they have not read; live, through the chat timeline pings.
- * It marks the page (data-ask-fab) so lists end above it, and rises above a
- * pinned save bar (data-save-bar, SaveBar) instead of covering Save.
- * Below modals, panels and toasts (z-40).
+ *
+ * A pure overlay (--z-fab): it never changes the page's layout. It rises
+ * above bars pinned to the bottom (--bottom-inset, from SaveBar and
+ * SelectionBar), and gets out of the way: on scroll end and resize it
+ * hit-tests its own box (elementsFromPoint) and, from 640px, fades out,
+ * unclickable, only while it hides at least 40% of a control (a small button
+ * or icon under it; wide rows and cards never count). On phones it never
+ * fades: a plain sticky bubble. It hides while a panel
+ * or dialog is open, during a drag, and on phones while the keyboard is up.
  */
 export function AskButton() {
   const { access, teamMemberId } = useAuth();
@@ -37,12 +45,71 @@ export function AskButton() {
     window.addEventListener(ASK_STATE_EVENT, onState);
     return () => window.removeEventListener(ASK_STATE_EVENT, onState);
   }, []);
+  const layers = useLayers();
+  const [dragging, setDragging] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
   const shown = allowed && !!data?.available && !pathname.startsWith('/ai/chat');
+  const visible = shown && !panelOpen && layers.panels === 0 && layers.dialogs === 0 && !dragging && !keyboard;
+
+  // Hidden while something is dragged (board cards, files).
   useEffect(() => {
     if (!shown) return;
-    document.documentElement.dataset.askFab = '';
-    return () => { delete document.documentElement.dataset.askFab; };
+    const start = () => setDragging(true);
+    const end = () => setDragging(false);
+    window.addEventListener('dragstart', start);
+    window.addEventListener('dragend', end);
+    window.addEventListener('drop', end);
+    return () => { window.removeEventListener('dragstart', start); window.removeEventListener('dragend', end); window.removeEventListener('drop', end); };
   }, [shown]);
+  // Hidden on phones while the on-screen keyboard takes the bottom of the screen.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!shown || !vv) return;
+    const check = () => setKeyboard(window.innerWidth < 640 && vv.height < window.innerHeight * 0.75);
+    check();
+    vv.addEventListener('resize', check);
+    return () => vv.removeEventListener('resize', check);
+  }, [shown]);
+  // Toasts stack above it while it shows.
+  useEffect(() => {
+    if (!visible) return;
+    document.documentElement.style.setProperty('--fab-clear', 'calc(var(--fab-size) + 1.25rem)');
+    return () => { document.documentElement.style.removeProperty('--fab-clear'); };
+  }, [visible]);
+
+  // Out of the way of controls under it: probe its own box on scroll end and resize.
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [covering, setCovering] = useState(false);
+  useEffect(() => {
+    if (!visible) return;
+    let frame = 0;
+    let settle = 0;
+    const probe = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const wrap = wrapRef.current;
+        const button = wrap?.querySelector('button');
+        if (!wrap || !button) return;
+        const box = button.getBoundingClientRect();
+        const hit = fabProbePoints(box).some(([x, y]) => {
+          const under = document.elementsFromPoint(x, y).find((el) => !wrap.contains(el));
+          const control = under?.closest(INTERACTIVE_SELECTOR);
+          return !!control && hidesControl(box, control.getBoundingClientRect(), window.innerWidth);
+        });
+        setCovering(hit);
+      });
+    };
+    const onScroll = () => { window.clearTimeout(settle); settle = window.setTimeout(probe, 120); };
+    probe();
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    window.addEventListener('resize', probe);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(settle);
+      window.removeEventListener('scroll', onScroll, { capture: true });
+      window.removeEventListener('resize', probe);
+    };
+  }, [visible, pathname]);
   // An agent working on one of yours shows as typing dots, until its lease or typing runs out.
   const workingUntil = data?.working_until ? Date.parse(data.working_until) : 0;
   const [now, setNow] = useState(() => Date.now());
@@ -51,7 +118,7 @@ export function AskButton() {
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(workingUntil - Date.now() + 50, 60_000));
     return () => window.clearTimeout(timer);
   }, [workingUntil, now]);
-  if (!shown || panelOpen) return null;
+  if (!visible) return null;
   const unread = data.unread > 0;
   const typing = (data.working?.length ?? 0) > 0 && workingUntil > now;
   // Pointing at it warms the panel: the chats and the last conversation, so it opens with them.
@@ -63,7 +130,7 @@ export function AskButton() {
   const Icon = ICONS.agent;
   const label = typing ? 'Chat with AI, an agent is replying' : unread ? 'Chat with AI, new answers waiting' : 'Chat with AI';
   return (
-    <div className="ask-fab fixed z-40">
+    <div ref={wrapRef} className="ask-fab fixed z-(--z-fab)" data-covered={covering ? '' : undefined} inert={covering}>
       <Tooltip content={<span className="inline-flex items-center gap-2">Chat with AI <kbd className="font-sans text-zinc-400">{shortcut.label}</kbd></span>} position="left">
         <button
           type="button"

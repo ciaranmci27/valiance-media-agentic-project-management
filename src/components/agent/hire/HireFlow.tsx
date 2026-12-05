@@ -4,8 +4,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  Activity, ArrowRight, Bot, ChevronDown, ExternalLink, FileText, Hammer, Inbox, KeyRound, Lock, Network, PartyPopper, Plug, Plus, Search, Server, Sparkles, Webhook,
+  Activity, ArrowRight, Bot, ChevronDown, ExternalLink, FileText, Hammer, Inbox, KeyRound, Lock, Network, PartyPopper, Plug, Plus, Search, Server, Webhook,
 } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { createClient } from '@/lib/supabase/client';
 import { pmStorage } from '@/lib/supabase/storage';
@@ -396,7 +397,7 @@ export function HireFlow() {
             onClick={() => pickMode('ai')}
             className="group flex w-full items-center gap-3 rounded-2xl bg-white/[0.02] p-4 text-left ring-1 ring-inset ring-white/[0.06] transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
-            <Sparkles size={16} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
+            <ICONS.ai size={16} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium text-white">Rather have AI do it?</span>
               <span className="block text-xs text-zinc-400">Describe it in a sentence; your AI tool sets it up</span>
@@ -426,7 +427,7 @@ export function HireFlow() {
           </p>
           <StepFooter
             onNext={next}
-            extra={<Button variant="ghost" icon={<Sparkles size={14} aria-hidden="true" />} onClick={() => pickMode('ai')}>Set it up with AI</Button>}
+            extra={<Button variant="ghost" icon={<ICONS.ai size={14} aria-hidden="true" />} onClick={() => pickMode('ai')}>Set it up with AI</Button>}
           />
         </StepPanel>
       )}
@@ -899,7 +900,7 @@ function TemplateStep({ templates, selected, onPick, error }: {
           href={aiHomeHref('assistant')}
           className="group flex items-center gap-4 rounded-2xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06] transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
-          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 group-hover:text-white" aria-hidden="true"><Sparkles size={18} /></span>
+          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 group-hover:text-white" aria-hidden="true"><ICONS.ai size={18} /></span>
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold text-white">Looking for a personal assistant?</span>
             <span className="mt-0.5 block text-sm text-zinc-400">Each person&apos;s own assistant is set up in Your assistant, not hired here.</span>

@@ -1,9 +1,11 @@
-import { APP_CHAT_REFS_MAX, idsIn, type AppChatRef, type AppChatRefKind } from './app-chat';
+import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, type AppChatQuote, type AppChatQuoteView, type AppChatRef, type AppChatRefKind } from './app-chat';
+import { APP_CHAT_QUOTE_MAX, quoteExcerpt, quoteMatchKey, quotePlainText } from './plain-text';
 
 /**
  * The composer's rules, client-safe and pure so they are tested on their own:
- * when typing opens the @ picker or the / menu, how a quote reads, when a long
- * answer folds, and how a draft per agent is kept in the browser.
+ * when typing opens the @ picker or the / menu, the quotes above the box and
+ * when a message may go, what Enter does, when a long answer folds, and how a
+ * draft per agent is kept in the browser.
  */
 
 // ── Triggers ─────────────────────────────────────────────────────────────
@@ -74,23 +76,84 @@ export function slashMatches(query: string): SlashAction[] {
 
 // ── Quotes ───────────────────────────────────────────────────────────────
 
-/** How much of a message a quote carries. */
-export const QUOTE_MAX = 300;
+/**
+ * A quote waiting in the composer: part of a message in this conversation
+ * (or all of it), who wrote it, and the reply tied to it. Sent as the
+ * server's `quotes` (message_id, excerpt, note); from and author are only
+ * for showing it.
+ */
+export type QuoteDraft = AppChatQuoteView;
+
+/** A quote to add: the excerpt as selected (or a whole message's text through wholeMessageExcerpt); note starts empty. */
+export type AppChatQuoteDraft = Omit<AppChatQuoteView, 'note'> & { note?: string };
+
+/** What a quote is told apart by: its message and its words (by match key, so spacing and punctuation don't make a second one). */
+export const quoteDraftKey = (quote: Pick<AppChatQuote, 'message_id' | 'excerpt'>) => `${quote.message_id.toLowerCase()}:${quoteMatchKey(quote.excerpt) || quote.excerpt.trim()}`;
+
+/** A whole message as a quote's excerpt: its plain text (no Markdown, links as their words), cut like any selection. */
+export const wholeMessageExcerpt = (text: string) => quoteExcerpt(quotePlainText(text));
 
 /**
- * A message quoted at the top of a reply: its first QUOTE_MAX characters as
- * Markdown quote lines ("> "), cut on a word with "..." when longer, then a
- * blank line for the reply.
+ * Adds a quote at the end, in the order added: the same words of the same
+ * message again are not added twice (exists, with where it is), and a sixth
+ * is refused (full). The excerpt is whitespace collapsed and capped.
  */
-export function quoteBlock(text: string): string {
-  const flat = text.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  let cut = flat;
-  if (flat.length > QUOTE_MAX) {
-    const head = flat.slice(0, QUOTE_MAX);
-    const space = head.lastIndexOf(' ');
-    cut = `${(space > QUOTE_MAX * 0.6 ? head.slice(0, space) : head).trimEnd()}...`;
+export function addQuoteDraft(list: readonly QuoteDraft[], input: AppChatQuoteDraft): { list: QuoteDraft[]; result: 'added' | 'exists' | 'full' | 'empty'; index: number } {
+  const excerpt = quoteExcerpt(input.excerpt);
+  if (!excerpt) return { list: [...list], result: 'empty', index: -1 };
+  const key = quoteDraftKey({ message_id: input.message_id, excerpt });
+  const at = list.findIndex((quote) => quoteDraftKey(quote) === key);
+  if (at >= 0) return { list: [...list], result: 'exists', index: at };
+  if (list.length >= APP_CHAT_QUOTES_MAX) return { list: [...list], result: 'full', index: -1 };
+  const quote: QuoteDraft = { message_id: input.message_id, excerpt, note: input.note ?? '', from: input.from, author: input.author };
+  return { list: [...list, quote], result: 'added', index: list.length };
+}
+
+/** The quotes as the server takes them: in order, each reply trimmed. */
+export const quotesToSend = (list: readonly QuoteDraft[]): AppChatQuote[] => list.map((quote) => ({ message_id: quote.message_id, excerpt: quote.excerpt, note: quote.note.trim() }));
+
+/**
+ * Whether the message may go now, and if not, the one line that says why:
+ * words in any field or a file make a message; a quote with no reply of its
+ * own goes only with general words (else "Write a reply to the quote, or
+ * remove it"); the general words and the replies together stay under the
+ * text limit.
+ */
+export function sendCheck(input: { text: string; quotes: readonly Pick<QuoteDraft, 'note'>[]; files: boolean }): { ok: boolean; problem: 'empty' | 'quote_needs_reply' | 'too_long' | null; words: string } {
+  const text = input.text.trim();
+  const notes = input.quotes.map((quote) => quote.note.trim());
+  const length = text.length + notes.reduce((sum, note) => sum + note.length, 0);
+  if (length > APP_CHAT_TEXT_MAX) return { ok: false, problem: 'too_long', words: '' };
+  if (input.quotes.length && !text && notes.some((note) => !note)) {
+    return { ok: false, problem: 'quote_needs_reply', words: input.quotes.length === 1 ? 'Write a reply to the quote, or remove it' : 'Write a reply to each quote, or remove the ones without' };
   }
-  return `${cut.split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n')}\n\n`;
+  if (!text && !notes.some(Boolean) && !input.files) return { ok: false, problem: 'empty', words: '' };
+  return { ok: true, problem: null, words: '' };
+}
+
+// ── Keys ─────────────────────────────────────────────────────────────────
+
+/**
+ * What Enter does in a composer field: on a pointer screen Enter sends and
+ * Shift+Enter starts a line; on a touch screen (no hover, coarse pointer)
+ * Enter starts a line and the Send button sends. Nothing while an IME is
+ * composing a word.
+ */
+export function enterAction(event: { key: string; shiftKey: boolean; isComposing?: boolean }, touch: boolean): 'send' | 'newline' | null {
+  if (event.key !== 'Enter' || event.isComposing) return null;
+  return event.shiftKey || touch ? 'newline' : 'send';
+}
+
+/**
+ * Moving between the composer's fields with the arrows: ArrowUp at the very
+ * start of a field goes to the field above (caret at its end), ArrowDown at
+ * the very end to the field below (caret at its start). A selection never moves.
+ */
+export function arrowMove(key: string, field: { start: number; end: number; length: number }): 'prev' | 'next' | null {
+  if (field.start !== field.end) return null;
+  if (key === 'ArrowUp' && field.start === 0) return 'prev';
+  if (key === 'ArrowDown' && field.end === field.length) return 'next';
+  return null;
 }
 
 // ── Long answers ─────────────────────────────────────────────────────────
@@ -107,6 +170,8 @@ export const shouldCollapse = (height: number) => height > COLLAPSE_AT_PX;
 export interface ChatDraft {
   text: string;
   refs: AppChatRef[];
+  /** The quotes above the box, each with the reply written under it so far. */
+  quotes?: QuoteDraft[];
   /** How many files were attached when it was saved. The files themselves are never kept in a draft: they are attached again. */
   files?: number;
 }
@@ -131,7 +196,13 @@ export function readDraft(store: DraftStore | null | undefined, key: string): Ch
         .map((ref) => ({ kind: ref.kind, id: ref.id, name: ref.name, path: typeof ref.path === 'string' ? ref.path : '', agent_can_open: ref.agent_can_open !== false }))
       : [];
     const files = typeof value.files === 'number' && value.files > 0 ? Math.min(Math.floor(value.files), 10) : 0;
-    return text.trim() || refs.length || files ? { text, refs, ...(files ? { files } : {}) } : null;
+    const quotes = Array.isArray(value.quotes)
+      ? value.quotes.filter((quote): quote is QuoteDraft => !!quote && typeof quote.message_id === 'string' && typeof quote.excerpt === 'string' && !!quote.excerpt.trim()
+        && quote.excerpt.length <= APP_CHAT_QUOTE_MAX && (quote.from === 'me' || quote.from === 'agent') && typeof quote.author === 'string')
+        .slice(0, APP_CHAT_QUOTES_MAX)
+        .map((quote) => ({ message_id: quote.message_id, excerpt: quote.excerpt, note: typeof quote.note === 'string' ? quote.note : '', from: quote.from, author: quote.author }))
+      : [];
+    return text.trim() || refs.length || files || quotes.length ? { text, refs, ...(quotes.length ? { quotes } : {}), ...(files ? { files } : {}) } : null;
   } catch {
     return null;
   }
@@ -141,8 +212,9 @@ export function readDraft(store: DraftStore | null | undefined, key: string): Ch
 export function writeDraft(store: DraftStore | null | undefined, key: string, draft: ChatDraft): void {
   try {
     if (!store) return;
-    if (!draft.text.trim() && draft.refs.length === 0 && !draft.files) store.removeItem(key);
-    else store.setItem(key, JSON.stringify({ text: draft.text, refs: draft.refs, ...(draft.files ? { files: draft.files } : {}) }));
+    const quotes = draft.quotes ?? [];
+    if (!draft.text.trim() && draft.refs.length === 0 && !draft.files && quotes.length === 0) store.removeItem(key);
+    else store.setItem(key, JSON.stringify({ text: draft.text, refs: draft.refs, ...(quotes.length ? { quotes } : {}), ...(draft.files ? { files: draft.files } : {}) }));
   } catch {
     // Private mode or a full store: the draft lives only on screen.
   }
@@ -154,20 +226,5 @@ export function clearDraft(store: DraftStore | null | undefined, key: string): v
 
 // ── What an answer points at ─────────────────────────────────────────────
 
-/** The most cards under one answer; the rest read "and N more". */
-export const REF_CARDS_MAX = 3;
-
-/**
- * The records an answer points at, in order, for the cards under it: the
- * app's own links (a task, project or initiative path, with this origin or
- * none) and bare ids. Links name what they are; a bare id is looked up.
- */
-export function refIdsIn(text: string): string[] {
-  const out: string[] = [];
-  const push = (id: string) => { const lower = id.toLowerCase(); if (!out.includes(lower)) out.push(lower); };
-  const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-  const links = new RegExp(`/projects/(${uuid})(?:/tasks/(${uuid})|/initiatives/(${uuid})|\\?(?:[^\\s)]*&)?task=(${uuid}))?`, 'gi');
-  for (const match of text.matchAll(links)) push(match[2] ?? match[3] ?? match[4] ?? match[1]);
-  for (const id of idsIn(text)) push(id);
-  return out;
-}
+/** Moved to plain-text.ts (shared with the server); kept here for the callers that import it from the composer. */
+export { refIdsIn } from './plain-text';

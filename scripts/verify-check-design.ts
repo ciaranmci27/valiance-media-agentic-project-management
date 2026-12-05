@@ -56,6 +56,18 @@ const MUST_FAIL: [RuleId, string][] = [
   ['dialog-title', '<Modal isOpen title="Convert this lead into a new project" onClose={close}>x</Modal>'],
   ['dialog-title', "<Modal isOpen title={editing ? 'Edit retainer' : 'Set up a brand new retainer'} onClose={close}>x</Modal>"],
   ['dialog-title', '<Modal isOpen title="Billing" onClose={close}>x</Modal>'],
+  ['sparkle-icon', "import { Sparkles, X } from 'lucide-react';"],
+  ['sparkle-icon', "import {\n  Bell, Check,\n  Sparkles,\n} from 'lucide-react';"],
+  ['sparkle-icon', "import { WandSparkles } from 'lucide-react';"],
+  ['sparkle-icon', "import { Sparkle as Magic } from 'lucide-react';"],
+  ['sparkle-icon', "import { SparklesIcon } from 'lucide-react';"],
+  ['sparkle-icon', "import Sparkles from 'lucide-react/dist/esm/icons/sparkles';"],
+  ['sparkle-icon', '<Lucide.Sparkles size={14} />'],
+  ['sparkle-icon', '<p>Suggested by AI \u2728</p>'],
+  ['z-scale', '<div className="fixed inset-0 z-50 flex justify-end">x</div>'],
+  ['z-scale', '<div className="fixed z-[9999] rounded-lg">menu</div>'],
+  ['z-scale', '<div className="fixed inset-0 z-[60]">dialog</div>'],
+  ['z-scale', '<div className="sm:z-50">x</div>'],
 ];
 for (const [rule, source] of MUST_FAIL) check(`fails: ${rule} on ${JSON.stringify(source.slice(0, 60))}`, has(source, rule), rulesIn(source));
 
@@ -94,6 +106,14 @@ const MUST_PASS: [RuleId, string, string?][] = [
   ['dialog-title', '<Modal isOpen title={`Edit ${name}`} onClose={close}>x</Modal>'],
   ['dialog-title', "<Modal isOpen title={kind === 'email' ? 'Pick an email' : `Approve ${n} suggestions`} onClose={close}>x</Modal>"],
   ['dialog-title', '<ConfirmDialog isOpen title="Move this task to another project?" message="x" onClose={a} onConfirm={b} />'],
+  ['sparkle-icon', "import { ICONS } from '@/lib/icons';\n<ICONS.ai size={14} aria-hidden=\"true\" />"],
+  ['sparkle-icon', "import { Bot, Star, Wallet } from 'lucide-react';"],
+  ['sparkle-icon', '// AI used to be drawn with Sparkles; now it is the robot'],
+  ['z-scale', '<div className="fixed inset-0 z-(--z-panel)">x</div>'],
+  ['z-scale', '<thead className="sticky top-0 z-[1]">x</thead>'],
+  ['z-scale', '<div className="sticky top-0 z-20">x</div>'],
+  ['z-scale', '<div className="relative z-10 -z-50">x</div>'],
+  ['z-scale', '// was z-50 before the z scale'],
 ];
 for (const [rule, source, file] of MUST_PASS) check(`passes: ${rule} on ${JSON.stringify(source.slice(0, 60))}`, !has(source, rule, file), rulesIn(source, file));
 
@@ -110,6 +130,12 @@ check('fails: section-gap on a page body with gap-5', has('<div className="flex 
 check('passes: section-gap on space-y-6', !has('<div className="p-4 lg:p-6 space-y-6">x</div>', 'section-gap', PAGE));
 check('passes: section-gap only looks at pages', !has('<div className="p-4 lg:p-6 space-y-4">x</div>', 'section-gap'));
 check('passes: section-gap ignores rows inside a card', !has('<ul className="space-y-2">x</ul>', 'section-gap', PAGE));
+
+// The sparkle rule also reads plain .ts files (an icon map), where the markup rules do not run.
+check('fails: sparkle-icon in a .ts file', has("import { Sparkles } from 'lucide-react';", 'sparkle-icon', 'src/lib/example-icons.ts'));
+check('fails: z-scale in a .ts class recipe', has("export const menu = 'fixed m-0 z-[9999] rounded-input';", 'z-scale', 'src/components/ui/inputs/example.ts'));
+check('passes: markup rules skip .ts files', !has("const label = 'Show all';", 'load-more', 'src/lib/example.ts'));
+check('finding: sparkle-icon reports the import line', scanSource(SCREEN, "import {\n  Bell,\n  Sparkles,\n} from 'lucide-react';").find((f) => f.rule === 'sparkle-icon')?.line === 3);
 
 check('title case: "Add Task to Project" is Title Case', isTitleCase('Add Task to Project'));
 check('title case: "Move this task to Trash?" is sentence case', !isTitleCase('Move this task to Trash?'));

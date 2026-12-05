@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import type { AccessContext } from '@/lib/access-control';
+import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { actionCannotSentence, actionSentence, showsSentence } from '@/lib/question-actions-text';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { activeGroupMembers } from './groups';
@@ -25,6 +25,11 @@ import { ApiError, forbidden } from './errors';
  * The whitelist, each with its safe fields and the permission it needs:
  * - project.update: details { project_id, time_tracking_enabled }; needs
  *   projects.manage and the project in reach.
+ * - assistant.create: details { person_id }; gives that person their own
+ *   assistant (lib/api/assistant-setup.ts). Needs an active Owner with the AI
+ *   agents module on (and assistants.provision on a key). Only the app asks
+ *   for it, when a person asks for an assistant (POST /api/v1/me/assistant/request);
+ *   approving it closes that person's other open asks.
  * The app's existing approvals that act on decision (template_run, a
  * template draft; agent.use, ask-first) keep their own paths.
  */
@@ -32,7 +37,7 @@ import { ApiError, forbidden } from './errors';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field
 type Row = Record<string, any>;
 
-export const PERFORMABLE_ACTION_TYPES = ['project.update'] as const;
+export const PERFORMABLE_ACTION_TYPES = ['project.update', 'assistant.create'] as const;
 export type PerformableActionType = (typeof PERFORMABLE_ACTION_TYPES)[number];
 
 /** project.update's safe fields: what an answer may change on a project. */
@@ -41,6 +46,10 @@ export const PROJECT_UPDATE_FIELDS = ['time_tracking_enabled'] as const;
 const projectUpdateDetails = z.object({
   project_id: z.uuid('action.details.project_id must be a project id'),
   time_tracking_enabled: z.boolean(),
+}).strict();
+
+const assistantCreateDetails = z.object({
+  person_id: z.uuid('action.details.person_id must be a team member id'),
 }).strict();
 
 export const isPerformableType = (type: unknown): type is PerformableActionType =>
@@ -91,6 +100,17 @@ export async function validatePerforms(db: SupabaseClient, input: { type: string
   if (!isPerformableType(input.type)) {
     throw invalid(`action.type ${input.type} is not one the app performs: ${PERFORMABLE_ACTION_TYPES.join(', ')}`, { reason: 'action_not_performable', types: PERFORMABLE_ACTION_TYPES });
   }
+  if (input.type === 'assistant.create') {
+    const person = assistantCreateDetails.safeParse(input.details ?? {});
+    if (!person.success) throw invalid('assistant.create takes details { person_id }', { reason: 'invalid_action_details', fields: ['person_id'] });
+    const { data, error } = await db.from('team_members').select('id, role, status').eq('id', person.data.person_id).maybeSingle();
+    if (error) throw error;
+    const row = data as Row | null;
+    if (!row || row.role === 'agent' || (row.status ?? 'active') !== 'active') {
+      throw invalid('action.details.person_id must be an active person on the team', { reason: 'not_a_person' });
+    }
+    return { type: input.type, details: person.data, on_choice: onChoice, ...(input.summary ? { summary: input.summary } : {}) };
+  }
   const parsed = projectUpdateDetails.safeParse(input.details ?? {});
   if (!parsed.success) {
     throw invalid(`project.update takes details { project_id, ${PROJECT_UPDATE_FIELDS.join(', ')} }`, {
@@ -105,6 +125,12 @@ export async function validatePerforms(db: SupabaseClient, input: { type: string
 
 /** Whether a member, by their access on a channel (and a key's scopes on the API), may do it; why not when not. */
 export function mayPerform(performs: Performs, access: AccessContext, channel: 'app' | 'api', scopes?: string[]): { allowed: boolean; reason?: string } {
+  if (performs.type === 'assistant.create') {
+    if (access.role !== 'owner' || access.status !== 'active') return { allowed: false, reason: 'owner only' };
+    if (!isModuleEnabled(access, 'agents')) return { allowed: false, reason: 'agents off' };
+    if (channel === 'api' && !(scopes ?? []).includes('assistants.provision')) return { allowed: false, reason: 'needs assistants.provision' };
+    return { allowed: true };
+  }
   const projectId = String(performs.details.project_id ?? '');
   const holds = accessAllows(access, 'projects.manage', channel) && (channel === 'app' || (scopes ?? []).includes('projects.manage'));
   if (!holds) return { allowed: false, reason: 'needs projects.manage' };
@@ -134,8 +160,17 @@ export async function askedMayPerform(db: SupabaseClient, performs: Performs, to
   return { allowed: false, reason: reason ?? 'no one in the group' };
 }
 
+/** The name of the person an assistant.create gives an assistant to, or null. */
+async function actionPersonName(db: SupabaseClient, performs: Performs): Promise<string | null> {
+  if (performs.type !== 'assistant.create' || typeof performs.details.person_id !== 'string') return null;
+  const { data, error } = await db.from('team_members').select('name').eq('id', performs.details.person_id).maybeSingle();
+  if (error) throw error;
+  return (data as { name?: string } | null)?.name ?? null;
+}
+
 /** The name of the project an action changes, live, or null. */
 async function actionProjectName(db: SupabaseClient, performs: Performs): Promise<string | null> {
+  if (performs.type !== 'project.update') return null;
   const projectId = performs.details.project_id;
   if (typeof projectId !== 'string') return null;
   const { data, error } = await db.from('projects').select('name').eq('id', projectId).is('deleted_at', null).maybeSingle();
@@ -145,7 +180,8 @@ async function actionProjectName(db: SupabaseClient, performs: Performs): Promis
 
 /** The sentence a person reads before answering with the choice that acts. */
 export async function actionSentenceFor(db: SupabaseClient, row: Row, performs: Performs): Promise<string> {
-  return actionSentence(performs, { approval: row.kind === 'approval', projectName: await actionProjectName(db, performs) });
+  const [projectName, personName] = await Promise.all([actionProjectName(db, performs), actionPersonName(db, performs)]);
+  return actionSentence(performs, { approval: row.kind === 'approval', projectName, personName });
 }
 
 /**
@@ -156,13 +192,14 @@ export async function actionSentenceFor(db: SupabaseClient, row: Row, performs: 
 export async function proposedActions(db: SupabaseClient, row: Row, reader?: ActionReader): Promise<ProposedAction[]> {
   const performs = row.performs as Performs | null | undefined;
   if (!performs || !isPerformableType(performs.type)) return [];
-  const [verdict, name] = await Promise.all([
+  const [verdict, name, personName] = await Promise.all([
     askedMayPerform(db, performs, { asked_to: row.asked_to, asked_to_group: row.asked_to_group }, row.asked_by),
     actionProjectName(db, performs),
+    actionPersonName(db, performs),
   ]);
   const projectId = String(performs.details.project_id ?? '');
   const projectName = !reader || accessAllowsProject(reader.access, projectId, reader.channel) ? name : null;
-  const words = { approval: row.kind === 'approval', projectName };
+  const words = { approval: row.kind === 'approval', projectName, personName };
   const yours = reader ? mayPerform(performs, reader.access, reader.channel, reader.scopes) : null;
   return [{
     type: performs.type,
@@ -208,12 +245,28 @@ export function cannotPerform(performs: Performs, reason: string | undefined): A
 }
 
 function describe(performs: Performs): string {
+  if (performs.type === 'assistant.create') return 'give them their own assistant';
   return performs.details.time_tracking_enabled === true ? 'turn time tracking on for the project'
     : performs.details.time_tracking_enabled === false ? 'turn time tracking off for the project' : 'change the project';
 }
 
+/** Who answered, for an action that needs them (assistant.create hires as that Owner). */
+export interface ActionPerformer {
+  memberId: string;
+  access: AccessContext;
+  scopes: string[] | null;
+  /** The question being answered, so the person's other open asks close with it. */
+  questionId: string;
+}
+
 /** Does it, as the answerer (their access was checked before the answer was recorded). Answers what changed. */
-export async function performAction(db: SupabaseClient, performs: Performs): Promise<Record<string, unknown>> {
+export async function performAction(db: SupabaseClient, performs: Performs, performer?: ActionPerformer): Promise<Record<string, unknown>> {
+  if (performs.type === 'assistant.create') {
+    if (!performer) throw new ApiError(500, 'INTERNAL_ERROR', 'Who approved this is unknown, so nothing was made.');
+    // Loaded on demand: the assistant modules build on the agent ones, which build on this one.
+    const { approveAssistantRequest } = await import('./assistant-setup');
+    return approveAssistantRequest(db, performer, String(performs.details.person_id));
+  }
   const changes: Row = {};
   for (const field of PROJECT_UPDATE_FIELDS) if (performs.details[field] !== undefined) changes[field] = performs.details[field];
   const { data, error } = await db.from('projects').update(changes).eq('id', performs.details.project_id).is('deleted_at', null).select('id').maybeSingle();

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { idempotencyKeyInput, routeTool, type PmTool } from '../core';
 import { ASSISTANT_LABEL_MAX, ASSISTANT_SWITCHES, ASSISTANT_TONES, AVATAR_TONES, PERSONALITY_MAX } from '@/lib/assistant';
+import { MEMORY_CHANGE_MAX, SETUP_STEPS } from '@/lib/assistant-setup';
 import { CHAT_LISTEN_MODES } from '@/lib/chat/types';
 import { atLeastOne, id } from './shared';
 
@@ -114,7 +115,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_my_assistant',
     lead: 'Change your own assistant: name, tone, switches, pause.',
-    detail: `For your own key or connected AI tool. Send only what changes: name (at most 60), tone (${ASSISTANT_TONES.join(', ')}), personality (a note on how it should be, at most ${PERSONALITY_MAX}, null clears it), avatar_tone (1 to ${AVATAR_TONES}), switches (${ASSISTANT_SWITCHES.join(', ')}: each true or false), paused. Resuming an assistant an admin paused is refused (403 paused_by_admin): ask the admin. Answers the same view as get_my_assistant.`,
+    detail: `For your own key or connected AI tool. Send only what changes: name (at most 60), tone (${ASSISTANT_TONES.join(', ')}), personality (a note on how it should be, at most ${PERSONALITY_MAX}, null clears it), avatar_tone (1 to ${AVATAR_TONES}), switches (${ASSISTANT_SWITCHES.join(', ')}: each true or false), paused, setup (the setup wizard's progress: { step: ${SETUP_STEPS.join(', ')}, state: done, skipped (inbox and chat only) or null } or { reset: true }; assistant.setup reads it back). Resuming an assistant an admin paused is refused (403 paused_by_admin): ask the admin. Answers the same view as get_my_assistant.`,
     input: z.object({
       name: z.string().min(1).max(60).optional(),
       tone: z.enum(ASSISTANT_TONES).optional(),
@@ -122,7 +123,11 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
       avatar_tone: z.number().int().min(1).max(AVATAR_TONES).nullable().optional(),
       switches: switchesInput.optional(),
       paused: z.boolean().optional(),
-    }).strict().refine(atLeastOne(['name', 'tone', 'personality', 'avatar_tone', 'switches', 'paused']), 'Send something to change'),
+      setup: z.union([
+        z.object({ step: z.enum(SETUP_STEPS), state: z.enum(['done', 'skipped']).nullable() }).strict(),
+        z.object({ reset: z.literal(true) }).strict(),
+      ]).optional(),
+    }).strict().refine(atLeastOne(['name', 'tone', 'personality', 'avatar_tone', 'switches', 'paused', 'setup']), 'Send something to change'),
     permission: 'tasks.manage_assigned',
     peopleOnly: true,
     module: 'agents',
@@ -157,6 +162,70 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
     method: 'GET',
     path: '/api/v1/me/assistant/activity',
     request: () => ({}),
+  }),
+  routeTool({
+    name: 'get_my_assistant_request',
+    lead: 'Read where your ask for an assistant stands.',
+    detail: 'For your own key or connected AI tool, as AI > Your assistant shows it: state none (you may ask), pending (an Owner has not decided yet), declined (an Owner said no; you may ask again) or unavailable, with at and reason (has_assistant, assistants_off, owner: an Owner makes their own, no_owner, agents_off, guest: assistants are for team members). Agents are refused.',
+    input: z.object({}).strict(),
+    permission: 'tasks.read',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/me/assistant/request',
+    request: () => ({}),
+  }),
+  routeTool({
+    name: 'request_my_assistant',
+    lead: 'Ask an Owner for your own assistant.',
+    detail: 'For your own key or connected AI tool. Every active Owner gets an approval in Needs you; approving gives you your assistant. Asking again while an ask is open changes nothing (created false). 409 has_assistant, owner (an Owner makes their own), no_owner; 423 assistants_off; 403 guest (assistants are for team members). Answers the same view as get_my_assistant_request, with created. Agents are refused.',
+    input: z.object({}).strict(),
+    permission: 'tasks.manage_assigned',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/me/assistant/request',
+    request: () => ({ body: {} }),
+  }),
+  routeTool({
+    name: 'list_my_assistant_memory',
+    lead: 'List everything your assistant remembers about you.',
+    detail: 'For your own key or connected AI tool with context.memory: every note the app holds as your assistant\'s memory of you, grouped (About you, How you like things done, Decisions you made, Links, Words you use, From before), newest first, each with id, content, written_by (you or assistant), created_at and updated_at; remembering says whether "Remember things for me" is on. forgotten lists notes forgotten in the last 24 hours, which restore_my_assistant_memory can bring back. This is all it remembers. Agents are refused: your assistant reads the same notes with the context tools while you allow it.',
+    input: z.object({}).strict(),
+    permission: 'context.memory',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/me/assistant/memory',
+    request: () => ({}),
+  }),
+  routeTool({
+    name: 'forget_my_assistant_memory',
+    lead: 'Make your assistant forget notes about you.',
+    detail: `For your own key or connected AI tool with context.memory. entry_ids (up to ${MEMORY_CHANGE_MAX}, from list_my_assistant_memory), or all true for every note. Ids that are not yours are skipped. Forgotten notes leave its context at once and are deleted for good after 24 hours; until then restore_my_assistant_memory brings them back. Confirm with the person before all true. Answers { forgotten }.`,
+    input: z.object({
+      entry_ids: z.array(id('entry_ids')).min(1).max(MEMORY_CHANGE_MAX).optional(),
+      all: z.literal(true).optional(),
+    }).strict().refine((args) => !!args.entry_ids !== !!args.all, 'Send entry_ids or all, not both'),
+    permission: 'context.memory',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/me/assistant/memory/forget',
+    destructive: true,
+    request: (args) => ({ body: args }),
+  }),
+  routeTool({
+    name: 'restore_my_assistant_memory',
+    lead: 'Bring back notes your assistant forgot.',
+    detail: 'For your own key or connected AI tool with context.memory: entry_ids from forget_my_assistant_memory, within 24 hours. Only your own. Answers { restored }.',
+    input: z.object({ entry_ids: z.array(id('entry_ids')).min(1).max(MEMORY_CHANGE_MAX) }).strict(),
+    permission: 'context.memory',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/me/assistant/memory/restore',
+    request: (args) => ({ body: args }),
   }),
   routeTool({
     name: 'list_my_personal_agents',

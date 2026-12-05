@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, AlertTriangle, Check, ChevronDown, Database, Loader2, Palette, RotateCw } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { Button } from '@/components/ui/Button';
+import { useBottomInset } from '@/components/ui/panel-stack';
 import { Toggle } from '@/components/ui/Toggle';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -675,6 +676,8 @@ export function SwitchRow({ label, description, checked, onChange, disabled = fa
 /**
  * Pinned to the bottom of the screen while anything is unsaved: what is
  * pending, Discard and Save. After a save it is the one line that says so.
+ * It publishes its height (useBottomInset), so the floating Ask button and
+ * the toasts sit above it instead of on it.
  */
 export function SaveBar({ dirty, saving, blocked, outcome, onSave, onDiscard }: {
   dirty: boolean;
@@ -687,8 +690,10 @@ export function SaveBar({ dirty, saving, blocked, outcome, onSave, onDiscard }: 
 }) {
   const error = outcome?.tone === 'error';
   const message = error ? outcome.text : dirty ? blocked ?? 'You have unsaved changes.' : outcome?.text ?? '';
+  const ref = useRef<HTMLDivElement>(null);
+  useBottomInset(ref, true, 16);
   return (
-    <div className="pointer-events-none sticky bottom-4 z-20 mt-6">
+    <div ref={ref} className="pointer-events-none sticky bottom-4 z-(--z-sticky) mt-6">
       <div className="glass-strong pointer-events-auto flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-4 py-3 shadow-[var(--shadow-overlay)] motion-safe:animate-fadeIn">
         <p role={error ? 'alert' : 'status'} className="flex min-w-0 flex-1 items-center gap-2 text-sm text-zinc-200">
           {error && <AlertCircle size={14} className="flex-shrink-0 text-red-300" aria-hidden="true" />}

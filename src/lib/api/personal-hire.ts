@@ -38,7 +38,37 @@ export interface HirePersonalResult {
   created: boolean;
 }
 
-export async function hirePersonalAssistant(service: SupabaseClient, caller: AgentCaller, body: HirePersonal): Promise<HirePersonalResult> {
+/**
+ * Closes a person's open asks for their own assistant (approvals whose
+ * action is assistant.create, AI > Your assistant > Ask for one): once they
+ * have one, or can no longer have one, nothing is left for an Owner to
+ * decide. `keep` is the ask being approved right now (its answer closes it).
+ * Best effort: a failure is logged, never thrown, since the hire stands.
+ */
+export async function closeAssistantAsks(service: SupabaseClient, personId: string, by: string, keep?: string): Promise<string[]> {
+  const { data, error } = await service.from('questions').select('id, performs')
+    .eq('asked_by', personId).eq('kind', 'approval').eq('status', 'open').is('deleted_at', null).limit(200);
+  if (error) {
+    // A database before approvals that do the thing: nothing was asked.
+    if (!['42703', 'PGRST204', '42P01', 'PGRST205'].includes(error.code ?? '')) console.error('[assistant] could not read open asks', error);
+    return [];
+  }
+  const ids = ((data ?? []) as Row[])
+    .filter((row) => row.performs?.type === 'assistant.create' && row.performs?.details?.person_id === personId && row.id !== keep)
+    .map((row) => row.id as string);
+  if (!ids.length) return [];
+  const { error: closeError } = await service.from('questions')
+    .update({ status: 'cancelled', cancelled_by: by, cancelled_at: new Date().toISOString() })
+    .in('id', ids).eq('status', 'open');
+  if (closeError) {
+    console.error('[assistant] could not close open asks', closeError);
+    return [];
+  }
+  return ids;
+}
+
+/** `keepAsk`: the ask for an assistant being approved right now, left for its own answer to close. */
+export async function hirePersonalAssistant(service: SupabaseClient, caller: AgentCaller, body: HirePersonal, options: { keepAsk?: string } = {}): Promise<HirePersonalResult> {
   requireAgentsEnabled(caller.access);
   if (caller.access.role !== 'owner' || caller.access.status !== 'active') {
     throw forbidden('Only an Owner hires a personal assistant for someone', { reason: 'owner_only' });
@@ -61,7 +91,10 @@ export async function hirePersonalAssistant(service: SupabaseClient, caller: Age
     throw existingError;
   }
   const have = ((existing ?? []) as Row[])[0];
-  if (have) return { agent: { id: have.id, name: have.name }, person: { id: who.id, name: who.name }, created: false };
+  if (have) {
+    await closeAssistantAsks(service, who.id, caller.memberId, options.keepAsk);
+    return { agent: { id: have.id, name: have.name }, person: { id: who.id, name: who.name }, created: false };
+  }
 
   const template = findAgentTemplate(ASSISTANT_DEFAULT_TEMPLATE, await agentTemplateRegistry(service));
   if (!template) throw new ApiError(422, 'VALIDATION_ERROR', 'The Personal assistant template is missing', { reason: 'unknown_template' });
@@ -92,8 +125,13 @@ export async function hirePersonalAssistant(service: SupabaseClient, caller: Age
     // Made at the same moment by someone else: answer theirs.
     const { data: again } = await service.from('team_members').select('id, name').eq('delegate_of', who.id).eq('assistant_template', template.key).limit(1);
     const theirs = ((again ?? []) as Row[])[0];
-    if (theirs) return { agent: { id: theirs.id, name: theirs.name }, person: { id: who.id, name: who.name }, created: false };
+    if (theirs) {
+      await closeAssistantAsks(service, who.id, caller.memberId, options.keepAsk);
+      return { agent: { id: theirs.id, name: theirs.name }, person: { id: who.id, name: who.name }, created: false };
+    }
     throw new ApiError(500, 'INTERNAL_ERROR', 'The assistant was not made. Try again.');
   }
+  // Hired directly or by approving one ask: any other open ask for it is done.
+  await closeAssistantAsks(service, who.id, caller.memberId, options.keepAsk);
   return { agent: { id: made.id, name }, person: { id: who.id, name: who.name }, created: true };
 }

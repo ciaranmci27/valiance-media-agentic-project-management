@@ -1,8 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { EMAIL_GUIDES } from '@/components/settings/email/email-links';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Bot, ChevronDown, Inbox, MailOpen, UserRound, UserX } from 'lucide-react';
+import { Bot, ChevronDown, Inbox, ShieldCheck, UserRound, UserX } from 'lucide-react';
+import { EmailJourney } from '@/components/guides/EmailJourney';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ChoiceCard, ChoiceGroup, StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
@@ -13,7 +16,7 @@ import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
 import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-groups';
-import { CopyAddress, ForwardingGuide, ReceivingStatus, receivingState } from '@/components/settings/email/ForwardingGuide';
+import { CopyAddress, ForwardingGuide, ReceivingNotReady, ReceivingStatus, receivingState } from '@/components/settings/email/ForwardingGuide';
 import { InboxMembers } from '@/components/settings/email/InboxMembers';
 import {
   TRIAGE_MODE_OPTIONS, emptyInboxForm, inboxInput, inboxRequest, validateInboxForm,
@@ -26,19 +29,29 @@ import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/i
 import { AGENT_READABLE_TYPES, type AgentReadableType, type InboxSettings } from '@/lib/communications/inbox-types';
 
 /**
- * New shared inbox, one thing per step: its name and address (everything
- * technical under Advanced, with working defaults), forwarding mail to it
- * with a live "Receiving" check, then who is in it and who handles it. The
- * inbox is made at the end of the first step, so the address exists to
- * forward to; the URL keeps the inbox and step, so a refresh resumes here.
+ * New team inbox, one thing per step: how it works, its name and address
+ * (everything technical under Advanced, with working defaults), who reads it,
+ * who sorts it, then forwarding mail to it with a live "Receiving" check.
+ * The inbox is made at the end of the name step, so the people and the
+ * address to forward to exist; the URL keeps the inbox and step, so a
+ * refresh or a later visit from the link resumes here.
  */
 
 const STEPS = [
-  { key: 'details', label: 'Name and address' },
-  { key: 'forward', label: 'Forward mail' },
-  { key: 'members', label: 'Members' },
+  { key: 'how', label: 'How this works' },
+  { key: 'details', label: 'Address' },
+  { key: 'readers', label: 'Readers' },
+  { key: 'answers', label: 'Sorted by' },
+  { key: 'forward', label: 'Forward' },
   { key: 'done', label: 'Done' },
 ] as const;
+
+/** What a team inbox is, in plain words, before anything is made. */
+const PROMISES = [
+  'The address stays where it is, at Google Workspace, Microsoft 365 or your mail host. Nothing about how people write to you changes.',
+  'You add one forwarding rule that sends a copy here. Nobody gives the app a password or access to the mailbox.',
+  'Only the people you choose read it, and an agent or a teammate sorts it. Nothing is ever sent from the app.',
+];
 type StepKey = (typeof STEPS)[number]['key'];
 
 const POLL_MS = 8_000;
@@ -61,7 +74,7 @@ export function NewSharedInboxWizard() {
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
 
   const inboxParam = params.get('inbox');
-  const stepParam = (params.get('step') ?? 'details') as StepKey;
+  const stepParam = (params.get('step') ?? (inboxParam ? 'forward' : 'how')) as StepKey;
   const stepIndex = Math.max(0, STEPS.findIndex((s) => s.key === stepParam));
   const step = STEPS[stepIndex].key;
 
@@ -122,7 +135,7 @@ export function NewSharedInboxWizard() {
 
   // Without an inbox only the first step makes sense.
   useEffect(() => {
-    if (!inboxParam && step !== 'details') router.replace(`${EMAIL_PAGES.newShared}?step=details`);
+    if (!inboxParam && step !== 'details' && step !== 'how') router.replace(`${EMAIL_PAGES.newShared}?step=how`);
   }, [inboxParam, step, router]);
 
   // Live: while waiting on the forward step, look again every few seconds.
@@ -173,12 +186,12 @@ export function NewSharedInboxWizard() {
           agent_readable_types: request.agent_readable_types, triage_mode: request.triage_mode, filter_auto_mail: request.filter_auto_mail,
         });
         setInbox(saved);
-        go('forward', saved.id);
+        go('readers', saved.id);
       } else {
         const created = await client.create(inboxRequest(form, true, { decisions: false }));
         setInbox(created);
         toast('success', `${created.name} created`);
-        go('forward', created.id);
+        go('readers', created.id);
       }
       announceInboxChange();
     } catch (error) {
@@ -195,7 +208,7 @@ export function NewSharedInboxWizard() {
       return;
     }
     const chosen = handler === 'none' ? null : handlerId;
-    if (chosen === inbox.handler_member_id) { go('done'); return; }
+    if (chosen === inbox.handler_member_id) { go('forward'); return; }
     setBusy(true);
     setServerError(null);
     try {
@@ -204,9 +217,9 @@ export function NewSharedInboxWizard() {
       const saved = await client.update(inbox.id, { ...inboxInput(fresh), handler_member_id: chosen });
       setInbox(saved);
       announceInboxChange();
-      go('done');
+      go('forward');
     } catch (error) {
-      setServerError(errorMessage(error, 'Could not save who handles it'));
+      setServerError(errorMessage(error, 'Could not save who sorts it'));
     } finally {
       setBusy(false);
     }
@@ -225,17 +238,36 @@ export function NewSharedInboxWizard() {
   if (!relay) {
     return (
       <section className="glass-card rounded-xl p-4 lg:p-5">
-        <EmptyState icon={<MailOpen />} title="An Owner needs to finish receiving setup first"
-          description="Shared inboxes get their mail through the workspace's relay domain, which isn't chosen yet."
-          action={show.receiving ? <Button size="sm" href={EMAIL_PAGES.receiving}>Set up receiving</Button> : undefined} />
+        <ReceivingNotReady canSetUp={show.receiving} />
       </section>
     );
   }
 
   return (
     <section className="glass-card rounded-xl p-4 lg:p-5" aria-label="New shared inbox">
-      <Stepper steps={STEPS} current={stepIndex} reached={inbox ? STEPS.length - 1 : 0} onJump={inbox ? (index) => go(STEPS[index].key) : undefined} />
+      <Stepper steps={STEPS} current={stepIndex} reached={inbox ? STEPS.length - 1 : stepIndex} onJump={(index) => { if (inbox || index <= stepIndex) go(STEPS[index].key); }} label="New team inbox" />
       <div className="mt-8">
+        {step === 'how' && (
+          <StepPanel stepKey="how" title="How a team inbox works" description="An address the team shares, like support@ or billing@, read here next to your work.">
+            <div className="max-w-3xl space-y-6">
+              <EmailJourney variant="shared" compact />
+              <ul className="space-y-2.5">
+                {PROMISES.map((line) => (
+                  <li key={line} className="flex items-start gap-2.5 text-sm text-zinc-300">
+                    <ShieldCheck size={16} className="mt-0.5 flex-shrink-0 text-emerald-400" aria-hidden="true" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-sm text-zinc-400">
+                About five minutes.{' '}
+                <Link href={EMAIL_GUIDES.sharedFromSetup} className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Read the full guide</Link>
+              </p>
+            </div>
+            <StepFooter onNext={() => go('details')} nextLabel="Get started" extra={<Button variant="ghost" href={EMAIL_PAGES.overview}>Cancel</Button>} />
+          </StepPanel>
+        )}
+
         {step === 'details' && (
           <StepPanel stepKey="details" title="Name it and give its address" description="The address people already write to, like support@ or billing@. Mail sent there is forwarded here in the next step.">
             {stale && (
@@ -282,8 +314,7 @@ export function NewSharedInboxWizard() {
                 </div>
               )}
             </div>
-            <StepFooter onNext={() => void saveDetails()} nextLabel={inbox ? 'Save and continue' : 'Create inbox'} busy={busy} busyLabel={inbox ? 'Saving' : 'Creating'} error={serverError}
-              extra={<Button variant="ghost" href={EMAIL_PAGES.handler}>Cancel</Button>} />
+            <StepFooter onBack={() => go('how')} onNext={() => void saveDetails()} nextLabel={inbox ? 'Save and continue' : 'Create inbox'} busy={busy} busyLabel={inbox ? 'Saving' : 'Creating'} error={serverError} />
           </StepPanel>
         )}
 
@@ -291,27 +322,33 @@ export function NewSharedInboxWizard() {
           <StepPanel stepKey="forward" title={`Forward ${inbox.address} here`} description="Copy this address, then forward your mail to it where that mailbox lives. Nothing about how people write to you changes.">
             <div className="max-w-3xl space-y-6">
               <CopyAddress label="Forward to" value={inbox.routing_address} />
-              <ForwardingGuide publicAddress={inbox.address} relayAddress={inbox.routing_address} />
+              <ForwardingGuide publicAddress={inbox.address} relayAddress={inbox.routing_address} inboxId={inbox.id} receiving={receivingState(inbox) === 'receiving'} />
               <ReceivingStatus inbox={inbox} testAddress={inbox.address} />
             </div>
-            <StepFooter onBack={() => go('details')} onNext={() => go('members')} nextLabel={waiting ? 'Do this later' : 'Next'} />
+            <StepFooter onBack={() => go('answers')} onNext={() => go('done')} nextLabel={waiting ? 'Do this later' : 'Next'} />
           </StepPanel>
         )}
 
-        {step === 'members' && inbox && (
-          <StepPanel stepKey="members" title="Who is in it, and who handles it" description="Members read its mail, like a group. A handler also sorts it and acts on it. Only members read it.">
-            <div className="max-w-3xl space-y-8">
+        {step === 'readers' && inbox && (
+          <StepPanel stepKey="readers" title="Who reads it" description="Everyone you add here sees its mail in their Inbox, like a group. Add people or whole groups; you can change it any time.">
+            <div className="max-w-3xl">
               <InboxMembers inboxId={inbox.id} />
+            </div>
+            <StepFooter onBack={() => go('details')} onNext={() => go('answers')} />
+          </StepPanel>
+        )}
+
+        {step === 'answers' && inbox && (
+          <StepPanel stepKey="answers" title="Who sorts it" description="They sort each new email first: file it on its project and turn requests into tasks. You can change it later.">
+            <div className="max-w-3xl">
               <div>
-                <h3 className="text-sm font-semibold text-white">Who handles new mail</h3>
-                <p className="mt-1 text-sm text-zinc-400">They sort each email first: file it on its project and turn requests into tasks. You can change it later.</p>
-                <ChoiceGroup label="Who handles new mail" className="mt-4 grid gap-3 sm:grid-cols-3">
+                <ChoiceGroup label="Who sorts new mail" className="grid gap-3 sm:grid-cols-3">
                   <ChoiceCard id="handler-agent" selected={handler === 'agent'} focusable={handler === 'agent' || handler === null} onSelect={() => { setHandler('agent'); setHandlerId(agents.length === 1 ? agents[0].id : ''); }}
                     icon={<Bot size={18} />} title="An agent" description="An AI agent sorts it as mail arrives." disabled={agents.length === 0} meta={agents.length === 0 ? 'No agents on the team yet' : undefined} />
                   <ChoiceCard id="handler-person" selected={handler === 'person'} focusable={handler === 'person'} onSelect={() => { setHandler('person'); setHandlerId(''); }}
                     icon={<UserRound size={18} />} title="A teammate" description="One person sorts it by hand." />
                   <ChoiceCard id="handler-none" selected={handler === 'none'} focusable={handler === 'none'} onSelect={() => { setHandler('none'); setHandlerId(''); }}
-                    icon={<UserX size={18} />} title="Nobody yet" description="Members read it; nobody sorts it for now." />
+                    icon={<UserX size={18} />} title="Nobody yet" description="Its readers see it; nobody sorts it for now." />
                 </ChoiceGroup>
                 {handler === 'agent' && agents.length > 0 && (
                   <div className="mt-4 max-w-sm">
@@ -326,19 +363,19 @@ export function NewSharedInboxWizard() {
                 )}
               </div>
             </div>
-            <StepFooter onBack={() => go('forward')} onNext={() => void saveHandler()} nextLabel="Finish" busy={busy} error={serverError} />
+            <StepFooter onBack={() => go('readers')} onNext={() => void saveHandler()} busy={busy} error={serverError} />
           </StepPanel>
         )}
 
         {step === 'done' && inbox && (
-          <StepPanel stepKey="done" title={`${inbox.name} is ready`} description={waiting ? 'One thing left: forward mail to it. It turns to Receiving on its own.' : 'Mail sent to it arrives in the Inbox for its members.'}>
+          <StepPanel stepKey="done" title={`${inbox.name} is ready`} description={waiting ? 'One thing left: forward mail to it. It turns to Receiving on its own.' : 'Mail sent to it arrives in the Inbox for everyone who reads it.'}>
             <div className="max-w-3xl space-y-6">
               <ReceivingStatus inbox={inbox} testAddress={inbox.address} />
               <div className="flex flex-wrap gap-2">
                 {waiting
                   ? <Button onClick={() => go('forward')}>Finish forwarding</Button>
                   : <Button href="/inbox" icon={<Inbox size={15} aria-hidden="true" />}>Open the Inbox</Button>}
-                <Button variant="secondary" href={EMAIL_PAGES.handler}>Back to shared inboxes</Button>
+                <Button variant="secondary" href={EMAIL_PAGES.overview}>Back to Email</Button>
               </div>
             </div>
           </StepPanel>

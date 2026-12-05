@@ -35,7 +35,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(OFFLINE_MESSAGE);
   }
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || 'Request failed');
+  // The status rides along, so a caller can tell "not yours to read" (403) from a passing failure.
+  if (!response.ok) throw Object.assign(new Error(payload.error || 'Request failed'), { status: response.status });
   return payload.data as T;
 }
 

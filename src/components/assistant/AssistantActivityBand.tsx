@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { CheckCircle2, History, Inbox, ListPlus, Loader2, Sparkles, Workflow } from 'lucide-react';
+import { CheckCircle2, History, Inbox, ListPlus, Loader2, Workflow } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
@@ -16,7 +17,7 @@ const KIND_ICON: Record<ActivityKind, typeof History> = {
   task_completed: CheckCircle2,
   inbox_sorted: Inbox,
   run: Workflow,
-  event: Sparkles,
+  event: ICONS.ai,
 };
 
 const UNDO_WORDS: Record<string, string> = {

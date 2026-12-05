@@ -31,6 +31,7 @@ import {
   errorText, refreshSchedules, removeSchedule, scheduleStatusLine, setSchedulePaused, todayIn, undoRemoveSchedule, useRemovedSchedules,
 } from './schedule-actions';
 import { profileTimeZone } from '@/lib/time-zone';
+import { taskPath } from '@/lib/task-path';
 
 /**
  * A template's schedule, in the side panel: when it runs (the pattern, its
@@ -537,10 +538,10 @@ function ScheduleHistory({ schedule, templateId }: { schedule: ScheduleView; tem
   const runs = useRead(taskTemplateRunsRead(templateId, isDemoMode));
   const runById = new Map((runs.data?.rows ?? []).map((run) => [run.id, run]));
   const linkFor = (o: ScheduleOccurrenceView): { href: string; label: string } | null => {
-    if (o.task_id) return { href: `/projects/${encodeURIComponent(schedule.project_id)}/tasks/${encodeURIComponent(o.task_id)}`, label: 'Open task' };
+    if (o.task_id) return { href: taskPath(encodeURIComponent(o.task_id)), label: 'Open task' };
     const run = o.run_id ? runById.get(o.run_id) : undefined;
     if (run?.initiative_id) return { href: `/projects/${encodeURIComponent(run.project_id)}/initiatives/${encodeURIComponent(run.initiative_id)}`, label: `Open ${INITIATIVE_LABEL.lower}` };
-    if (run?.task_ids[0]) return { href: `/projects/${encodeURIComponent(run.project_id)}/tasks/${encodeURIComponent(run.task_ids[0])}`, label: run.task_ids.length > 1 ? `Open first of ${run.task_ids.length}` : 'Open task' };
+    if (run?.task_ids[0]) return { href: taskPath(encodeURIComponent(run.task_ids[0])), label: run.task_ids.length > 1 ? `Open first of ${run.task_ids.length}` : 'Open task' };
     return null;
   };
   const rows = occurrences.data ?? [];

@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRight, MinusCircle, PlusCircle, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowRight, MinusCircle, PlusCircle, ShieldCheck } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
@@ -58,7 +59,7 @@ function DraftCard({ draft, onOpen }: { draft: TemplateDraftView; onOpen: () => 
       className="group flex h-full w-full flex-col rounded-xl bg-amber-500/[0.06] p-4 text-left ring-1 ring-inset ring-amber-500/20 transition-colors hover:bg-amber-500/[0.1] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 lg:p-5"
     >
       <p className="flex min-w-0 items-center gap-1.5 text-xs text-zinc-400">
-        <Sparkles size={13} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
+        <ICONS.ai size={13} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
         <span className="truncate">Drafted by <span className="text-zinc-200">{draft.proposed_by_name ?? 'an agent'}</span></span>
         <span aria-hidden="true">·</span>
         <time dateTime={draft.created_at} className="flex-shrink-0 tabular-nums">{timeAgo(draft.created_at)}</time>

@@ -10,34 +10,38 @@ import { useTaskUrlParam } from '@/lib/use-task-url';
 import { useAiHomeState, useAiHub } from '@/lib/use-ai-hub';
 import {
   AI_TABS, COMPANY_VIEW_LABELS, COMPANY_VIEW_PARAMS, HIRE_HREF,
-  agentUpdatesTab, aiBadgeLabel, aiTabFrom, assistantTabLabel, companyViewFrom, companyViewsFor, type AiTab, type CompanyView,
+  agentUpdatesTab, aiBadgeLabel, aiHomeHref, aiTabFrom, assistantTabLabel, companyRunByLine, companySetup, companyViewFrom, companyViewsFor, type AiTab, type CompanyView,
 } from '@/lib/ai-home';
 import { NO_RUN_FILTERS, isDateKey, isRunFilterStatus, type RunFeedFilters } from '@/lib/agents-tab';
 import { Header } from '@/components/layout/Header';
 import { ICONS } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
 import { Tabs, SubNav, tabPanelId, tabId, type TabItem } from '@/components/ui/Tabs';
-import { toast } from '@/components/ui/Toast';
-import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
-import { NeedsYouView } from '@/components/agent/NeedsYouView';
 import { AgentsPauseBanner, PauseAllButton } from '@/components/agent/AgentsPauseBanner';
 import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { AgentAnalytics } from '@/components/agent/analytics/AgentAnalytics';
 import { AgentOrgChart } from './AgentOrgChart';
 import { AgentUpdatesCard } from './AgentUpdatesCard';
-import { AiServerCard } from './AiServerCard';
 import { CompanyKnowledge } from './CompanyKnowledge';
 import { SetupTab } from './SetupTab';
 import { YourAssistantTab } from './YourAssistantTab';
+import { CompanySetupCard, useAiServerLive } from './company/CompanySetupCard';
+import { NeedsYouStrip } from './company/NeedsYouStrip';
+import { WhoYouCanAsk } from './company/WhoYouCanAsk';
+import { aiGuideFor } from './ai-guide-links';
+import { useGuideWorkspace } from '@/components/guides/use-guide-workspace';
 
-/** Company AI for someone who does not manage agents: its knowledge alone. */
-const KNOWLEDGE_SUBTITLE = 'What everyone here, people and agents, should know.';
+/** Company AI for someone who does not manage agents: who they can ask, and its knowledge. */
+const KNOWLEDGE_SUBTITLE = 'The company agents you can ask, and what everyone here should know.';
 
 const SUBTITLES: Record<AiTab, string> = {
   assistant: 'Your own AI: what it needs from you, and the tools you connect.',
   company: 'The company\'s agents, who they work for, and what they need from people.',
   setup: 'Turn on assistants, connect your AI server and chat apps.',
 };
+
+/** A guest without an assistant: what agents need from them, and the AI tools they connect. */
+const GUEST_SUBTITLE = 'What agents need from you, and the AI tools you connect.';
 
 function runFiltersFrom(params: URLSearchParams): RunFeedFilters {
   const status = params.get('status');
@@ -56,35 +60,45 @@ function runFiltersFrom(params: URLSearchParams): RunFeedFilters {
 /**
  * AI: the one place for everything AI (lib/ai-home). Three parts as
  * underline tabs, each its own ?tab= so it can be linked to: Your
- * assistant, Company AI (Needs you and Agent updates on top, then Agents, Runs, Analytics and
- * Knowledge as views, ?view=; Knowledge alone for people who do not manage
- * agents) and Setup. A part someone cannot see falls back to their
+ * assistant, Company AI (Agent updates on top, then Agents, Runs, Analytics and
+ * Knowledge as views, ?view=; the Agents view opens with the first-run
+ * checklist or health line for an Owner and Needs you as one strip, so it
+ * shows once; people who do not manage agents get who they can ask and
+ * Knowledge) and Setup. A part someone cannot see falls back to their
  * first. Tab and view switches are instant (pushState, no server trip) and
- * each part stays mounted once opened. The open task is ?task=, everywhere.
+ * each part stays mounted once opened. A task opens over it (the shell's peek, ?task= in the URL).
  */
 export function AiHomePage() {
-  const { allTasks, deleteTask, restoreRecord } = useApp();
+  const { team } = useApp();
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const hub = useAiHub();
+  const guideWorkspace = useGuideWorkspace();
   const state = useAiHomeState(hub);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { taskId: viewingTaskId, openTask, closeTask } = useTaskUrlParam();
+  const { openTask } = useTaskUrlParam();
   const active = aiTabFrom(searchParams.get('tab'), hub.access);
   const companyViews = companyViewsFor(hub.access);
   const view = companyViewFrom(searchParams.get('view'), hub.access);
   const manageCompany = hub.access.companyAgents;
   const canHire = state.canHire;
-  const assistantsOn = hub.access.assistantContent;
+  // A guest (a client) without an assistant is never offered one: their page is "Your AI"
+  // (what agents need from them and their own AI tools), with no assistant guide.
+  const guestWithout = access?.role === 'guest' && !hub.assistant?.assistant;
+  const assistantsOn = hub.access.assistantContent && !guestWithout;
   // A guest (a client) sees their own assistant here, under its name, never "agents".
   const pageTitle = access?.role === 'guest' ? assistantTabLabel(assistantsOn, hub.assistant?.label) : 'AI Agents';
-
-  const trashTask = async (id: string) => {
-    closeTask();
-    if (await deleteTask(id)) toast('success', 'Moved to Trash', { action: { label: 'Undo', onClick: () => void restoreRecord('tasks', id) } });
-  };
+  const isOwner = access?.role === 'owner';
+  // The AI server's heartbeat (an Owner's read): the first-run checklist's live state.
+  const aiServer = useAiServerLive(isOwner && !isDemoMode && hub.access.company);
+  const setup = companySetup(state, { serverLive: aiServer.live, demo: isDemoMode });
+  // An Owner still working through company AI's three steps.
+  const settingUp = isOwner && setup.mode === 'checklist';
+  // Who runs company AI, by name, for someone who cannot set it up.
+  const ownerNames = useMemo(() => team.filter((m) => m.role === 'owner' && m.status !== 'suspended').map((m) => m.name), [team]);
+  const runBy = companyRunByLine(ownerNames, { manageAgents: manageCompany });
 
   const pushParams = useCallback((next: URLSearchParams) => {
     const query = next.toString();
@@ -138,6 +152,9 @@ export function AiHomePage() {
 
   if (!active) return null;
 
+  // How your assistant / company AI works: this tab's guide, only when this person may read it.
+  const guide = guideWorkspace.ready && !(guestWithout && active === 'assistant') ? aiGuideFor(active, access, guideWorkspace.workspace) : null;
+
   const tabs: TabItem<AiTab>[] = AI_TABS.filter((tab) => hub.access[tab]).map((key) => {
     // A tab's number: its Needs you, plus unread agent updates on the tab that lists them.
     const updates = key === agentUpdatesTab(hub.access) ? hub.updates : 0;
@@ -163,15 +180,15 @@ export function AiHomePage() {
     <div hidden={key !== view}>{children}</div>
   );
 
-  const viewingTask = viewingTaskId ? allTasks.find((t) => t.id === viewingTaskId) ?? null : null;
 
   return (
     <div className="animate-fadeIn min-h-screen">
       <Header
         title={pageTitle}
-        subtitle={<span className="hidden sm:inline">{active === 'company' && !manageCompany ? KNOWLEDGE_SUBTITLE : SUBTITLES[active]}</span>}
+        subtitle={<span className="hidden sm:inline">{active === 'company' && !manageCompany ? KNOWLEDGE_SUBTITLE : guestWithout && active === 'assistant' ? GUEST_SUBTITLE : SUBTITLES[active]}</span>}
         actions={(
           <div className="flex items-center gap-2">
+            {guide && <Button variant="secondary" icon={<ICONS.guide size={16} aria-hidden="true" />} href={guide.href} aria-label={guide.label}>Guide</Button>}
             {/* In-app chat with your assistant and company agents (components/chat). */}
             <Button variant="secondary" icon={<ICONS.chats size={16} aria-hidden="true" />} href="/ai/chat">Chats</Button>
             {active === 'company' && manageCompany && <PauseAllButton />}
@@ -188,10 +205,14 @@ export function AiHomePage() {
         ))}
         {panel('company', (
           <div className="space-y-6">
+            {/* Someone who does not manage agents: the agents they may message, and who runs company AI. */}
+            {!manageCompany && <WhoYouCanAsk runBy={runBy} />}
+            {/* An Owner's first run leads the page: the three steps come before notices and views,
+                so the first thing they see is what to do next. Once done it is one health line, in Agents. */}
+            {settingUp && <CompanySetupCard setup={setup} state={state} server={aiServer} />}
             {manageCompany && (
               <>
                 <AgentsPauseBanner />
-                <NeedsYouView scope="company" needs={hub.company.needs} items={hub.company.items} onOpenTask={openTask} />
                 {/* Agents' own notices for someone who manages them (never in Notifications); everyone else reads theirs on Your assistant. */}
                 <AgentUpdatesCard />
                 <SubNav label="Company AI views" active={view} onChange={(next) => setPlace('company', next)}
@@ -200,10 +221,14 @@ export function AiHomePage() {
             )}
             {viewPanel('agents', (
               <div className="space-y-6">
+                {/* Once set up: one health line (AI server, agents running, chat). */}
+                {isOwner && !settingUp && <CompanySetupCard setup={setup} state={state} server={aiServer} />}
+                {/* Needs you shows once in AI: here, folded to one line until opened. */}
+                <NeedsYouStrip needs={hub.company.needs} items={hub.company.items} onOpenTask={openTask} />
                 <AgentOrgChart onHire={canHire ? () => router.push(HIRE_HREF) : undefined}
-                  agentsPaused={state.agentsPaused} agentServerConnected={state.aiServer.agents} />
-                {/* The AI server lives in Setup; while company agents have none connected, it is the next step, so it shows here too (Owners). */}
-                {access?.role === 'owner' && !isDemoMode && state.aiServer.agents === false && <AiServerCard />}
+                  agentsPaused={state.agentsPaused} agentServerConnected={state.aiServer.agents}
+                  serverFixHref={isOwner && !isDemoMode ? aiHomeHref('setup', {}, 'ai-server') : undefined}
+                  emptyNote={setup.mode === 'ask' ? runBy : undefined} />
               </div>
             ))}
             {viewPanel('runs', <RunFeed filters={runFilters} onChange={setRunFeed} onOpenTask={openTask} />)}
@@ -214,8 +239,6 @@ export function AiHomePage() {
         {panel('setup', <SetupTab />)}
       </div>
 
-      {/* Trash acts at once and offers Undo (DESIGN.md Rule 6); the panel closes, so the Undo rides on the toast. */}
-      <TaskDetailPanel task={viewingTask} onClose={closeTask} onDelete={(id) => void trashTask(id)} />
     </div>
   );
 }

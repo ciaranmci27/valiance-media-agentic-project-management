@@ -9,7 +9,7 @@ import { appLocale } from '@/lib/region';
 import Link from 'next/link';
 import {
   AlertTriangle, ArrowDown, ArrowLeft, AlignLeft, Bell, Bot, Check, CheckCircle2, ChevronDown, Copy, Download, ExternalLink, Eye, FileText, Filter, Flame, Forward, Hash, HelpCircle, History, Image as ImageIcon, Inbox, MoreHorizontal,
-  CircleSlash, CornerUpLeft, FolderInput, Link2, ListChecks, Loader2, MessageSquare, MessageSquareReply, Paperclip, PenLine, Plus, RefreshCw, RotateCcw, ShieldOff, Sparkles, Square, SquareCheck, Tag, Trash2, Undo2, Unlink, Video, X,
+  CircleSlash, CornerUpLeft, FolderInput, Link2, ListChecks, Loader2, MessageSquare, MessageSquareReply, Paperclip, PenLine, Plus, RefreshCw, RotateCcw, ShieldOff, Square, SquareCheck, Tag, Trash2, Undo2, Unlink, Video, X,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -44,6 +44,7 @@ import { useInboxUpdates } from './use-inbox-updates';
 import { ICONS } from '@/lib/icons';
 import { PLAN_GROUPS, PLAN_GROUP_WORDS, PROPOSAL_DAYS, planItemKind, type PlanGroup } from '@/lib/communications/plan-item-kinds';
 import { MoveTaskDialog, TaskMoveDialog, canMoveTask, type LostAccessChoice, type MovableTask, type MoveRunner } from '@/components/tasks/MoveTaskDialog';
+import { taskPath } from '@/lib/task-path';
 
 interface ThreadViewProps {
   threadId: string;
@@ -1350,7 +1351,7 @@ function ThreadLinks({ detail, canEdit, onLink, onUnlink }: {
                 <span className="w-[3.75rem] flex-shrink-0 text-zinc-400">{RELATION_LABELS[task.relation]}</span>
                 {task.project_id && task.title !== null ? (
                   <Link
-                    href={`/projects/${task.project_id}?task=${task.task_id}`}
+                    href={taskPath(task.task_id)}
                     className="min-w-0 flex-1 truncate rounded font-medium text-zinc-100 hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                   >
                     {task.title}
@@ -1542,7 +1543,7 @@ function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent
         {meetingPackage ? (
           // The package, not a person: a soft tile with what it is.
           <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-zinc-300" aria-hidden="true">
-            {meetingPackage === 'notes' ? <Sparkles size={15} /> : <FileText size={15} />}
+            {meetingPackage === 'notes' ? <ICONS.ai size={15} /> : <FileText size={15} />}
           </span>
         ) : <Avatar name={sender} size="sm" />}
         <div className="min-w-0 flex-1">
@@ -2327,7 +2328,7 @@ function TaskReceipt({ task, messageId }: { task: InboxMessage['linked_tasks'][n
   const title = task.title ?? 'A task in another project';
   const key = linkKey(messageId, task);
   const running = pending === task.task_id || pending === key;
-  const href = task.project_id && task.title !== null ? `/projects/${task.project_id}?task=${task.task_id}` : null;
+  const href = task.project_id && task.title !== null ? taskPath(task.task_id) : null;
   const project = projectLabels && task.project_name ? task.project_name : null;
   if (trashed[task.task_id] || unlinked[key]) {
     const binned = !!trashed[task.task_id];
@@ -2417,7 +2418,7 @@ function PlanItemRow({ item }: { item: InboxPlanItem }) {
   const title = rowTitle(item);
   const kind = planItemKind(item.type);
   const href = !!item.task_id && !!item.project_id && kind.opensTask
-    ? `/projects/${item.project_id}?task=${item.task_id}` : null;
+    ? taskPath(item.task_id) : null;
   // An older plan's apply_unsure reads as applied, with Undo, like any other.
   const finished = !!item.target_done;
   const meta = [

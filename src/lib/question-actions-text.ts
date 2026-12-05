@@ -19,10 +19,16 @@ export interface ActionWordsContext {
   approval: boolean;
   /** The project the action changes, when the reader may see its name; null names it without one. */
   projectName: string | null;
+  /** The person an action is for (assistant.create), when known. */
+  personName?: string | null;
 }
 
 /** What the action does, as "turns ..." (does) and "turn ..." (do). */
-function effect(action: ActionForWords, projectName: string | null): { does: string; do: string } {
+function effect(action: ActionForWords, projectName: string | null, personName?: string | null): { does: string; do: string } {
+  if (action.type === 'assistant.create') {
+    const who = personName ?? 'this person';
+    return { does: `gives ${who} their own assistant`, do: `give ${who} their own assistant` };
+  }
   const place = projectName ?? 'a project you cannot open';
   if (action.type === 'project.update') {
     if (action.details.time_tracking_enabled === true) return { does: `turns time tracking on for ${place}`, do: `turn time tracking on for ${place}` };
@@ -36,7 +42,7 @@ const answering = (action: ActionForWords, approval: boolean) => (approval ? 'Ap
 
 /** The one sentence shown on the choice that acts: "Approving turns time tracking on for Acme Site." */
 export function actionSentence(action: ActionForWords, context: ActionWordsContext): string {
-  return `${answering(action, context.approval)} ${effect(action, context.projectName).does}.`;
+  return `${answering(action, context.approval)} ${effect(action, context.projectName, context.personName).does}.`;
 }
 
 /** Why the reader may not do it, in plain words, from the server's reason. */
@@ -44,6 +50,9 @@ function whyNot(reason: string | undefined, projectName: string | null): string 
   if (reason === 'needs projects.manage') return 'you cannot manage projects';
   if (reason === 'project out of reach') return projectName ? `you are not on ${projectName}` : 'you are not on that project';
   if (reason === 'not active') return 'your account is not active';
+  if (reason === 'owner only') return 'only an Owner can';
+  if (reason === 'agents off') return 'AI agents are off';
+  if (reason === 'needs assistants.provision') return 'your key cannot give people assistants';
   return 'you are not allowed to';
 }
 
@@ -54,7 +63,7 @@ function whyNot(reason: string | undefined, projectName: string | null): string 
  */
 export function actionCannotSentence(action: ActionForWords, context: ActionWordsContext & { reason?: string }): string {
   const choice = context.approval ? 'approving' : `choosing "${action.on_choice}"`;
-  return `You cannot ${effect(action, context.projectName).do} (${whyNot(context.reason, context.projectName)}), so ${choice} is not open to you.`;
+  return `You cannot ${effect(action, context.projectName, context.personName).do} (${whyNot(context.reason, context.projectName)}), so ${choice} is not open to you.`;
 }
 
 /** Text reduced to its words, so a sentence still matches after a chat app's quotes, case or punctuation. */

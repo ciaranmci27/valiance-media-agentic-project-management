@@ -41,6 +41,8 @@ export const RULES: Record<string, DesignRule> = {
   'section-gap': { id: 'section-gap', ref: 'Rule 17', hint: 'Sections and cards on a page sit 24px apart: space-y-6 or gap-6 on the page body.' },
   'dialog-title': { id: 'dialog-title', ref: 'Rule 15', hint: 'A dialog title is two to four words ("Edit contact", "Record payment"); the action button names the rest.' },
   eyebrow: { id: 'eyebrow', ref: 'Rule 2', hint: 'No uppercase eyebrow labels: sentence case (text-xs font-medium text-zinc-400), or <GroupLabel> for a group inside a list.' },
+  'sparkle-icon': { id: 'sparkle-icon', ref: 'Rule 11', hint: "Use ICONS.ai (the robot) for AI: import { ICONS } from '@/lib/icons'. No sparkle icon or emoji anywhere." },
+  'z-scale': { id: 'z-scale', ref: 'Panels and layers', hint: 'Use the z scale: z-(--z-sticky), z-(--z-fab), z-(--z-nav), z-(--z-panel), z-(--z-dialog), z-(--z-sheet), z-(--z-toast), z-(--z-popover) or z-(--z-tooltip); a side panel is a TaskPanelShell in the panel stack.' },
 };
 
 export type RuleId = keyof typeof RULES;
@@ -74,10 +76,46 @@ const RE = {
   /** The page body wrapper under Header (p-4 lg:p-6 or px-4 lg:px-6). */
   pageBody: /(?<![\w:-])p(x?)-4 lg:p\1-6(?![\w-])/,
   sectionGap: /(?<![\w:-])(?:space-y|gap)-(\d+(?:\.\d+)?)(?![\w-])/g,
+  /** A raw z-index from the floating layers up: z-50, or z-[n] with n of 30 or more (small local stacking like z-[1] is fine). */
+  zRaw: /(?<![\w-])z-(?:50|\[(\d+)\])(?![\w-])/g,
   /** The eyebrow recipe: uppercase with wide tracking in one class string. */
   upper: /(?<![\w:-])uppercase(?![\w-])/,
   tracking: /(?<![\w:-])tracking-(?:wide|wider|widest)(?![\w-])/,
 };
+
+/**
+ * Sparkle icons, which once meant AI: Sparkle, Sparkles, WandSparkles, Wand, Wand2 (and their Icon/Lucide
+ * aliases). AI is always ICONS.ai, the robot.
+ */
+const SPARKLE_NAME = /^(?:Lucide)?(?:Sparkles?|Wand(?:2|Sparkles)?)(?:Icon)?$/;
+/** Named imports from lucide-react, one or many lines: the names and where the statement starts. */
+const LUCIDE_IMPORT = /import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]lucide-react['"]/g;
+/** A deep import of one icon file: lucide-react/dist/esm/icons/sparkles. */
+const LUCIDE_DEEP_SPARKLE = /from\s*['"]lucide-react\/[^'"]*\/(?:sparkles?|wand(?:-2|-sparkles)?)(?:\.js)?['"]/g;
+/** A member use through a namespace import: Lucide.Sparkles. */
+const SPARKLE_MEMBER = /\b[A-Z]\w*\.(?:Sparkles?|WandSparkles|Wand2?)\b/g;
+/** The sparkle emoji (and the magic wand) in copy. */
+const SPARKLE_EMOJI = /\u2728|\u{1FA84}/gu;
+
+/** Where AI is drawn as a sparkle: lucide imports, namespace members and emoji, in .ts and .tsx alike. */
+export function sparkleFindings(source: string): { line: number; text: string }[] {
+  const out: { line: number; text: string }[] = [];
+  const lineAt = (index: number) => source.slice(0, index).split('\n').length;
+  for (const m of source.matchAll(LUCIDE_IMPORT)) {
+    for (const raw of m[1].split(',')) {
+      const name = raw.replace(/^\s*type\s+/, '').split(/\s+as\s+/)[0].trim();
+      if (SPARKLE_NAME.test(name)) out.push({ line: lineAt(m.index! + m[0].indexOf(name)), text: `import { ${name} } from 'lucide-react'` });
+    }
+  }
+  for (const m of source.matchAll(LUCIDE_DEEP_SPARKLE)) out.push({ line: lineAt(m.index!), text: m[0] });
+  const lines = source.split(/\r?\n/);
+  lines.forEach((text, index) => {
+    if (isCommentLine(text)) return;
+    for (const m of text.matchAll(SPARKLE_MEMBER)) out.push({ line: index + 1, text: m[0] });
+    for (const m of text.matchAll(SPARKLE_EMOJI)) out.push({ line: index + 1, text: m[0] });
+  });
+  return out;
+}
 
 /** The shared pieces that own the one uppercase label: GroupLabel and the Select's group headers. */
 const EYEBROW_OK = new Set(['src/components/ui/GroupLabel.tsx', 'src/components/ui/inputs/Select.tsx']);
@@ -180,6 +218,14 @@ export function scanSource(file: string, source: string): Finding[] {
   const inUi = file.startsWith(UI_DIR);
   const lines = source.split(/\r?\n/);
   const add = (rule: RuleId, line: number, text: string) => findings.push({ file, line, rule, text: text.trim().slice(0, 160) });
+  for (const f of sparkleFindings(source)) add('sparkle-icon', f.line, f.text);
+  // Class strings live in .ts files too (shared input recipes), so the z scale is checked in both.
+  lines.forEach((text, index) => {
+    if (isCommentLine(text)) return;
+    for (const m of text.matchAll(RE.zRaw)) if (m[1] === undefined || Number(m[1]) >= 30) add('z-scale', index + 1, m[0]);
+  });
+  // The markup rules read JSX; plain .ts files are only checked for sparkles.
+  if (!file.endsWith('.tsx')) return findings;
 
   lines.forEach((text, index) => {
     const line = index + 1;
@@ -221,7 +267,7 @@ export function scanSource(file: string, source: string): Finding[] {
 
 // ── Files ────────────────────────────────────────────────────────────────
 
-/** Every .tsx file under src, relative to the app folder. */
+/** Every .ts and .tsx file under src, relative to the app folder (the markup rules read only .tsx). */
 export function sourceFiles(root: string): string[] {
   const out: string[] = [];
   const walk = (dir: string) => {
@@ -229,7 +275,7 @@ export function sourceFiles(root: string): string[] {
       if (name === 'node_modules' || name.startsWith('.')) continue;
       const full = join(dir, name);
       if (statSync(full).isDirectory()) walk(full);
-      else if (name.endsWith('.tsx')) out.push(relative(root, full).split(sep).join('/'));
+      else if (/\.tsx?$/.test(name) && !name.endsWith('.d.ts')) out.push(relative(root, full).split(sep).join('/'));
     }
   };
   walk(join(root, 'src'));

@@ -1,18 +1,6 @@
 import type { Presence } from '@/lib/agents-ui';
 import type { AppChatAgent } from '@/lib/chat/app-chat';
 
-/** The presence for an agent in chat: working breathes, paused greys, offline reads red (colours: chatPresence). */
-export function presenceOfChat(agent: Pick<AppChatAgent, 'state'>): Presence {
-  switch (agent.state) {
-    case 'working': return 'working';
-    case 'paused':
-    case 'on_hold': return 'paused';
-    case 'offline':
-    case 'not_responding': return 'offline';
-    default: return 'idle';
-  }
-}
-
 /** The words under an agent's name: what it is, and how it is when that is not plain ready. */
 export function agentLine(agent: Pick<AppChatAgent, 'role' | 'kind' | 'state_words'>): string {
   const what = agent.role ?? (agent.kind === 'assistant' ? 'Your assistant' : 'Company AI');

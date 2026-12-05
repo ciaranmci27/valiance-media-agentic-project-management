@@ -6,7 +6,6 @@ import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigat
 import Link from 'next/link';
 import { useApp, defaultFilters } from '@/lib/store';
 import { Header } from '@/components/layout/Header';
-import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
 import { ProjectSettings } from '@/components/projects/ProjectForm';
 import { ProjectContactsPanel } from '@/components/projects/ProjectContactsPanel';
 import { ClientPortalTab } from '@/components/projects/ClientPortalTab';
@@ -65,7 +64,7 @@ export default function ProjectDetailPage() {
   const {
     getProject, getTasksByProject,
     deleteProject, setFilters,
-    tasks, loading, timeEntries, getInvoicesByProject, updateProject, homeOnly,
+    loading, timeEntries, getInvoicesByProject, updateProject, homeOnly,
   } = useApp();
   const [turningOnTime, setTurningOnTime] = useState(false);
   const cardUnread = useCardUnread();
@@ -86,9 +85,6 @@ export default function ProjectDetailPage() {
   const projectsModeState = useRead(!project && !loading ? projectsModeRead(isDemoMode) : null);
   const projectsMode = projectsModeState.data;
   const hiddenHome = projectsMode && !projectsMode.home_in_use && projectsMode.home_project?.id === projectId ? projectsMode.home_project : null;
-
-  // The project's tasks with their subtasks, which open in the panel.
-  const everyProjectTask = tasks.filter(t => t.project_id === projectId);
 
   const timeTrackingOn = !!project && (project.time_tracking_enabled ?? project.hourly_tracking) && canReadTime;
   // Your own timer running here (not paused): the same rule as the sidebar's pulse.
@@ -165,14 +161,9 @@ export default function ProjectDetailPage() {
   // view reached by the back button is remembered too, not only clicked ones.
   if (!visitedViews.has(activeView)) setVisitedViews(new Set(visitedViews).add(activeView));
 
-  // The open task is the URL's ?task=, so every task link opens the panel,
-  // here or from anywhere else, and the address bar can be copied as a link.
-  const { taskId: viewingTaskId, openTask: setViewingTaskId, closeTask: closeViewingTask } = useTaskUrlParam();
-
-  // Derive viewingTask from store so it stays in sync with subtask/comment changes
-  const viewingTask = viewingTaskId
-    ? everyProjectTask.find(t => t.id === viewingTaskId) || null
-    : null;
+  // A task opens over the page (the shell's peek, on every page; the URL's
+  // ?task= is a link to it, so old /projects/<id>?task=<id> links still open it).
+  const { openTask: setViewingTaskId, closeTask: closeViewingTask } = useTaskUrlParam();
 
   // Each view of a tab has its own copy of the tab's view switch, so the one a
   // keyboard user pressed hides with the view it left. Focus follows to the
@@ -186,18 +177,6 @@ export default function ProjectDetailPage() {
     ) ?? [];
     [...options].find((option) => option.checkVisibility())?.focus();
   }, [activeTab, activeView]);
-
-  useEffect(() => {
-    if (!viewingTaskId || loading || everyProjectTask.some(t => t.id === viewingTaskId)) return;
-    const elsewhere = tasks.find(t => t.id === viewingTaskId);
-    if (elsewhere) {
-      // A link with the wrong project still lands on the task.
-      router.replace(`/projects/${elsewhere.project_id}?task=${elsewhere.id}`, { scroll: false });
-      return;
-    }
-    toast('error', 'That task no longer exists, or you do not have access to it');
-    closeViewingTask();
-  }, [viewingTaskId, loading, everyProjectTask, tasks, router, closeViewingTask]);
 
   // <name> only: every other project is hidden, not deleted.
   if (project && homeOnly && project.id !== homeOnly.id) {
@@ -434,12 +413,6 @@ export default function ProjectDetailPage() {
         projectId={projectId}
       />}
 
-      {/* Task Detail Panel */}
-      <TaskDetailPanel
-        task={viewingTask}
-        onClose={closeViewingTask}
-        onDelete={handleDeleteTask}
-      />
 
 
     </div>

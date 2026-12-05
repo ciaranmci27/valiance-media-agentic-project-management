@@ -26,8 +26,8 @@ import type { InboxMember, InboxMemberRole } from '@/lib/communications/inbox-ty
  */
 
 export const ROLE_OPTIONS: SelectOption[] = [
-  { value: 'member', label: 'Member', detail: 'Reads it' },
-  { value: 'handler', label: 'Handler', detail: 'Reads it and acts on its mail' },
+  { value: 'member', label: 'Reads it', detail: 'Sees its mail' },
+  { value: 'handler', label: 'Sorts it', detail: 'Reads it, files it and acts on its mail' },
 ];
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -140,7 +140,7 @@ export function InboxMembers({ inboxId, onChange }: {
                 <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
                   {member.kind === 'group' ? 'Group' : member.is_agent ? 'AI agent' : 'Person'}
                   {member.is_primary && <Pill tone="info">Main handler</Pill>}
-                  {member.added_by_update && <Pill tone="waiting">Added so nobody lost access</Pill>}
+                  {member.added_by_update && <Pill tone="waiting">Added so they kept access</Pill>}
                 </p>
               </div>
               <div className="ml-auto flex items-center gap-1">

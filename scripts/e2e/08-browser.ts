@@ -7,7 +7,8 @@ import { findBrowser, gotoReady, launch, signInPage, skippedLine, type BrowserFo
  * The screens people use, in a real browser (the system Chrome through
  * playwright-core), as the seeded Owner: sign in, answer a question in the
  * AI home's Needs you, hire a company agent step by step, edit an agent's
- * Access, and move a task to Trash and Undo. Each flow is checked in the
+ * Access, move a task to Trash and Undo, and keep Tab inside an open task
+ * panel (the page behind inert). Each flow is checked in the
  * database afterwards, not only on screen. With no browser on the machine
  * it prints "skipped: no browser" and passes (browser.ts).
  */
@@ -27,6 +28,7 @@ export async function runBrowserFlows(ctx: Ctx, found: BrowserFound = findBrowse
     await hireStepByStep(ctx, page);
     await editAccess(ctx, page);
     await trashAndUndo(ctx, page);
+    await panelKeepsFocus(ctx, page);
   } finally {
     await session.close();
   }
@@ -110,6 +112,45 @@ async function trashAndUndo(ctx: Ctx, page: Page): Promise<void> {
   await waitFor('the task is back', async () =>
     (await ctx.db.query(`SELECT 1 FROM pm.tasks WHERE id = $1 AND deleted_at IS NULL`, [task.id])).rows[0] ?? null);
   step('Browser: the Owner moved a task to Trash from its panel and brought it back with Undo');
+}
+
+/**
+ * With a task panel open, Tab and Shift+Tab stay in the panels, wrapping at
+ * either end, and the page behind is inert. Returns what went wrong (empty
+ * when all is well), so it can run against any signed-in page.
+ */
+export async function panelFocusProblems(page: Page): Promise<string[]> {
+  const problems: string[] = [];
+  const panel = page.locator('[data-panel-root] [data-panel-slot="record"]');
+  await panel.waitFor({ state: 'visible', timeout: 30_000 });
+  await page.waitForTimeout(500);
+  const inPanels = () => page.evaluate(() => !!document.activeElement?.closest('[data-panel-root]'));
+  await page.keyboard.press('Shift+Tab');
+  if (!(await inPanels())) problems.push('Shift+Tab from the panel just opened left the panels');
+  await page.keyboard.press('Shift+Tab');
+  if (!(await inPanels())) problems.push('a second Shift+Tab left the panels');
+  // From the last control, Tab wraps to the first.
+  await page.evaluate(() => {
+    const items = [...document.querySelectorAll<HTMLElement>('[data-panel-root] a[href], [data-panel-root] button:not([disabled]), [data-panel-root] input:not([disabled]), [data-panel-root] textarea:not([disabled]), [data-panel-root] [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.closest('[inert]') && el.getClientRects().length > 0);
+    items[items.length - 1]?.focus();
+  });
+  await page.keyboard.press('Tab');
+  if (!(await inPanels())) problems.push('Tab from the last control left the panels');
+  const behind = await page.evaluate(() => { const main = document.querySelector('main'); return !!main && !!main.closest('[inert]'); });
+  if (!behind) problems.push('the page behind an open panel is not inert');
+  return problems;
+}
+
+/** Open a task's panel and walk Tab and Shift+Tab around it. */
+async function panelKeepsFocus(ctx: Ctx, page: Page): Promise<void> {
+  const ownerKey = (await personalKey(ctx, ctx.people.owner, OWNER_SETUP_SCOPES, 'browser focus')).caller;
+  const project = await makeProject(ctx, ownerKey, 'Browser focus', [ctx.people.owner.memberId]);
+  const task = dataOf(await ownerKey.post('/api/v1/tasks', { project_id: project.id, title: `E2E Focus ${tag}`, assignee_ids: [ctx.people.owner.memberId] }), 201, 'a task to open');
+  await gotoReady(page, `/projects/${project.id}?task=${task.id}`);
+  const problems = await panelFocusProblems(page);
+  check(problems.length === 0, 'Tab stays inside an open task panel and the page behind is inert', problems);
+  step('Browser: Tab and Shift+Tab stay inside an open task panel; the page behind is inert');
 }
 
 const scenario: Scenario = {

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Sparkles } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -50,7 +50,7 @@ export function AssistantsSwitchSection({ agentsOn }: { agentsOn: boolean }) {
   return (
     <section id="assistants-switch" className="glass-card scroll-mt-6 rounded-xl p-4 lg:p-5" aria-labelledby="assistants-heading">
       <SettingsSectionHeader
-        icon={Sparkles}
+        icon={ICONS.ai}
         headingId="assistants-heading"
         title={settings && !settings.enabled ? 'Assistants are off' : 'Assistants'}
         description={settings && !settings.enabled

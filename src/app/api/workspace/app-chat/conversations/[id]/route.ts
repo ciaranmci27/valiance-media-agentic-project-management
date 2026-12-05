@@ -11,6 +11,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     requireAgentsEnabled(access);
     const url = new URL(request.url);
     const limit = Number(url.searchParams.get('limit') ?? '') || undefined;
-    return getAppThread(service, { id: memberId, access, channel: 'app' }, id, { before: url.searchParams.get('before'), limit, around: url.searchParams.get('around') });
+    return getAppThread(service, { id: memberId, access, channel: 'app' }, id, { before: url.searchParams.get('before'), limit, around: url.searchParams.get('around'), since: url.searchParams.get('since') });
   }, { noStore: true });
 }

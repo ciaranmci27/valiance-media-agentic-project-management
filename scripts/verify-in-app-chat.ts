@@ -564,7 +564,7 @@ async function main() {
     await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [s.project, s.finance]);
     const memberNow = await send(s.keys.ana, { agent_id: s.finance, text: 'Now you are in it', refs: [{ kind: 'task', id: s.task }] });
     check('refs: once Finance Bot is in the project, it can open the task', memberNow.status === 201 && memberNow.body.data.message.refs?.[0]?.agent_can_open === true
-      && memberNow.body.data.message.refs?.[0]?.path === `/projects/${s.project}?task=${s.task}`, memberNow.body);
+      && memberNow.body.data.message.refs?.[0]?.path === `/tasks/${s.task}`, memberNow.body);
     const oldShape = financeMessageId ? await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${financeMessageId}`, s.keys.finance, { id: financeMessageId }) : null;
     check('context: sent while the agent could not open it, it stays kind and id only (no refs)', oldShape?.body?.data?.context?.id === s.task && oldShape.body.data.refs === undefined
       && oldShape.body.data.text.endsWith(`[About the task (id ${s.task}) (an item you can't open)]`) && !JSON.stringify(oldShape.body).includes('Fix the redirects'), oldShape?.body);
@@ -590,7 +590,9 @@ async function main() {
     const quotedInThread = ((await thread(s.keys.ana, s.finance)).body?.data?.messages ?? []).find((m: Loose) => m.id === quoted.body?.data?.message?.id);
     check('quote: quote_of is stored and shown on the timeline message', quoted.status === 201 && !!answer?.id && quotedInThread?.quote_of === answer.id, { quoted: quoted.body, quotedInThread });
     const quotedAgent = quoted.body?.data?.message?.id ? await call(messageRoute.GET, 'GET', `/api/v1/chat/messages/${quoted.body.data.message.id}`, s.keys.finance, { id: quoted.body.data.message.id }) : null;
-    check('quote: the agent reads quote_of and the quoted words in the text', quotedAgent?.body?.data?.quote_of === answer?.id && !!quotedAgent?.body?.data?.text?.startsWith('> The invoice is paid'), quotedAgent?.body);
+    // An older client's quote_of is one quote of the whole answer: the pasted lines leave the text, and the agent reads the quote once, then the words.
+    check('quote: the agent reads quote_of, the quote and then the words in the text', quotedAgent?.body?.data?.quote_of === answer?.id && quotedAgent?.body?.data?.quotes?.[0]?.message_id === answer?.id
+      && !!quotedAgent?.body?.data?.text?.startsWith('> Finance Bot wrote:\n> The invoice is paid') && quotedAgent.body.data.text.endsWith('\n\nThanks, and the other one?'), quotedAgent?.body);
     const foreignQuote = await send(s.keys.ana, { agent_id: s.nova, text: 'Quoting another chat', quote_of: answer?.id });
     check('quote: a message from another conversation reads as missing (404)', foreignQuote.status === 404, foreignQuote.body);
 
@@ -642,11 +644,40 @@ async function main() {
     check('slash: matches by any word of the action', compose.slashMatches('rem').map((a) => a.id).join() === 'reminder' && compose.slashMatches('').length === 4
       && compose.slashMatches('task').map((a) => a.id).join() === 'create_task');
     check('trigger: taking the typed @word out leaves one space', JSON.stringify(compose.withoutTrigger('ask @web now', 4, 8)) === JSON.stringify({ text: 'ask now', caret: 4 }));
-    const longWords = 'word '.repeat(100).trim();
-    const quoteOut = compose.quoteBlock(longWords);
-    check('quote: the first 300 characters as quote lines, cut on a word with ..., then a blank line', quoteOut.startsWith('> word') && quoteOut.endsWith('...\n\n')
-      && quoteOut.length <= 2 + compose.QUOTE_MAX + 3 + 2 && !quoteOut.includes('wor...'));
-    check('quote: every line is quoted, short text whole', compose.quoteBlock('one\ntwo') === '> one\n> two\n\n');
+    // Quotes wait above the box as bubbles, each with its own reply (spec 2d).
+    const qm = '11111111-1111-4111-8111-111111111111';
+    const atlasQuote = { message_id: qm, excerpt: 'You have 4 in progress,\n  2 due this week.', from: 'agent' as const, author: 'Atlas' };
+    const firstAdd = compose.addQuoteDraft([], atlasQuote);
+    check('quote draft: added in order with its words whitespace collapsed and an empty reply', firstAdd.result === 'added' && firstAdd.index === 0
+      && firstAdd.list[0].excerpt === 'You have 4 in progress, 2 due this week.' && firstAdd.list[0].note === '' && firstAdd.list[0].author === 'Atlas', firstAdd);
+    const sameAgain = compose.addQuoteDraft(firstAdd.list, { ...atlasQuote, excerpt: 'you have 4 in progress 2 due this week' });
+    check('quote draft: the same words of the same message again are not added twice (focus the one there)', sameAgain.result === 'exists' && sameAgain.index === 0 && sameAgain.list.length === 1, sameAgain);
+    check('quote draft: the same words from another message are a second quote', compose.addQuoteDraft(firstAdd.list, { ...atlasQuote, message_id: '22222222-2222-4222-8222-222222222222' }).result === 'added');
+    const five = Array.from({ length: 5 }, (_, i) => ({ ...atlasQuote, excerpt: `part ${i}`, note: '' }));
+    const sixth = compose.addQuoteDraft(five, { ...atlasQuote, excerpt: 'part 6' });
+    check('quote draft: a sixth is refused (Up to 5 quotes per message)', sixth.result === 'full' && sixth.list.length === 5 && compose.addQuoteDraft([], { ...atlasQuote, excerpt: '   ' }).result === 'empty');
+    const longPick = compose.addQuoteDraft([], { ...atlasQuote, excerpt: 'word '.repeat(400) }).list[0].excerpt;
+    check('quote draft: a long selection is cut at 1,000 characters on a word with ...', longPick.length <= 1000 && longPick.endsWith('...') && !longPick.includes('wor...'), longPick.length);
+    check('quote draft: a whole message quotes its plain words (no Markdown, links as their words)',
+      compose.wholeMessageExcerpt('You have **4 in progress**.\n\n[Happy Innovations](https://app.example.com/projects/x)') === 'You have 4 in progress. Happy Innovations');
+    const withNote = [{ ...firstAdd.list[0], note: '  Move the Acme one  ' }];
+    check('quote draft: sent as the server takes them, each reply trimmed, nothing else', JSON.stringify(compose.quotesToSend(withNote)) === JSON.stringify([{ message_id: qm, excerpt: 'You have 4 in progress, 2 due this week.', note: 'Move the Acme one' }]));
+    check('send: words in any field or a file make a message', compose.sendCheck({ text: '', quotes: withNote, files: false }).ok && compose.sendCheck({ text: 'hi', quotes: [], files: false }).ok
+      && compose.sendCheck({ text: '', quotes: [], files: true }).ok && compose.sendCheck({ text: '  ', quotes: [], files: false }).problem === 'empty');
+    const needsReply = compose.sendCheck({ text: '', quotes: [{ note: ' ' }], files: false });
+    check('send: a quote with no reply goes only with general words, else it says so', !needsReply.ok && needsReply.problem === 'quote_needs_reply' && needsReply.words === 'Write a reply to the quote, or remove it'
+      && compose.sendCheck({ text: 'And this', quotes: [{ note: '' }], files: false }).ok
+      && compose.sendCheck({ text: '', quotes: [{ note: 'yes' }, { note: '' }], files: false }).problem === 'quote_needs_reply');
+    check('send: the general words and the replies together stay under the limit', compose.sendCheck({ text: 'x'.repeat(7990), quotes: [{ note: 'y'.repeat(10) }], files: false }).ok
+      && compose.sendCheck({ text: 'x'.repeat(7990), quotes: [{ note: 'y'.repeat(11) }], files: false }).problem === 'too_long');
+    check('enter: sends on a pointer screen, a new line with Shift or on a touch screen, nothing while composing a word',
+      compose.enterAction({ key: 'Enter', shiftKey: false }, false) === 'send' && compose.enterAction({ key: 'Enter', shiftKey: true }, false) === 'newline'
+      && compose.enterAction({ key: 'Enter', shiftKey: false }, true) === 'newline' && compose.enterAction({ key: 'Enter', shiftKey: false, isComposing: true }, false) === null
+      && compose.enterAction({ key: 'a', shiftKey: false }, false) === null);
+    check('arrows: up at the very start goes to the field above, down at the very end to the field below, never with a selection',
+      compose.arrowMove('ArrowUp', { start: 0, end: 0, length: 5 }) === 'prev' && compose.arrowMove('ArrowUp', { start: 2, end: 2, length: 5 }) === null
+      && compose.arrowMove('ArrowDown', { start: 5, end: 5, length: 5 }) === 'next' && compose.arrowMove('ArrowDown', { start: 0, end: 5, length: 5 }) === null
+      && compose.arrowMove('ArrowUp', { start: 0, end: 0, length: 0 }) === 'prev');
     check('collapse: an answer folds only past 480px', !compose.shouldCollapse(480) && compose.shouldCollapse(481) && compose.COLLAPSED_PX < compose.COLLAPSE_AT_PX);
     const memory = new Map<string, string>();
     const store = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => { memory.set(k, v); }, removeItem: (k: string) => { memory.delete(k); } };
@@ -664,6 +695,13 @@ async function main() {
     check('draft: unreadable or blocked storage reads as no draft and never throws', compose.readDraft(store, dk) === null && compose.readDraft(throwing, dk) === null && !threw);
     memory.set(dk, JSON.stringify({ text: 'x', refs: [{ kind: 'bogus', id: 'y', name: 'z' }, ...Array.from({ length: 7 }, (_, i) => ({ kind: 'person', id: `p${i}`, name: 'P' }))] }));
     check('draft: junk chips are dropped and at most 5 kept', compose.readDraft(store, dk)?.refs.length === 5 && compose.readDraft(store, dk)?.refs.every((r) => r.kind === 'person') === true);
+    const draftQuotes = [{ message_id: qm, excerpt: 'You have 4 in progress', note: 'Move it', from: 'agent' as const, author: 'Atlas' }];
+    compose.writeDraft(store, dk, { text: '', refs: [], quotes: draftQuotes });
+    check('draft: quotes and their replies are kept, even with no other words', JSON.stringify(compose.readDraft(store, dk)) === JSON.stringify({ text: '', refs: [], quotes: draftQuotes }));
+    memory.set(dk, JSON.stringify({ text: 'x', refs: [], quotes: [{ message_id: qm, excerpt: '', from: 'agent', author: 'A' }, { message_id: qm, excerpt: 'ok', from: 'bot', author: 'A' }, { excerpt: 'no id', from: 'me', author: 'A' },
+      ...Array.from({ length: 7 }, (_, i) => ({ message_id: qm, excerpt: `q${i}`, from: 'me', author: 'You' }))] }));
+    const junkQuotes = compose.readDraft(store, dk)?.quotes ?? [];
+    check('draft: junk quotes are dropped, at most 5 kept, a missing reply reads empty', junkQuotes.length === 5 && junkQuotes.every((q) => q.from === 'me' && q.note === '' && q.excerpt.startsWith('q')), junkQuotes);
     const pid = '141dc1f7-f7d7-4821-818a-11e9d9f59bff';
     const tid = '087a83f3-59df-494f-8e2c-66d78a3e6651';
     const iid = '4ecdfb73-bbb3-4475-8212-3327ff3aff9c';

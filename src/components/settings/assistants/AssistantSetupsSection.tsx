@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Trash2, UsersRound, Wand2 } from 'lucide-react';
+import { AlertTriangle, Trash2, UsersRound } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/inputs/Select';
@@ -195,7 +196,7 @@ export function AssistantSetupsSection() {
             </div>
           </div>
         ) : (
-          <Button icon={<Wand2 size={14} aria-hidden="true" />} disabled={enabledCount === 0 || busy === 'preview'} onClick={() => void showPreview()}>
+          <Button icon={<ICONS.ai size={14} aria-hidden="true" />} disabled={enabledCount === 0 || busy === 'preview'} onClick={() => void showPreview()}>
             Give everyone their assistant
           </Button>
         )}

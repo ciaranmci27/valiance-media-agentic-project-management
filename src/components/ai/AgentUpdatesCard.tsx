@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { Bell, CheckCheck } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -13,6 +12,7 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useUpdates } from '@/lib/use-updates';
 import { safeNotificationLink, type NotificationView } from '@/lib/notifications';
+import { openLink } from '@/lib/panels';
 
 /** How many show at first, and how many each Show more adds. */
 const STEP = 5;
@@ -27,7 +27,6 @@ const STEP = 5;
  * joins the AI entry's badge and this tab's (useAiHub), never the bell's.
  */
 export function AgentUpdatesCard() {
-  const router = useRouter();
   const { team } = useApp();
   const { teamMemberId } = useAuth();
   const updates = useUpdates('updates', 'agents');
@@ -38,7 +37,7 @@ export function AgentUpdatesCard() {
   const open = (n: NotificationView) => {
     void updates.markRead(n.id);
     const link = safeNotificationLink(n.link);
-    if (link) router.push(link);
+    if (link) openLink(link);
   };
 
   const done = async (n: NotificationView) => {
@@ -49,8 +48,9 @@ export function AgentUpdatesCard() {
     toast('success', 'Marked done', { action: { label: 'Undo', onClick: () => void updates.setDone(n.id, false) } });
   };
 
-  // Nothing to show: no card at all (DESIGN.md Rule 5: never an empty card for a list that only fills on its own).
-  if (!updates.loading && !updates.failed && listed === 0) return null;
+  // Nothing to show, or nothing yet while it loads: no card at all (DESIGN.md Rule 5: never an empty
+  // card for a list that only fills on its own), so the page never shows a card that then vanishes.
+  if (!updates.failed && listed === 0) return null;
 
   const showMore = async () => {
     const next = shown + STEP;
@@ -71,9 +71,7 @@ export function AgentUpdatesCard() {
       ) : undefined}
       bodyClassName=""
     >
-      {updates.loading && listed === 0 ? (
-        <p className="px-4 pb-4 text-xs text-zinc-500 lg:px-5">Loading</p>
-      ) : updates.failed ? (
+      {updates.failed && listed === 0 ? (
         <EmptyState compact variant="error" title="Could not load agent updates" description="Check your connection, then try again." onRetry={updates.reload} className="pb-4" />
       ) : (
         <>

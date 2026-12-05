@@ -363,7 +363,7 @@ export function InvoicePreviewModalView({
       // so its literal bg-white/zinc chrome survives the light theme's ink
       // remap even if rendered outside the portal's pinned subtree.
       {...(appearance === 'light' ? { 'data-theme': 'dark' } : {})}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-(--z-dialog) flex items-center justify-center p-4"
       onClick={(e) => e.target === overlayRef.current && onClose()}
     >
       <div className="absolute inset-0 bg-black/60 animate-fadeIn" />

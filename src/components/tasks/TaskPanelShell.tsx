@@ -1,18 +1,29 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowLeft } from 'lucide-react';
+import { focusPanelRegion, panelFocusTarget, usePanel } from '@/components/ui/panel-stack';
+import type { PanelKind } from '@/lib/panels';
 
 /**
- * The side panel a task opens in (and a new task's draft, and editing a
- * project, so the app has one slide-out): a backdrop, the
- * panel sliding in from the right with its header, a scrolling body and an
- * optional footer. Escape or a click on the backdrop closes it, and the page
- * behind holds still while it is open. An Escape a field inside already
- * handled (closing an adder) is marked defaultPrevented: React listens on
- * the document too, so stopPropagation cannot keep it from here. A dialog
- * open over the panel (a confirm, a file preview) takes the Escape for
- * itself: it listens after the panel does, so the panel steps aside.
- * `after` renders beside the panel, for dialogs that belong to it.
+ * The side panel a record opens in (a task, an initiative, a new task's
+ * draft, the Ask chat): the panel sliding in from the right with its header,
+ * a scrolling body and an optional footer. It joins the panel stack
+ * (`@/components/ui/panel-stack`), which owns the backdrop, the scroll lock,
+ * Escape, focus and what shows side by side: from 1024px a chat and a record
+ * sit side by side; narrower, the top panel shows a back control naming the
+ * one under it. An Escape a field inside already handled (closing an adder)
+ * is marked defaultPrevented and left alone. `after` renders beside the
+ * panel, for dialogs that belong to it.
+ *
+ * `kind`: 'record' (the default: a task, initiative or other record),
+ * 'chat' (the Ask panel) or 'form'. `name` is what a back control on the
+ * panel above calls this one ("Chat with Atlas"); left out, its heading.
+ *
+ * `mode="docked"` (AI > Chats' peek, rendered into `PanelDock`) renders in
+ * place as a labelled complementary region: no backdrop, focus trap or
+ * scroll lock, and not part of the stack.
  *
  * `sheet` (the Ask panel): under 640px it is a full-height sheet with a grab
  * handle; dragging the handle or header down past SHEET_CLOSE_PX closes it,
@@ -21,16 +32,19 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
  */
 const SHEET_CLOSE_PX = 120;
 
-export function TaskPanelShell({ labelledBy, header, footer, after, onClose, sheet = false, children }: {
+export function TaskPanelShell({ labelledBy, header, footer, after, onClose, sheet = false, kind = 'record', name, mode = 'overlay', children }: {
   labelledBy: string;
   header: ReactNode;
   footer?: ReactNode;
   after?: ReactNode;
   onClose: () => void;
   sheet?: boolean;
+  kind?: PanelKind;
+  name?: string;
+  mode?: 'overlay' | 'docked';
   children: ReactNode;
 }) {
-  const backdropRef = useRef<HTMLDivElement>(null);
+  const panel = usePanel({ kind, labelledBy, name, onClose, enabled: mode === 'overlay' });
   const dialogRef = useRef<HTMLDivElement>(null);
   const [small, setSmall] = useState(false);
   const [viewport, setViewport] = useState<{ height: number; top: number } | null>(null);
@@ -75,42 +89,60 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
     onClickCapture: (e: React.MouseEvent) => { if (dragged) { e.preventDefault(); e.stopPropagation(); setDragged(false); } },
   } : null;
 
+  // Opening takes focus: the panel's own autofocus if it has one, else the
+  // panel's labelled region itself (never its title field), so a screen
+  // reader announces the panel and Tab goes to its first control.
+  const slot = panel.slot;
   useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      const dialogOver = [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el !== dialogRef.current);
-      if (!dialogOver) onClose();
-    };
-    document.addEventListener('keydown', handleEscape);
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.removeEventListener('keydown', handleEscape);
-      document.body.style.overflow = 'unset';
-    };
-  }, [onClose]);
+    if (!slot) return;
+    const frame = requestAnimationFrame(() => {
+      const target = panelFocusTarget(slot, document.activeElement);
+      if (target) focusPanelRegion(target);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [slot]);
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end" style={viewport ? { top: viewport.top, height: viewport.height, bottom: 'auto' } : undefined}>
-      <div
-        ref={backdropRef}
-        className="absolute inset-0 bg-black/40 animate-fadeIn"
-        onClick={(e) => e.target === backdropRef.current && onClose()}
-      />
+  if (mode === 'docked') {
+    return (
+      <section role="complementary" aria-labelledby={labelledBy} className="flex h-full w-[480px] flex-shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-surface-raised">
+        {header}
+        <div className="flex-1 overflow-y-auto">{children}</div>
+        {footer}
+        {after}
+      </section>
+    );
+  }
+  if (!slot) return null;
 
+  const asSheet = sheet && small;
+  const width = panel.paired && kind === 'chat' ? 'sm:w-[420px]' : 'sm:w-[480px]';
+  const sheetFrame = asSheet && viewport ? { position: 'fixed' as const, left: 0, right: 0, top: viewport.top + 8, height: viewport.height - 8 } : undefined;
+  const back = panel.back ? (
+    <button
+      type="button"
+      onClick={panel.back.onBack}
+      aria-label={`Back to ${panel.back.label}`}
+      className="flex min-w-0 max-w-full items-center gap-1.5 self-start px-5 pt-3 text-xs font-medium text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:text-white focus-visible:underline"
+    >
+      <ArrowLeft size={14} aria-hidden="true" className="flex-shrink-0" />
+      <span className="truncate">{panel.back.label}</span>
+    </button>
+  ) : null;
+
+  return createPortal(
+    <>
       <div
         ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={labelledBy}
-        className={`relative w-full sm:w-[480px] bg-surface-raised shadow-2xl flex flex-col overflow-hidden ${sheet && small ? 'animate-sheetIn rounded-t-2xl mt-2' : 'animate-slideIn'}`}
-        style={drag ? { transform: `translateY(${drag}px)`, transition: 'none' } : sheet && small ? { transition: 'transform 0.2s ease-out' } : undefined}
+        className={`relative flex w-full flex-col overflow-hidden bg-surface-raised shadow-2xl sm:border-l sm:border-white/[0.08] ${width} ${asSheet ? 'animate-sheetIn mt-2 rounded-t-2xl' : 'h-full animate-slideIn'}`}
+        style={{ ...sheetFrame, ...(drag ? { transform: `translateY(${drag}px)`, transition: 'none' } : asSheet ? { transition: 'transform 0.2s ease-out' } : null) }}
       >
         {grab ? (
           <div {...grab} className="touch-none">
             <div className="flex justify-center pt-2" aria-hidden="true"><span className="h-1 w-9 rounded-full bg-white/[0.16]" /></div>
+            {back}
             {header}
           </div>
-        ) : header}
+        ) : <>{back}{header}</>}
         <div className="flex-1 overflow-y-auto">{children}</div>
         {footer}
       </div>
@@ -118,14 +150,6 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
       {after}
 
       <style jsx>{`
-        @keyframes fadeIn {
-          from {
-            opacity: 0;
-          }
-          to {
-            opacity: 1;
-          }
-        }
         @keyframes slideIn {
           from {
             transform: translateX(100%);
@@ -133,9 +157,6 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
           to {
             transform: translateX(0);
           }
-        }
-        .animate-fadeIn {
-          animation: fadeIn 0.2s ease-out;
         }
         .animate-slideIn {
           animation: slideIn 0.25s ease-out;
@@ -152,13 +173,13 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
           animation: sheetIn 0.28s cubic-bezier(0.22, 1, 0.36, 1);
         }
         @media (prefers-reduced-motion: reduce) {
-          .animate-fadeIn,
           .animate-slideIn,
           .animate-sheetIn {
             animation: none;
           }
         }
       `}</style>
-    </div>
+    </>,
+    slot,
   );
 }

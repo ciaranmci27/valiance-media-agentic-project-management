@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Search, Settings2 } from 'lucide-react';
 import { useRead, loadRead } from '@/lib/query-cache';
@@ -18,12 +18,15 @@ import { Popover } from '@/components/ui/Popover';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Toggle } from '@/components/ui/Toggle';
+import { Tooltip } from '@/components/ui/Tooltip';
+import { PanelDock, useDockSlot } from '@/components/ui/panel-stack';
+import { closeRecord } from '@/lib/panels';
 import { toast } from '@/components/ui/Toast';
 import { ICONS } from '@/lib/icons';
 import { ChatThread } from './ChatThread';
 import { ChatPreview } from './AgentChooser';
 import { agentLine, chatPresence } from './chat-ui';
-import { readLast } from './AskPanel';
+import { isMacPlatform, readLast } from './AskPanel';
 
 /**
  * AI > Chats (/ai/chat): every conversation with an agent in one place. The
@@ -31,7 +34,15 @@ import { readLast } from './AskPanel';
  * the last message, when, its channel, a dot for unread answers) with search
  * across your messages; the conversation on the right, the same thread as
  * the Ask panel. On a phone the list, then the conversation with a way back.
- * ?agent= names the open one, so a link opens it.
+ * ?agent= names the open one, so a link opens it; ?agent=..&task=.. opens a
+ * task beside it.
+ *
+ * From 1280px a task or initiative opened from the conversation docks as a
+ * third column inside the card (PanelDock: not modal, keep typing about it),
+ * and the list folds to a rail of avatars until it closes; narrower, it
+ * opens over the conversation in the panel stack. Picking another chat
+ * closes it. Ctrl/Cmd+F with nothing else focused searches the open
+ * conversation (inside the conversation, the thread hears it itself).
  */
 export function ChatsPage() {
   const router = useRouter();
@@ -68,11 +79,51 @@ export function ChatsPage() {
 
   const pick = (id: string | null) => {
     setSearchingThread(false);
+    // The record beside a conversation belongs to it: another chat closes it.
+    if (id !== open) closeRecord();
     const next = new URLSearchParams(searchParams.toString());
+    if (id !== open) { next.delete('task'); next.delete('initiative'); }
     if (id) next.set('agent', id);
     else next.delete('agent');
     router.replace(next.toString() ? `${pathname}?${next}` : pathname, { scroll: false });
   };
+
+  // A record docked beside the conversation folds the list to a rail.
+  const docked = useDocked();
+  const rail = docked && wide;
+  const conversation = useRef<HTMLElement>(null);
+  const [mac] = useState(() => isMacPlatform());
+
+  // Ctrl/Cmd+F with nothing focused (the page body) searches the open conversation; focus inside it is the thread's own.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f' || event.defaultPrevented) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      event.preventDefault();
+      const field = conversation.current?.querySelector<HTMLInputElement>('[data-thread-search] input');
+      if (field) field.focus();
+      else setSearchingThread(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  // Escape closes the record docked beside the chat (the overlay stack has its own Escape; the dock sits outside it).
+  useEffect(() => {
+    if (!docked) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const dock = document.querySelector('[data-panel-dock]');
+      if (!dock?.childElementCount) return;
+      event.preventDefault();
+      closeRecord();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [docked]);
 
   // Search across your messages, a moment after typing stops.
   useEffect(() => {
@@ -91,7 +142,12 @@ export function ChatsPage() {
       <div className="flex min-h-0 flex-1 flex-col p-4 lg:p-6">
         <div className="glass-card flex min-h-0 flex-1 overflow-hidden rounded-xl">
           {/* The list */}
-          <section aria-label="Chats" className={`${open && !wide ? 'hidden' : 'flex'} w-full min-w-0 flex-col border-white/[0.06] lg:flex lg:w-[340px] lg:flex-shrink-0 lg:border-r`}>
+          {rail && (
+            <nav aria-label="Chats" className="flex w-16 flex-shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-white/[0.06] py-3">
+              {list.map((chat) => <RailItem key={chat.agent.id} chat={chat} active={chat.agent.id === open} onOpen={() => pick(chat.agent.id)} />)}
+            </nav>
+          )}
+          <section aria-label="Chats" className={`${open && !wide ? 'hidden' : 'flex'} ${rail ? '!hidden' : ''} w-full min-w-0 flex-col border-white/[0.06] lg:flex lg:w-[340px] lg:flex-shrink-0 lg:border-r`}>
             <div className="flex h-16 flex-shrink-0 items-center gap-2 border-b border-white/[0.06] px-3">
               <TextInput
                 aria-label="Search your chats"
@@ -123,7 +179,7 @@ export function ChatsPage() {
           </section>
 
           {/* The conversation */}
-          <section aria-label="Conversation" className={`${open ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col lg:flex`}>
+          <section ref={conversation} aria-label="Conversation" className={`${open ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col lg:flex`}>
             {open ? (
               <>
                 <div className="flex h-16 flex-shrink-0 items-center gap-3 border-b border-white/[0.06] px-4 sm:px-5">
@@ -135,7 +191,9 @@ export function ChatsPage() {
                         <h2 className="truncate text-base font-semibold leading-snug text-white">{openAgent.name}</h2>
                         <p className="truncate text-xs text-zinc-400">{agentLine(openAgent)}</p>
                       </div>
-                      <IconButton icon={<Search />} label="Search this conversation" active={searchingThread} onClick={() => setSearchingThread((value) => !value)} />
+                      <Tooltip content={<span className="inline-flex items-center gap-2">Search this conversation <kbd className="font-sans text-zinc-400">{mac ? '⌘F' : 'Ctrl F'}</kbd></span>} position="bottom">
+                        <IconButton icon={<Search />} label="Search this conversation" tooltip={false} aria-keyshortcuts={mac ? 'Meta+F' : 'Control+F'} active={searchingThread} onClick={() => setSearchingThread((value) => !value)} />
+                      </Tooltip>
                     </>
                   ) : (
                     <div className="flex flex-1 items-center gap-3" aria-hidden="true">
@@ -145,16 +203,49 @@ export function ChatsPage() {
                   )}
                 </div>
                 <div className="min-h-0 flex-1">
-                  <ChatThread key={open} agentId={open} agentHint={openAgent} autoFocus={wide} searchOpen={searchingThread} onSearchClose={() => setSearchingThread(false)} />
+                  <ChatThread key={open} agentId={open} agentHint={openAgent} autoFocus={wide} searchOpen={searchingThread} onSearchOpen={() => setSearchingThread(true)} onSearchClose={() => setSearchingThread(false)} />
                 </div>
               </>
             ) : !loading && list.length > 0 ? (
               <EmptyState icon={<ICONS.ai />} title="Pick a chat" description="Choose who to talk to from the list." className="m-auto" />
             ) : null}
           </section>
+          {/* A task or initiative opened from the conversation, docked beside it (1280px and up). */}
+          <PanelDock className="flex w-[480px] flex-shrink-0 flex-col border-l border-white/[0.06]" />
         </div>
       </div>
     </div>
+  );
+}
+
+/** Whether a record is docked beside the conversation right now (the dock has something in it). */
+function useDocked(): boolean {
+  const slot = useDockSlot();
+  const subscribe = useMemo(() => (notify: () => void) => {
+    if (!slot) return () => {};
+    const observer = new MutationObserver(notify);
+    observer.observe(slot, { childList: true });
+    return () => observer.disconnect();
+  }, [slot]);
+  return useSyncExternalStore(subscribe, () => !!slot && slot.childElementCount > 0, () => false);
+}
+
+/** One chat on the rail: its avatar, the unread dot, its name on hover. */
+function RailItem({ chat, active, onOpen }: { chat: AppChatSummary; active: boolean; onOpen: () => void }) {
+  const { agent, unread } = chat;
+  return (
+    <Tooltip content={agent.name} position="right">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={active ? 'true' : undefined}
+        aria-label={unread ? `${agent.name}, ${unread} unread` : agent.name}
+        className={`relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${active ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'}`}
+      >
+        <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="md" {...chatPresence(agent)} />
+        {unread > 0 && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand-400 ring-2 ring-surface-overlay" aria-hidden="true" />}
+      </button>
+    </Tooltip>
   );
 }
 

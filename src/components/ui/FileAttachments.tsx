@@ -602,7 +602,7 @@ export function FileAttachments({ entityType, entityId, layout = 'list' }: FileA
         createPortal(
           <div
             ref={dropdownRef}
-            className="fixed z-[9999] w-48 bg-surface-raised border border-white/[0.08] rounded-lg shadow-lg py-1"
+            className="fixed z-(--z-popover) w-48 bg-surface-raised border border-white/[0.08] rounded-lg shadow-lg py-1"
             style={{
               top: menuPos.top,
               left: menuPos.left,

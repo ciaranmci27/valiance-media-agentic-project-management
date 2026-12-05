@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { CloudOff, X } from 'lucide-react';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { IconButton } from '@/components/ui/IconButton';
+import { useBottomInset } from '@/components/ui/panel-stack';
 
 /**
  * Select mode for a list of things to decide (an agent's suggestions, task
@@ -32,11 +33,15 @@ export function SelectionBar({ count, total, onSelectAll, onExit, offline = fals
   label?: string;
 }) {
   const all = total > 0 && count === total;
+  // Pinned 12px above the screen's bottom: the floating Ask button and toasts rise above it.
+  const ref = useRef<HTMLDivElement>(null);
+  useBottomInset(ref, true, 12);
   return (
     <div
+      ref={ref}
       role="toolbar"
       aria-label={label}
-      className="sticky bottom-3 z-20 mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-white/10 bg-surface-overlay px-3 py-2 shadow-overlay motion-safe:animate-fadeIn"
+      className="sticky bottom-3 z-(--z-sticky) mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-white/10 bg-surface-overlay px-3 py-2 shadow-overlay motion-safe:animate-fadeIn"
     >
       <Checkbox
         size="sm"

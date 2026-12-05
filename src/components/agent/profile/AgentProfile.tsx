@@ -1,6 +1,7 @@
 'use client';
 
-import { NO_AI_SERVER_LABEL, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
+import { NO_AI_SERVER_LABEL, companyAgentHowTo, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
+import { HowToUseMe } from '@/components/ai/HowToUseMe';
 import { useCompanyServerConnected } from '@/lib/use-ai-hub';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -18,6 +19,7 @@ import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { invalidateTables, loadRead, useRead } from '@/lib/query-cache';
 import {
   agentActivityRead, agentContextRead, agentDetailRead, agentRolesRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
+  appChatsRead,
 } from '@/lib/reads';
 import { agentRulesOf, type AgentRulesDraft } from '@/lib/agent-rules';
 import { agentLimitsOf, budgetSpent } from '@/lib/agent-limits';
@@ -51,7 +53,6 @@ import { AvatarUpload } from '@/components/ui/AvatarUpload';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { ProjectTabs, projectPanelId, projectTabId, type ProjectTab } from '@/components/projects/ProjectTabs';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
-import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
 import { toast } from '@/components/ui/Toast';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import type { SelectOption } from '@/components/ui/inputs/Select';
@@ -121,7 +122,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { team, allTasks, projects, deleteTask, restoreRecord, updateTeamMember } = useApp();
+  const { team, allTasks, projects, updateTeamMember } = useApp();
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const detail = useRead(agentDetailRead(agentId, isDemoMode));
@@ -129,7 +130,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const { entries } = useAgentRoster();
   const needs = useAgentNeedsYou();
   const agentsPause = useAgentsPause();
-  const { taskId: viewingTaskId, openTask, closeTask } = useTaskUrlParam();
+  const { openTask } = useTaskUrlParam();
   const [openRunId, setOpenRunId] = useState<string | null>(null);
   const [rulesOnlyDirty, setRulesDirty] = useState(false);
   const [billingDirty, setBillingDirty] = useState(false);
@@ -158,6 +159,14 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const person = data?.agent.delegate_of ? data.person ?? null : null;
   const suspended = (data?.agent.status ?? member?.status) === 'suspended';
   const retiredAt = data?.agent.retired_at ?? null;
+  // How to use it (company agents): what it does, where to reach it, things to ask. Chat opens only when this person may message it.
+  const chats = useRead(isDemoMode ? null : appChatsRead(false)).data;
+  const howTo = useMemo(() => (data && !data.agent.delegate_of ? companyAgentHowTo({
+    title: data.agent.title,
+    description: data.agent.description,
+    projects: (data.project_access?.projects ?? []).map((p) => p.name),
+    rules: data.rules,
+  }) : null), [data]);
   // Runs (and the activity on Overview) are row-secured to agents.manage: a
   // viewer without it does not get the tab. Agent notes, on Rules, are for
   // who manages it (the server's rule).
@@ -225,11 +234,6 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   });
   const held = holds.some((hold) => hold.kind !== 'budget');
   const pause = usePauseControl(agentId, name, pausedAt);
-
-  const trashTask = async (id: string) => {
-    closeTask();
-    if (await deleteTask(id)) toast('success', 'Moved to Trash', { action: { label: 'Undo', onClick: () => void restoreRecord('tasks', id) } });
-  };
 
   // Suspend: who manages the team (the member update's rule), never in demo. Moved here from Team, which lists people only.
   // It stops the agent's current work, so it asks first, worded like a person's suspend on Team; then Undo rides on the toast and Reactivate stays in the header's holds.
@@ -312,7 +316,6 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   );
   const currentRun = live?.currentRun ?? data?.current_run ?? null;
   const openRun = openRunId && currentRun?.id === openRunId ? { ...currentRun, agent_name: name } : null;
-  const viewingTask = viewingTaskId ? allTasks.find((t) => t.id === viewingTaskId) ?? null : null;
   const presence = suspended ? presenceOf(null, true) : held ? presenceOf(null, false, true) : live?.presence ?? null;
   const sentence = retiredAt ? 'Retired: cannot act' : suspended ? 'Suspended: cannot act' : held ? 'Paused: reads and reports only' : live?.sentence ?? 'Status unknown';
   const openLimits = () => {
@@ -445,6 +448,10 @@ export function AgentProfile({ agentId }: { agentId: string }) {
 
         {panel('overview', (
           <div className="space-y-6">
+            {howTo && data && !retiredAt && !suspended && (
+              <HowToUseMe agent={{ id: data.agent.id, name }} kind="agent" does={howTo.does} doesNot={howTo.doesNot} examples={howTo.examples}
+                inAppChat={!!chats?.some((chat) => chat.agent.id === data.agent.id)} />
+            )}
             <div className={`grid gap-6 ${manageAgents ? 'lg:grid-cols-2' : ''}`}>
               <section aria-labelledby="ov-needs" className="min-w-0">
                 <h2 id="ov-needs" className="mb-3 text-sm font-semibold text-white">Needs you</h2>
@@ -530,7 +537,6 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         projectName={openRun?.project_id ? projects.find((p) => p.id === openRun.project_id)?.name ?? null : null}
       />
       {/* Trash acts at once and offers Undo (DESIGN.md Rule 6); the panel closes, so the Undo rides on the toast. */}
-      <TaskDetailPanel task={viewingTask} onClose={closeTask} onDelete={(id) => void trashTask(id)} />
       {guard.dialog}
       {agentsPause.confirm}
       <ConfirmDialog

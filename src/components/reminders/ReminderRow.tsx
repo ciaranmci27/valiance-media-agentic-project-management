@@ -13,6 +13,7 @@ import { ReminderWhenEditor } from './ReminderWhenEditor';
 import { Avatar } from '@/components/ui/Avatar';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { addDays, dayKey, nextMonday, reminderGroup, whenLabel } from '@/lib/reminders';
+import { taskPath } from '@/lib/task-path';
 
 const WHEN_TONE = {
   overdue: 'text-red-400',
@@ -205,7 +206,7 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
               </button>
             )}
             {task ? (
-              <Link href={`/projects/${task.project_id}?task=${task.id}`} className="text-zinc-400 hover:text-zinc-200 truncate max-w-[16rem] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+              <Link href={taskPath(task.id)} className="text-zinc-400 hover:text-zinc-200 truncate max-w-[16rem] rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
                 {task.title}
               </Link>
             ) : project && (

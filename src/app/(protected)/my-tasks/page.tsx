@@ -8,8 +8,6 @@ import { CardHeader } from '@/components/ui/Card';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { PriorityBadge } from '@/components/ui/Badge';
-import { useTrashTask } from '@/components/tasks/useTrashTask';
-import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import { useTaskWarmer } from '@/lib/reads';
 import { useNeedsYou } from '@/lib/use-needs-you';
@@ -96,11 +94,10 @@ function RadarPageContent() {
   const cardUnread = useCardUnread();
 
   // The open task is the URL's ?task=, so the address bar is a link to it.
-  const { taskId: viewingTaskId, openTask: setViewingTaskId, closeTask: closeViewingTask } = useTaskUrlParam();
+  const { openTask: setViewingTaskId } = useTaskUrlParam();
   // Pointing at a task warms its panel, so it opens with its emails and files.
   const warmTask = useTaskWarmer();
   const [reviewingTaskId, setReviewingTaskId] = useState<string | null>(null);
-  const trashTask = useTrashTask();
   const [showDoneReminders, setShowDoneReminders] = useState(false);
   // Subtask trays the person opened or closed; the rest follow the default.
   const [trayOpen, setTrayOpen] = useState<Map<string, boolean>>(() => new Map());
@@ -179,7 +176,6 @@ function RadarPageContent() {
       });
   }, [tasks, teamMemberId]);
 
-  const viewingTask = viewingTaskId ? tasks.find(t => t.id === viewingTaskId) ?? null : null;
   const reviewingTask = reviewingTaskId ? tasks.find(t => t.id === reviewingTaskId) ?? null : null;
   const reviewingProfile = reviewingTask
     ? getReviewProfile(
@@ -586,11 +582,6 @@ function RadarPageContent() {
         onOpenTask={(task) => setViewingTaskId(task.id)}
       />
 
-      <TaskDetailPanel
-        task={viewingTask}
-        onClose={closeViewingTask}
-        onDelete={(id) => { closeViewingTask(); void trashTask(id); }}
-      />
     </div>
   );
 }

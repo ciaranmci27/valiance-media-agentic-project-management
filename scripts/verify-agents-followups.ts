@@ -133,7 +133,7 @@ async function main() {
     check('announce: notify tells the assignees and the creator, never the author', loud.status === 201 && loud.body?.data?.notified === 2
       && JSON.stringify(bells.map((b) => b.user_id)) === JSON.stringify(expected), { body: loud.body, bells });
     check('announce: in plain words, linking to the task', bells.every((b) => b.title === 'New comment on "Ship the landing page"'
-      && b.message === 'Scout: "The landing page is live: please check the copy."' && b.link === `/projects/${s.project}?task=${s.task}`), bells);
+      && b.message === 'Scout: "The landing page is live: please check the copy."' && b.link === `/tasks/${s.task}`), bells);
     const outsiderTold = await call(s.keys.scout, s.hiddenTask, { user_id: s.scout, text: 'Done here.', notify: true });
     check('announce: someone who cannot open the task is not told', outsiderTold.status === 201 && outsiderTold.body?.data?.notified === 0 && (await told(s.hiddenTask)).length === 0, outsiderTold.body);
     const before = await comments(s.task);

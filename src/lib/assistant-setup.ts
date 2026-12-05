@@ -1,0 +1,245 @@
+import { z } from 'zod';
+import type { BriefSectionKey } from '@/lib/project-brief';
+import type { AssistantSwitches } from '@/lib/assistant';
+
+/**
+ * Setting up your own assistant, in plain words: the five steps of the
+ * wizard on AI > Your assistant, where each person's progress is kept
+ * (assistant_preferences.setup, so it resumes on any device), what it does
+ * and does not do, the example requests to try, asking an Owner for one, and
+ * what it remembers about you. Client-safe: no server code here.
+ *
+ * The steps, one thing per screen (DESIGN.md Rule 18):
+ * - meet: its name and what it is, and how it differs from company AI;
+ * - may_do: what it may do for you (the five switches, plain words);
+ * - inbox: connect your own inbox (optional: skip it, or it is done once you
+ *   have one; left out when the workspace has no Inbox);
+ * - chat: where you talk to it: the app always, and a chat app if linked;
+ * - try: three example requests that open the chat with the words filled in.
+ */
+
+export const SETUP_STEPS = ['meet', 'may_do', 'inbox', 'chat', 'try'] as const;
+export type SetupStep = (typeof SETUP_STEPS)[number];
+export type SetupStepState = 'done' | 'skipped';
+
+export const SETUP_STEP_LABELS: Record<SetupStep, string> = {
+  meet: 'Meet it',
+  may_do: 'What it may do',
+  inbox: 'Your inbox',
+  chat: 'Where you talk',
+  try: 'Try it',
+};
+
+/** Which steps a step may be skipped from: only the optional ones. */
+export const SKIPPABLE_STEPS: readonly SetupStep[] = ['inbox', 'chat'];
+
+/** What is stored: each step's state, and when the person finished. */
+export interface AssistantSetupStored {
+  steps: Partial<Record<SetupStep, SetupStepState>>;
+  finished_at: string | null;
+}
+
+export const EMPTY_SETUP: AssistantSetupStored = { steps: {}, finished_at: null };
+
+/** Stored setup as it reads: anything unknown is dropped, so an old or odd row never breaks the page. */
+export function readSetup(stored: unknown): AssistantSetupStored {
+  const value = stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
+  const raw = value.steps && typeof value.steps === 'object' && !Array.isArray(value.steps) ? (value.steps as Record<string, unknown>) : {};
+  const steps: AssistantSetupStored['steps'] = {};
+  for (const step of SETUP_STEPS) {
+    const state = raw[step];
+    if (state === 'done' || (state === 'skipped' && SKIPPABLE_STEPS.includes(step))) steps[step] = state;
+  }
+  const finished = typeof value.finished_at === 'string' && !Number.isNaN(Date.parse(value.finished_at)) ? value.finished_at : null;
+  return { steps, finished_at: finished };
+}
+
+/** PATCH /api/workspace/assistant's setup: one step marked done or skipped (null clears it), or the whole setup started again. */
+export const setupChangeSchema = z.union([
+  z.object({
+    step: z.enum(SETUP_STEPS),
+    state: z.enum(['done', 'skipped']).nullable(),
+  }).strict().refine((change) => change.state !== 'skipped' || SKIPPABLE_STEPS.includes(change.step), {
+    message: `Only ${SKIPPABLE_STEPS.join(' and ')} can be skipped`,
+    path: ['state'],
+  }),
+  z.object({ reset: z.literal(true) }).strict(),
+]);
+export type SetupChange = z.infer<typeof setupChangeSchema>;
+
+/** A change applied to what is stored; finishing the last open step stamps finished_at (at `now`). */
+export function applySetupChange(current: AssistantSetupStored, change: SetupChange, now = new Date().toISOString()): AssistantSetupStored {
+  if ('reset' in change) return { steps: {}, finished_at: null };
+  const steps = { ...current.steps };
+  if (change.state === null) delete steps[change.step];
+  else steps[change.step] = change.state;
+  const finished = change.step === 'try' && change.state === 'done' ? current.finished_at ?? now : change.step === 'try' && change.state === null ? null : current.finished_at;
+  return { steps, finished_at: finished };
+}
+
+/** What the wizard knows about the person beyond what they stored. */
+export interface SetupFacts {
+  /** They have a personal inbox already (the inbox step is done). */
+  hasInbox: boolean;
+  /** The workspace has the Inbox: without it the inbox step is not shown. */
+  inboxAvailable: boolean;
+  /** They linked a chat account the assistant answers on. */
+  chatLinked: boolean;
+}
+
+export interface SetupProgress {
+  /** The steps this person goes through, in order (inbox left out when the workspace has no Inbox). */
+  steps: { key: SetupStep; label: string; state: SetupStepState | null }[];
+  /** Steps done or skipped. */
+  handled: number;
+  total: number;
+  /** The first step still open, or null when every one is done or skipped. */
+  next: SetupStep | null;
+  finished: boolean;
+}
+
+/**
+ * Where the person stands: a step is done when they said so, or when the app
+ * already sees it done (an inbox they have, a chat account they linked).
+ * Setup is finished once every step is done or skipped.
+ */
+export function setupProgress(stored: AssistantSetupStored, facts: SetupFacts): SetupProgress {
+  const keys = SETUP_STEPS.filter((step) => step !== 'inbox' || facts.inboxAvailable || facts.hasInbox);
+  const steps = keys.map((key) => {
+    let state: SetupStepState | null = stored.steps[key] ?? null;
+    if (key === 'inbox' && facts.hasInbox) state = 'done';
+    if (key === 'chat' && facts.chatLinked) state = 'done';
+    return { key, label: SETUP_STEP_LABELS[key], state };
+  });
+  const handled = steps.filter((step) => step.state !== null).length;
+  const next = steps.find((step) => step.state === null)?.key ?? null;
+  return { steps, handled, total: steps.length, next, finished: next === null };
+}
+
+// ── What it is, does and does not ─────────────────────────────────────────
+
+/** The one line on how a personal assistant differs from the company's agents. */
+export const ASSISTANT_VS_COMPANY = 'It works only for you, inside what you can see. Company AI works for the whole team.';
+
+/**
+ * What a person's assistant does and does not do, from their switches, in
+ * short plain lines for "How to use me".
+ */
+export function assistantDoesLines(switches: AssistantSwitches): { does: string[]; doesNot: string[] } {
+  const does = ['Answers questions about your work'];
+  const doesNot: string[] = [];
+  if (switches.create_tasks) does.push('Turns what you ask for into tasks');
+  else doesNot.push('Create tasks (it suggests them to you instead)');
+  if (switches.remind_me) does.push('Sets reminders so nothing slips');
+  else doesNot.push('Set reminders');
+  if (switches.draft_replies) does.push('Drafts replies for you to check');
+  else doesNot.push('Draft replies');
+  if (switches.sort_inbox) does.push('Sorts your own inbox');
+  if (switches.remember) does.push('Remembers what you ask it to');
+  else doesNot.push('Remember things about you');
+  doesNot.push("See anything you can't see", 'Send an email without you');
+  return { does, doesNot };
+}
+
+/** Three things to ask it, fitted to what it may do: the first steps of "Try it" and "How to use me". */
+export function assistantExamples(switches: AssistantSwitches): string[] {
+  const all = [
+    switches.create_tasks ? 'Add a task to call the bank on Friday' : null,
+    switches.remind_me ? 'Remind me tomorrow at 9 to send the weekly update' : null,
+    "What's on my plate this week?",
+    switches.draft_replies && switches.sort_inbox ? 'Draft a reply to my latest email' : null,
+    switches.remember ? 'Remember that I prefer short updates' : null,
+    'Which of my tasks are overdue?',
+    'Summarize what changed on my projects today',
+  ].filter((line): line is string => !!line);
+  return all.slice(0, 3);
+}
+
+// ── Asking for one ────────────────────────────────────────────────────────
+
+/** The approval an Owner decides to give someone their assistant; made only by the app. */
+export const ASSISTANT_CREATE_ACTION = 'assistant.create';
+
+/**
+ * Asking an Owner for an assistant, as the person sees it:
+ * - none: they may ask;
+ * - pending: they asked and no Owner has decided yet;
+ * - declined: an Owner said no to their last ask (they may ask again);
+ * - unavailable: asking does not apply (reason says why).
+ */
+export type AssistantRequestState = 'none' | 'pending' | 'declined' | 'unavailable';
+export type AssistantRequestUnavailable = 'agent' | 'guest' | 'agents_off' | 'assistants_off' | 'has_assistant' | 'owner' | 'no_owner';
+
+export interface AssistantRequestView {
+  state: AssistantRequestState;
+  /** When they asked (pending), or when it was declined. */
+  at: string | null;
+  reason: AssistantRequestUnavailable | null;
+}
+
+// ── What it remembers ─────────────────────────────────────────────────────
+
+/** Memory groups, named for the person (the store's sections underneath). */
+export const MEMORY_GROUP_LABELS: Record<BriefSectionKey, string> = {
+  overview: 'About you',
+  rules: 'How you like things done',
+  decisions: 'Decisions you made',
+  links: 'Links',
+  glossary: 'Words you use',
+  history: 'From before',
+};
+
+export interface AssistantMemoryEntry {
+  id: string;
+  content: string;
+  /** Who wrote it: you, or your assistant. */
+  written_by: 'you' | 'assistant';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssistantMemoryView {
+  /** Whether "Remember things for me" is on (null: no assistant). */
+  remembering: boolean | null;
+  total: number;
+  groups: { key: BriefSectionKey; label: string; entries: AssistantMemoryEntry[] }[];
+  /**
+   * Notes forgotten inside the undo window (MEMORY_UNDO_HOURS), so Undo
+   * outlives a reload and a second Forget: their ids (restoreMemory brings
+   * them back), how many, when the newest was forgotten and when the oldest
+   * goes for good, and the same per group.
+   */
+  forgotten: AssistantForgottenMemories;
+}
+
+export interface AssistantForgottenMemories {
+  count: number;
+  ids: string[];
+  /** When the newest of them was forgotten. */
+  forgotten_at: string | null;
+  /** When the first of them is deleted for good (oldest forgotten + MEMORY_UNDO_HOURS). */
+  gone_at: string | null;
+  groups: { key: BriefSectionKey; label: string; ids: string[] }[];
+}
+
+export const NO_FORGOTTEN: AssistantForgottenMemories = { count: 0, ids: [], forgotten_at: null, gone_at: null, groups: [] };
+
+/** At most this many memories are listed, newest first per group. */
+export const MEMORY_LIST_MAX = 500;
+/** At most this many are forgotten or brought back in one call. */
+export const MEMORY_CHANGE_MAX = 500;
+/** Forgotten memories can be brought back for this long, then are deleted for good. */
+export const MEMORY_UNDO_HOURS = 24;
+
+const memoryIds = z.array(z.uuid('Each id must be a memory id')).min(1, 'Send at least one id').max(MEMORY_CHANGE_MAX, `At most ${MEMORY_CHANGE_MAX} at once`);
+
+/** POST .../memory/forget: these memories, or every one (all true). */
+export const forgetMemorySchema = z.union([
+  z.object({ entry_ids: memoryIds }).strict(),
+  z.object({ all: z.literal(true) }).strict(),
+]);
+export type ForgetMemory = z.infer<typeof forgetMemorySchema>;
+
+/** POST .../memory/restore: forgotten memories back (the Undo). */
+export const restoreMemorySchema = z.object({ entry_ids: memoryIds }).strict();
+export type RestoreMemory = z.infer<typeof restoreMemorySchema>;

@@ -198,7 +198,7 @@ async function main() {
     const created = accepted.body?.data?.created;
     check('accept: 200 with the item accepted and the task it made', accepted.status === 200 && view?.state === 'accepted'
       && view?.label === 'New task: Send the proposal' && view?.project_name === 'Acme' && created?.type === 'task'
-      && typeof created?.id === 'string' && created?.url === `/projects/${acme}?task=${created?.id}` && view?.task_id === created?.id, accepted.body);
+      && typeof created?.id === 'string' && created?.url === `/tasks/${created?.id}` && view?.task_id === created?.id, accepted.body);
     check('accept: the item is exactly what the thread read shows for it', JSON.stringify(view) === JSON.stringify(await threadItem(one.conversation, one.items[0])),
       { view, thread: await threadItem(one.conversation, one.items[0]) });
     check('accept: under 20 calls before the answer (auth included); the notification sync waits for after it',
@@ -282,7 +282,7 @@ async function main() {
     const [row] = await q<{ status: string; converted_task_id: string; reviewed_by: string }>('SELECT status, converted_task_id, reviewed_by FROM pm.task_suggestions WHERE id = $1', [fast]);
     check('approve: one call approves it and makes its task with criteria, priority and the link back', approved.status === 200
       && approved.body?.data?.suggestion?.status === 'approved' && row.status === 'approved' && row.converted_task_id === task?.id && row.reviewed_by === owner
-      && task?.priority === 'high' && task?.url === `/projects/${acme}?task=${task?.id}` && String(task?.description).includes('Proposed fix: Cache it')
+      && task?.priority === 'high' && task?.url === `/tasks/${task?.id}` && String(task?.description).includes('Proposed fix: Cache it')
       && JSON.stringify(criteria.map((c) => c.criterion)) === JSON.stringify(['It loads in a second', 'It works on mobile'])
       && task?.acceptance_criteria?.length === 2, approved.body);
     console.log(`  suggestion approve: ${approved.calls} calls before the answer`);

@@ -3,7 +3,7 @@
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown, ArrowUp, CalendarClock, ChevronDown, ChevronRight, CornerDownRight, LayoutTemplate, Plus, RefreshCw, Sparkles, Trash2, X,
+  ArrowDown, ArrowUp, CalendarClock, ChevronDown, ChevronRight, CornerDownRight, LayoutTemplate, Plus, RefreshCw, StickyNote, Trash2, X,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -850,7 +850,7 @@ function TemplateReadView({ template, onClose, onUse, onSchedule, runs }: {
         </div>
         {template.guidance && (
           <div className="flex gap-2 rounded-lg bg-white/[0.04] px-3 py-2.5 text-sm text-zinc-300">
-            <Sparkles size={14} className="mt-0.5 flex-shrink-0 text-brand-300" aria-hidden="true" />
+            <StickyNote size={14} className="mt-0.5 flex-shrink-0 text-brand-300" aria-hidden="true" />
             <p className="whitespace-pre-line">{template.guidance}</p>
           </div>
         )}

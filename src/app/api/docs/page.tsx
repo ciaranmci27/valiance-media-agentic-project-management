@@ -17,8 +17,8 @@ import {
   ListFilter,
   Hash,
   Bot,
-  Sparkles,
-} from 'lucide-react';
+  } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { headers } from 'next/headers';
 import { ACT_FOR_DOC, CONNECT_AI_DOC, endpoints, getEndpointScopes, groupModule, groups, IDEMPOTENCY_DOC, METHOD_COLORS, REOFFER_DOC } from './docs-data';
 import { MODULES, moduleOfPermission } from '@/lib/modules/registry';
@@ -530,7 +530,7 @@ mcp_servers:
             <div className="bg-white rounded-xl border border-zinc-200 p-5 lg:p-6">
               <div className="flex items-center gap-3 mb-5">
                 <div className="p-2 bg-sky-50 rounded-lg">
-                  <Sparkles className="text-sky-600" size={20} aria-hidden="true" />
+                  <ICONS.ai className="text-sky-600" size={20} aria-hidden="true" />
                 </div>
                 <div>
                   <h2 className="font-semibold text-zinc-900">Connect AI (OAuth)</h2>

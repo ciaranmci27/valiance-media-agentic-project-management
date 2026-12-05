@@ -24,6 +24,8 @@ export const LOGO_IDS = [
   'github', 'vercel', 'supabase',
   // Importing from another app (Settings > Data).
   'asana',
+  // Mail hosts people forward their email from (Settings > Email wizards; Gmail and Google are above).
+  'outlook', 'icloud',
 ] as const;
 
 export type LogoId = (typeof LOGO_IDS)[number];
@@ -55,6 +57,8 @@ export const LOGOS: Record<LogoId, LogoInfo> = {
   vercel: { id: 'vercel', label: 'Vercel', tone: 'ink' },
   supabase: { id: 'supabase', label: 'Supabase', tone: 'brand' },
   asana: { id: 'asana', label: 'Asana', tone: 'brand' },
+  outlook: { id: 'outlook', label: 'Outlook', tone: 'brand' },
+  icloud: { id: 'icloud', label: 'iCloud Mail', tone: 'brand' },
 };
 
 /**
@@ -67,6 +71,11 @@ const ALIASES: Record<string, { id: LogoId; label: string }> = {
   'claude-code': { id: 'claude', label: 'Claude Code' },
   'google-ai': { id: 'gemini', label: 'Gemini' },
   'google-gemini': { id: 'gemini', label: 'Gemini' },
+  // Mail hosts: a company's Google mailbox shows Google's mark; Microsoft 365 mail is Outlook.
+  'google-workspace': { id: 'google', label: 'Google Workspace' },
+  'microsoft-365': { id: 'outlook', label: 'Microsoft 365' },
+  'microsoft-outlook': { id: 'outlook', label: 'Outlook' },
+  'icloud-mail': { id: 'icloud', label: 'iCloud Mail' },
 };
 
 /** A provider key as the app stores it ("Google Meet", "custom.mattermost", "claude_code") in the bank's form. */

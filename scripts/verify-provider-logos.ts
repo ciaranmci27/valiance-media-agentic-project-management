@@ -31,7 +31,12 @@ check('stored names resolve to their mark', resolveLogo('chatgpt')?.id === 'open
   [resolveLogo('chatgpt'), resolveLogo('claude_code'), resolveLogo('Google Meet')]);
 check('asana: the import source has its own brand mark in color, resolved from any spelling', LOGOS.asana?.label === 'Asana' && LOGOS.asana.tone === 'brand'
   && LOGO_MARKS.asana.paths.length === 1 && LOGO_MARKS.asana.paths[0].fill === '#F06A6A' && resolveLogo('Asana')?.id === 'asana', [LOGOS.asana, resolveLogo('Asana')]);
-check('a provider the app does not support has no mark and gets its initials', resolveLogo('teams') === null && logoInitials('Microsoft Teams') === 'MT' && resolveLogo('outlook') === null);
+check('a provider the app does not support has no mark and gets its initials', resolveLogo('teams') === null && logoInitials('Microsoft Teams') === 'MT' && resolveLogo('yahoo') === null);
+check('mail hosts people forward from have their marks: Outlook and iCloud in color, Google Workspace and Microsoft 365 by their names',
+  LOGOS.outlook?.tone === 'brand' && LOGO_MARKS.outlook.paths[0].fill === '#0078D4' && LOGO_MARKS.icloud.paths[0].fill === '#3693F3'
+  && resolveLogo('Google Workspace')?.id === 'google' && resolveLogo('Google Workspace')?.label === 'Google Workspace'
+  && resolveLogo('Microsoft 365')?.id === 'outlook' && resolveLogo('Microsoft 365')?.label === 'Microsoft 365' && resolveLogo('iCloud')?.id === 'icloud',
+  [resolveLogo('Google Workspace'), resolveLogo('Microsoft 365'), resolveLogo('iCloud')]);
 check('an unknown provider has no mark and reads as words', resolveLogo('custom.mattermost') === null && logoLabel('custom.mattermost') === 'Mattermost');
 check('initials: one letter per word, two at most', logoInitials('Zoho Mail') === 'ZM' && logoInitials('custom.mattermost') === 'M' && logoInitials('a b c') === 'AB',
   [logoInitials('Zoho Mail'), logoInitials('custom.mattermost'), logoInitials('a b c')]);

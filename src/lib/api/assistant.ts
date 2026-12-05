@@ -9,6 +9,7 @@ import {
   type AssistantActivity, type AssistantActivityItem, type AssistantFixer, type AssistantPreferences, type AssistantServiceView, type AssistantState, type AssistantStatus,
   type AssistantStatusRow, type AssistantSwitch, type AssistantUndo, type BrokenReason, type ChatConnectionCard, type MyAssistantView, type UpdateMyAssistant,
 } from '@/lib/assistant';
+import { applySetupChange, readSetup, EMPTY_SETUP, type AssistantSetupStored } from '@/lib/assistant-setup';
 import { chatProviderLabel } from '@/lib/chat/types';
 import { chatAdapter } from '@/lib/chat/providers';
 import { TELEMETRY_EVENT_TYPES } from '@/lib/agent-events';
@@ -23,6 +24,7 @@ import { missingLimitsSchema } from './agent-limits';
 import { readAll } from './read-all';
 import { trashApiError } from './trash';
 import { agentsPauseState } from './workspace-controls';
+import { taskPath } from '@/lib/task-path';
 
 /**
  * The personal Assistant on the server: the workspace switch and name, a
@@ -120,6 +122,20 @@ export async function readPreferences(service: SupabaseClient, agentId: string):
   const row = data as Row | null;
   if (!row) return { ...DEFAULT_PREFERENCES };
   return { tone: readTone(row.tone), personality: row.personality ?? null, avatar_tone: row.avatar_tone ?? null, switches: readSwitches(row.switches) };
+}
+
+/**
+ * How far the person is through setting their assistant up
+ * (assistant_preferences.setup). A database before 20261206400000 has no
+ * such column: it reads as not started, so the wizard simply shows.
+ */
+export async function readSetupStored(service: SupabaseClient, agentId: string): Promise<AssistantSetupStored> {
+  const { data, error } = await service.from('assistant_preferences').select('setup').eq('agent_id', agentId).maybeSingle();
+  if (error) {
+    if (missingAssistantSchema(error) || /setup/.test(error.message ?? '')) return { ...EMPTY_SETUP };
+    throw error;
+  }
+  return readSetup((data as Row | null)?.setup);
 }
 
 /** How many live, unexpired keys each agent holds, and when its newest key (revoked or not) was made. */
@@ -323,12 +339,13 @@ export async function myAssistantView(service: SupabaseClient, memberId: string,
   if (!agentsOn || access.role === 'agent') return base;
   const agent = await findPersonalAgent(service, memberId);
   if (!agent) return base;
-  const [states, preferences, inboxes, connections, person] = await Promise.all([
+  const [states, preferences, inboxes, connections, person, setup] = await Promise.all([
     statesOf(service, [agent]),
     readPreferences(service, agent.id),
     personalInboxIds(service, memberId),
     personalConnections(service),
     service.from('team_members').select('id, name, role').eq('id', memberId).maybeSingle().then(({ data }) => data as Row | null),
+    readSetupStored(service, agent.id),
   ]);
   const status = states.get(agent.id)!;
   const { state, reason } = status;
@@ -339,7 +356,7 @@ export async function myAssistantView(service: SupabaseClient, memberId: string,
   return {
     ...base,
     assistant: {
-      id: agent.id, name: agent.name, avatar_tone: preferences.avatar_tone, state, reason, host_down: alert === 'host_down', fixer, preferences, has_personal_inbox: inboxes.length > 0,
+      id: agent.id, name: agent.name, avatar_tone: preferences.avatar_tone, state, reason, host_down: alert === 'host_down', fixer, preferences, has_personal_inbox: inboxes.length > 0, setup,
     },
     connections,
   };
@@ -445,6 +462,16 @@ export async function updateMyAssistant(service: SupabaseClient, memberId: strin
       await setSortInbox(service, agent.id, memberId, input.switches.sort_inbox);
     }
   }
+  if (input.setup !== undefined) {
+    const next = applySetupChange(await readSetupStored(service, agent.id), input.setup);
+    const { error } = await service.from('assistant_preferences').upsert({ agent_id: agent.id, setup: next }, { onConflict: 'agent_id' });
+    if (error) {
+      if (/setup/.test(error.message ?? '') && (error.code === '42703' || error.code === 'PGRST204')) {
+        throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Saving setup progress works once the database update 20261206400000_assistant_setup.sql is applied', { reason: 'migration_pending' });
+      }
+      fail(error);
+    }
+  }
   const { error: auditError } = await insertAuditRows(service, {
     method: 'PATCH', ...auditDoorFields(door, '/api/workspace/assistant'), entity_type: 'team_member', entity_id: agent.id, team_member_id: memberId,
     request_body: input, status_code: 200,
@@ -487,7 +514,7 @@ export async function myAssistantActivity(service: SupabaseClient, memberId: str
   for (const row of (created.data ?? []) as Row[]) {
     items.push({
       id: `created:${row.id}`, kind: 'task_created', at: row.created_at, text: `Created a task: ${row.title}`,
-      href: row.deleted_at ? null : `/projects/${row.project_id}?task=${row.id}`,
+      href: row.deleted_at ? null : taskPath(row.id),
       undo: row.deleted_at ? null : { kind: 'task_created', id: row.id }, undone: !!row.deleted_at,
       restore: row.deleted_at ? { kind: 'task_restore', id: row.id } : null,
     });
@@ -504,7 +531,7 @@ export async function myAssistantActivity(service: SupabaseClient, memberId: str
       // event share their transaction's time.
       if (task.status !== 'done' || !sameInstant(task.completed_at, event.at)) continue;
       seen.add(task.id);
-      items.push({ id: `done:${event.id}`, kind: 'task_completed', at: event.at, text: `Finished a task: ${task.title}`, href: `/projects/${task.project_id}?task=${task.id}`, undo: { kind: 'task_completed', id: task.id } });
+      items.push({ id: `done:${event.id}`, kind: 'task_completed', at: event.at, text: `Finished a task: ${task.title}`, href: taskPath(task.id), undo: { kind: 'task_completed', id: task.id } });
     }
   }
   for (const row of (plans.data ?? []) as Row[]) {

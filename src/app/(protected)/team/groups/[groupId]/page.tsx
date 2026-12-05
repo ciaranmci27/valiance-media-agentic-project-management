@@ -3,7 +3,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { BookOpen, Bot, ChevronLeft, Inbox, MessageCircleQuestion, Pencil, RefreshCw, Search, Sparkles, Star, Target, Trash2, UserMinus, UserPlus, Users, UsersRound, type LucideIcon } from 'lucide-react';
+import { BookOpen, Bot, ChevronLeft, Inbox, MessageCircleQuestion, Pencil, RefreshCw, Search, Star, Target, Trash2, UserMinus, UserPlus, Users, UsersRound, type LucideIcon } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -331,7 +332,7 @@ function UsedFor({ usage, loading, failed, onRetry, groupName }: { usage: GroupU
     { key: 'escalations', icon: MessageCircleQuestion, label: 'Agents that ask it', list: usage.escalations, says: 'These agents send their questions here.' },
     { key: 'inboxes', icon: Inbox, label: 'Inboxes', list: usage.inboxes, says: 'It handles these inboxes, gets their new work or makes their decisions.' },
     { key: 'initiatives', icon: Target, label: 'Initiatives it owns', list: usage.initiatives, says: 'It answers for these initiatives.' },
-    { key: 'assistants', icon: Sparkles, label: 'Assistant setups', list: usage.assistant_setups, says: 'People who join get the assistant these setups give.' },
+    { key: 'assistants', icon: ICONS.ai, label: 'Assistant setups', list: usage.assistant_setups, says: 'People who join get the assistant these setups give.' },
   ].filter((row) => row.list.total > 0) : [];
   return (
     <Card title="Used for" icon={<Target size={16} aria-hidden="true" />} bodyClassName={rows.length ? 'pb-1' : undefined}>

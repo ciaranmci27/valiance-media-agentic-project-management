@@ -38,7 +38,7 @@ export function MyInboxPage() {
   return (
     <section className="glass-card rounded-xl p-4 lg:p-5" aria-labelledby="my-inbox-heading">
       <SettingsSectionHeader icon={UserRound} title="Connect your inbox" headingId="my-inbox-heading"
-        description="Three short steps: your address, forwarding it here, and whether your assistant may sort it." />
+        description="About two minutes: your address, a forwarding rule that sends a copy here, and whether your assistant may sort it." />
       {state === 'loading' && <div aria-busy="true" aria-label="Loading your inbox" className="h-48 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" />}
       {state === 'failed' && <EmptyState variant="error" title="Couldn't load your inbox" description="Check your connection and try again." onRetry={retry} />}
       {state === 'setup' && <MyInboxSetup onDone={() => setState('connected')} doneLabel="See my inbox" />}

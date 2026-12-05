@@ -6,16 +6,19 @@
  * means something else.
  */
 import {
-  ArrowDownToLine, Bell, Bot, CalendarClock, CheckSquare, CircleArrowUp, Clock, CornerUpLeft, FileText, FolderKanban, Gift,
+  ArrowDownToLine, Bell, BookOpen, Bot, CalendarClock, CheckSquare, CircleArrowUp, Clock, CornerUpLeft, FileText, FolderKanban, Gift,
   Hand, Inbox, KeyRound, LayoutTemplate, Mail, Megaphone, MessagesSquare, MoreHorizontal, Paperclip, Receipt, RefreshCw, Repeat,
-  RotateCcw, Settings, Sparkles, Target, Trash2, Undo2, UserCircle, Users, Video, Webhook, Zap,
+  RotateCcw, Settings, Target, Trash2, Undo2, UserCircle, Users, Video, Webhook, Zap,
   type LucideIcon,
 } from 'lucide-react';
 
 export const ICONS = {
-  /** AI: My assistant, Connect AI, and anything an AI wrote, sorted or suggested. Nothing else. */
-  ai: Sparkles,
-  /** An agent as a member of the team: the AI Agents home and its sidebar entry, the floating Chat with AI button, the agents list, an agent's profile, a notice from an agent. */
+  /**
+   * AI, always the robot (the AI Agents sidebar icon): My assistant, Connect AI, AI setup, and anything an AI
+   * wrote, sorted or suggested. Never a sparkle: the design check fails on Sparkles, WandSparkles and the like.
+   */
+  ai: Bot,
+  /** The same robot as `ai`, kept for callers that mean an agent as a member of the team: the AI Agents home and its sidebar entry, the floating Chat with AI button, the agents list, an agent's profile, a notice from an agent. */
   agent: Bot,
   /** Chats with agents in the app (AI > Chats). */
   chats: MessagesSquare,
@@ -65,14 +68,16 @@ export const ICONS = {
   more: MoreHorizontal,
   /** Bringing data in from another app (Settings > Data > Import from Asana). */
   importData: ArrowDownToLine,
+  /** A guide that explains how part of the app works (/guides/<slug>). */
+  guide: BookOpen,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconMeaning = keyof typeof ICONS;
 
 /** Each meaning in plain words, for the design page and anywhere the map is listed. */
 export const ICON_MEANINGS: Record<IconMeaning, string> = {
-  ai: 'AI',
-  agent: 'An agent',
+  ai: 'AI (assistants, agents, anything AI wrote)',
+  agent: 'An agent (the same robot as AI)',
   chats: 'Chats with agents',
   needsYou: 'Needs you',
   notifications: 'Notifications',
@@ -105,4 +110,5 @@ export const ICON_MEANINGS: Record<IconMeaning, string> = {
   trash: 'Move to Trash',
   more: 'More actions',
   importData: 'Import data',
+  guide: 'Guide',
 };

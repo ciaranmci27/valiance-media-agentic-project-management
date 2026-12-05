@@ -1,6 +1,7 @@
 'use client';
 
-import { Check, Forward, Inbox as InboxIcon, Settings, Sparkles } from 'lucide-react';
+import { Check, Forward, Inbox as InboxIcon, Settings } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
 import { hasPermission } from '@/lib/access-control';
 import { useAuth } from '@/lib/auth-context';
@@ -29,7 +30,7 @@ export function InboxEmptyState({ inboxes }: { inboxes: InboxSummary[] }) {
       done: false,
     },
     {
-      icon: Sparkles,
+      icon: ICONS.ai,
       title: 'Its handler sorts it',
       body: 'Tasks, drafted replies and questions for you show up here.',
       done: false,

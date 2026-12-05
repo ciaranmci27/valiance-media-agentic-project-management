@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { Bell, X } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
 import { IconButton } from '@/components/ui/IconButton';
@@ -14,6 +13,7 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useNotificationsScope, useUpdates } from '@/lib/use-updates';
 import { safeNotificationLink, type NotificationView } from '@/lib/notifications';
+import { openLink } from '@/lib/panels';
 
 /** How many Updates the bell shows before See all. */
 export const BELL_UPDATES = 5;
@@ -94,7 +94,7 @@ function BellSheet({ onClose, children }: { onClose: () => void; children: React
     };
   }, [onClose]);
   return createPortal(
-    <div className="fixed inset-0 z-[9998]">
+    <div className="fixed inset-0 z-(--z-popover)">
       <div className="absolute inset-0 bg-black/50 animate-fadeIn" onClick={onClose} aria-hidden="true" />
       <div
         ref={sheetRef}
@@ -116,7 +116,6 @@ function BellSheet({ onClose, children }: { onClose: () => void; children: React
 }
 
 function BellBody({ onClose }: { onClose: () => void }) {
-  const router = useRouter();
   const { team } = useApp();
   const { teamMemberId } = useAuth();
   const updates = useUpdates('updates', useNotificationsScope());
@@ -127,7 +126,7 @@ function BellBody({ onClose }: { onClose: () => void }) {
     void updates.markRead(n.id);
     const link = safeNotificationLink(n.link);
     onClose();
-    if (link) router.push(link);
+    if (link) openLink(link);
   };
 
   return (

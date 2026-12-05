@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { linkedFor } from '@/components/assistant/AssistantChatCard';
@@ -60,7 +61,7 @@ export function AiNudgeCard({ hub, onNavigate }: { hub: AiHub; onNavigate: () =>
     <div className="px-3 pb-3">
       <div role="note" aria-label={copy.title} className="relative rounded-lg bg-brand-500/[0.12] p-3 pr-9">
         <p className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-          <Sparkles size={16} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
+          <ICONS.ai size={16} className="flex-shrink-0 text-brand-300" aria-hidden="true" />
           {copy.title}
         </p>
         <p className="mt-1 text-xs text-zinc-400">{copy.line}</p>

@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Globe, Inbox, Pencil, RefreshCw, Sparkles } from 'lucide-react';
+import { AtSign, Globe, Inbox, Pencil, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
+import { StepNumber } from '@/components/ui/StepNumber';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { ChoiceCard, ChoiceGroup, StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -32,8 +33,8 @@ import type { MxStatus } from '@/lib/communications/inbox-types';
  */
 
 const STEPS = [
-  { key: 'domain', label: 'Relay domain' },
-  { key: 'mx', label: 'MX record' },
+  { key: 'domain', label: 'Mail address' },
+  { key: 'mx', label: 'DNS record' },
   { key: 'key', label: 'Receiving key' },
 ] as const;
 
@@ -57,7 +58,8 @@ export function ReceivingSetup() {
   const [editing, setEditing] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
   const [reached, setReached] = useState(0);
-  const [kind, setKind] = useState<'own' | 'resend'>('own');
+  // Quick start first: a free Resend address needs no DNS.
+  const [kind, setKind] = useState<'own' | 'resend'>('resend');
   const [draft, setDraft] = useState('');
   const [draftError, setDraftError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -70,7 +72,7 @@ export function ReceivingSetup() {
       const { relay_domain } = await client.relayDomain();
       setRelay(relay_domain);
       setDraft(relay_domain);
-      setKind(isResendDomain(relay_domain) ? 'resend' : 'own');
+      if (relay_domain) setKind(isResendDomain(relay_domain) ? 'resend' : 'own');
       // A domain already chosen: pick up at its record.
       if (relay_domain) { setStepIndex(1); setReached(2); }
     } catch {
@@ -138,7 +140,13 @@ export function ReceivingSetup() {
     }
   };
 
-  const header = <SettingsSectionHeader icon={Inbox} title="Receiving" description="How mail reaches the app: the domain it arrives on and the service that hands it over. Set up once; every inbox uses it." />;
+  const header = (
+    <>
+      <SettingsSectionHeader icon={Inbox} title="Give the app a mail address"
+        description="Forwarding needs somewhere to forward to. This gives the app an address mail can arrive at: done once for the whole company." />
+      <EmailLayers current={relay ? 2 : 1} relay={relay} />
+    </>
+  );
 
   if (loadFailed) {
     return <section className="glass-card rounded-xl p-4 lg:p-5">{header}<EmptyState variant="error" compact title="Couldn't load receiving" description="Check your connection and try again." onRetry={() => void load()} /></section>;
@@ -174,12 +182,12 @@ export function ReceivingSetup() {
       <Stepper steps={STEPS} current={stepIndex} reached={relay ? STEPS.length - 1 : reached} onJump={goTo} />
       <div className="mt-8">
         {step === 'domain' && (
-          <StepPanel stepKey="domain" title="Where should mail arrive?" description="Each inbox gets a private address on this domain, and you forward mail to it. Mail is received by Resend, which hands it to the app.">
-            <ChoiceGroup label="Relay domain" className="grid max-w-3xl gap-3 sm:grid-cols-2">
-              <ChoiceCard id="relay-own" selected={kind === 'own'} focusable={kind === 'own'} onSelect={() => { setKind('own'); setDraftError(undefined); if (isResendDomain(draft)) setDraft(''); }}
-                icon={<Globe size={18} />} title="A subdomain of yours" description="Like inbox.yourcompany.com. Addresses look like yours. Needs one DNS record." meta="Recommended" />
+          <StepPanel stepKey="domain" title="Where should mail arrive?" description="Each inbox gets a private address on this domain, and people forward their mail to it. Resend receives the mail and hands it to the app.">
+            <ChoiceGroup label="The app's mail address" className="grid max-w-3xl gap-3 sm:grid-cols-2">
               <ChoiceCard id="relay-resend" selected={kind === 'resend'} focusable={kind === 'resend'} onSelect={() => { setKind('resend'); setDraftError(undefined); if (!isResendDomain(draft)) setDraft(''); }}
-                icon={<Sparkles size={18} />} title="Resend's own address" description="Your account's ready-made address, like abc123.resend.app. No DNS, works at once." />
+                icon={<AtSign size={18} />} title="Quick start: a free Resend address" description="Your Resend account's ready-made address, like acme.resend.app. No DNS to add." meta="Recommended. About 2 minutes" />
+              <ChoiceCard id="relay-own" selected={kind === 'own'} focusable={kind === 'own'} onSelect={() => { setKind('own'); setDraftError(undefined); if (isResendDomain(draft)) setDraft(''); }}
+                icon={<Globe size={18} />} title="Use your own domain" description="Like relay.yourcompany.com, so addresses look like yours. One MX record, checked live." meta="About 10 minutes" />
             </ChoiceGroup>
             <div className="mt-6 max-w-md">
               <TextInput label={kind === 'resend' ? 'Your Resend address' : 'Subdomain'} value={draft}
@@ -277,5 +285,31 @@ function RecordRow({ label, value, note, copy = false }: { label: string; value:
         {note && <p className="mt-0.5 text-xs text-zinc-400">{note}</p>}
       </dd>
     </div>
+  );
+}
+
+/**
+ * The two layers of email, so forwarding never looks like it works alone:
+ * 1, once for the company, the app gets a mail address (this page); 2, for
+ * each inbox, people forward their mail to their inbox's address on it.
+ */
+export function EmailLayers({ current, relay }: { current: 1 | 2; relay?: string | null }) {
+  const layers = [
+    { n: 1, title: 'Once for the company', line: relay ? `The app receives mail on ${relay}.` : 'The app gets a mail address (this page).' },
+    { n: 2, title: 'For each inbox', line: 'People forward their mail to their inbox’s address on it, in Gmail, Outlook or their mail host.' },
+  ];
+  return (
+    <ol aria-label="How email reaches the app" className="mb-6 grid gap-3 sm:grid-cols-2">
+      {layers.map((layer) => (
+        <li key={layer.n} aria-current={layer.n === current ? 'step' : undefined}
+          className={`flex items-start gap-3 rounded-xl p-3 ring-1 ring-inset ${layer.n === current ? 'bg-brand-500/[0.08] ring-brand-500/30' : 'bg-white/[0.02] ring-white/[0.06]'}`}>
+<StepNumber n={layer.n} done={layer.n < current} />
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-white">{layer.title}</span>
+            <span className="mt-0.5 block break-words text-xs text-zinc-400">{layer.line}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }

@@ -489,7 +489,8 @@ async function main() {
     // A person's own: their own assistant and personal agents (API parity, 2026-11-27: "for the person's own key or
     // connected AI tool"), and whether every agent is paused, which any member but a guest reads.
     const personOwn = ['list_project_agents', 'ask_human', 'list_my_projects', 'get_my_assistant', 'update_my_assistant', 'undo_assistant_action',
-      'list_my_assistant_activity', 'list_my_personal_agents', 'get_agents_pause'];
+      'list_my_assistant_activity', 'list_my_personal_agents', 'get_agents_pause',
+      'get_my_assistant_request', 'request_my_assistant'];
     check('mcp: an Owner\'s token has no admin tools (keys, team, agents, webhooks, access)', ownerTools.names.includes('create_task')
       && !ownerTools.names.some((n) => /api_key|agent|team|group|webhook|identity|assistant|setup/.test(n) && !personOwn.includes(n)),
       ownerTools.names.filter((n) => /api_key|agent|team|group|webhook|identity|assistant|setup/.test(n) && !personOwn.includes(n)));

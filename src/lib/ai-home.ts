@@ -1,4 +1,4 @@
-import type { AgentNeedsYou } from '@/lib/agents-tab';
+import { isPersonRequest, type AgentNeedsYou } from '@/lib/agents-tab';
 import type { AssistantDraft, AssistantReason, AssistantState } from '@/lib/assistant';
 import type { Presence } from '@/lib/agents-ui';
 import type { PillTone } from '@/components/ui/Pill';
@@ -256,6 +256,127 @@ export function aiHomeState(input: AiHomeStateInput): AiHomeState {
   };
 }
 
+// ── Company AI's first run ──────────────────────────────────────────────
+
+export type CompanySetupStepKey = 'server' | 'hire' | 'chat';
+
+export interface CompanySetup {
+  /**
+   * checklist: an Owner with steps left; health: an Owner with all three
+   * done (one line); ask: someone who cannot set it up, told who does;
+   * loading: an Owner while a fact is still unknown (nothing flashes);
+   * none: nothing to show (the module off, a guest, the demo, or a manager
+   * who is not an Owner once agents are hired).
+   */
+  mode: 'checklist' | 'health' | 'ask' | 'loading' | 'none';
+  /** The three steps, in order; done is null while unknown. */
+  steps: { key: CompanySetupStepKey; done: boolean | null }[];
+  done: number;
+  total: number;
+  /** The first step not done. */
+  next: CompanySetupStepKey | null;
+}
+
+/**
+ * Company AI's first run, from where the person stands (aiHomeState) plus
+ * the AI server's own heartbeat (`serverLive`, the AI server read; null
+ * while unknown). Three steps, each done from live state: an AI server
+ * checked in (its heartbeat, or a used company agents key), a company agent
+ * hired, a company chat app connected and on. Only an Owner reads all three
+ * (the AI server and chat apps are theirs), so only an Owner gets the
+ * checklist; once all are done it is one health line. Anyone else on
+ * Company AI who cannot set it up reads who runs it instead: a member
+ * always, a manager while there are no agents yet.
+ */
+export function companySetup(state: AiHomeState, facts: { serverLive: boolean | null; demo?: boolean }): CompanySetup {
+  const server = facts.serverLive === true || state.aiServer.agents === true ? true : facts.serverLive === null && state.aiServer.agents === null ? null : false;
+  const steps: CompanySetup['steps'] = [
+    { key: 'server', done: server },
+    { key: 'hire', done: state.companyAgentCount === null ? null : state.companyAgentCount > 0 },
+    { key: 'chat', done: state.chatAppsConnected.company },
+  ];
+  const done = steps.filter((s) => s.done === true).length;
+  const next = steps.find((s) => s.done !== true)?.key ?? null;
+  const base = { steps, done, total: steps.length, next };
+  if (!state.access.company || facts.demo) return { ...base, mode: 'none' };
+  if (state.role === 'owner') {
+    if (steps.some((s) => s.done === null)) return { ...base, mode: 'loading' };
+    return { ...base, mode: done === steps.length ? 'health' : 'checklist' };
+  }
+  if (!state.access.companyAgents) return { ...base, mode: 'ask' };
+  return { ...base, mode: state.companyAgentCount === 0 ? 'ask' : 'none' };
+}
+
+/** Names in words: "Ciara", "Ciara and Sam", "Ciara, Sam and Lee", "Ciara, Sam and 3 others". */
+export function namesInWords(names: readonly string[], shown = 3): string {
+  const list = names.filter(Boolean);
+  if (list.length <= 1) return list[0] ?? '';
+  if (list.length <= shown) return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+  const rest = list.length - (shown - 1);
+  return `${list.slice(0, shown - 1).join(', ')} and ${rest} others`;
+}
+
+/**
+ * Who runs company AI, for someone who cannot set it up or manage its
+ * agents (the workspace's Owners, by name): plain, and says who to ask.
+ */
+export function companyRunByLine(ownerNames: readonly string[], viewer: { manageAgents: boolean }): string {
+  const who = ownerNames.length ? namesInWords(ownerNames) : 'your workspace Owners';
+  const them = ownerNames.length === 1 ? ownerNames[0] : 'them';
+  return viewer.manageAgents
+    ? `${who} ${ownerNames.length === 1 ? 'sets' : 'set'} up company AI here: the AI server, hiring agents and chat apps. Ask ${them} to hire your first agent.`
+    : `${who} ${ownerNames.length === 1 ? 'runs' : 'run'} the company's agents. To get help from one, or to change what one does, ask ${them}.`;
+}
+
+/**
+ * Company AI's health in a few words, once it is set up: the AI server,
+ * how many agents run (or wait, while the AI server is down), and the chat
+ * apps people reach them on.
+ */
+export function companyHealthParts(input: { serverLive: boolean | null; activeAgents: number; agentsPaused: boolean; chatApps: readonly string[] }): string[] {
+  const parts: string[] = [];
+  parts.push(input.serverLive === false ? 'AI server not connected' : 'AI server connected');
+  // With the AI server down nothing runs: the agents wait for it.
+  const doing = input.serverLive === false ? 'waiting' : 'running';
+  parts.push(input.agentsPaused ? 'Every agent paused' : `${input.activeAgents} ${input.activeAgents === 1 ? 'agent' : 'agents'} ${doing}`);
+  parts.push(input.chatApps.length ? `${namesInWords([...new Set(input.chatApps)])} connected` : 'No chat app');
+  return parts;
+}
+
+/**
+ * "How to use me" for a company agent (HowToUseMe), from what the app knows
+ * about it: its own description (or its job title), the projects it works
+ * on and its rules. Plain words, no ids; examples name its projects so they
+ * are worth asking.
+ */
+export function companyAgentHowTo(agent: {
+  title?: string | null;
+  description?: string | null;
+  projects?: readonly string[];
+  rules?: { agent_self_assign?: boolean; agent_close_policy?: string; agent_create_policy?: string } | null;
+}): { does: string[]; doesNot: string[]; examples: string[] } {
+  const does: string[] = [];
+  const sentences = (agent.description ?? '').split(/(?<=[.!?])\s+/).map((s) => s.trim().replace(/[.!?]$/, '')).filter(Boolean);
+  if (sentences.length) does.push(...sentences.slice(0, 2));
+  else if (agent.title?.trim()) does.push(`Works as your ${agent.title.trim().charAt(0).toLowerCase()}${agent.title.trim().slice(1)}`);
+  const projects = (agent.projects ?? []).filter(Boolean);
+  if (projects.length) does.push(`Works on ${namesInWords(projects)}`);
+  if (agent.rules?.agent_self_assign) does.push('Picks up work nobody has taken on its projects');
+  if (!does.length) does.push('Takes on work you hand it and reports back');
+
+  const doesNot: string[] = [];
+  if (agent.rules?.agent_close_policy === 'review') doesNot.push('Close a task before a person has checked it');
+  if (agent.rules?.agent_create_policy === 'approval') doesNot.push('Add tasks without a person approving them');
+  doesNot.push('Change its own rules or what it may do');
+
+  const examples = [
+    'What are you working on right now?',
+    projects.length ? `What is left to do on ${projects[0]}?` : 'What could you take off my plate this week?',
+    'Is anything waiting on me?',
+  ];
+  return { does, doesNot, examples };
+}
+
 /** The name of the first part: the workspace's word for an assistant while they are on, "Your AI" while they are off. */
 export function assistantTabLabel(assistantsOn: boolean, label: string | null | undefined): string {
   if (!assistantsOn) return 'Your AI';
@@ -436,9 +557,11 @@ export function hubOrder<T extends HubItem>(items: T[]): T[] {
  * manager sees (the Agents page's Needs you, same count): stuck work
  * however the agent said so (an event, a blocked run, a blocked comment).
  */
-export function companyHubItems(needs: AgentNeedsYou): HubItem[] {
+export function companyHubItems(needs: AgentNeedsYou, options: { personRequests?: boolean } = {}): HubItem[] {
+  // A person's request (a member asking for an assistant) is the Owner's own to answer, in Your AI.
+  const questions = options.personRequests ? needs.questions : needs.questions.filter((q) => !isPersonRequest(q));
   return hubOrder([
-    ...needs.questions.map((q): HubItem => ({ key: `q:${q.id}`, kind: q.kind === 'approval' ? 'approval' : 'question', at: q.created_at, agentId: q.asked_by, taskId: q.task_id })),
+    ...questions.map((q): HubItem => ({ key: `q:${q.id}`, kind: q.kind === 'approval' ? 'approval' : 'question', at: q.created_at, agentId: q.asked_by, taskId: q.task_id })),
     ...needs.blocked.map((b): HubItem => ({ key: `b:${b.task.id}`, kind: 'blocked', at: b.since ?? b.task.updated_at, agentId: b.agentId, taskId: b.task.id })),
     ...needs.inReview.map((r): HubItem => ({ key: `r:${r.task.id}`, kind: r.reviewerVerdict !== undefined ? 'merge' : 'review', at: r.task.updated_at, agentId: r.agentId || null, taskId: r.task.id })),
     ...needs.pendingSuggestions.map((s): HubItem => ({ key: `s:${s.id}`, kind: 'suggestion', at: s.created_at, agentId: s.proposed_by, taskId: null })),
@@ -453,10 +576,16 @@ const isTheirs = (task: Pick<Task, 'assignee_ids'>, me: string) => (task.assigne
  * asked to them, stuck work on their tasks or from their own assistant, and
  * reply drafts their assistant wrote. Reviews and suggestions are for the
  * people who manage agents (Company AI).
+ *
+ * `addressedOnly` (someone who also sees Company AI's Needs you): only the
+ * questions and approvals asked to them by name; one asked to a group, or
+ * that they may answer as a manager, stays in Company AI's list, so the two
+ * lists never repeat each other. Everyone else keeps every question they
+ * may answer, since Your assistant is the only place they see them.
  */
-export function myNeeds(needs: AgentNeedsYou, me: string | null, myAssistantId: string | null): AgentNeedsYou {
+export function myNeeds(needs: AgentNeedsYou, me: string | null, myAssistantId: string | null, options: { addressedOnly?: boolean } = {}): AgentNeedsYou {
   if (!me) return { questions: [], blocked: [], inReview: [], suggestions: 0, pendingSuggestions: [], total: 0 };
-  const questions = needs.questions;
+  const questions = options.addressedOnly ? needs.questions.filter((q) => q.asked_to === me) : needs.questions;
   const blocked = needs.blocked.filter((b) => isTheirs(b.task, me) || (myAssistantId !== null && b.agentId === myAssistantId));
   return { questions, blocked, inReview: [], suggestions: 0, pendingSuggestions: [], total: questions.length + blocked.length };
 }
@@ -466,13 +595,35 @@ export function myHubItems(input: {
   drafts: AssistantDraft[];
   me: string | null;
   myAssistantId: string | null;
+  /** Only what is asked of this person by name (myNeeds): for someone who also sees Company AI's Needs you. */
+  addressedOnly?: boolean;
 }): HubItem[] {
   if (!input.me) return [];
-  const mine = myNeeds(input.needs, input.me, input.myAssistantId);
+  const mine = myNeeds(input.needs, input.me, input.myAssistantId, { addressedOnly: input.addressedOnly });
   return hubOrder([
-    ...companyHubItems(mine),
+    ...companyHubItems(mine, { personRequests: true }),
     ...input.drafts.map((d): HubItem => ({ key: `d:${d.id}`, kind: 'draft', at: d.completed_at ?? '', agentId: input.myAssistantId, taskId: null })),
   ]);
+}
+
+/**
+ * Needs you in one line, for the strip on Company AI > Agents: what kinds
+ * wait, most pressing first ("2 stuck, 1 decision, 3 to check"); null when
+ * nothing waits.
+ */
+export function needsSummary(items: readonly Pick<HubItem, 'kind'>[]): string | null {
+  if (items.length === 0) return null;
+  const count = (kinds: HubKind[]) => items.filter((i) => kinds.includes(i.kind)).length;
+  const parts: string[] = [];
+  const stuck = count(['blocked']);
+  const decisions = count(['question', 'approval']);
+  const check = count(['merge', 'review', 'draft']);
+  const ideas = count(['suggestion']);
+  if (stuck) parts.push(`${stuck} stuck`);
+  if (decisions) parts.push(`${decisions} ${decisions === 1 ? 'decision' : 'decisions'}`);
+  if (check) parts.push(`${check} to check`);
+  if (ideas) parts.push(`${ideas} ${ideas === 1 ? 'suggestion' : 'suggestions'}`);
+  return parts.join(', ');
 }
 
 /** How long something has waited on a person, in words: "Waiting on you 3 h", "Waiting on you 16 min". */

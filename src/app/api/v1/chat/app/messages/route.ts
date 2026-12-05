@@ -16,8 +16,10 @@ export const dynamic = 'force-dynamic';
  * provider app), claims it, shows it is working and answers with
  * POST /api/v1/chat/messages/{id}/reply. context (task_id or project_id, one
  * the person can open) says what it is about; refs (at most 5 tasks, projects,
- * initiatives or people they can open) what it points at; quote_of the
- * message of theirs it quotes. client_id makes a retry the
+ * initiatives or people they can open) what it points at; quotes (at most 5
+ * parts of messages in this conversation, each with the reply tied to it;
+ * 422 quote_not_found for one that is not) what it quotes, and text is then
+ * the general message (quote_of, deprecated: one whole message). client_id makes a retry the
  * same message. Answers 201 { message, delivery (sent, held, awaiting_approval,
  * not_sent), notice }. 404 for an agent that is not yours to write to; 403
  * agent_cannot_act_for, agent_suspended; an agent's key is refused (403
@@ -32,7 +34,7 @@ export const POST = withApi<AppChatSendInput>(async ({ supabase, body, access, t
   // Never the text: the record says who wrote to which agent.
   logAudit(supabase, {
     method: 'POST', endpoint: '/api/v1/chat/app/messages', entityType: 'chat_message', entityId: sent.message.id, apiKeyId, teamMemberId,
-    requestBody: { agent_id: body.agent_id, text: `${body.text.length} characters`, context: body.context ?? null, refs: body.refs?.length ?? 0, quote_of: body.quote_of ?? null }, afterSnapshot: { delivery: sent.delivery }, statusCode: 201,
+    requestBody: { agent_id: body.agent_id, text: `${body.text.length} characters`, context: body.context ?? null, refs: body.refs?.length ?? 0, quote_of: body.quote_of ?? null, quotes: body.quotes?.length ?? 0 }, afterSnapshot: { delivery: sent.delivery }, statusCode: 201,
   });
   return created(sent);
 }, { schema: appChatSendSchema, permission: 'notifications.manage_own' });

@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { openLink } from '@/lib/panels';
+import { taskPath } from '@/lib/task-path';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { TaskSuggestion } from '@/lib/types';
@@ -41,7 +42,6 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
     approveSuggestionBundle, bundleSuggestions, unbundleSuggestion,
   } = useApp();
   const { teamMemberId } = useAuth();
-  const router = useRouter();
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('pending');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -915,8 +915,7 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  const project = projects.find(p => p.id === suggestion.project_id);
-                                  if (project) router.push(`/projects/${project.id}?task=${suggestion.converted_task_id}`);
+                                  openLink(taskPath(suggestion.converted_task_id!));
                                 }}
                                 className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-brand-300 bg-brand-500/15 hover:bg-brand-500/15 transition-colors"
                               >

@@ -9,9 +9,10 @@ export const dynamic = 'force-dynamic';
 /**
  * Searches the key's person's own chat messages with agents and the answers
  * to them, across agents and channels (q, at least 2 characters; agent_id:
- * only with that agent), newest
- * first, at most 30: { results: [{ agent, message }] }. Never cached. An
- * agent's key is refused (403 people_only).
+ * only with that agent), on what a person reads (plain text and the replies
+ * under quotes, never a link's address), newest first:
+ * { results: [{ agent, message }] (at most 30), hits: [{ id, at, agent_id }]
+ * (at most 500), total }. Never cached. An agent's key is refused (403 people_only).
  *
  * Permission: notifications.manage_own, on a person's own key, with the AI agents module on.
  */

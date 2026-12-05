@@ -18,8 +18,6 @@ import { Card, CardRow } from '@/components/ui/Card';
 import { CardLink } from '@/components/projects/TabLayout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ShowMore } from '@/components/ui/ShowMore';
-import { TaskDetailPanel } from '@/components/tasks/TaskDetailPanel';
-import { useTrashTask } from '@/components/tasks/useTrashTask';
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import { useTaskWarmer } from '@/lib/reads';
 import type { Task } from '@/lib/types';
@@ -97,10 +95,9 @@ export default function DashboardPage() {
 
 function DashboardContent() {
   const router = useRouter();
-  // The open task is the URL's ?task=, so a row opens it in the side panel and the address is a link to it.
-  const { taskId: viewingTaskId, openTask, closeTask } = useTaskUrlParam();
+  // A row opens its task over the page (the shell's peek; the URL's ?task= is a link to it).
+  const { openTask } = useTaskUrlParam();
   const warmTask = useTaskWarmer();
-  const trashTask = useTrashTask();
   const [overdueShown, setOverdueShown] = useState(5);
   const { projects, tasks, contacts, leads, activities, getTeamMember, projectInvoices, timeEntries, team, employeeEarnings, homeOnly, visibleProjects } = useApp();
   const { user, teamMemberId, access } = useAuth();
@@ -510,12 +507,6 @@ function DashboardContent() {
         {/* The install's own cards (src/custom), at the end by default. */}
         <CustomWidgets placement="bottom" />
       </div>
-
-      <TaskDetailPanel
-        task={viewingTaskId ? tasks.find(t => t.id === viewingTaskId) ?? null : null}
-        onClose={closeTask}
-        onDelete={(id) => { closeTask(); void trashTask(id); }}
-      />
 
       {/* Project Picker Modal */}
       {canCreateTasks && <Modal isOpen={showProjectPicker} onClose={() => setShowProjectPicker(false)} title="Pick a project" size="sm">

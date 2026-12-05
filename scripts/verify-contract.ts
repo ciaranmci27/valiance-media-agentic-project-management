@@ -60,7 +60,11 @@ function labels() {
   // older raw project context PATCH) carry their own removal.
   const ownRemoval = new Set(['PATCH /api/v1/projects/:id/context/:entryId']);
   const legacy = deprecated.filter((e) => !e.path.startsWith('/api/v1/assistant/') && !ownRemoval.has(`${e.method} ${e.path}`));
-  check('docs: the legacy pieces go after the triage plans cutover', legacy.length > 0 && [...legacy.map((e) => e.deprecated!.removal), ...fields.map((f) => f.removal)].every((r) => r === PLANS_CUTOVER_REMOVAL));
+  // In-app chat's quote_of (replaced by quotes) stays at least three releases, not until the cutover.
+  const quoteOf = fields.filter((f) => f.name.startsWith('quote_of'));
+  check('docs: the legacy pieces go after the triage plans cutover', legacy.length > 0 && [...legacy.map((e) => e.deprecated!.removal), ...fields.filter((f) => !quoteOf.includes(f)).map((f) => f.removal)].every((r) => r === PLANS_CUTOVER_REMOVAL));
+  check('docs: quote_of is deprecated for quotes on the in-app send and the timeline, kept three releases',
+    ['POST /api/v1/chat/app/messages', 'GET /api/v1/chat/app/conversations/:id'].every((route) => quoteOf.some((f) => f.route === route && /quotes/.test(f.replacement) && /three releases/.test(f.removal))), quoteOf);
 
   const doc = (method: string, path: string) => endpoints.find((e) => e.method === method && e.path === path);
   for (const [method, path] of [

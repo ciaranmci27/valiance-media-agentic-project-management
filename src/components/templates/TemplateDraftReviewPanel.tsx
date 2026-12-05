@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Check, History, Info, Layers, MinusCircle, RefreshCw, Sparkles } from 'lucide-react';
+import { Check, History, Info, Layers, MinusCircle, RefreshCw } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -179,7 +180,7 @@ function Review({ draft, given, header, onClose }: {
         <div className="px-5 pb-4">
           <div className="rounded-lg bg-white/[0.04] px-3 py-2.5">
             <p className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-              <Sparkles size={12} className="text-brand-300" aria-hidden="true" />{agent}&apos;s note
+              <ICONS.ai size={12} className="text-brand-300" aria-hidden="true" />{agent}&apos;s note
             </p>
             <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-200">{draft.note}</p>
           </div>

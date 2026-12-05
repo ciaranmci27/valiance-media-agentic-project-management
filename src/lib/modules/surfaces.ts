@@ -270,9 +270,11 @@ export const CORE_ROUTES: string[] = [
   // The install's own routes and pages (src/custom): each item names its own module, permission or role.
   'api/x', '(protected)/x',
   '(protected)/dashboard', '(protected)/my-tasks', '(protected)/notifications', '(protected)/projects',
-  '(protected)/reminders', '(protected)/settings', '(protected)/team', '(protected)/welcome',
+  '(protected)/reminders', '(protected)/settings', '(protected)/tasks', '(protected)/team', '(protected)/welcome',
   // The live pattern page (DESIGN.md): every pattern with the real components, for members and the demo.
   '(protected)/design',
+  // Guides: one-off pages linked from the screen each explains; each guide checks its own module and role (components/guides/registry).
+  '(protected)/guides',
   // Imports from other tools (Asana) make projects and tasks, which are core, and the worker that runs them.
   'api/v1/imports', 'api/workspace/imports', 'api/internal/imports',
   // Public and developer pages.

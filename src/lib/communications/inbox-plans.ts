@@ -17,6 +17,7 @@ import { comms } from './db';
 import { inboxAgentName, loadPlanItem, PlanError, resolveAccept, resolveDismiss, restoreItem, syncWaitingNotification, undoItem, undoPlan, type PlanActor, type PlanMessage } from './plans';
 import type { PlanItemRequest } from './plan-schemas';
 import type { InboxPlanItem } from './inbox-types';
+import { taskPath } from '@/lib/task-path';
 
 type Row = Record<string, unknown>;
 
@@ -79,15 +80,11 @@ export interface PlanItemOutcome {
 }
 
 function createdOf(row: Row, result: Row): CreatedRecord | undefined {
-  const taskUrl = (taskId: string) => {
-    const projectId = (row.project_id as string | null) ?? ((row.payload ?? {}) as Row).project_id;
-    return typeof projectId === 'string' ? `/projects/${projectId}?task=${taskId}` : undefined;
-  };
   const id = (key: string) => (typeof result[key] === 'string' ? result[key] as string : null);
   if (id('suggestion_id')) return { type: 'suggestion', id: id('suggestion_id')! };
-  if (row.type === 'create_task' && id('task_id')) return { type: 'task', id: id('task_id')!, url: taskUrl(id('task_id')!) };
+  if (row.type === 'create_task' && id('task_id')) return { type: 'task', id: id('task_id')!, url: taskPath(id('task_id')!) };
   if (id('reminder_id') && row.type === 'add_reminder') return { type: 'reminder', id: id('reminder_id')!, url: '/reminders' };
-  if (id('comment_id')) return { type: 'comment', id: id('comment_id')!, ...(id('task_id') ? { url: taskUrl(id('task_id')!) } : {}) };
+  if (id('comment_id')) return { type: 'comment', id: id('comment_id')!, ...(id('task_id') ? { url: taskPath(id('task_id')!) } : {}) };
   if (id('lead_id')) return { type: 'lead', id: id('lead_id')!, url: `/leads/${id('lead_id')}` };
   if (id('interaction_id')) return { type: 'lead_interaction', id: id('interaction_id')! };
   if (id('context_id')) return { type: 'project_context', id: id('context_id')! };

@@ -1,60 +1,63 @@
 'use client';
 
-import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import Link from 'next/link';
-import { ArrowDown, ChevronDown, ChevronUp, RefreshCw, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, RefreshCw } from 'lucide-react';
 import { useRead } from '@/lib/query-cache';
 import { appChatThreadRead, useOpenQuestions } from '@/lib/reads';
 import { useAuth } from '@/lib/auth-context';
+import { useApp } from '@/lib/store';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { formatDay, formatFull, formatTime } from '@/lib/time-format';
+import { formatDay } from '@/lib/time-format';
 import {
-  APP_CHAT_SEEN_EVERY_MS, APP_CHAT_UNCLAIMED_TYPING_MS, chatWait, noticeParts, groupChatMessages, idsIn, plainPreview,
-  type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatMessageView, type AppChatRef, type AppChatSearchHit, type AppChatThread, type AppChatWait,
+  APP_CHAT_SEEN_EVERY_MS, APP_CHAT_UNCLAIMED_TYPING_MS, chatWait, noticeParts, groupChatMessages,
+  type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatMessageView, type AppChatQuoteView, type AppChatRef, type AppChatRefItem, type AppChatThread, type AppChatWait,
 } from '@/lib/chat/app-chat';
-import { discardAppChat, markAppChatRead, retryAppChat, sendAppChat, useOutbox } from '@/lib/chat/app-chat-client';
+import { markAppChatRead, sendAppChat, takeBackAppChat, useOutbox } from '@/lib/chat/app-chat-client';
+import { findQuoteRange, joinPages, refsOfMessage, sortMessages } from '@/lib/chat/chat-ui';
+import { openLink } from '@/lib/panels';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { Button } from '@/components/ui/Button';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { IconButton } from '@/components/ui/IconButton';
-import { ProviderLogo } from '@/components/ui/ProviderLogo';
-import { TextInput } from '@/components/ui/inputs/TextInput';
-import { QuestionCard } from '@/components/questions/QuestionCard';
-import { chatProviderLabel } from '@/lib/chat/types';
 import { chatPresence } from './chat-ui';
-import { Composer, type ComposerHandle } from './Composer';
-import { ChatMarkdown, copyText } from './ChatMarkdown';
-import { ActionSheet, HoverActions, messageActions, useActionSheet, useLongPress } from './MessageActions';
-import { AttachButton, AttachTray, ChatDropZone, MessageFiles } from './Attachments';
-import { addChatFiles, takeChatFiles, trayStatus, useChatTray } from '@/lib/chat/app-files-client';
-import { APP_CHAT_FILES_GONE } from '@/lib/chat/app-files-shared';
-import { RefCards } from './RefCard';
-import { RefIcon } from './RefPicker';
+import { Composer, type ChatPrefill, type ComposerHandle } from './Composer';
+import { copyText } from './ChatMarkdown';
+import { AttachButton, AttachTray, ChatDropZone } from './Attachments';
+import { addChatFiles, restoreChatFiles, takeChatFiles, trayStatus, useChatTray } from '@/lib/chat/app-files-client';
+import { BUBBLE_AGENT, itemKey, MessageGroup, quotable, type BubbleActions, type ThreadItem } from './MessageBubble';
+import { ensureHighlightStyles, highlightsSupported, rangesIn, ThreadSearch } from './ThreadSearch';
+import { SelectionQuote } from './SelectionQuote';
+import { useThreadScroll } from './useThreadScroll';
+import './chat.css';
 
 /**
  * One conversation with an agent, as an IM thread: grouped bubbles per
- * sender (yours on the right in the brand tint, the agent's on the left on
- * glass, lines the app itself says centred), day labels, the channel each
- * came through when it was not the app, the agent's answers as safe
- * Markdown whose links into the app open in place, cards for the tasks and
- * projects an answer points at, a question or approval it points at as the
- * one question card (Approve, Reject, answer), a working row while it holds
- * your message, and the composer (@ to mention, / for actions). Each message
- * can be copied or quoted (hover bar, or a long press on a phone). Anchored
- * to the bottom; scrolled up more than a screen, Jump to latest shows how
- * many answers came since. Search finds a message in this conversation and
- * brings it into view. Shared by the Ask panel and AI > Chats.
+ * sender (MessageBubble), day labels, lines the app itself says centred,
+ * a working row while the agent holds your message, and the composer (@ to
+ * mention, / for actions, quotes above the box). Shared by the Ask panel
+ * and AI > Chats.
+ *
+ * - Refs: records an answer names are pills in its words; nothing clicked
+ *   here navigates away (a task opens beside the chat).
+ * - Quotes: select words in a message to quote them (SelectionQuote), or
+ *   Quote a whole message (hover bar, long press, Q on a focused message);
+ *   a sent quote jumps to its source and lights up the words.
+ * - Search: Ctrl/Cmd+F while focus is in the conversation (ThreadSearch);
+ *   pressing it again in the search field is the browser's own find.
+ * - Keyboard: the message list is one tab stop; arrows move by message,
+ *   Home and End to the oldest loaded and the newest, C copies, Q quotes,
+ *   Enter or M reaches its actions, Escape returns to the message box.
+ * - Data: the thread read refreshes with ?since (lib/reads.ts), so an agent
+ *   typing never reloads it, and a message whose object did not change is
+ *   never drawn again. Older history loads by itself near the top.
  */
 
-type Item = AppChatMessageView & { delivery?: 'sending' | 'failed'; error?: string; key: string };
+const NO_REFS: ReadonlyMap<string, Readonly<Record<string, AppChatRefItem>>> = new Map();
+const isFind = (event: React.KeyboardEvent | KeyboardEvent) => (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f';
 
-const NEAR_BOTTOM = 96;
-
-const byTime = (a: AppChatMessageView, b: AppChatMessageView) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1);
-
-export function ChatThread({ agentId, agentHint, context, pageContext, onClearContext, autoFocus = false, onNavigate, onOpenRecord, searchOpen = false, onSearchClose }: {
+export function ChatThread({ agentId, agentHint, context, pageContext, onClearContext, prefill = null, onPrefillUsed, autoFocus = false, searchOpen = false, onSearchOpen, onSearchClose }: {
   agentId: string;
   /** The agent as the list already knows it, to paint the header and empty state before the thread loads. */
   agentHint?: AppChatAgent | null;
@@ -63,203 +66,349 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   /** The task or project on screen: offered as a dashed chip. */
   pageContext?: AppChatContext | null;
   onClearContext?: () => void;
+  /** Words to put in the message box once (openAsk's text). */
+  prefill?: ChatPrefill | null;
+  onPrefillUsed?: () => void;
   autoFocus?: boolean;
-  /** A link into the app was opened (the panel may stay over the page it opens). */
-  onNavigate?: () => void;
-  /** A card's Open was used: the record opens in its own side panel (the Ask panel steps aside). */
-  onOpenRecord?: () => void;
   /** The header's search is open. */
   searchOpen?: boolean;
+  /** Ctrl/Cmd+F asked for search; without it the thread opens its own. */
+  onSearchOpen?: () => void;
   onSearchClose?: () => void;
 }) {
   const { teamMemberId } = useAuth();
   const { data: thread, loading, failed, reload } = useRead(appChatThreadRead(agentId));
   const outbox = useOutbox(agentId);
   const agent = thread?.agent ?? agentHint ?? null;
+  const agentName = agent?.name ?? null;
+  const composer = useRef<ComposerHandle>(null);
+  const root = useRef<HTMLDivElement>(null);
+
+  // ── What is loaded: the newest page (the shared read), older pages before it, or a far stretch on its own.
   const [older, setOlder] = useState<AppChatMessageView[]>([]);
   const [olderMore, setOlderMore] = useState<boolean | null>(null);
+  const [windowed, setWindowed] = useState<{ messages: AppChatMessageView[]; hasMore: boolean } | null>(null);
+  const [extraRefs, setExtraRefs] = useState<Record<string, AppChatRefItem>>({});
   const [loadingOlder, setLoadingOlder] = useState(false);
-  /** Showing a stretch of older history that does not reach the newest (a search hit far back). */
-  const [windowed, setWindowed] = useState(false);
-  useEffect(() => { setOlder([]); setOlderMore(null); setWindowed(false); }, [agentId]);
-  const composer = useRef<ComposerHandle>(null);
+  /** The older pages while a far stretch shows, so Jump to latest returns to them at once. */
+  const saved = useRef<{ older: AppChatMessageView[]; olderMore: boolean | null; olderAnchor: string | null } | null>(null);
+  /** The newest page's first message when the older pages were loaded before it: they continue the page only while it is still there. */
+  const [olderAnchor, setOlderAnchor] = useState<string | null>(null);
+  useEffect(() => { setOlder([]); setOlderMore(null); setOlderAnchor(null); setWindowed(null); setExtraRefs({}); saved.current = null; }, [agentId]);
+  // A whole read far from the cached page (many answers since) starts the page later: the older pages no longer join it,
+  // so they go rather than leave a silent hole, and Show earlier fills in from the new page.
+  if (older.length && olderAnchor && thread && !windowed && !thread.messages.some((m) => m.id === olderAnchor)) {
+    setOlder([]);
+    setOlderMore(null);
+    setOlderAnchor(null);
+  }
 
-  const items: Item[] = useMemo(() => {
-    const merged = windowed ? [...older] : [...older, ...(thread?.messages ?? [])];
-    const unique = [...new Map(merged.map((m) => [m.id, m])).values()].sort(byTime);
-    const seen = new Set(unique.map((m) => m.id));
-    const savedClients = new Set(unique.map((m) => m.client_id).filter(Boolean));
-    const list: Item[] = unique.map((m) => ({ ...m, refs: m.refs ?? [], quote_of: m.quote_of ?? null, key: m.client_id ?? m.id }));
-    if (windowed) return list;
+  const loadedMessages = useMemo(() => {
+    if (windowed) return windowed.messages;
+    const newest = thread?.messages ?? [];
+    if (!older.length) return newest;
+    return joinPages(older, newest) ?? sortMessages([...new Map([...older, ...newest].map((m) => [m.id, m])).values()]);
+  }, [windowed, older, thread?.messages]);
+
+  const items: ThreadItem[] = useMemo(() => {
+    if (windowed) return loadedMessages;
+    const known = new Set<string>();
+    for (const m of loadedMessages) { known.add(m.id); if (m.client_id) known.add(m.client_id); }
+    const pending: ThreadItem[] = [];
     for (const item of outbox) {
-      if (savedClients.has(item.clientId) || seen.has(item.clientId)) continue;
-      list.push({
-        id: item.clientId, key: item.clientId, from: 'me', text: item.text, at: item.at, provider: 'app', status: null, hold: null, context: item.context,
-        refs: item.refs, quote_of: item.quoteOf, reply_to: null, client_id: item.clientId, attachments: item.previews ?? [], delivery: item.state, error: item.error,
+      if (known.has(item.clientId)) continue;
+      pending.push({
+        id: item.clientId, from: 'me', text: item.text, at: item.at, provider: 'app', status: null, hold: null, context: item.context,
+        refs: item.refs, quote_of: item.quoteOf, quotes: item.quotes ?? [], reply_to: null, client_id: item.clientId, attachments: item.previews ?? [], delivery: item.state, error: item.error, sendStatus: item.status,
       });
     }
-    return list;
-  }, [older, thread?.messages, outbox, windowed]);
+    return pending.length ? [...loadedMessages, ...pending] : loadedMessages;
+  }, [loadedMessages, outbox, windowed]);
+  const itemsRef = useRef(items);
+  useLayoutEffect(() => { itemsRef.current = items; }, [items]);
 
   const groups = useMemo(() => groupChatMessages(items), [items]);
-  const hasMore = olderMore ?? thread?.has_more ?? false;
+  const hasMore = windowed ? windowed.hasMore : olderMore ?? thread?.has_more ?? false;
 
-  // ── Scrolling: anchored to the bottom; Jump to latest once more than a screen up.
-  const scroller = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
-  const [farUp, setFarUp] = useState(false);
-  const [unseen, setUnseen] = useState(0);
-  const lastAgentKey = useRef<string | null>(null);
-  const firstPaint = useRef(true);
-  const [announce, setAnnounce] = useState('');
-  const scrollToBottom = useCallback((smooth = false) => {
-    const el = scroller.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
-    atBottom.current = true;
-    setUnseen(0);
-    setFarUp(false);
-  }, []);
-  useEffect(() => { firstPaint.current = true; lastAgentKey.current = null; }, [agentId]);
-  useLayoutEffect(() => {
-    if (!items.length || windowed) return;
-    const newest = [...items].reverse().find((m) => m.from !== 'me');
-    const newestAgent = newest?.key ?? null;
-    const newAnswer = !firstPaint.current && newestAgent !== lastAgentKey.current && newestAgent !== null;
-    lastAgentKey.current = newestAgent;
-    // A screen reader hears a new answer once (the log itself stays quiet: your own words are not read back).
-    if (newAnswer && newest && newest.from === 'agent') setAnnounce(`${agent?.name ?? 'Agent'}: ${plainPreview(newest.text).slice(0, 240)}`);
-    if (firstPaint.current || atBottom.current) {
-      firstPaint.current = false;
-      scrollToBottom(false);
-    } else if (newAnswer) {
-      setUnseen((n) => n + 1);
+  // ── Records named in answers: the page's, with a task's status live from the app.
+  const refItems = useMemo(() => ({ ...extraRefs, ...(thread?.ref_items ?? {}) }), [extraRefs, thread?.ref_items]);
+  const liveRefs = useLiveRefs(refItems);
+  const refsCache = useRef(new Map<string, Readonly<Record<string, AppChatRefItem>>>());
+  const messageRefs = useMemo(() => {
+    if (!Object.keys(liveRefs).length) return NO_REFS;
+    const out = new Map<string, Readonly<Record<string, AppChatRefItem>>>();
+    for (const message of items) {
+      if (message.from !== 'agent') continue;
+      const found = refsOfMessage(message.text, liveRefs);
+      if (!found) continue;
+      const before = refsCache.current.get(message.id);
+      const same = before && Object.keys(before).length === Object.keys(found).length && Object.keys(found).every((id) => before[id] === found[id]);
+      out.set(message.id, same ? before : found);
+      if (!same) refsCache.current.set(message.id, found);
     }
-  }, [items, scrollToBottom, windowed, agent?.name]);
-  // The box growing (a long message, chips, the keyboard) keeps the newest in view when you were there.
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    let height = el.clientHeight;
-    const observer = new ResizeObserver(() => {
-      if (el.clientHeight === height) return;
-      height = el.clientHeight;
-      if (atBottom.current) el.scrollTop = el.scrollHeight;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const onScroll = () => {
-    const el = scroller.current;
-    if (!el) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    atBottom.current = distance < NEAR_BOTTOM && !windowed;
-    setFarUp(windowed || distance > el.clientHeight);
-    if (atBottom.current) setUnseen(0);
-  };
-  const jumpToLatest = () => {
+    return out;
+  }, [items, liveRefs]);
+  const questions = useOpenQuestions();
+
+  // ── Scrolling.
+  const loadOlderRef = useRef<() => void>(() => {});
+  const scroll = useThreadScroll({
+    items, windowed: !!windowed, resetKey: agentId, agentName,
+    canLoadOlder: hasMore && !loadingOlder, onLoadOlder: () => loadOlderRef.current(),
+  });
+  const { scroller, sentinel, content, atBottom, firstPaint, farUp, setFarUp, unseen, announce, scrollToBottom, keepAnchor } = scroll;
+
+  const loadingOlderRef = useRef(false);
+  const showOlder = useCallback(async () => {
+    if (loadingOlderRef.current) return;
+    const first = itemsRef.current.find((m) => !m.delivery);
+    if (!first) return;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const page = await workspaceApi<AppChatThread>(`/api/workspace/app-chat/conversations/${agentId}?before=${first.id}`);
+      if (page.ref_items && Object.keys(page.ref_items).length) setExtraRefs((current) => ({ ...current, ...page.ref_items }));
+      // Keeps the first message you can see in place across the change.
+      keepAnchor();
+      if (windowed) setWindowed((current) => (current ? { messages: joinPages(page.messages, current.messages) ?? [...page.messages, ...current.messages], hasMore: page.has_more } : current));
+      else { setOlder((current) => [...page.messages, ...current]); setOlderMore(page.has_more); setOlderAnchor((anchor) => anchor ?? first.id); }
+    } catch {
+      // Show earlier messages stays for another try.
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [agentId, keepAnchor, windowed]);
+  useLayoutEffect(() => { loadOlderRef.current = () => void showOlder(); }, [showOlder]);
+
+  const jumpToLatest = useCallback(() => {
     if (windowed) {
-      setOlder([]);
-      setOlderMore(null);
-      setWindowed(false);
+      setOlder(saved.current?.older ?? []);
+      setOlderMore(saved.current?.olderMore ?? null);
+      setOlderAnchor(saved.current?.olderAnchor ?? null);
+      saved.current = null;
+      setWindowed(null);
       firstPaint.current = true;
       return;
     }
     scrollToBottom(true);
+  }, [windowed, scrollToBottom, firstPaint]);
+
+  // ── Bringing a message into view (a search match, a quote's source), loading the history around it when needed.
+  const pendingReveal = useRef<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const flashFor = useCallback((id: string) => {
+    setFlash(id);
+    window.setTimeout(() => setFlash((current) => (current === id ? null : current)), 1700);
+  }, []);
+  const showNow = useCallback((id: string) => {
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+    if (!el) return false;
+    // At once, then again once the groups around it have drawn at their real size (off-screen ones only guess theirs).
+    el.scrollIntoView({ block: 'center' });
+    requestAnimationFrame(() => requestAnimationFrame(() => el.isConnected && el.scrollIntoView({ block: 'center' })));
+    atBottom.current = false;
+    return true;
+  }, [scroller, atBottom]);
+  useLayoutEffect(() => {
+    const id = pendingReveal.current;
+    if (id && showNow(id)) { pendingReveal.current = null; setFarUp(true); }
+  }, [items, showNow, setFarUp]);
+
+  const reveal = useCallback(async (id: string): Promise<boolean> => {
+    if (showNow(id)) return true;
+    let page: AppChatAroundPage;
+    try {
+      page = await workspaceApi<AppChatAroundPage>(`/api/workspace/app-chat/conversations/${agentId}?around=${id}`);
+    } catch {
+      return false;
+    }
+    if (!page.messages.some((m) => m.id === id)) return false;
+    if (page.ref_items && Object.keys(page.ref_items).length) setExtraRefs((current) => ({ ...current, ...page.ref_items }));
+    pendingReveal.current = id;
+    firstPaint.current = false;
+    atBottom.current = false;
+    const newest = thread?.messages ?? [];
+    if (windowed) {
+      const joined = joinPages(windowed.messages, page.messages);
+      if (!page.has_newer) {
+        // It reaches the newest: back to one continuous history.
+        const back = saved.current?.older ?? [];
+        saved.current = null;
+        setOlder(joinPages(joined ?? page.messages, back) ?? joined ?? page.messages);
+        setOlderMore(page.has_more);
+        setOlderAnchor(newest[0]?.id ?? null);
+        setWindowed(null);
+      } else {
+        setWindowed({ messages: joined ?? page.messages, hasMore: joined ? windowed.hasMore && page.has_more : page.has_more });
+      }
+    } else {
+      const loaded = joinPages(older, newest) ?? [...older, ...newest];
+      const joined = joinPages(loaded, page.messages);
+      if (joined) {
+        // Touches what is loaded: merged, nothing thrown away.
+        const newestIds = new Set(newest.map((m) => m.id));
+        const earlier = joined[0]?.id === page.messages[0]?.id;
+        setOlder(joined.filter((m) => !newestIds.has(m.id)));
+        setOlderAnchor(newest[0]?.id ?? null);
+        if (earlier) setOlderMore(page.has_more);
+      } else {
+        saved.current = { older, olderMore, olderAnchor };
+        setWindowed({ messages: page.messages, hasMore: page.has_more });
+      }
+    }
+    return true;
+  }, [agentId, showNow, thread?.messages, windowed, older, olderMore, olderAnchor, firstPaint, atBottom]);
+
+  // ── Search, and what is unfolded for it or for a quote's source.
+  const [ownSearch, setOwnSearch] = useState(false);
+  const searching = searchOpen || ownSearch;
+  const [searchCurrent, setSearchCurrent] = useState<string | null>(null);
+  const [quoteSource, setQuoteSource] = useState<string | null>(null);
+  const current = searchCurrent ?? quoteSource;
+  const revealForSearch = useCallback((id: string) => {
+    void reveal(id).then((ok) => { if (ok && !highlightsSupported()) flashFor(id); });
+  }, [reveal, flashFor]);
+  const closeSearch = useCallback(() => {
+    setOwnSearch(false);
+    onSearchClose?.();
+    composer.current?.focus();
+  }, [onSearchClose]);
+  const openSearch = () => {
+    const field = root.current?.querySelector<HTMLInputElement>('[data-thread-search] input');
+    if (field) { field.focus(); field.select(); return; }
+    if (onSearchOpen) onSearchOpen();
+    else setOwnSearch(true);
   };
 
-  // ── Read and seen: while this conversation is on screen.
-  const newestAnswerAt = useMemo(() => [...items].reverse().find((m) => m.from !== 'me' && !m.delivery)?.at ?? null, [items]);
+  // ── The actions every bubble gets: one object for the thread's life.
+  const reach = useRef({ reveal, flashFor, agentName, agentId });
+  useLayoutEffect(() => { reach.current = { reveal, flashFor, agentName, agentId }; }, [reveal, flashFor, agentName, agentId]);
+  const quoteTimer = useRef<number | null>(null);
+  const actions = useMemo<BubbleActions>(() => ({
+    addQuote: (quote) => composer.current?.addQuote(quote),
+    quoteWhole: (message) => {
+      if (!quotable(message)) return;
+      const from = message.from === 'me' ? 'me' : 'agent';
+      composer.current?.quote({ id: message.id, text: message.text, from, author: from === 'me' ? 'You' : reach.current.agentName ?? 'Agent' });
+    },
+    jumpToQuote: async (quote: AppChatQuoteView) => {
+      const ok = await reach.current.reveal(quote.message_id);
+      if (!ok) return false;
+      setQuoteSource(quote.message_id);
+      if (quoteTimer.current) window.clearTimeout(quoteTimer.current);
+      // Once the source is on screen (and unfolded), its words light up for two seconds.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const message = root.current?.querySelector(`[data-message-id="${CSS.escape(quote.message_id)}"]`);
+        const ranges = message && highlightsSupported() ? rangesIn(message, '[data-quotable]', (text) => { const at = findQuoteRange(text, quote.excerpt); return at ? [at] : []; }, true) : [];
+        if (ranges.length) { ensureHighlightStyles(); CSS.highlights.set('chat-quote', new Highlight(...ranges)); }
+        else reach.current.flashFor(quote.message_id);
+        quoteTimer.current = window.setTimeout(() => {
+          if (highlightsSupported()) CSS.highlights.delete('chat-quote');
+          setQuoteSource((id) => (id === quote.message_id ? null : id));
+        }, 2000);
+      }));
+      return true;
+    },
+    editFailed: (message) => {
+      const back = takeBackAppChat(itemKey(message));
+      if (!back) return;
+      // Uploads it carried go back in the tray (unclaimed: the server refused before taking them); files stored
+      // with an earlier message (a retry) or past the tray's room are named, to attach again.
+      const uploads = back.files ?? [];
+      const restored = uploads.length ? restoreChatFiles(reach.current.agentId, uploads, back.previews) : 0;
+      const lostFiles = [...uploads.slice(restored).map((file) => file.name), ...(back.retryOf ? (back.previews ?? []).map((file) => file.name ?? 'A file') : [])];
+      composer.current?.restore({ text: back.text, quotes: back.quotes ?? [], refs: back.refs, lostFiles });
+    },
+  }), []);
+  useEffect(() => () => {
+    if (quoteTimer.current) window.clearTimeout(quoteTimer.current);
+    if (highlightsSupported()) CSS.highlights.delete('chat-quote');
+  }, []);
+
+  // ── Read and seen: one call on open (read when something is unread, else seen), then a quiet heartbeat.
+  const newestAnswerAt = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].from !== 'me' && !items[i].delivery) return items[i].at;
+    return null;
+  }, [items]);
   const readAt = thread?.read_at ?? null;
   const loaded = !!thread;
+  const unread = !!newestAnswerAt && (!readAt || newestAnswerAt > readAt);
   useEffect(() => {
     // Only when something new is unread: marking read is itself a change live sync hears.
     if (!loaded || windowed || document.visibilityState !== 'visible') return;
-    if (newestAnswerAt && (!readAt || newestAnswerAt > readAt)) void markAppChatRead(agentId);
-  }, [agentId, loaded, readAt, newestAnswerAt, windowed]);
+    if (unread) void markAppChatRead(agentId);
+  }, [agentId, loaded, unread, windowed]);
+  const unreadRef = useRef(unread);
+  useLayoutEffect(() => { unreadRef.current = unread; }, [unread]);
   useEffect(() => {
-    // On screen: a quiet heartbeat (kept out of live sync), so answers stay here instead of also going to the person's chat app.
+    if (!loaded) return;
+    // On screen: a heartbeat kept out of live sync, so answers stay here instead of also going to the person's chat app.
     const visible = () => document.visibilityState === 'visible';
-    if (visible()) void markAppChatRead(agentId, true);
+    if (visible() && !unreadRef.current) void markAppChatRead(agentId, true);
     const timer = window.setInterval(() => { if (visible()) void markAppChatRead(agentId, true); }, APP_CHAT_SEEN_EVERY_MS);
     const onVisible = () => { if (visible()) void markAppChatRead(agentId, true); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
-  }, [agentId]);
+  }, [agentId, loaded]);
 
-  // ── Working: while the agent holds one of yours, or shows typing.
-  const [now, setNow] = useState(() => Date.now());
-  const workingUntil = thread?.working_until ? Date.parse(thread.working_until) : 0;
-  useEffect(() => {
-    if (!(workingUntil > Date.now())) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(workingUntil - Date.now() + 50, 60_000));
-    return () => window.clearTimeout(timer);
-  }, [workingUntil, now]);
-  const working = workingUntil > now;
-  // How your newest message stands: the typing bubble from Send until the answer lands, or why it waits.
-  const wait = useMemo(() => (windowed ? null : chatWait({ messages: items, working, agent, now })), [items, working, agent, now, windowed]);
-  // Unclaimed dots end APP_CHAT_UNCLAIMED_TYPING_MS after you send: one timer to that moment.
-  const newestMineAt = useMemo(() => [...items].reverse().find((m) => m.from === 'me')?.at ?? null, [items]);
-  useEffect(() => {
-    if (wait?.kind !== 'typing' || wait.claimed || !newestMineAt) return;
-    const left = Date.parse(newestMineAt) + APP_CHAT_UNCLAIMED_TYPING_MS - Date.now();
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, left) + 50);
-    return () => window.clearTimeout(timer);
-  }, [wait, newestMineAt]);
-  const waitKind = wait?.kind ?? null;
-  // When the dots go (the answer landed), they fade out for a moment rather than vanish.
-  const [leavingTyping, setLeavingTyping] = useState(false);
-  const wasTyping = useRef(false);
-  useEffect(() => {
-    const typing = waitKind === 'typing';
-    if (wasTyping.current && !typing && !waitKind) {
-      setLeavingTyping(true);
-      const timer = window.setTimeout(() => setLeavingTyping(false), 160);
-      wasTyping.current = false;
-      return () => window.clearTimeout(timer);
-    }
-    wasTyping.current = typing;
-  }, [waitKind]);
-  useLayoutEffect(() => { if (waitKind && atBottom.current) scrollToBottom(true); }, [waitKind, scrollToBottom]);
+  // ── Working: the clock lives in ThreadWait; the thread hears only the kind.
+  const [waitKind, setWaitKind] = useState<AppChatWait['kind'] | null>(null);
+  useLayoutEffect(() => { if (waitKind && atBottom.current) scrollToBottom(true); }, [waitKind, scrollToBottom, atBottom]);
+  const retry = useCallback(() => {
+    const list = itemsRef.current;
+    let mine: ThreadItem | undefined;
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].from === 'me') { mine = list[i]; break; }
+    if (!mine) return;
+    // The same words, quotes and what they were about, as a new request; with files, the same stored files (the server says when one is gone).
+    sendAppChat(agentId, mine.text, mine.context ?? null, {
+      refs: mine.refs, quotes: mine.quotes?.length ? mine.quotes : undefined, quoteOf: mine.quote_of,
+      ...(mine.attachments.length ? { retryOf: mine.id, previews: mine.attachments } : {}),
+    });
+    requestAnimationFrame(() => scrollToBottom(true));
+  }, [agentId, scrollToBottom]);
 
-  const showOlder = async () => {
-    const first = items.find((m) => !m.delivery);
-    if (!first) return;
-    setLoadingOlder(true);
-    try {
-      const page = await workspaceApi<AppChatThread>(`/api/workspace/app-chat/conversations/${agentId}?before=${first.id}`);
-      const el = scroller.current;
-      const before = el ? el.scrollHeight - el.scrollTop : 0;
-      setOlder((current) => [...page.messages, ...current]);
-      setOlderMore(page.has_more);
-      requestAnimationFrame(() => { if (el) el.scrollTop = el.scrollHeight - before; });
-    } finally {
-      setLoadingOlder(false);
+  // ── Keyboard: the list is one tab stop.
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const newestSaved = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].from !== 'app' && !items[i].delivery) return items[i].id;
+    return null;
+  }, [items]);
+  const tabbable = focusId && items.some((m) => m.id === focusId) ? focusId : newestSaved;
+  const onListKey = (event: React.KeyboardEvent<HTMLOListElement>) => {
+    const target = event.target as HTMLElement;
+    if (!target.matches('[data-bubble]')) return;
+    const id = target.closest<HTMLElement>('[data-message-id]')?.dataset.messageId;
+    const bubbles = [...(scroller.current?.querySelectorAll<HTMLElement>('[data-bubble]') ?? [])];
+    const at = bubbles.indexOf(target);
+    const move = (to: number) => {
+      const next = bubbles[Math.max(0, Math.min(bubbles.length - 1, to))];
+      if (!next) return;
+      event.preventDefault();
+      next.focus();
+      next.scrollIntoView({ block: 'nearest' });
+    };
+    const message = items.find((m) => m.id === id);
+    const plainKey = !event.metaKey && !event.ctrlKey && !event.altKey;
+    switch (event.key) {
+      case 'ArrowUp': move(at - 1); return;
+      case 'ArrowDown': move(at + 1); return;
+      case 'Home': move(0); return;
+      case 'End': move(bubbles.length - 1); return;
+      case 'Escape': event.preventDefault(); composer.current?.focus(); return;
+      case 'Enter':
+        event.preventDefault();
+        target.closest('[data-message-id]')?.querySelector<HTMLElement>('[data-message-actions] button')?.focus();
+        return;
     }
+    if (!plainKey || !message) return;
+    const key = event.key.toLowerCase();
+    if (key === 'c' && !document.getSelection()?.toString()) { event.preventDefault(); void copyText(message.text, 'Message copied'); }
+    if (key === 'q' && document.getSelection()?.isCollapsed !== false) { event.preventDefault(); actions.quoteWhole(message); }
+    if (key === 'm') { event.preventDefault(); target.closest('[data-message-id]')?.querySelector<HTMLElement>('[data-message-actions] button')?.focus(); }
   };
 
-  // ── Search in this conversation: a hit on screen is scrolled to; one further back is loaded around it.
-  const [flash, setFlash] = useState<string | null>(null);
-  const reveal = useCallback(async (messageId: string) => {
-    const show = () => {
-      const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
-      if (!el) return false;
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      atBottom.current = false;
-      setFlash(messageId);
-      window.setTimeout(() => setFlash((current) => (current === messageId ? null : current)), 1700);
-      return true;
-    };
-    if (show()) return;
-    const page = await workspaceApi<AppChatAroundPage>(`/api/workspace/app-chat/conversations/${agentId}?around=${messageId}`);
-    setOlder(page.messages);
-    setOlderMore(page.has_more);
-    setWindowed(page.has_newer);
-    firstPaint.current = false;
-    atBottom.current = false;
-    requestAnimationFrame(() => requestAnimationFrame(() => { show(); setFarUp(true); }));
-  }, [agentId]);
-
+  // ── The composer.
   const [composerRefs, setComposerRefs] = useState<AppChatRef[]>([]);
   const trayFiles = useChatTray(agentId);
   const trayState = trayStatus(trayFiles);
@@ -267,155 +416,154 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   const pageRef = useMemo<AppChatRef | null>(() => (pageContext ? { ...pageContext, agent_can_open: true } : null), [pageContext]);
   const initialRef = useMemo<AppChatRef | null>(() => (context ? { ...context, agent_can_open: true } : null), [context]);
   const about = composerRefs.find((ref) => ref.kind === 'task' || ref.kind === 'project') ?? null;
-  const quote = useCallback((message: Item) => composer.current?.quote({ id: message.id, text: message.text }), []);
 
   return (
-    <ChatDropZone agentId={agent?.id ?? null} agentName={agent?.name ?? null} className="relative flex h-full min-h-0 flex-col">
-      {searchOpen && <ThreadSearch agentId={agentId} onPick={(id) => void reveal(id)} onClose={() => onSearchClose?.()} />}
+    <ChatDropZone agentId={agent?.id ?? null} agentName={agentName} className="relative flex h-full min-h-0 flex-col">
       <div
-        ref={scroller}
-        onScroll={onScroll}
-        role="log"
-        aria-live="off"
-        aria-label={agent ? `Conversation with ${agent.name}` : 'Conversation'}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2 pt-3 sm:px-5"
+        ref={root}
+        className="relative flex h-full min-h-0 flex-col"
+        onKeyDown={(event) => {
+          if (!isFind(event)) return;
+          // Again in the search field: the browser's own find.
+          if ((event.target as HTMLElement).closest('[data-thread-search] input')) return;
+          event.preventDefault();
+          openSearch();
+        }}
       >
-        {loading && outbox.length === 0 && <ThreadSkeleton />}
-        {failed && !thread && (
-          <EmptyState variant="error" compact title="This conversation did not load" description="Check your connection and try again." onRetry={reload} />
+        {searching && (
+          <ThreadSearch agentId={agentId} items={items} scroller={scroller} onReveal={revealForSearch} onCurrent={setSearchCurrent} onClose={closeSearch} />
         )}
-        {empty && agent && (
-          <AgentIntro
-            agent={agent}
-            examples={about ? [`What's the latest on "${about.name}"?`, ...(thread?.examples ?? [])] : thread?.examples ?? []}
-            onPick={(text) => composer.current?.sendNow(text)}
-          />
-        )}
-        {hasMore && (
-          <div className="mb-3 flex justify-center">
-            <Button variant="ghost" size="sm" onClick={() => void showOlder()} disabled={loadingOlder}>{loadingOlder ? 'Loading' : 'Show earlier messages'}</Button>
+        <div
+          ref={scroller}
+          onScroll={scroll.onScroll}
+          role="log"
+          aria-live="off"
+          aria-label={agent ? `Conversation with ${agent.name}` : 'Conversation'}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2 pt-3 sm:px-5"
+        >
+          {loading && outbox.length === 0 && <ThreadSkeleton />}
+          {failed && !thread && (
+            <EmptyState variant="error" compact title="This conversation did not load" description="Check your connection and try again." onRetry={reload} />
+          )}
+          {empty && agent && (
+            <AgentIntro
+              agent={agent}
+              examples={about ? [`What's the latest on "${about.name}"?`, ...(thread?.examples ?? [])] : thread?.examples ?? []}
+              onPick={(text) => composer.current?.sendNow(text)}
+            />
+          )}
+          {hasMore && (
+            <div ref={sentinel} className="mb-3 flex justify-center">
+              <Button variant="ghost" size="sm" onClick={() => void showOlder()} disabled={loadingOlder}>{loadingOlder ? 'Loading' : 'Show earlier messages'}</Button>
+            </div>
+          )}
+          <ol
+            ref={content}
+            className="space-y-3"
+            aria-label="Messages"
+            onKeyDown={onListKey}
+            onFocus={(event) => {
+              const id = (event.target as HTMLElement).matches('[data-bubble]') ? (event.target as HTMLElement).closest<HTMLElement>('[data-message-id]')?.dataset.messageId : null;
+              if (id) setFocusId(id);
+            }}
+          >
+            {groups.map((group) => (
+              <li key={group.key} className="chat-group">
+                {group.day && <DayLabel day={group.day} />}
+                {group.from === 'app'
+                  ? <AppLine message={group.messages[0]} />
+                  : (
+                    <MessageGroup
+                      from={group.from}
+                      messages={group.messages}
+                      agent={agent}
+                      refs={messageRefs}
+                      questions={questions}
+                      actions={actions}
+                      tabbable={group.messages.some((m) => m.id === tabbable) ? tabbable : null}
+                      current={group.messages.some((m) => m.id === current) ? current : null}
+                      flash={group.messages.some((m) => m.id === flash) ? flash : null}
+                    />
+                  )}
+              </li>
+            ))}
+          </ol>
+          {!windowed && agent && (
+            <ThreadWait agent={agent} items={items} workingUntil={thread?.working_until ?? null} onKind={setWaitKind} onRetry={retry} />
+          )}
+          {windowed && (
+            <div className="mt-4 flex justify-center">
+              <Button variant="ghost" size="sm" icon={<ArrowDown size={13} aria-hidden="true" />} onClick={jumpToLatest}>Newer messages</Button>
+            </div>
+          )}
+        </div>
+        <p className="sr-only" role="status" aria-live="polite">{announce}</p>
+        <SelectionQuote container={root} scroller={scroller} agentName={agentName ?? 'Agent'} onQuote={actions.addQuote} />
+
+        {(farUp || unseen > 0) && (
+          <div className="pointer-events-none absolute right-4 sm:right-5" style={{ bottom: 'calc(var(--composer-height, 96px) + 12px)' }}>
+            <span className="pointer-events-auto relative inline-flex rounded-full bg-surface-overlay shadow-[var(--shadow-overlay)] ring-1 ring-inset ring-white/[0.08]">
+              <IconButton icon={<ArrowDown />} label={unseen > 0 ? `Jump to latest, ${unseen} new` : 'Jump to latest'} tooltipPosition="left" onClick={jumpToLatest} className="rounded-full" />
+              <CountBadge count={unseen} label={`${unseen} new ${unseen === 1 ? 'message' : 'messages'}`} placement="icon" />
+            </span>
           </div>
         )}
-        <ol className="space-y-3">
-          {groups.map((group) => (
-            <li key={group.key}>
-              {group.day && <DayLabel day={group.day} />}
-              {group.from === 'app'
-                ? <AppLine message={group.messages[0]} onNavigate={onNavigate} />
-                : <Group from={group.from} messages={group.messages} agent={agent} onNavigate={onNavigate} onOpenRecord={onOpenRecord} onQuote={quote} flash={flash} />}
-            </li>
-          ))}
-        </ol>
-        {wait && agent && (
-          <WaitRow
-            agent={agent}
-            wait={wait}
-            // Try again sends the same words and what they were about as a new request; the old one stays as it was.
-            onRetry={() => {
-              const mine = [...items].reverse().find((m) => m.from === 'me');
-              // With files, the same stored files go again (the server says "Attach the files again to retry" when one is gone).
-              if (mine) {
-                sendAppChat(agentId, mine.text, mine.context ?? null, {
-                  refs: mine.refs, quoteOf: mine.quote_of, ...(mine.attachments.length ? { retryOf: mine.id, previews: mine.attachments } : {}),
-                });
-                requestAnimationFrame(() => scrollToBottom(true));
-              }
-            }}
-          />
-        )}
-        {!wait && agent && leavingTyping && <TypingBubble agent={agent} claimed={false} leaving />}
-        {windowed && (
-          <p className="mt-4 text-center text-xs text-zinc-500">Older messages. Newer ones are below Jump to latest.</p>
-        )}
+
+        <Composer
+          ref={composer}
+          agent={agent}
+          memberId={teamMemberId}
+          away={waitKind === 'away' || items[items.length - 1]?.from === 'app'}
+          initialRef={initialRef}
+          pageRef={pageRef}
+          onClearContext={onClearContext}
+          prefill={prefill}
+          onPrefillUsed={onPrefillUsed}
+          onRefsChange={setComposerRefs}
+          onArrowUpEmpty={() => {
+            const bubbles = scroller.current?.querySelectorAll<HTMLElement>('[data-message-id]:not([data-pending]) [data-bubble]');
+            const last = bubbles?.[bubbles.length - 1];
+            if (!last) return;
+            last.focus();
+            last.scrollIntoView({ block: 'nearest' });
+          }}
+          autoFocus={autoFocus}
+          tray={<AttachTray agentId={agent?.id ?? null} />}
+          attach={<AttachButton agentId={agent?.id ?? null} />}
+          files={{ count: trayFiles.length, ready: trayState.ready, blocked: trayState.uploading || trayState.failed }}
+          onFiles={(files) => { if (agent) addChatFiles(agent.id, files, { pasted: true }); }}
+          onSend={({ text, refs, quotes }) => {
+            // Every file is uploaded (Send waits otherwise): they go with this message and leave the tray.
+            const attached = takeChatFiles(agentId);
+            if (!attached) return;
+            if (windowed) jumpToLatest();
+            sendAppChat(agentId, text, null, { refs, quotes, ...attached });
+            requestAnimationFrame(() => scrollToBottom(true));
+          }}
+        />
       </div>
-      <p className="sr-only" role="status" aria-live="polite">{announce}</p>
-
-      {(farUp || unseen > 0) && (
-        <div className="pointer-events-none absolute right-4 sm:right-5" style={{ bottom: 'calc(var(--composer-height, 96px) + 12px)' }}>
-          <span className="pointer-events-auto relative inline-flex rounded-full bg-surface-overlay shadow-[var(--shadow-overlay)] ring-1 ring-inset ring-white/[0.08]">
-            <IconButton icon={<ArrowDown />} label={unseen > 0 ? `Jump to latest, ${unseen} new` : 'Jump to latest'} tooltipPosition="left" onClick={jumpToLatest} className="rounded-full" />
-            <CountBadge count={unseen} label={`${unseen} new ${unseen === 1 ? 'message' : 'messages'}`} placement="icon" />
-          </span>
-        </div>
-      )}
-
-      <Composer
-        ref={composer}
-        agent={agent}
-        memberId={teamMemberId}
-        away={wait?.kind === 'away' || items[items.length - 1]?.from === 'app'}
-        initialRef={initialRef}
-        pageRef={pageRef}
-        onClearContext={onClearContext}
-        onRefsChange={setComposerRefs}
-        autoFocus={autoFocus}
-        tray={<AttachTray agentId={agent?.id ?? null} />}
-        attach={<AttachButton agentId={agent?.id ?? null} />}
-        files={{ count: trayFiles.length, ready: trayState.ready, blocked: trayState.uploading || trayState.failed }}
-        onFiles={(files) => { if (agent) addChatFiles(agent.id, files, { pasted: true }); }}
-        onSend={({ text, refs, quoteOf }) => {
-          // Every file is uploaded (Send waits otherwise): they go with this message and leave the tray.
-          const attached = takeChatFiles(agentId);
-          if (!attached) return;
-          if (windowed) jumpToLatest();
-          sendAppChat(agentId, text, null, { refs, quoteOf, ...attached });
-          requestAnimationFrame(() => scrollToBottom(true));
-        }}
-      />
     </ChatDropZone>
   );
 }
 
-// ── Search ───────────────────────────────────────────────────────────────
-
-/** Search in this conversation: newest match first, Up for older, Down for newer, each brought into view. */
-function ThreadSearch({ agentId, onPick, onClose }: { agentId: string; onPick: (messageId: string) => void; onClose: () => void }) {
-  const [query, setQuery] = useState('');
-  const [found, setFound] = useState<{ q: string; hits: AppChatSearchHit[] } | null>(null);
-  const [index, setIndex] = useState(0);
-  const term = query.trim();
-  useEffect(() => {
-    if (term.length < 2) return;
-    const timer = window.setTimeout(() => {
-      workspaceApi<{ results: AppChatSearchHit[] }>(`/api/workspace/app-chat/search?q=${encodeURIComponent(term)}&agent_id=${agentId}`)
-        .then((data) => { setFound({ q: term, hits: data.results.filter((hit) => hit.agent.id === agentId) }); setIndex(0); if (data.results[0]) onPick(data.results[0].message.id); })
-        .catch(() => setFound({ q: term, hits: [] }));
-    }, 250);
-    return () => window.clearTimeout(timer);
-    // onPick is stable for this conversation; a new term searches again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [term, agentId]);
-  const hits = found?.q === term ? found.hits : [];
-  const go = (next: number) => {
-    if (!hits.length) return;
-    const at = (next + hits.length) % hits.length;
-    setIndex(at);
-    onPick(hits[at].message.id);
-  };
-  const status = term.length < 2 ? '' : found?.q !== term ? 'Searching' : hits.length ? `${index + 1} of ${hits.length}` : 'No matches';
-  return (
-    <div className="flex flex-shrink-0 items-center gap-1.5 border-b border-white/[0.06] px-3 py-2 sm:px-4">
-      <TextInput
-        aria-label="Search this conversation"
-        placeholder="Search this conversation"
-        value={query}
-        onChange={setQuery}
-        leftIcon={Search}
-        size="sm"
-        autoFocus
-        className="min-w-0 flex-1"
-        inputClassName="max-sm:text-base"
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') { event.preventDefault(); go(event.shiftKey ? index - 1 : index + 1); }
-          if (event.key === 'Escape') { event.preventDefault(); onClose(); }
-        }}
-      />
-      <span className="min-w-[4.5rem] text-right text-[11px] tabular-nums text-zinc-400" role="status" aria-live="polite">{status}</span>
-      <IconButton size="sm" icon={<ChevronUp />} label="Older match" disabled={hits.length < 2} onClick={() => go(index + 1)} />
-      <IconButton size="sm" icon={<ChevronDown />} label="Newer match" disabled={hits.length < 2} onClick={() => go(index - 1)} />
-      <IconButton size="sm" icon={<X />} label="Close search" onClick={onClose} />
-    </div>
-  );
+/** The records with a task's status as the app has it now (a task marked done reads done here at once). */
+function useLiveRefs(items: Record<string, AppChatRefItem>): Record<string, AppChatRefItem> {
+  const { allTasks } = useApp();
+  const statusKey = useMemo(() => {
+    const ids = new Set(Object.values(items).filter((item) => item.kind === 'task').map((item) => item.id));
+    if (!ids.size) return '';
+    return allTasks.filter((task) => ids.has(task.id.toLowerCase())).map((task) => `${task.id.toLowerCase()}=${task.status}`).sort().join('|');
+  }, [items, allTasks]);
+  return useMemo(() => {
+    if (!statusKey) return items;
+    const live = new Map(statusKey.split('|').map((pair) => pair.split('=') as [string, string]));
+    let out: Record<string, AppChatRefItem> | null = null;
+    for (const [id, status] of live) {
+      const item = items[id];
+      if (item && item.status !== status) (out ??= { ...items })[id] = { ...item, status };
+    }
+    return out ?? items;
+  }, [items, statusKey]);
 }
 
 // ── Pieces ───────────────────────────────────────────────────────────────
@@ -446,175 +594,88 @@ function DayLabel({ day }: { day: string }) {
   );
 }
 
-/** A line the app itself said (held, not available, asks its managers first). */
-function AppLine({ message, onNavigate }: { message: AppChatMessageView; onNavigate?: () => void }) {
+/** A line the app itself said (held, not available, asks its managers first); its link opens in place (a task beside the chat). */
+function AppLine({ message }: { message: AppChatMessageView }) {
   // With a link, the path on its last line is the link: the words alone are shown.
   const words = message.link ? noticeParts(message.text).text : message.text;
   return (
-    <p className="mx-auto max-w-[85%] text-center text-xs leading-relaxed text-zinc-400">
+    <p className="mx-auto max-w-[85%] text-center text-xs leading-relaxed text-zinc-400" data-message-id={message.id} data-from="app">
       {words}
       {message.link && (
         <>
           {' '}
-          <Link href={message.link.path} onClick={onNavigate} className="whitespace-nowrap font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-brand-500">
+          <a
+            href={message.link.path}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+              event.preventDefault();
+              openLink(message.link!.path);
+            }}
+            className="whitespace-nowrap font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-brand-500"
+          >
             {message.link.label}
-          </Link>
+          </a>
         </>
       )}
     </p>
   );
 }
 
-function Group({ from, messages, agent, onNavigate, onOpenRecord, onQuote, flash }: {
-  from: 'me' | 'agent'; messages: Item[]; agent: AppChatAgent | null; onNavigate?: () => void; onOpenRecord?: () => void; onQuote: (message: Item) => void; flash: string | null;
+/**
+ * Under your newest message, how it stands: the agent's typing bubble from
+ * Send until the answer lands, or one plain line when it cannot answer now.
+ * Owns the clock, so its ticks never redraw the thread; tells the thread
+ * the kind (the composer's away hint, keeping the bottom in view).
+ */
+function ThreadWait({ agent, items, workingUntil: until, onKind, onRetry }: {
+  agent: AppChatAgent;
+  items: readonly ThreadItem[];
+  workingUntil: string | null;
+  onKind: (kind: AppChatWait['kind'] | null) => void;
+  onRetry: () => void;
 }) {
-  const mine = from === 'me';
-  const last = messages[messages.length - 1];
-  const channel = messages.find((m) => m.provider !== 'app')?.provider ?? null;
-  return (
-    <div className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}>
-      {!mine && agent && <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" className="mb-5" />}
-      <div className={`flex min-w-0 max-w-[min(85%,44rem)] flex-col gap-1 ${mine ? 'items-end' : 'items-start'}`}>
-        {messages.map((message, index) => (
-          <Bubble
-            key={message.key}
-            message={message}
-            mine={mine}
-            first={index === 0}
-            last={index === messages.length - 1}
-            onNavigate={onNavigate}
-            onOpenRecord={onOpenRecord}
-            onQuote={message.delivery ? undefined : () => onQuote(message)}
-            flash={flash === message.id}
-          />
-        ))}
-        <GroupMeta mine={mine} last={last} channel={channel} agentName={agent?.name ?? null} />
-      </div>
-    </div>
-  );
+  const [now, setNow] = useState(() => Date.now());
+  const workingUntil = until ? Date.parse(until) : 0;
+  useEffect(() => {
+    if (!(workingUntil > Date.now())) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(workingUntil - Date.now() + 50, 60_000));
+    return () => window.clearTimeout(timer);
+  }, [workingUntil, now]);
+  const working = workingUntil > now;
+  const wait = useMemo(() => chatWait({ messages: items, working, agent, now }), [items, working, agent, now]);
+  // Unclaimed dots end APP_CHAT_UNCLAIMED_TYPING_MS after you send: one timer to that moment.
+  const newestMineAt = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].from === 'me') return items[i].at;
+    return null;
+  }, [items]);
+  useEffect(() => {
+    if (wait?.kind !== 'typing' || wait.claimed || !newestMineAt) return;
+    const left = Date.parse(newestMineAt) + APP_CHAT_UNCLAIMED_TYPING_MS - Date.now();
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, left) + 50);
+    return () => window.clearTimeout(timer);
+  }, [wait, newestMineAt]);
+  const kind = wait?.kind ?? null;
+  const report = useRef(onKind);
+  useLayoutEffect(() => { report.current = onKind; }, [onKind]);
+  useLayoutEffect(() => { report.current(kind); }, [kind]);
+  useEffect(() => () => report.current(null), []);
+  // When the dots go (the answer landed), they fade out for a moment rather than vanish.
+  const [leaving, setLeaving] = useState(false);
+  const [lastKind, setLastKind] = useState(kind);
+  if (kind !== lastKind) {
+    setLastKind(kind);
+    if (lastKind === 'typing' && !kind) setLeaving(true);
+  }
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = window.setTimeout(() => setLeaving(false), 160);
+    return () => window.clearTimeout(timer);
+  }, [leaving]);
+  if (wait) return <WaitRow agent={agent} wait={wait} onRetry={onRetry} />;
+  return leaving ? <TypingBubble agent={agent} claimed={false} leaving /> : null;
 }
 
-/** Under a group: who and when, the channel when it was not the app, and for your newest message how it stands. */
-function GroupMeta({ mine, last, channel, agentName }: { mine: boolean; last: Item; channel: string | null; agentName: string | null }) {
-  const state = last.delivery === 'sending' ? 'Sending'
-    : last.delivery === 'failed' ? (last.error === APP_CHAT_FILES_GONE ? `Not sent. ${APP_CHAT_FILES_GONE}.` : 'Not sent')
-      : mine && last.hold === 'approval' ? 'Needs approval'
-      : mine && last.status === 'not_sent' ? 'Not sent'
-        : mine && last.status === 'waiting' ? 'Sent'
-          : null;
-  return (
-    <div className={`flex items-center gap-1.5 px-1 text-[11px] text-zinc-500 ${mine ? 'flex-row-reverse' : ''}`}>
-      {!mine && agentName && <span className="font-medium text-zinc-400">{agentName}</span>}
-      <time dateTime={last.at} className="tabular-nums">{formatTime(last.at)}</time>
-      {channel && (
-        <span className="inline-flex items-center gap-1">
-          <ProviderLogo provider={channel} size="xs" decorative />
-          <span>via {chatProviderLabel(channel)}</span>
-        </span>
-      )}
-      {state && <span className={last.delivery === 'failed' || state === 'Not sent' ? 'text-red-300' : ''}>{state}</span>}
-      {last.delivery === 'failed' && (
-        <>
-          <button type="button" onClick={() => retryAppChat(last.key)} className="inline-flex items-center gap-1 rounded px-1 font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-            <RefreshCw size={11} aria-hidden="true" /> Retry
-          </button>
-          <button type="button" onClick={() => discardAppChat(last.key)} className="rounded px-1 text-zinc-400 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-            Remove
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
-const BUBBLE_MINE = 'bg-brand-500/[0.22] text-zinc-100 ring-1 ring-inset ring-brand-400/20';
-const BUBBLE_AGENT = 'bg-white/[0.05] text-zinc-200 ring-1 ring-inset ring-white/[0.07]';
-
-/** Your words that start with a quote: the quoted lines and the rest. */
-function splitQuote(text: string): { quote: string | null; rest: string } {
-  const match = /^((?:>.*(?:\n|$))+)\n?/.exec(text);
-  if (!match) return { quote: null, rest: text };
-  return { quote: match[1].split('\n').map((line) => line.replace(/^>\s?/, '')).join('\n').trim(), rest: text.slice(match[0].length) };
-}
-
-function Bubble({ message, mine, first, last, onNavigate, onOpenRecord, onQuote, flash }: {
-  message: Item; mine: boolean; first: boolean; last: boolean; onNavigate?: () => void; onOpenRecord?: () => void; onQuote?: () => void; flash: boolean;
-}) {
-  const questions = useOpenQuestions();
-  const pointsAt = useMemo(() => {
-    if (mine) return [];
-    const ids = new Set(idsIn(message.text));
-    return questions.filter((q) => ids.has(q.id.toLowerCase()));
-  }, [mine, message.text, questions]);
-  const questionIds = useMemo(() => new Set(pointsAt.map((q) => q.id.toLowerCase())), [pointsAt]);
-  const sheet = useActionSheet();
-  const longPress = useLongPress(sheet.show);
-  const actions = useMemo(() => messageActions({ onCopy: () => void copyText(message.text, 'Message copied'), onQuote }), [message.text, onQuote]);
-  const parts = useMemo(() => (mine ? splitQuote(message.text) : { quote: null, rest: message.text }), [mine, message.text]);
-  // A tight stack: the corners between bubbles of one group are small.
-  const shape = mine
-    ? `rounded-2xl ${first ? '' : 'rounded-tr-md'} ${last ? 'rounded-br-md' : 'rounded-br-md'}`
-    : `rounded-2xl ${first ? '' : 'rounded-tl-md'} ${last ? 'rounded-bl-md' : 'rounded-bl-md'}`;
-  const tags: AppChatRef[] = message.refs.length ? message.refs : message.context ? [{ ...message.context, agent_can_open: true }] : [];
-  return (
-    <div className="group/bubble flex min-w-0 max-w-full flex-col gap-1.5" data-message-id={message.id}>
-      {tags.length > 0 && first && <RefTags refs={tags} mine={mine} />}
-      <MessageFiles messageId={message.delivery ? null : message.id} files={message.attachments} mine={mine} />
-      {(message.text || !message.attachments.length) && <TimeBeside at={message.at} mine={mine} actions={message.delivery ? null : <HoverActions actions={actions} mine={mine} />}>
-        <div
-          tabIndex={0}
-          {...longPress}
-          className={`min-w-0 max-w-full select-text px-3.5 py-2 text-sm leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-brand-500 [-webkit-touch-callout:none] ${shape} ${mine ? BUBBLE_MINE : BUBBLE_AGENT} ${message.delivery === 'sending' ? 'opacity-70' : ''} ${message.delivery === 'failed' ? 'ring-red-400/40' : ''} ${flash ? 'chat-flash' : ''}`}
-        >
-          {parts.quote && (
-            <p className="mb-1.5 line-clamp-4 whitespace-pre-wrap rounded-lg bg-white/[0.08] px-2.5 py-1.5 text-xs text-zinc-300">{parts.quote}</p>
-          )}
-          {mine
-            ? <ChatMarkdown plain text={parts.rest} />
-            : <ChatMarkdown text={message.text} onNavigate={onNavigate} />}
-        </div>
-      </TimeBeside>}
-      {pointsAt.map((question) => (
-        <div key={question.id} className="w-full min-w-[260px] max-w-full">
-          <QuestionCard question={question} variant="card" dense />
-        </div>
-      ))}
-      {!mine && <RefCards text={message.text} skip={questionIds} onOpen={onOpenRecord ?? onNavigate} />}
-      {sheet.open && <ActionSheet text={message.text} actions={actions} onClose={sheet.close} />}
-    </div>
-  );
-}
-
-/** The exact time beside a bubble, and its actions, shown on hover or focus (never a native title). */
-const TimeBeside = forwardRef<HTMLDivElement, { at: string; mine: boolean; actions: ReactNode; children: ReactNode }>(function TimeBeside({ at, mine, actions, children }, ref) {
-  return (
-    <div ref={ref} className={`flex items-center gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
-      <div className="relative min-w-0 max-w-full">
-        {children}
-        {actions}
-      </div>
-      <time dateTime={at} className="hidden flex-shrink-0 whitespace-nowrap text-[11px] tabular-nums text-zinc-500 opacity-0 transition-opacity group-hover/bubble:opacity-100 group-focus-within/bubble:opacity-100 sm:block" aria-label={formatFull(at)}>
-        {formatTime(at)}
-      </time>
-    </div>
-  );
-});
-
-/** What your message was about, above it: one small tag per thing it pointed at. */
-function RefTags({ refs, mine }: { refs: AppChatRef[]; mine: boolean }) {
-  return (
-    <span className={`flex max-w-full flex-wrap gap-1 ${mine ? 'justify-end self-end' : 'self-start'}`}>
-      {refs.map((ref) => (
-        <span key={`${ref.kind}:${ref.id}`} className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-zinc-400">
-          <RefIcon kind={ref.kind} size={11} />
-          <span className="max-w-[12rem] truncate">{ref.name}</span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** The agent's typing bubble: fades and grows in, and fades out when it goes (TypingRow keeps it a moment for that). */
+/** The agent's typing bubble: fades and grows in, and fades out when it goes. */
 function TypingBubble({ agent, claimed, leaving = false }: { agent: AppChatAgent; claimed: boolean; leaving?: boolean }) {
   return (
     <div className={`${leaving ? 'chat-typing-out' : 'chat-typing-in'} mt-3 flex items-end gap-2`}>
@@ -636,11 +697,6 @@ const AWAY_WORDS: Record<Extract<AppChatWait, { kind: 'away' }>['why'], string> 
   offline: 'is offline right now',
 };
 
-/**
- * Under your newest message: the agent's typing bubble from the moment you
- * send until its answer lands, as in any messaging app; or, when it truly
- * cannot answer now, one plain line saying so (it answers when it is back).
- */
 function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatWait; onRetry: () => void }) {
   if (wait.kind === 'unanswered') {
     return (

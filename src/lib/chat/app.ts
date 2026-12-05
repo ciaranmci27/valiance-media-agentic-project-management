@@ -14,11 +14,13 @@ import { appChatFileViews, claimAppChatFiles, reuseAppChatFiles, signAppChatFile
 import { filesPreview } from './app-files-shared';
 import { chatProviderLabel, type ChatConnectionKind } from './types';
 import { guestPeerIds, isGuestReader } from '@/lib/team/guest-reach';
+import { taskPath } from '@/lib/task-path';
 import {
   APP_CHAT_AWAY_HOURLY_LIMIT, APP_CHAT_AWAY_MS, APP_CHAT_DEFAULT_EXAMPLES, APP_CHAT_PAGE, APP_CHAT_PROVIDER, APP_CHAT_REF_KINDS, APP_CHAT_REF_NAME_MAX, APP_CHAT_WORDS, APP_TYPING_LASTS_SECONDS,
-  type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchHit, type AppChatSendInput, type AppChatSettingsView,
-  type AppChatSummary, type AppChatThread, noticeParts,
+  type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchResult, type AppChatSendInput, type AppChatSettingsView,
+  type AppChatSummary, type AppChatThread, type AppChatThreadSince, noticeParts,
 } from './app-chat';
+import { chatPlainText, excerptInMessage, previewWords, quoteExcerpt, readStoredQuotes, refIdsIn, type StoredChatQuote } from './plain-text';
 
 /**
  * In-app chat, the server side (vocabulary in app-chat.ts). The app is one
@@ -71,6 +73,23 @@ const missingTable = (error: { code?: string; message?: string } | null | undefi
 const pending = () => new ApiError(503, 'SERVICE_UNAVAILABLE', 'In-app chat works once the database update 20261204950000_in_app_chat.sql is applied', {
   reason: 'migration_pending', migration: '20261204950000_in_app_chat.sql',
 });
+
+const quotesPending = () => new ApiError(503, 'SERVICE_UNAVAILABLE', 'Quotes work once the database update 20261206500000_chat_quotes.sql is applied', {
+  reason: 'migration_pending', migration: '20261206500000_chat_quotes.sql',
+});
+
+/** Whether chat_messages has quotes (20261206500000): a database not updated yet answers without them. Checked once, then again a minute later while missing. */
+let quotesColumn: { ok: boolean; at: number } | null = null;
+async function hasQuotes(service: SupabaseClient): Promise<boolean> {
+  if (quotesColumn && (quotesColumn.ok || Date.now() - quotesColumn.at < 60_000)) return quotesColumn.ok;
+  const { error } = await service.from('chat_messages').select('quotes').limit(1);
+  if (error && !missingColumn(error)) fail(error);
+  quotesColumn = { ok: !error, at: Date.now() };
+  return quotesColumn.ok;
+}
+
+/** The columns a message is read with: with quotes once the database has them. */
+const rowColumns = async (service: SupabaseClient) => ((await hasQuotes(service)) ? `${ROW_COLUMNS}, quotes` : ROW_COLUMNS);
 
 function fail(error: { code?: string; message?: string } | null | undefined): never {
   if (missingTable(error) || missingColumn(error) || missingAssistantSchema(error)) throw pending();
@@ -360,8 +379,8 @@ function readContext(value: unknown): AppChatContext | null {
 /** The messages among these rows whose managers were asked first: the app's ask-first line answers them. */
 const askedIn = (rows: Row[]) => new Set(rows.map((row) => (typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith(ASK_NOTICE) ? row.reply_to_id : null)).filter(Boolean) as string[]);
 
-function presentMessage(row: Row, connections: Map<string, { provider: string; kind: ChatConnectionKind }>, asked: Set<string> = new Set()): AppChatMessageView {
-  const notice = typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith(APP_NOTICE_PREFIX);
+/** Where your own message stands (null for anyone else's), and why the agent does not have it yet. */
+function statusOf(row: Row, asked: Set<string>): Pick<AppChatMessageView, 'status' | 'hold'> {
   const mine = row.direction === 'inbound';
   const status: AppChatMessageView['status'] = !mine ? null
     : row.status === 'replied' ? 'answered'
@@ -369,6 +388,16 @@ function presentMessage(row: Row, connections: Map<string, { provider: string; k
         : row.status === 'unrouted' && row.handled_at ? 'not_sent'
           : row.status === 'unanswered' ? 'unanswered'
             : 'waiting';
+  return { status, hold: !mine || row.status !== 'unrouted' ? null : !row.handled_at ? 'held' : asked.has(row.id) ? 'approval' : null };
+}
+
+const isNotice = (row: Row) => typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith(APP_NOTICE_PREFIX);
+
+function presentMessage(row: Row, connections: Map<string, { provider: string; kind: ChatConnectionKind }>, asked: Set<string> = new Set()): AppChatMessageView {
+  const notice = isNotice(row);
+  const mine = row.direction === 'inbound';
+  const { status, hold } = statusOf(row, asked);
+  const quotes = readStoredQuotes(row.quotes);
   const clientId = mine && typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith('app:c:') ? row.dedupe_key.split(':').slice(3).join(':') : null;
   return {
     id: row.id,
@@ -379,10 +408,11 @@ function presentMessage(row: Row, connections: Map<string, { provider: string; k
     at: row.created_at,
     provider: connections.get(row.connection_id)?.provider ?? 'unknown',
     status,
-    hold: !mine || row.status !== 'unrouted' ? null : !row.handled_at ? 'held' : asked.has(row.id) ? 'approval' : null,
+    hold,
     context: readContext(row.app_context),
     refs: readRefs(row.app_context),
-    quote_of: readQuoteOf(row.app_context),
+    quote_of: readQuoteOf(row.app_context) ?? quotes[0]?.message_id ?? null,
+    quotes,
     reply_to: !mine ? row.reply_to_id ?? null : null,
     client_id: clientId,
     attachments: appChatFileViews(row),
@@ -452,7 +482,7 @@ async function loadRefRecords(service: SupabaseClient, wanted: readonly AppChatR
   }
   for (const task of taskRows) {
     out.set(refKey('task', task.id), {
-      kind: 'task', id: task.id, name: String(task.title ?? ''), path: `/projects/${task.project_id}?task=${task.id}`, projectId: task.project_id,
+      kind: 'task', id: task.id, name: String(task.title ?? ''), path: taskPath(task.id), projectId: task.project_id,
       live: !task.deleted_at && projectLive(task.project_id), meta: projectById.get(task.project_id)?.name ?? null,
       status: task.status ?? null, dueDate: task.due_date ?? null, avatar: null,
     });
@@ -640,8 +670,21 @@ export async function listAppChatRefs(service: SupabaseClient, person: AppChatPe
     }
   }
 
-  const records = await loadRefRecords(service, wanted);
   const caps: Record<AppChatRefKind, number> = options.ids ? { task: 20, project: 20, initiative: 20, person: 20 } : (options.q ?? '').trim() ? REF_FOUND : REF_RECENT;
+  return { results: await refItems(service, person, wanted, caps, options.agentId ? agentAccess : undefined) };
+}
+
+/**
+ * These records as the picker and the cards show them, only those the person
+ * opens, in order, at most caps of each kind: each task with its first
+ * assignee. With agentAccess (undefined: no agent asked), whether that agent
+ * opens each one.
+ */
+async function refItems(service: SupabaseClient, person: AppChatPerson, wanted: readonly AppChatRefInput[], caps: Record<AppChatRefKind, number>, agentAccess?: AccessContext | null): Promise<AppChatRefItem[]> {
+  if (wanted.length === 0) return [];
+  // A guest (a client) sees only the people on their projects (lib/team/guest-reach).
+  const peers = isGuestReader(person.access) ? await guestPeerIds(service, person.access) : null;
+  const records = await loadRefRecords(service, wanted);
   const counts: Record<string, number> = {};
   const open = wanted.map((ref) => records.get(refKey(ref.kind, ref.id))).filter((record): record is RefRecord => {
     if (!record || !opensRef(person.access, person.channel, record)) return false;
@@ -665,15 +708,34 @@ export async function listAppChatRefs(service: SupabaseClient, person: AppChatPe
     }
   }
 
-  return {
-    results: open.map((record) => ({
-      kind: record.kind, id: record.id, name: record.name, path: record.path,
-      // A guest reads a person's name only, never their title or role.
-      meta: peers && record.kind === 'person' ? null : record.meta, status: record.status,
-      assignee: assignees.get(record.id) ?? null, due_date: record.dueDate, avatar: record.avatar,
-      agent_can_open: options.agentId ? opensRef(agentAccess, 'api', record) : null,
-    })),
-  };
+  return open.map((record) => ({
+    kind: record.kind, id: record.id, name: record.name, path: record.path,
+    // A guest reads a person's name only, never their title or role.
+    meta: peers && record.kind === 'person' ? null : record.meta, status: record.status,
+    assignee: assignees.get(record.id) ?? null, due_date: record.dueDate, avatar: record.avatar,
+    agent_can_open: agentAccess !== undefined ? opensRef(agentAccess, 'api', record) : null,
+  }));
+}
+
+/** The most records one page's ref_items names. */
+const REF_ITEMS_MAX = 100;
+
+/**
+ * Every record these messages point at (links and bare ids in their text)
+ * that the person opens, by id, for the thread's ref_items: one batched
+ * read per kind, never one per message. What they can't open is left out.
+ */
+async function refItemsFor(service: SupabaseClient, person: AppChatPerson, rows: readonly Row[]): Promise<Record<string, AppChatRefItem>> {
+  const ids: string[] = [];
+  for (const row of rows) {
+    if (isNotice(row)) continue;
+    for (const id of refIdsIn(row.text ?? '')) if (!ids.includes(id)) ids.push(id);
+    if (ids.length >= REF_ITEMS_MAX) break;
+  }
+  const wanted = ids.slice(0, REF_ITEMS_MAX).flatMap((id) => APP_CHAT_REF_KINDS.map((kind) => ({ kind, id })));
+  const all = { task: REF_ITEMS_MAX, project: REF_ITEMS_MAX, initiative: REF_ITEMS_MAX, person: REF_ITEMS_MAX };
+  const items = await refItems(service, person, wanted, all);
+  return Object.fromEntries(items.map((item) => [item.id, item]));
 }
 
 // ── Reads ────────────────────────────────────────────────────────────────
@@ -692,7 +754,7 @@ export async function listAppChats(service: SupabaseClient, person: AppChatPerso
   // The newest messages with these agents, to find each one's last message.
   const last = new Map<string, AppChatMessageView>();
   if (ids.length) {
-    const { data, error } = await service.from('chat_messages').select(ROW_COLUMNS).eq('member_id', person.id).in('agent_id', ids)
+    const { data, error } = await service.from('chat_messages').select(await rowColumns(service)).eq('member_id', person.id).in('agent_id', ids)
       .order('created_at', { ascending: false }).limit(Math.min(40 * ids.length, 1000));
     if (error) fail(error);
     const direct = await directRequestsOf(service, (data ?? []) as Row[], connections);
@@ -706,7 +768,7 @@ export async function listAppChats(service: SupabaseClient, person: AppChatPerso
     const message = last.get(agent.id);
     return {
       agent,
-      last_message: message ? { text: (message.text || filesPreview(message.attachments)).slice(0, 200), from: message.from === 'me' ? 'me' : 'agent', at: message.at, provider: message.provider, status: message.status } : null,
+      last_message: message ? { text: (previewWords(message) || filesPreview(message.attachments)).slice(0, 200), from: message.from === 'me' ? 'me' : 'agent', at: message.at, provider: message.provider, status: message.status } : null,
       unread: unread.get(agent.id) ?? 0,
       read_at: timelines.get(agent.id)?.read_at ?? null,
     };
@@ -774,7 +836,7 @@ function examplesFor(row: Row, kind: 'assistant' | 'company'): string[] {
 }
 
 /** One timeline: the person's messages with an agent across channels, newest page first (before: a message id to page back from). */
-export async function getAppThread(service: SupabaseClient, person: AppChatPerson, agentId: string, options: { before?: string | null; limit?: number; around?: string | null } = {}): Promise<AppChatThread | AppChatAroundPage> {
+export async function getAppThread(service: SupabaseClient, person: AppChatPerson, agentId: string, options: { before?: string | null; limit?: number; around?: string | null; since?: string | null } = {}): Promise<AppChatThread | AppChatAroundPage | AppChatThreadSince> {
   assertAppPerson(person);
   const [target, reachable, timelines, appIds, connections] = await Promise.all([
     agentFor(service, person.id, agentId).catch(async (error) => {
@@ -791,8 +853,9 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
     if (!(any ?? []).length) throw notFound('Agent');
   }
   if (options.around) return aroundPage(service, person, agentId, options.around, { target, timelines, appIds, connections });
+  if (options.since) return sinceChanges(service, person, agentId, options.since, { target, timelines, appIds, connections });
   const limit = Math.min(Math.max(options.limit ?? APP_CHAT_PAGE, 1), 100);
-  let query = service.from('chat_messages').select(ROW_COLUMNS).eq('member_id', person.id).eq('agent_id', agentId);
+  let query = service.from('chat_messages').select(await rowColumns(service)).eq('member_id', person.id).eq('agent_id', agentId);
   if (options.before) {
     if (!UUID.test(options.before)) throw notFound('Message');
     const { data: anchor } = await service.from('chat_messages').select('created_at, member_id').eq('id', options.before).maybeSingle();
@@ -809,7 +872,7 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   const working = await workingUntil(service, person.id, [agentId], appIds, timelines);
   const [agent] = await presentAgents(service, [target], working);
   const messages = page.reverse().map((row) => presentMessage(row, connections, asked));
-  await signAppChatFiles(service, person, page, messages);
+  const [refs] = await Promise.all([refItemsFor(service, person, page), signAppChatFiles(service, person, page, messages)]);
   return {
     agent,
     messages,
@@ -817,6 +880,59 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
     read_at: timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
     examples: examplesFor(target.row, target.kind),
+    ref_items: refs,
+  };
+}
+
+/** How far back your own messages' statuses go on a since= read. */
+const SINCE_STATUS_MS = 24 * 3600_000;
+
+/**
+ * What changed since the newest message the client has (since=, its at):
+ * the messages at or after it (merged by id; more than a page answers
+ * has_gap instead), your own messages of the last day with their status and
+ * hold now, the agent, read_at and working_until. Cheap on purpose: an
+ * agent's typing changes only the timeline row, and live sync refreshes an
+ * open conversation with this, never the whole page.
+ */
+async function sinceChanges(service: SupabaseClient, person: AppChatPerson, agentId: string, since: string, at: {
+  target: { row: Row; kind: 'assistant' | 'company' }; timelines: Map<string, Row>; appIds: string[]; connections: Map<string, { provider: string; kind: ChatConnectionKind }>;
+}): Promise<AppChatThreadSince> {
+  const sinceMs = Date.parse(since);
+  if (!Number.isFinite(sinceMs)) throw new ApiError(422, 'VALIDATION_ERROR', 'since is a time (ISO 8601), the newest message you have', { reason: 'invalid_since' });
+  const sinceIso = new Date(sinceMs).toISOString();
+  const dayAgo = new Date(Math.min(Date.now(), sinceMs) - SINCE_STATUS_MS).toISOString();
+  const columns = await rowColumns(service);
+  const [newer, mine] = await Promise.all([
+    service.from('chat_messages').select(columns).eq('member_id', person.id).eq('agent_id', agentId).gte('created_at', sinceIso)
+      .order('created_at', { ascending: true }).order('id', { ascending: true }).limit(APP_CHAT_PAGE * 2 + 1),
+    // Your own messages of the last day (their status can still change), and the app's ask-first lines that say why one waits.
+    service.from('chat_messages').select('id, connection_id, direction, status, created_at, member_id, agent_id, is_request, is_direct, reply_to_id, handled_at, dedupe_key')
+      .eq('member_id', person.id).eq('agent_id', agentId).gte('created_at', dayAgo)
+      .or(`direction.eq.inbound,dedupe_key.like."${ASK_NOTICE}*"`)
+      .order('created_at', { ascending: false }).limit(APP_CHAT_PAGE * 2),
+  ]);
+  if (newer.error) fail(newer.error);
+  if (mine.error) fail(mine.error);
+  const direct = await directRequestsOf(service, (newer.data ?? []) as Row[], at.connections);
+  const rows = ((newer.data ?? []) as Row[]).filter((row) => inTimeline(row, at.connections, direct));
+  const hasGap = rows.length > APP_CHAT_PAGE || (newer.data ?? []).length > APP_CHAT_PAGE * 2;
+  const page = hasGap ? [] : rows;
+  const own = (mine.data ?? []) as Row[];
+  const asked = askedIn([...own, ...page]);
+  const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines);
+  const [agent] = await presentAgents(service, [at.target], working);
+  const messages = page.map((row) => presentMessage(row, at.connections, asked));
+  const [refs] = await Promise.all([refItemsFor(service, person, page), signAppChatFiles(service, person, page, messages)]);
+  return {
+    agent,
+    messages,
+    has_gap: hasGap,
+    statuses: own.filter((row) => row.direction === 'inbound' && inTimeline(row, at.connections, new Set()))
+      .map((row) => ({ id: row.id as string, ...statusOf(row, asked) })),
+    read_at: at.timelines.get(agentId)?.read_at ?? null,
+    working_until: working.get(agentId) ?? null,
+    ref_items: refs,
   };
 }
 
@@ -832,11 +948,12 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
   target: { row: Row; kind: 'assistant' | 'company' }; timelines: Map<string, Row>; appIds: string[]; connections: Map<string, { provider: string; kind: ChatConnectionKind }>;
 }): Promise<AppChatAroundPage> {
   if (!UUID.test(messageId)) throw notFound('Message');
-  const { data: anchorData, error: anchorError } = await service.from('chat_messages').select(ROW_COLUMNS).eq('id', messageId).maybeSingle();
+  const columns = await rowColumns(service);
+  const { data: anchorData, error: anchorError } = await service.from('chat_messages').select(columns).eq('id', messageId).maybeSingle();
   if (anchorError) fail(anchorError);
   const anchor = anchorData as Row | null;
   if (!anchor || anchor.member_id !== person.id || anchor.agent_id !== agentId) throw notFound('Message');
-  const base = () => service.from('chat_messages').select(ROW_COLUMNS).eq('member_id', person.id).eq('agent_id', agentId);
+  const base = () => service.from('chat_messages').select(columns).eq('member_id', person.id).eq('agent_id', agentId);
   const [older, newer] = await Promise.all([
     base().lt('created_at', anchor.created_at).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(AROUND_BEFORE * 2 + 1),
     base().gte('created_at', anchor.created_at).neq('id', anchor.id).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(AROUND_AFTER * 2 + 1),
@@ -853,7 +970,7 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
   const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines);
   const [agent] = await presentAgents(service, [at.target], working);
   const messages = rows.map((row) => presentMessage(row, at.connections, asked));
-  await signAppChatFiles(service, person, rows, messages);
+  const [refs] = await Promise.all([refItemsFor(service, person, rows), signAppChatFiles(service, person, rows, messages)]);
   return {
     agent,
     messages,
@@ -862,36 +979,76 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
     read_at: at.timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
     examples: examplesFor(at.target.row, at.target.kind),
+    ref_items: refs,
   };
 }
 
-/** Searches the person's own messages and the answers to them, across agents and channels, newest first. */
-export async function searchAppChat(service: SupabaseClient, person: AppChatPerson, q: string, options: { agentId?: string | null } = {}): Promise<{ results: AppChatSearchHit[] }> {
+/** Search reads at most this many newest candidates that match in SQL, then confirms each on its plain text. */
+const SEARCH_CANDIDATES = 2000;
+const SEARCH_PAGE = 1000;
+/** At most this many matching ids go back (hits); results shows the first SEARCH_RESULTS. */
+const SEARCH_HITS = 500;
+const SEARCH_RESULTS = 30;
+const SEARCH_COLUMNS = 'id, connection_id, direction, created_at, agent_id, is_request, is_direct, reply_to_id, dedupe_key, text';
+
+/**
+ * Searches the person's own messages and the answers to them, across agents
+ * and channels (or with one agent), newest first, on what a person reads:
+ * the plain text of each message and the replies under its quotes, never a
+ * link's target. SQL narrows (ilike on text and quote_notes, the newest
+ * SEARCH_CANDIDATES), then each candidate is confirmed on chatPlainText, so
+ * a word only in a URL never matches; total counts the confirmed ones.
+ * Case insensitive; accents are matched as typed.
+ */
+export async function searchAppChat(service: SupabaseClient, person: AppChatPerson, q: string, options: { agentId?: string | null } = {}): Promise<AppChatSearchResult> {
   assertAppPerson(person);
-  const term = q.trim().slice(0, 100);
-  if (term.length < 2) return { results: [] };
-  if (options.agentId && !UUID.test(options.agentId)) return { results: [] };
-  const pattern = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const empty: AppChatSearchResult = { results: [], hits: [], total: 0 };
+  const term = q.replace(/\s+/g, ' ').trim().slice(0, 100);
+  if (term.length < 2) return empty;
+  if (options.agentId && !UUID.test(options.agentId)) return empty;
+  // The SQL pattern only narrows: each word in order, anything between (Markdown marks, other words); characters PostgREST reserves read as anything.
+  const words = term.replace(/[,()"\\%_*:]/g, ' ').split(' ').filter(Boolean);
+  const pattern = `%${words.join('%')}%`;
+  const quotes = await hasQuotes(service);
   const connections = await allConnections(service);
-  let query = service.from('chat_messages').select(ROW_COLUMNS).eq('member_id', person.id);
-  query = options.agentId ? query.eq('agent_id', options.agentId) : query.not('agent_id', 'is', null);
-  const { data, error } = await query
-    .ilike('text', pattern).order('created_at', { ascending: false }).limit(60);
-  if (error) fail(error);
-  const direct = await directRequestsOf(service, (data ?? []) as Row[], connections);
-  const rows = ((data ?? []) as Row[]).filter((row) => inTimeline(row, connections, direct)).slice(0, 30);
-  const agentIds = [...new Set(rows.map((row) => row.agent_id as string))];
+  const page = (from: number) => {
+    let query = service.from('chat_messages').select(quotes ? `${SEARCH_COLUMNS}, quotes` : SEARCH_COLUMNS).eq('member_id', person.id);
+    query = options.agentId ? query.eq('agent_id', options.agentId) : query.not('agent_id', 'is', null);
+    query = quotes ? query.or(`text.ilike.${pattern},quote_notes.ilike.${pattern}`) : query.ilike('text', pattern);
+    return query.order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, from + SEARCH_PAGE - 1);
+  };
+  // Read in pages of SEARCH_PAGE: PostgREST answers at most 1000 rows a request by default (max-rows).
+  const candidates: Row[] = [];
+  const seen = new Set<string>();
+  for (let from = 0; from < SEARCH_CANDIDATES; from += SEARCH_PAGE) {
+    const { data, error } = await page(from);
+    if (error) fail(error);
+    const rows = (data ?? []) as unknown as Row[];
+    // A message written between the two reads shifts the second by one: never count a row twice.
+    for (const row of rows) if (!seen.has(row.id)) { seen.add(row.id); candidates.push(row); }
+    if (rows.length < SEARCH_PAGE) break;
+  }
+  const direct = await directRequestsOf(service, candidates, connections);
+  const needle = term.toLowerCase();
+  const confirmed = candidates.filter((row) => inTimeline(row, connections, direct)
+    && `${chatPlainText(row.text)}\n${readStoredQuotes(row.quotes).map((quote) => chatPlainText(quote.note)).join('\n')}`.toLowerCase().includes(needle));
+  const shown = confirmed.slice(0, SEARCH_RESULTS);
+  const agentIds = [...new Set(shown.map((row) => row.agent_id as string))];
   const { data: agents } = agentIds.length ? await service.from('team_members').select('id, name, avatar, delegate_of').in('id', agentIds) : { data: [] };
   const byId = new Map(((agents ?? []) as Row[]).map((row) => [row.id as string, row]));
   return {
-    results: rows.filter((row) => byId.has(row.agent_id)).map((row) => {
+    results: shown.filter((row) => byId.has(row.agent_id)).map((row) => {
       const agent = byId.get(row.agent_id)!;
-      const message = presentMessage(row, connections);
       return {
         agent: { id: agent.id, name: agent.name, avatar: agent.avatar || null, avatar_tone: null, kind: agent.delegate_of ? 'assistant' : 'company' },
-        message: { id: message.id, from: message.from, text: message.text, at: message.at, provider: message.provider },
+        message: {
+          id: row.id, from: isNotice(row) ? 'app' : row.direction === 'inbound' ? 'me' : 'agent', text: previewWords(row),
+          at: row.created_at, provider: connections.get(row.connection_id)?.provider ?? 'unknown',
+        },
       };
     }),
+    hits: confirmed.slice(0, SEARCH_HITS).map((row) => ({ id: row.id as string, at: row.created_at as string, agent_id: row.agent_id as string })),
+    total: confirmed.length,
   };
 }
 
@@ -899,7 +1056,9 @@ export async function searchAppChat(service: SupabaseClient, person: AppChatPers
 
 /**
  * The person has this conversation on screen now (a heartbeat, kept out of
- * live sync), and unless seen_only, has read everything in it up to now.
+ * live sync), and unless seen_only, has read everything in it up to now:
+ * reading is seeing too, so one call on opening is enough. When it was read
+ * past its newest message already, nothing is written (read_at stays).
  */
 export async function markAppChatRead(service: SupabaseClient, person: AppChatPerson, agentId: string, seenOnly = false): Promise<{ agent_id: string; read_at: string | null; seen_at: string }> {
   assertAppPerson(person);
@@ -909,12 +1068,13 @@ export async function markAppChatRead(service: SupabaseClient, person: AppChatPe
   const now = new Date().toISOString();
   const { error: seenError } = await service.from('app_chat_settings').upsert({ member_id: person.id, seen_agent_id: agentId, seen_at: now, updated_at: now }, { onConflict: 'member_id' });
   if (seenError) fail(seenError);
-  let readAt: string | null = null;
-  if (seenOnly) {
-    const { data: existing, error: readError } = await service.from('chat_timelines').select('read_at').eq('member_id', person.id).eq('agent_id', agentId).maybeSingle();
-    if (readError) fail(readError);
-    readAt = (existing as Row | null)?.read_at ?? null;
-  } else {
+  const { data: existing, error: readError } = await service.from('chat_timelines').select('read_at, last_message_at').eq('member_id', person.id).eq('agent_id', agentId).maybeSingle();
+  if (readError) fail(readError);
+  let readAt: string | null = (existing as Row | null)?.read_at ?? null;
+  const lastAt: string | null = (existing as Row | null)?.last_message_at ?? null;
+  // Read already past the newest message: nothing to write. A write touches the timeline, which live sync echoes to every open screen.
+  const upToDate = !!readAt && (!lastAt || Date.parse(readAt) >= Date.parse(lastAt));
+  if (!seenOnly && !upToDate) {
     const { error } = await service.from('chat_timelines').upsert({ member_id: person.id, agent_id: agentId, read_at: now, updated_at: now }, { onConflict: 'member_id,agent_id' });
     if (error) fail(error);
     readAt = now;
@@ -931,7 +1091,7 @@ async function resolveContext(service: SupabaseClient, person: AppChatPerson, in
     const { data } = await service.from('tasks').select('id, title, project_id').eq('id', input.task_id).is('deleted_at', null).maybeSingle();
     const task = data as Row | null;
     if (!task) throw notFound('Task');
-    return { kind: 'task', id: task.id, name: String(task.title ?? '').slice(0, 200), path: `/projects/${task.project_id}/tasks/${task.id}` };
+    return { kind: 'task', id: task.id, name: String(task.title ?? '').slice(0, 200), path: taskPath(task.id) };
   }
   const ok = await accessAllowsEntity(service, person.access, person.id, 'project', input.project_id, person.channel);
   if (!ok) throw notFound('Project');
@@ -950,6 +1110,69 @@ async function resolveQuote(service: SupabaseClient, person: AppChatPerson, agen
   const row = data as Row | null;
   if (!row || row.member_id !== person.id || row.agent_id !== agentId) throw notFound('Message');
   return row.id as string;
+}
+
+const quoteNotHere = (index: number) => new ApiError(422, 'VALIDATION_ERROR', 'That quote is not in this conversation', { reason: 'quote_not_found', index });
+
+/** The most a message's quotes may take as stored text (chat_messages_quotes_check, 20261206500000_chat_quotes.sql). */
+const QUOTES_STORED_MAX = 40000;
+const quotesTooLong = () => new ApiError(422, 'VALIDATION_ERROR', 'These quotes are too long to send together: shorten the quotes or the replies under them', { reason: 'quotes_too_long' });
+const codePoints = (text: string) => [...text].length;
+/** How long a value is as Postgres prints jsonb (quotes::text): ", " and ": " between parts, strings escaped as JSON, length in characters. */
+function jsonbTextLength(value: unknown): number {
+  const joined = (parts: number[]) => 2 + parts.reduce((sum, n) => sum + n, 0) + Math.max(0, parts.length - 1) * 2;
+  if (Array.isArray(value)) return joined(value.map(jsonbTextLength));
+  if (value && typeof value === 'object') {
+    return joined(Object.entries(value).filter(([, v]) => v !== undefined).map(([key, v]) => codePoints(JSON.stringify(key)) + 2 + jsonbTextLength(v)));
+  }
+  return codePoints(JSON.stringify(value) ?? 'null');
+}
+
+/**
+ * What a new message quotes, checked: each quoted message is in this
+ * person's own conversation with this agent (their timeline: never a
+ * channel others read, never a line the app said), and each excerpt is in
+ * that message by its match key; else 422 quote_not_found, the same for a
+ * message that does not exist, so nobody learns what exists. Nothing of a
+ * message they can't see is ever stored. The quote keeps who wrote it.
+ */
+async function resolveQuotes(service: SupabaseClient, person: AppChatPerson, agent: Row, quotes: NonNullable<AppChatSendInput['quotes']>): Promise<StoredChatQuote[]> {
+  const ids = [...new Set(quotes.map((quote) => quote.message_id.toLowerCase()))];
+  const { data, error } = await service.from('chat_messages').select('id, connection_id, direction, member_id, agent_id, is_request, is_direct, reply_to_id, dedupe_key, text').in('id', ids);
+  if (error) fail(error);
+  const rows = (data ?? []) as Row[];
+  const connections = await allConnections(service);
+  const direct = await directRequestsOf(service, rows, connections);
+  const byId = new Map(rows.map((row) => [String(row.id).toLowerCase(), row]));
+  const mine = rows.some((row) => row.direction === 'inbound') ? await personName(service, person.id) : '';
+  return quotes.map((quote, index) => {
+    const source = byId.get(quote.message_id.toLowerCase());
+    if (!source || source.member_id !== person.id || source.agent_id !== agent.id || isNotice(source)
+      || !inTimeline(source, connections, direct) || !excerptInMessage(quote.excerpt, source.text, source.direction === 'inbound')) throw quoteNotHere(index);
+    const from = source.direction === 'inbound' ? 'me' as const : 'agent' as const;
+    return { message_id: source.id as string, excerpt: quote.excerpt, note: quote.note, from, author: from === 'me' ? mine : String(agent.name ?? 'Agent') };
+  });
+}
+
+/**
+ * An older client's quote_of, as one quote of the whole message with no
+ * reply of its own: its words leave the text (the old client pasted them
+ * as "> " lines at the top) so the agent reads them once. Null when the
+ * message has no words to quote (blanked, or files only).
+ */
+async function legacyQuote(service: SupabaseClient, person: AppChatPerson, agent: Row, quoteOf: string, text: string): Promise<{ quote: StoredChatQuote; text: string } | null> {
+  const { data, error } = await service.from('chat_messages').select('id, direction, text, dedupe_key').eq('id', quoteOf).maybeSingle();
+  if (error) fail(error);
+  const source = data as Row | null;
+  const excerpt = source && !isNotice(source) ? quoteExcerpt(chatPlainText(source.text)) : '';
+  if (!source || !excerpt) return null;
+  const from = source.direction === 'inbound' ? 'me' as const : 'agent' as const;
+  const pasted = /^(?:\s{0,3}>[^\n]*(?:\n|$))+\s*/.exec(text);
+  const rest = pasted ? text.slice(pasted[0].length).trim() : text;
+  return {
+    quote: { message_id: source.id as string, excerpt, note: '', from, author: from === 'me' ? await personName(service, person.id) : String(agent.name ?? 'Agent') },
+    text: rest || text,
+  };
 }
 
 async function personName(service: SupabaseClient, id: string): Promise<string> {
@@ -984,10 +1207,20 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   assertAppPerson(person);
   const target = await agentFor(service, person.id, input.agent_id);
   const kind: ChatConnectionKind = target.kind === 'assistant' ? 'personal' : 'company';
-  const [connection, context, refs, quoteOf, modules] = await Promise.all([
+  const quotesReady = await hasQuotes(service);
+  if (input.quotes?.length && !quotesReady) throw quotesPending();
+  const [connection, context, refs, legacyQuoteOf, quoted, modules] = await Promise.all([
     appConnection(service, kind), resolveContext(service, person, input.context), resolveRefs(service, person, input.refs, target.row.id),
-    resolveQuote(service, person, target.row.id, input.quote_of), enabledModuleSet(service),
+    resolveQuote(service, person, target.row.id, input.quote_of), input.quotes?.length ? resolveQuotes(service, person, target.row, input.quotes) : Promise.resolve(null),
+    enabledModuleSet(service),
   ]);
+  // An older client's quote_of becomes one quote once the database has quotes; before, it is stored as it always was.
+  const legacy = legacyQuoteOf && quotesReady ? await legacyQuote(service, person, target.row, legacyQuoteOf, input.text) : null;
+  const quotes = quoted ?? (legacy ? [legacy.quote] : null);
+  const text = legacy ? legacy.text : input.text;
+  const quoteOf = legacy ? null : legacyQuoteOf;
+  // The database holds at most QUOTES_STORED_MAX characters of quotes; escaping (a control character takes six) can take what the API accepts past it.
+  if (quotes?.length && jsonbTextLength(quotes) > QUOTES_STORED_MAX) throw quotesTooLong();
   // The context as the agent may read it: the same check as each ref (a ref of the same record already says).
   const contextOpen = !context ? false
     : refs.find((ref) => ref.kind === context.kind && ref.id === context.id)?.agent_can_open
@@ -997,8 +1230,9 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   const connections = await allConnections(service);
   const dedupe = input.client_id ? `app:c:${person.id}:${input.client_id}` : null;
 
+  const columns = await rowColumns(service);
   if (dedupe) {
-    const { data: seen } = await service.from('chat_messages').select(ROW_COLUMNS).eq('connection_id', connection.id).eq('dedupe_key', dedupe).maybeSingle();
+    const { data: seen } = await service.from('chat_messages').select(columns).eq('connection_id', connection.id).eq('dedupe_key', dedupe).maybeSingle();
     if (seen) {
       const again = seen as Row;
       const { data: notice } = again.status === 'unrouted' && again.handled_at
@@ -1012,19 +1246,22 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   // Files are taken into the app's storage before the message exists, so the agent hears it with them.
   // Try again holds the earlier message's stored files instead.
   const files = input.retry_of ? await reuseAppChatFiles(service, person.id, target.row.id, input.retry_of) : await claimAppChatFiles(service, person.id, input.files);
-  if (!input.text && files.length === 0) throw new ApiError(422, 'VALIDATION_ERROR', 'Write a message or attach a file', { reason: 'empty' });
+  if (!text && files.length === 0 && !quotes?.some((quote) => quote.note)) throw new ApiError(422, 'VALIDATION_ERROR', 'Write a message or attach a file', { reason: 'empty' });
   const base: Row = {
     ...(files.length ? { attachments: files } : {}),
     connection_id: connection.id, direction: 'inbound', conversation_id: conversationId, thread_id: null,
     external_user_id: person.id, member_id: person.id, agent_id: target.row.id, is_direct: true, is_request: true,
-    route: kind === 'company' ? 'direct' : null, text: input.text, dedupe_key: dedupe, ...(appContext ? { app_context: appContext } : {}),
+    route: kind === 'company' ? 'direct' : null, text, dedupe_key: dedupe, ...(appContext ? { app_context: appContext } : {}),
+    ...(quotes?.length ? { quotes } : {}),
   };
   const record = async (fields: Row): Promise<Row> => {
-    const { data, error } = await service.from('chat_messages').insert({ ...base, ...fields }).select(ROW_COLUMNS).single();
+    const { data, error } = await service.from('chat_messages').insert({ ...base, ...fields }).select(columns).single();
     if (error?.code === '23505' && dedupe) {
-      const { data: raced } = await service.from('chat_messages').select(ROW_COLUMNS).eq('connection_id', connection.id).eq('dedupe_key', dedupe).single();
+      const { data: raced } = await service.from('chat_messages').select(columns).eq('connection_id', connection.id).eq('dedupe_key', dedupe).single();
       return raced as Row;
     }
+    // Checked before files were claimed; the database's own check answers the same, never a 500.
+    if (error?.code === '23514' && /quotes/.test(`${error.message ?? ''} ${(error as { details?: string }).details ?? ''}`)) throw quotesTooLong();
     if (error) fail(error);
     return data as Row;
   };
@@ -1070,7 +1307,7 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   const row = await record({ status: 'pending' });
   await deliver(service, row.id, target.row.id, modules.has('webhooks'), { legacy: kind === 'personal', request: true });
   if (quiet) await appNotice(service, at(row), quiet, `quiet:${person.id}:${target.row.id}:${spell}`);
-  const { data: fresh } = await service.from('chat_messages').select(ROW_COLUMNS).eq('id', row.id).maybeSingle();
+  const { data: fresh } = await service.from('chat_messages').select(columns).eq('id', row.id).maybeSingle();
   return { message: presentMessage((fresh as Row | null) ?? row, connections), delivery: 'sent', notice: quiet };
 }
 

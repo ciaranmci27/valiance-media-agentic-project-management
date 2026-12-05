@@ -12,13 +12,17 @@ import { appChatsRead } from '@/lib/reads';
 import type { AppChatContext } from '@/lib/chat/app-chat';
 import { OPEN_ASK_EVENT, type OpenAskDetail } from '@/lib/chat/app-chat-client';
 import { isAskShortcut } from '@/lib/chat/app-chat';
+import { taskIdFromHref } from '@/lib/panels';
+import { taskPath } from '@/lib/task-path';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
+import { closeTopPanel } from '@/components/ui/panel-stack';
 import { PanelHeader } from '@/components/ui/PanelHeader';
 import { IconButton } from '@/components/ui/IconButton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ICONS } from '@/lib/icons';
 import { AgentChooser, AgentSwitcher } from './AgentChooser';
 import { ChatThread } from './ChatThread';
+import type { ChatPrefill } from './Composer';
 
 /** The agent last talked to, per browser (AI > Chats opens it on a wide screen). */
 const LAST_AGENT_KEY = 'pm.ask.agent';
@@ -44,7 +48,11 @@ export const ASK_STATE_EVENT = 'pm:ask-state';
  * otherwise on the conversation, whose title is the agent with Switch (back
  * to the chooser). Opened from a task or project it carries "About: <name>"
  * (removable) with the next message. "Open full chat" goes to AI > Chats.
- * Mounted once in the app shell.
+ * Mounted once in the app shell. It is a 'chat' panel in the panel stack:
+ * a record opened from it (or the task it was opened from) shows beside it
+ * from 1024px, or over it with a back control narrower; opening something
+ * never closes it. With it open, Cmd+J (Alt+J) moves focus to its message
+ * box, and pressed again from there closes it.
  */
 export function AskHost() {
   const { access } = useAuth();
@@ -58,13 +66,16 @@ export function AskHost() {
   const [choosing, setChoosing] = useState(false);
   const [context, setContext] = useState<AppChatContext | null>(null);
   const [pageContext, setPageContext] = useState<AppChatContext | null>(null);
+  // Words to put in the box (openAsk's text): used once, by the conversation that opens next.
+  const [prefill, setPrefill] = useState<ChatPrefill | null>(null);
 
   /** What the page on screen is about: the open task, else the project. */
   const routeContext = useCallback((): AppChatContext | null => {
-    const taskId = searchParams.get('task') ?? pathname.match(/^\/projects\/[^/]+\/tasks\/([0-9a-f-]{36})/i)?.[1] ?? null;
+    // The task peek on any page (?task=), else a task's own page (/tasks/<id>).
+    const taskId = searchParams.get('task') ?? taskIdFromHref(pathname);
     if (taskId) {
       const task = allTasks.find((t) => t.id === taskId);
-      if (task) return { kind: 'task', id: task.id, name: task.title, path: `/projects/${task.project_id}?task=${task.id}` };
+      if (task) return { kind: 'task', id: task.id, name: task.title, path: taskPath(task.id) };
     }
     const projectId = pathname.match(/^\/projects\/([0-9a-f-]{36})/i)?.[1] ?? null;
     const project = projectId ? getProject(projectId) : null;
@@ -76,8 +87,9 @@ export function AskHost() {
     // Opened from a task or project (Ask AI): it is already added. Otherwise the page on screen is offered.
     const given = detail.context;
     const task = given?.kind === 'task' ? allTasks.find((t) => t.id === given.id) : null;
-    setContext(given ? { ...given, path: given.kind === 'task' ? (task ? `/projects/${task.project_id}?task=${task.id}` : '') : `/projects/${given.id}` } : null);
+    setContext(given ? { ...given, path: given.kind === 'task' ? (task ? taskPath(task.id) : '') : `/projects/${given.id}` } : null);
     setPageContext(given === null ? null : routeContext());
+    setPrefill(detail.text?.trim() ? { text: detail.text.trim(), n: Date.now() } : null);
     if (detail.choose) {
       if (detail.agentId) setAgentId(detail.agentId);
       setChoosing(true);
@@ -99,8 +111,12 @@ export function AskHost() {
       if (!isAskShortcut(event, isMacPlatform())) return;
       if (!enabled || pathname.startsWith('/ai/chat')) return;
       event.preventDefault();
-      if (open) setOpen(false);
-      else show();
+      if (!open) { show(); return; }
+      // Open: focus the message box, unless focus is already in the chat.
+      const slot = document.querySelector<HTMLElement>('[data-panel-slot="chat"]');
+      if (!slot || slot.contains(document.activeElement)) { setOpen(false); return; }
+      if (slot.closest('[inert]') || slot.hasAttribute('inert')) closeTopPanel();
+      requestAnimationFrame(() => slot.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus());
     };
     window.addEventListener(OPEN_ASK_EVENT, onOpen);
     window.addEventListener('keydown', onKey);
@@ -119,12 +135,14 @@ export function AskHost() {
       context={context}
       pageContext={pageContext}
       onClearContext={() => setContext(null)}
-      onClose={() => setOpen(false)}
+      prefill={prefill}
+      onPrefillUsed={() => setPrefill(null)}
+      onClose={() => { setOpen(false); setPrefill(null); }}
     />
   );
 }
 
-function AskPanel({ agentId, choosing, onChoose, onAgent, context, pageContext, onClearContext, onClose }: {
+function AskPanel({ agentId, choosing, onChoose, onAgent, context, pageContext, onClearContext, prefill, onPrefillUsed, onClose }: {
   agentId: string | null;
   choosing: boolean;
   onChoose: () => void;
@@ -132,6 +150,8 @@ function AskPanel({ agentId, choosing, onChoose, onAgent, context, pageContext, 
   context: AppChatContext | null;
   pageContext: AppChatContext | null;
   onClearContext: () => void;
+  prefill: ChatPrefill | null;
+  onPrefillUsed: () => void;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -155,6 +175,8 @@ function AskPanel({ agentId, choosing, onChoose, onAgent, context, pageContext, 
     <TaskPanelShell
       labelledBy={headingId}
       onClose={onClose}
+      kind="chat"
+      name={showChooser ? 'Who do you want to ask?' : `Chat with ${hint?.name ?? 'AI'}`}
       sheet
       header={(
         <div className="border-b border-white/[0.06]">
@@ -194,8 +216,10 @@ function AskPanel({ agentId, choosing, onChoose, onAgent, context, pageContext, 
           context={context}
           pageContext={pageContext}
           onClearContext={onClearContext}
-          onOpenRecord={onClose}
+          prefill={prefill}
+          onPrefillUsed={onPrefillUsed}
           searchOpen={searching}
+          onSearchOpen={() => setSearchFor(chosen)}
           onSearchClose={() => setSearchFor(null)}
           autoFocus
         />

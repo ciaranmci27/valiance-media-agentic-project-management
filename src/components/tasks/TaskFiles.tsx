@@ -285,7 +285,7 @@ export function TaskFiles({ task, section, isNew }: {
       )}
 
       {dragging && createPortal(
-        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 animate-fadeIn motion-reduce:animate-none sm:p-8">
+        <div className="pointer-events-none fixed inset-0 z-(--z-dialog) flex items-center justify-center bg-black/60 p-4 animate-fadeIn motion-reduce:animate-none sm:p-8">
           <div className="flex h-full w-full flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-brand-400/70 bg-surface/90 px-6 text-center">
             <span className="flex h-14 w-14 items-center justify-center rounded-full bg-brand-500/15">
               <Upload size={26} className="text-brand-300" aria-hidden="true" />

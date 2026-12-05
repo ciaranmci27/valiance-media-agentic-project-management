@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Toggle } from '@/components/ui/inputs/Toggle';
@@ -61,7 +61,7 @@ export function ConnectAiSettingSection() {
   return (
     <section className="glass-card h-full rounded-xl p-4 lg:p-5" aria-labelledby="connect-ai-setting-heading">
       <SettingsSectionHeader
-        icon={Sparkles}
+        icon={ICONS.ai}
         headingId="connect-ai-setting-heading"
         title="Agents and AI tools"
         description="Each person can connect Claude, ChatGPT or another AI tool to their own work from AI > Your assistant. A tool signs in as them, can do only what they can, and never manages settings, people or keys."

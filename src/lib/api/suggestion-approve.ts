@@ -8,6 +8,7 @@ import { linkApprovedSuggestionEmail } from './suggestion-email';
 import { approveSuggestionSchema } from '@/lib/schemas';
 import { composeApprovedTask, declineTaskSuggestion } from '@/lib/supabase/queries';
 import type { AcceptanceCriterion, Task, TaskSuggestion } from '@/lib/types';
+import { taskPath } from '@/lib/task-path';
 
 /**
  * Approving a suggestion on the server, all or nothing. What the browser did
@@ -170,7 +171,7 @@ export async function approveSuggestionAtomically(
     comments: [],
     acceptance_criteria: saved.criteria ?? [],
     blocked_by_ids: saved.blocked_by_ids ?? [],
-    url: `/projects/${saved.task.project_id}?task=${saved.task.id}`,
+    url: taskPath(saved.task.id as string),
   } as unknown as Task & { url: string };
   return { suggestion: saved.suggestion, task };
 }

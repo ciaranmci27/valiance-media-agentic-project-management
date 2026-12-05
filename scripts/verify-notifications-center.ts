@@ -249,7 +249,7 @@ function pureChecks() {
   const hub = read('lib/use-ai-hub.ts');
   check('agent updates: the AI home lists agent notices once (Company AI for a manager, Your assistant otherwise)',
     read('components/ai/AgentUpdatesCard.tsx').includes("useUpdates('updates', 'agents')") && home.includes('<AgentUpdatesCard />')
-      && mineTab.includes("{agentUpdatesTab(hub.access) === 'assistant' && <AgentUpdatesCard />}")
+      && mineTab.includes("agentUpdatesTab(hub.access) === 'assistant' ? <AgentUpdatesCard /> : null")
       && agentUpdatesTab({ companyAgents: true }) === 'company' && agentUpdatesTab({ companyAgents: false }) === 'assistant');
   check('agent updates: their unread count joins the AI entry\'s badge and the tab that lists them, never the bell',
     hub.includes("unreadNotificationsRead(isDemoMode, 'agents')") && hub.includes('badge: hubCount(companyItems, mineItems) + unread')

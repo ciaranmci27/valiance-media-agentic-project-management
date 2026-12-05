@@ -1,7 +1,8 @@
 'use client';
 
 import { Pill } from '@/components/ui/Pill';
-import { CircleHelp, MoreHorizontal, Plus, Reply, ShieldAlert, ShieldCheck, Sparkles, Undo2, X, type LucideIcon } from 'lucide-react';
+import { CircleHelp, MoreHorizontal, Plus, Reply, ShieldAlert, ShieldCheck, Undo2, X, type LucideIcon } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -128,7 +129,7 @@ export function ProjectChips({ projects, candidates, agentName, colorOf, onAdd, 
               {/* Focusable so a keyboard reaches how the project was chosen. */}
               <span tabIndex={0} className="inline-flex min-w-0 items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
                 {color && <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />}
-                {agentChoice && <Sparkles size={11} className="flex-shrink-0" aria-hidden="true" />}
+                {agentChoice && <ICONS.ai size={11} className="flex-shrink-0" aria-hidden="true" />}
                 <span className="truncate">{project.name}</span>
                 <span className="sr-only">. {hint}</span>
               </span>

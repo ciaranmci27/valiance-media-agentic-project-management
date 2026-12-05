@@ -23,6 +23,7 @@ import { apiDateOf } from '@/lib/schemas/shared';
 import {
   canManageTemplates, canRunTemplates, canWriteTemplate, createTemplateRun, loadTemplateRow, memberNames, prepareRun, projectNames, templateErrors,
 } from './task-templates';
+import { taskPath } from '@/lib/task-path';
 
 /**
  * Schedules (20261126000400_schedules.sql): one scheduler for recurring
@@ -779,7 +780,7 @@ async function notifyPaused(service: SupabaseClient, row: Row, reason: string): 
     // includes-deleted: the notice names the task even when it went to Trash
     const { data } = await service.from('tasks').select('title').eq('id', row.task_id).maybeSingle();
     what = `The repeat on "${(data as Row | null)?.title ?? 'a task'}"`;
-    link = `/projects/${row.project_id}?task=${row.task_id}`;
+    link = taskPath(row.task_id);
   }
   await Promise.all(people.map(async (to) => {
     const { error } = await service.rpc('upsert_notification', {
@@ -850,7 +851,7 @@ async function copyTask(service: SupabaseClient, caller: AgentCaller, source: Ro
     await notifyAgentManagers(service, agentId, {
       title: 'A repeat was left unassigned',
       message: `The next "${source.title}" was made without ${(agent as Row | null)?.name ?? 'its agent'}: whoever runs the repeat can no longer give it work. Assign it, or change who can use the agent.`,
-      link: `/projects/${source.project_id}?task=${parent.id}`,
+      link: taskPath(parent.id as string),
       entityType: 'task',
       entityId: parent.id as string,
     });

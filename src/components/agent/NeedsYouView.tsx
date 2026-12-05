@@ -113,7 +113,7 @@ function snoozeTarget(row: Row): { kind: SnoozeKind; id: string } | null {
 const FIRST = 5;
 const STEP = 10;
 
-export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false, dense = false, limit, items: givenItems, drafts = [], scope = 'company', onSeeAgents }: {
+export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false, dense = false, limit, items: givenItems, drafts = [], scope = 'company', onSeeAgents, onCollapse }: {
   needs: AgentNeedsYou;
   onOpenTask: (taskId: string) => void;
   /** One agent's slice on its page: rows only, a short empty line. */
@@ -132,6 +132,8 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
   scope?: 'company' | 'mine';
   /** The empty state's way on, when there is one. */
   onSeeAgents?: () => void;
+  /** Folds the card back into its one-line strip (Company AI > Agents): a Hide in its header. */
+  onCollapse?: () => void;
 }) {
   const { tasks, taskSuggestions, projects, team, timeEntries, updateSuggestion } = useApp();
   const actions = useNeedsYouActions();
@@ -492,6 +494,9 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
       {company && (
         <SubNav label="Show" active={view} onChange={setView}
           items={[{ key: 'open', label: 'Waiting', count: rows.length }, { key: 'decided', label: 'Decided' }]} />
+      )}
+      {onCollapse && (
+        <Button size="sm" variant="ghost" aria-expanded="true" data-collapse="" onClick={onCollapse}>Hide</Button>
       )}
     </>
   );

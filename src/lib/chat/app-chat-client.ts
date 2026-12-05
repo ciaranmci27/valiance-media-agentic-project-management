@@ -1,11 +1,12 @@
 'use client';
 
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo } from 'react';
 import { setReadData, peekRead } from '@/lib/query-cache';
 import { cancel, dismissFailure, enqueue, outboxEntries, registerOutboxKind, retry, useOutboxKind, type OutboxEntry } from '@/lib/action-outbox';
 import { appChatThreadRead, appChatUnreadRead, appChatsRead, APP_CHAT_TABLES } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
-import type { AppChatContext, AppChatMessageView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread } from './app-chat';
+import { excerptInMessage } from './plain-text';
+import type { AppChatContext, AppChatMessageView, AppChatQuoteView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread } from './app-chat';
 import type { AppChatFileInput, AppChatFileView } from './app-files-shared';
 
 /**
@@ -27,6 +28,8 @@ export interface OpenAskDetail {
   context?: { kind: 'task' | 'project'; id: string; name: string } | null;
   /** Open on the agent chooser (with agentId, or the current agent, picked out), as a task's Ask AI does. */
   choose?: boolean;
+  /** Words already in the message box (a guide's example prompt), for the person to change or send. */
+  text?: string;
 }
 
 /** Opens the Ask panel over the current page. */
@@ -50,11 +53,15 @@ export interface OutboxItem {
   context: AppChatContext | null;
   /** What it points at (@-mentions and the page chip), shown on it at once. */
   refs: AppChatRef[];
-  /** The message it quotes. */
+  /** Deprecated (older saved entries and the files retry): the message it quotes whole. New sends carry quotes. */
   quoteOf: string | null;
+  /** What it quotes, in order, each with the reply tied to it (shown on it at once; sent as the server's quotes). */
+  quotes?: AppChatQuoteView[];
   at: string;
   state: 'sending' | 'failed';
   error?: string;
+  /** For a failed one: the server's HTTP status (0 when it never got there), for sendFailure. */
+  status?: number;
   /** Files uploaded for it, and how they look until it is saved (local previews). */
   files?: AppChatFileInput[];
   previews?: AppChatFileView[];
@@ -64,7 +71,7 @@ export interface OutboxItem {
 
 const CHAT_KIND = 'app-chat';
 const CHAT_URL = '/api/workspace/app-chat/messages';
-type ChatMeta = Omit<OutboxItem, 'state' | 'error'>;
+type ChatMeta = Omit<OutboxItem, 'state' | 'error' | 'status'>;
 
 const metaOf = (entry: OutboxEntry) => entry.meta as unknown as ChatMeta;
 
@@ -73,7 +80,7 @@ export function useOutbox(agentId: string | null): OutboxItem[] {
   const entries = useOutboxKind(CHAT_KIND);
   return useMemo(() => (agentId ? entries
     .filter((entry) => metaOf(entry)?.agentId === agentId)
-    .map((entry): OutboxItem => ({ ...metaOf(entry), state: entry.state === 'failed' ? 'failed' : 'sending', ...(entry.error ? { error: entry.error } : {}) }))
+    .map((entry): OutboxItem => ({ ...metaOf(entry), state: entry.state === 'failed' ? 'failed' : 'sending', ...(entry.error ? { error: entry.error } : {}), ...(entry.state === 'failed' ? { status: entry.status ?? 0 } : {}) }))
     : []), [entries, agentId]);
 }
 
@@ -105,18 +112,22 @@ function bodyOf(item: ChatMeta): AppChatSendInput {
     ...(item.refs.length
       ? { refs: item.refs.map((ref) => ({ kind: ref.kind, id: ref.id })) }
       : item.context ? { context: item.context.kind === 'task' ? { task_id: item.context.id } : { project_id: item.context.id } } : {}),
-    ...(item.quoteOf ? { quote_of: item.quoteOf } : {}),
+    // The server takes quotes or quote_of, never both.
+    ...(item.quotes?.length
+      ? { quotes: item.quotes.map((quote) => ({ message_id: quote.message_id, excerpt: quote.excerpt, note: quote.note.trim() })) }
+      : item.quoteOf ? { quote_of: item.quoteOf } : {}),
     ...(item.files?.length ? { files: item.files } : item.retryOf ? { retry_of: item.retryOf } : {}),
   };
 }
 
 /** Sends a message: it shows at once (Sending), then as saved, or Not sent with Retry. */
-export function sendAppChat(agentId: string, text: string, context: AppChatContext | null, extra: { refs?: AppChatRef[]; quoteOf?: string | null; files?: AppChatFileInput[]; previews?: AppChatFileView[]; retryOf?: string } = {}): void {
+export function sendAppChat(agentId: string, text: string, context: AppChatContext | null, extra: { refs?: AppChatRef[]; quoteOf?: string | null; quotes?: AppChatQuoteView[]; files?: AppChatFileInput[]; previews?: AppChatFileView[]; retryOf?: string } = {}): void {
   const refs = extra.refs ?? [];
   // The context shown on it at once: the first task or project it points at, else the one given.
   const first = refs.find((ref) => ref.kind === 'task' || ref.kind === 'project');
   const shown: AppChatContext | null = first ? { kind: first.kind as 'task' | 'project', id: first.id, name: first.name, path: first.path } : context;
-  const item: ChatMeta = { clientId: newClientId(), agentId, text, context: shown, refs, quoteOf: extra.quoteOf ?? null, at: new Date().toISOString(),
+  const item: ChatMeta = { clientId: newClientId(), agentId, text, context: shown, refs, quoteOf: extra.quotes?.length ? null : extra.quoteOf ?? null, at: new Date().toISOString(),
+    ...(extra.quotes?.length ? { quotes: extra.quotes.map((quote) => ({ ...quote, note: quote.note.trim() })) } : {}),
     ...(extra.files?.length ? { files: extra.files, previews: extra.previews ?? [] } : {}),
     ...(extra.retryOf ? { retryOf: extra.retryOf, previews: extra.previews ?? [] } : {}) };
   // Shown inline as Not sent when refused, so no toast while this screen waits on it.
@@ -129,6 +140,15 @@ const entryOf = (clientId: string) => outboxEntries().find((entry) => entry.kind
 export function retryAppChat(clientId: string): void {
   const entry = entryOf(clientId);
   if (entry) void retry(entry.key);
+}
+
+/** A message the server refused, taken back out of the thread to edit: its words, quotes and chips. Null when it is gone. */
+export function takeBackAppChat(clientId: string): Pick<OutboxItem, 'text' | 'refs' | 'quotes' | 'files' | 'previews' | 'retryOf'> | null {
+  const entry = entryOf(clientId);
+  const item = entry ? metaOf(entry) : null;
+  if (!entry || !item) return null;
+  discardAppChat(clientId);
+  return { text: item.text, refs: item.refs, quotes: item.quotes ?? [], files: item.files, previews: item.previews, retryOf: item.retryOf };
 }
 
 /** Drops a message that was not sent. */
@@ -168,38 +188,6 @@ export async function searchChatRefs(q: string, agentId: string | null): Promise
   return data.results;
 }
 
-/**
- * The records answers point at, for the cards under them: one read for every
- * id on screen not looked up yet (20 at a time), remembered for the session.
- * An id the person cannot open (or that is not a record) stays null: no card.
- */
-const refItems = new Map<string, AppChatRefItem | null>();
-const refPending = new Set<string>();
-const refListeners = new Set<() => void>();
-let refVersion = 0;
-const refEmit = () => { refVersion++; refListeners.forEach((listener) => listener()); };
-
-export function useChatRefItems(ids: readonly string[]): Map<string, AppChatRefItem | null> {
-  useSyncExternalStore((listener) => { refListeners.add(listener); return () => { refListeners.delete(listener); }; }, () => refVersion, () => refVersion);
-  const missing = ids.filter((id) => !refItems.has(id) && !refPending.has(id));
-  if (missing.length && typeof window !== 'undefined') {
-    missing.forEach((id) => refPending.add(id));
-    queueMicrotask(() => {
-      for (let i = 0; i < missing.length; i += 20) {
-        const chunk = missing.slice(i, i + 20);
-        workspaceApi<{ results: AppChatRefItem[] }>(`/api/workspace/app-chat/refs?ids=${chunk.join(',')}`)
-          .then((data) => {
-            const byId = new Map(data.results.map((item) => [item.id.toLowerCase(), item]));
-            for (const id of chunk) refItems.set(id, byId.get(id) ?? null);
-          })
-          .catch(() => { for (const id of chunk) refItems.set(id, null); })
-          .finally(() => { chunk.forEach((id) => refPending.delete(id)); refEmit(); });
-      }
-    });
-  }
-  return refItems;
-}
-
 /** These records as the person may open them now, each with whether the agent may (a chip from the page, a restored draft); the rest are left out. */
 export async function checkChatRefs(ids: readonly string[], agentId: string | null): Promise<AppChatRefItem[]> {
   if (!ids.length) return [];
@@ -207,4 +195,40 @@ export async function checkChatRefs(ids: readonly string[], agentId: string | nu
   if (agentId) params.set('agent_id', agentId);
   const data = await workspaceApi<{ results: AppChatRefItem[] }>(`/api/workspace/app-chat/refs?${params}`);
   return data.results;
+}
+
+// ── Quotes in a draft ────────────────────────────────────────────────────
+
+/** Who wrote a message on screen in this conversation (the thread in the cache), or null when it is not loaded. */
+export function chatMessageFrom(agentId: string, messageId: string): 'me' | 'agent' | null {
+  const from = peekRead(appChatThreadRead(agentId))?.messages.find((message) => message.id === messageId)?.from;
+  return from === 'me' || from === 'agent' ? from : null;
+}
+
+/**
+ * The quotes of a restored draft whose words are no longer in this
+ * conversation (the message is gone, emptied by retention, or not yours):
+ * checked against the thread on screen first, then one read around each
+ * message that is not loaded. A read that fails keeps the quote (sending
+ * says if it is gone).
+ */
+export async function goneChatQuotes<T extends Pick<AppChatQuoteView, 'message_id' | 'excerpt'>>(agentId: string, quotes: readonly T[]): Promise<T[]> {
+  const loaded = new Map((peekRead(appChatThreadRead(agentId))?.messages ?? []).map((message) => [message.id.toLowerCase(), message.text]));
+  const ids = [...new Set(quotes.map((quote) => quote.message_id.toLowerCase()))].filter((id) => !loaded.has(id));
+  const fetched = new Map<string, string | null>();
+  await Promise.all(ids.map(async (id) => {
+    try {
+      const page = await workspaceApi<AppChatThread>(`/api/workspace/app-chat/conversations/${agentId}?around=${encodeURIComponent(id)}`);
+      fetched.set(id, page.messages.find((message) => message.id.toLowerCase() === id)?.text ?? null);
+    } catch (error) {
+      if ((error as { status?: number })?.status === 404) fetched.set(id, null);
+    }
+  }));
+  return quotes.filter((quote) => {
+    const id = quote.message_id.toLowerCase();
+    const text = loaded.has(id) ? loaded.get(id) : fetched.get(id);
+    if (text === undefined) return false;
+    // Your own messages show as typed, so their raw text counts too.
+    return text === null || !excerptInMessage(quote.excerpt, text, (quote as { from?: string }).from === 'me');
+  });
 }

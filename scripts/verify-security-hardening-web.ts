@@ -99,7 +99,8 @@ function sinks() {
     'src/app/layout.tsx': 1, // the static theme script
     'src/components/ui/ThemeProvider.tsx': 1, // brand CSS variables, hex colors only (cleanShades, isHexColor)
     'src/components/ui/Markdown.tsx': 1, // marked + DOMPurify with a Markdown-only allowlist
-    'src/components/chat/ChatMarkdown.tsx': 1, // a chat message through markdownToHtml (marked + DOMPurify, the same allowlist); internalLinks rewrites the Markdown before it is sanitized
+    'src/components/chat/ChatMarkdown.tsx': 2, // a chat message through markdownToHtml (marked + DOMPurify, the same allowlist), written again from that same sanitized string before the pills are redrawn
+    'src/components/chat/QuoteReaderSheet.tsx': 1, // the quoted message through markdownToHtml (marked + DOMPurify)
     'src/components/ui/FilePreviewModal.tsx': 1, // marked + DOMPurify, styles and forms dropped
   };
   const found: Record<string, number> = {};

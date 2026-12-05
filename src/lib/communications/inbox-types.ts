@@ -674,6 +674,12 @@ export interface InboxSettingsList {
    * members are next changed). Left out by older servers and the demo.
    */
   added_by_update?: number;
+  /**
+   * Each shared inbox's members (people and groups), by inbox id, read in one
+   * batch with the list so Settings > Email counts readers without a request
+   * per inbox. Left out by older servers and the demo.
+   */
+  members?: Record<string, InboxMember[]>;
 }
 
 /** Member (reads) or Handler (also acts on its mail). */

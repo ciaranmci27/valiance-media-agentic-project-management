@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { setupChangeSchema, type AssistantSetupStored } from '@/lib/assistant-setup';
 
 /**
  * The personal Assistant as people see it: one plain page per person (My
@@ -121,6 +122,8 @@ export const updateMyAssistantSchema = z.object({
   avatar_tone: z.number().int().min(1).max(AVATAR_TONES).nullable().optional(),
   switches: z.object(Object.fromEntries(ASSISTANT_SWITCHES.map((key) => [key, z.boolean().optional()])) as Record<AssistantSwitch, z.ZodOptional<z.ZodBoolean>>).strict().optional(),
   paused: z.boolean().optional(),
+  /** The setup wizard's progress: one step done or skipped (null clears it), or { reset: true } to start again. */
+  setup: setupChangeSchema.optional(),
 }).strict().refine((body) => Object.keys(body).length > 0, 'Send something to change');
 export type UpdateMyAssistant = z.infer<typeof updateMyAssistantSchema>;
 
@@ -356,6 +359,8 @@ export interface MyAssistantView {
     preferences: AssistantPreferences;
     /** Whether the person has a personal inbox for "Sort my inbox" to handle. */
     has_personal_inbox: boolean;
+    /** How far they are through setting it up (lib/assistant-setup.ts); empty before the update that stores it. */
+    setup?: AssistantSetupStored;
   };
   connections: ChatConnectionCard[];
 }

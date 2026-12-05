@@ -361,7 +361,7 @@ export function Sidebar() {
       {/* Overlay */}
       {isOpen && (
         <div
-          className="lg:hidden fixed inset-0 bg-black/50 z-40"
+          className="lg:hidden fixed inset-0 bg-black/50 z-(--z-nav)"
           onClick={closeSidebar}
         />
       )}
@@ -371,7 +371,7 @@ export function Sidebar() {
       <aside
         data-theme="dark"
         className={`
-        fixed top-0 left-0 h-full w-60 glass-sidebar flex flex-col z-50
+        fixed top-0 left-0 h-full w-60 glass-sidebar flex flex-col z-(--z-nav)
         transform transition-transform duration-200 ease-out
         lg:translate-x-0 ${isOpen ? 'translate-x-0' : '-translate-x-full'}
       `}>

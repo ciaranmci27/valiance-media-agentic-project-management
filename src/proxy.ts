@@ -2,6 +2,7 @@ import { updateSession } from '@/lib/supabase/middleware';
 import { foreignOrigin, needsOriginCheck } from '@/lib/security/origin';
 import { NONCE_HEADER, newScriptNonce, pageContentSecurityPolicy, pagePolicyApplies } from '@/lib/security/frame-headers';
 import { type NextRequest, NextResponse } from 'next/server';
+import { oldTaskLinkTarget } from '@/lib/task-path';
 
 /**
  * The app's request proxy (Next 16's name for middleware): the sign-in wall
@@ -38,6 +39,13 @@ function isOAuthPublic(pathname: string): boolean {
   return pathname.startsWith('/.well-known/oauth-') || pathname === '/api/oauth/register' || pathname === '/api/oauth/token';
 }
 
+/** A full page load: a browser navigation, or a client without fetch metadata that is not the app's router. */
+function isPageLoad(request: NextRequest): boolean {
+  const dest = request.headers.get('sec-fetch-dest');
+  if (dest) return dest === 'document';
+  return !request.headers.has('next-router-state-tree') && !request.headers.has('next-router-prefetch') && !request.nextUrl.searchParams.has('_rsc');
+}
+
 export async function proxy(request: NextRequest) {
   const isApi = request.nextUrl.pathname.startsWith('/api/v1/');
   const isOAuth = isOAuthPublic(request.nextUrl.pathname);
@@ -66,6 +74,15 @@ export async function proxy(request: NextRequest) {
   } else {
     // A nonce is only ever the proxy's own, never one a caller sent.
     request.headers.delete(NONCE_HEADER);
+  }
+
+  // An old task link opened cold (an email, a pasted or stored link) goes to the
+  // task's own page, never the project page with the task over it. Only page
+  // loads: a browser marks them `Sec-Fetch-Dest: document`; the app's own in-page
+  // requests (RSC payloads, prefetches) are never sent on.
+  if (request.method === 'GET' && isPageLoad(request)) {
+    const target = oldTaskLinkTarget(request.nextUrl.pathname, request.nextUrl.searchParams);
+    if (target) return NextResponse.redirect(new URL(target, request.url), 307);
   }
 
   const response = await updateSession(request);

@@ -84,7 +84,7 @@ export function ToastContainer() {
   };
 
   return (
-    <div className="toast-stack fixed bottom-4 right-4 left-4 z-50 flex flex-col items-end gap-2 pointer-events-none sm:left-auto" role="status" aria-live="polite">
+    <div className="toast-stack fixed right-4 left-4 z-(--z-toast) flex flex-col items-end gap-2 pointer-events-none sm:left-auto" role="status" aria-live="polite">
       {visible.map((t) => (
         <div
           key={t.id}

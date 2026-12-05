@@ -51,7 +51,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
-import { taskAsText, taskUrl, copyText } from '@/lib/task-copy';
+import { taskAsText, taskPath, taskUrl, copyText } from '@/lib/task-copy';
 import { TaskReminders } from '@/components/reminders/TaskReminders';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { LinkedText } from '@/components/ui/LinkedText';
@@ -95,6 +95,8 @@ interface TaskDetailPanelProps {
   onDelete: (id: string) => void;
   /** 'panel' (default): slides over the page. 'page': the full task page. */
   variant?: 'panel' | 'page';
+  /** For the panel: 'overlay' (default) in the panel stack, or 'docked' in AI > Chats' peek slot. */
+  mode?: 'overlay' | 'docked';
 }
 
 
@@ -139,7 +141,7 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
       ? [{ label: 'Add acceptance criteria', icon: <ListChecks size={14} />, onClick: () => window.dispatchEvent(new CustomEvent(ADD_CRITERIA_EVENT, { detail: task.id })) }]
       : []),
     ...(showOpenAsPage
-      ? [{ label: 'Open as a page', icon: <Maximize2 size={14} />, onClick: () => router.push(`/projects/${task.project_id}/tasks/${task.id}`) }]
+      ? [{ label: 'Open as a page', icon: <Maximize2 size={14} />, onClick: () => router.push(taskPath(task.id)) }]
       : []),
     ...askAi,
     ...subtaskMenu.actions,
@@ -150,7 +152,7 @@ export function TaskActionsMenu({ task, onDelete, showOpenAsPage = false }: {
       onClick: () => copyText(taskAsText(task, { projectName: getProject(task.project_id)?.name, team, tasks: allTasks }), 'Task details'),
       divider: canEdit || showOpenAsPage || askAi.length > 0 || subtaskMenu.actions.length > 0 || moveMenu.actions.length > 0,
     },
-    { label: 'Copy link', icon: <Link2 size={14} />, onClick: () => copyText(taskUrl(task), 'Task link') },
+    { label: 'Copy link', icon: <Link2 size={14} />, onClick: () => copyText(taskUrl(task.id), 'Task link') },
     { label: 'Copy ID', icon: <Hash size={14} />, onClick: () => copyText(task.id, 'Task ID') },
     // The parent owns the delete and its confirmation dialog.
     ...(canDelete
@@ -316,7 +318,7 @@ function InlineAdd({ label, placeholder, onAdd }: { label: string; placeholder: 
 
 /** A label and its value in the details list. */
 
-export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel' }: TaskDetailPanelProps) {
+export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mode = 'overlay' }: TaskDetailPanelProps) {
   const { locale } = useRegion();
   const {
     team,
@@ -437,7 +439,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel' }: 
   const openSubtasks = subtasks.filter((s) => s.status !== 'done');
   // A subtask opens where its parent is: in the panel, or as a page.
   const openTask = (target: Task) => {
-    if (variant === 'page') router.push(`/projects/${target.project_id}/tasks/${target.id}`);
+    if (variant === 'page') router.push(taskPath(target.id));
     else openTaskInPanel(target.id);
   };
   const setStatus = (status: Task['status']) => {
@@ -1279,6 +1281,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel' }: 
   return (
     <TaskPanelShell
       labelledBy={`task-title-${task.id}`}
+      mode={mode}
       onClose={onClose}
       after={dialogs}
       header={

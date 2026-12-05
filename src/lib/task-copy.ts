@@ -3,6 +3,9 @@ import { parseDateOnly } from '@/lib/date-utils';
 import { appLocale } from '@/lib/region';
 import { bySubtaskOrder } from '@/lib/subtasks';
 import { toast } from '@/components/ui/Toast';
+import { taskUrl } from '@/lib/task-path';
+
+export { taskPath, taskUrl } from '@/lib/task-path';
 
 /**
  * A task as text, for pasting somewhere else: an AI chat that needs the
@@ -24,12 +27,6 @@ const PRIORITY_LABELS: Record<Task['priority'], string> = {
   high: 'High',
   urgent: 'Urgent',
 };
-
-/** The task's own address in the app: the project page with the task open. */
-export function taskUrl(task: Pick<Task, 'id' | 'project_id'>): string {
-  const origin = typeof window === 'undefined' ? '' : window.location.origin;
-  return `${origin}/projects/${task.project_id}?task=${task.id}`;
-}
 
 interface TaskTextContext {
   projectName?: string | null;
@@ -57,7 +54,7 @@ export function taskAsText(task: Task, { projectName, team, tasks }: TaskTextCon
   if (task.tags.length) lines.push(`Tags: ${task.tags.join(', ')}`);
   const parent = task.parent_task_id ? tasks.find(t => t.id === task.parent_task_id) : undefined;
   if (parent) lines.push(`Subtask of: ${parent.title} (${parent.id})`);
-  lines.push(`Task ID: ${task.id}`, `Link: ${taskUrl(task)}`);
+  lines.push(`Task ID: ${task.id}`, `Link: ${taskUrl(task.id)}`);
 
   if (task.description.trim()) lines.push('', '## Description', '', task.description.trim());
 

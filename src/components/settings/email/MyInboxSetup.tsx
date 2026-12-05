@@ -1,15 +1,19 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bot, Inbox } from 'lucide-react';
+import { EMAIL_GUIDES } from '@/components/settings/email/email-links';
+import { Bot, Inbox, ShieldCheck } from 'lucide-react';
+import { EmailJourney } from '@/components/guides/EmailJourney';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
-import { CopyAddress, ForwardingGuide, ReceivingStatus, receivingState } from '@/components/settings/email/ForwardingGuide';
+import { CopyAddress, ForwardingGuide, ReceivingNotReady, ReceivingStatus, receivingState } from '@/components/settings/email/ForwardingGuide';
 import { aiHomeHref } from '@/lib/ai-home';
+import { useSettingsAccess } from '@/components/settings/settings-groups';
 import { useRead } from '@/lib/query-cache';
 import { myAssistantRead } from '@/lib/reads';
 import { useApp } from '@/lib/store';
@@ -27,6 +31,7 @@ import { OWNERS_READ_PERSONAL_LINE, type InboxSettings } from '@/lib/communicati
  */
 
 const STEPS = [
+  { key: 'how', label: 'How this works' },
   { key: 'address', label: 'Your address' },
   { key: 'forward', label: 'Forward mail' },
   { key: 'assistant', label: 'Your assistant' },
@@ -41,14 +46,28 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-export function MyInboxSetup({ onDone, doneLabel = 'Done' }: {
+/** What forwarding means, in the words every personal inbox screen uses. */
+const PROMISES = [
+  'Your mail stays in Gmail or Outlook. Nothing moves, and nothing is deleted.',
+  'We never get your password, and no access to your mailbox.',
+  'You add one forwarding rule that sends us a copy of new mail.',
+  'Stop forwarding any time, and nothing new arrives.',
+];
+
+export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLink = EMAIL_GUIDES.myInboxFromSetup }: {
   /** Called from the last step; left out, the last step offers the Inbox instead. */
   onDone?: (inbox: InboxSettings) => void;
   doneLabel?: string;
+  /** Start with How this works (left out inside another wizard that already explains it). */
+  intro?: boolean;
+  /** The full guide's link; its Back returns to the wizard this one sits in. */
+  guideLink?: string;
 }) {
+  const steps = intro ? STEPS : STEPS.filter((s) => s.key !== 'how');
   const { isDemoMode } = useDemo();
   const { team } = useApp();
   const { access } = useAuth();
+  const { show } = useSettingsAccess();
   const myId = access?.member_id ?? null;
   const me = team.find((m) => m.id === myId) ?? null;
   // The person's own assistant, from the same cached read the sidebar uses.
@@ -60,7 +79,9 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done' }: {
   const [loadFailed, setLoadFailed] = useState(false);
   const [inbox, setInbox] = useState<InboxSettings | null>(null);
   const [ownersRead, setOwnersRead] = useState(false);
-  const [step, setStep] = useState<StepKey>('address');
+  /** The company's mail address: '' until an Owner sets it up. */
+  const [relay, setRelay] = useState<string | null>(null);
+  const [step, setStep] = useState<StepKey>(intro ? 'how' : 'address');
   const [address, setAddress] = useState('');
   const [addressError, setAddressError] = useState<string | undefined>();
   const [sorts, setSorts] = useState(true);
@@ -71,6 +92,7 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done' }: {
     try {
       const list = await client.myInboxes();
       setOwnersRead(list.owners_read_personal);
+      setRelay(list.relay_domain);
       const first = list.inboxes[0] ?? null;
       setInbox(first);
       setLoadFailed(false);
@@ -146,11 +168,36 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done' }: {
   if (loadFailed) return <EmptyState variant="error" title="Couldn't load your inbox" description="Check your connection and try again." onRetry={() => void load()} />;
   if (!loaded) return <div aria-busy="true" aria-label="Loading your inbox" className="h-64 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" />;
 
-  const index = STEPS.findIndex((s) => s.key === step);
+  // No company mail address yet: nothing to forward to, so say who sets it up (an inbox already made keeps going).
+  if (relay === '' && !inbox) return <ReceivingNotReady canSetUp={show.receiving} />;
+
+  const index = steps.findIndex((s) => s.key === step);
+  const domain = (inbox?.address ?? address).split('@')[1]?.trim() || undefined;
   return (
     <div>
-      <Stepper steps={STEPS} current={index} reached={inbox ? STEPS.length - 1 : 0} onJump={inbox ? (i) => setStep(STEPS[i].key) : undefined} label="Connect your inbox" />
+      <Stepper steps={steps} current={index} reached={inbox ? steps.length - 1 : Math.max(0, index)} onJump={(i) => { if (inbox || i <= index) setStep(steps[i].key); }} label="Connect your inbox" />
       <div className="mt-8">
+        {step === 'how' && (
+          <StepPanel stepKey="my-how" title="How this works" description="You keep using your own email. The app gets a copy of new mail, so you can sort it next to your work.">
+            <div className="max-w-3xl space-y-6">
+              <EmailJourney variant="personal" compact domain={domain} address={inbox?.address ?? (address || undefined)} agentName={assistant?.name} />
+              <ul className="space-y-2.5">
+                {PROMISES.map((line) => (
+                  <li key={line} className="flex items-start gap-2.5 text-sm text-zinc-300">
+                    <ShieldCheck size={16} className="mt-0.5 flex-shrink-0 text-emerald-400" aria-hidden="true" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-sm text-zinc-400">
+                About two minutes.{' '}
+                <Link href={guideLink} className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Read the full guide</Link>
+              </p>
+            </div>
+            <StepFooter onNext={() => setStep('address')} nextLabel="Get started" />
+          </StepPanel>
+        )}
+
         {step === 'address' && (
           <StepPanel stepKey="my-address" title="Which address is yours?" description="The mailbox you read every day. Its mail is forwarded here, so you, and your assistant if you like, can sort it with your work.">
             <div className="max-w-md">
@@ -160,7 +207,7 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done' }: {
             <p className="mt-4 max-w-2xl text-xs text-zinc-400">
               {ownersRead ? `${OWNERS_READ_PERSONAL_LINE}.` : 'Only you read it, unless you share it with someone.'}
             </p>
-            <StepFooter onNext={() => void saveAddress()} nextLabel={inbox ? 'Save and continue' : 'Connect'} busy={busy} busyLabel="Connecting" error={serverError} />
+            <StepFooter onBack={intro ? () => setStep('how') : undefined} onNext={() => void saveAddress()} nextLabel={inbox ? 'Save and continue' : 'Connect'} busy={busy} busyLabel="Connecting" error={serverError} />
           </StepPanel>
         )}
 
@@ -168,7 +215,7 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done' }: {
           <StepPanel stepKey="my-forward" title="Forward your mail here" description="Copy this private address, then turn on forwarding in your mail. You keep your mail where it is; a copy comes here.">
             <div className="max-w-3xl space-y-6">
               <CopyAddress label="Forward to" value={inbox.routing_address} />
-              <ForwardingGuide personal publicAddress={inbox.address} relayAddress={inbox.routing_address} />
+              <ForwardingGuide personal publicAddress={inbox.address} relayAddress={inbox.routing_address} inboxId={inbox.id} receiving={receivingState(inbox) === 'receiving'} />
               <ReceivingStatus inbox={inbox} testAddress={inbox.address} />
             </div>
             <StepFooter onBack={() => setStep('address')} onNext={() => setStep('assistant')} nextLabel={waiting ? 'Do this later' : 'Next'} />

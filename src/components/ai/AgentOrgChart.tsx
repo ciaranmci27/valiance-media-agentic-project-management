@@ -6,7 +6,7 @@ import { ChevronRight, Network, Search } from 'lucide-react';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import { agentTreeRead, runningAgentRunsRead, useAgentWarmer } from '@/lib/reads';
-import { agentPageHref, orgChartRows, orgChartSplit, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
+import { NO_AI_SERVER_LABEL, agentPageHref, orgChartRows, orgChartSplit, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
 import { useApp } from '@/lib/store';
 import { splitRetired } from '@/lib/agent-retire-ui';
 import type { AgentTreeNode } from '@/lib/api/agent-hierarchy';
@@ -42,10 +42,15 @@ const INDENT = 28;
  * filter, shown once there is one) lists them on their own at the end.
  * While every agent is paused each row reads Paused, as the banner says; with
  * no AI server connected for company agents, a quiet agent reads "Not
- * running: no AI server" instead of Idle (aiHomeState).
+ * running: no AI server" instead of Idle (aiHomeState), with "Set up AI
+ * server" beside it for who can fix that (`serverFixHref`, Owners).
  */
-export function AgentOrgChart({ onHire, agentsPaused = false, agentServerConnected = null }: {
+export function AgentOrgChart({ onHire, agentsPaused = false, agentServerConnected = null, serverFixHref, emptyNote }: {
   onHire?: () => void;
+  /** Where to set up the AI server, for someone who can (an Owner): the fix beside "Not running: no AI server". */
+  serverFixHref?: string;
+  /** What the empty chart says to someone who cannot hire: who sets up company AI. */
+  emptyNote?: string;
   agentsPaused?: boolean;
   /** Whether any AI server runs company agents: null while unknown (not an Owner, or the demo). */
   agentServerConnected?: boolean | null;
@@ -132,6 +137,7 @@ export function AgentOrgChart({ onHire, agentsPaused = false, agentServerConnect
       <EmptyState compact icon={<Network />} title="No company agents yet"
         description={agentsPaused
           ? 'Every agent is paused, so a new one starts paused too. Resume from the banner when you are ready.'
+          : !onHire && emptyNote ? emptyNote
           : 'Hire one to take on work for the team. Start with an orchestrator: it hands work to the agents you add under it.'}
         action={onHire ? <Button size="sm" onClick={onHire}>Hire an agent</Button> : undefined} />
     );
@@ -175,12 +181,14 @@ export function AgentOrgChart({ onHire, agentsPaused = false, agentServerConnect
     // The face's dot agrees with the words: running work reads as working.
     const dot = known === 'suspended' ? known : known === 'paused' || (agentsPaused && !node.retired_at) ? 'paused' : runs > 0 ? 'working' : known;
     const reports = node.report_ids.map((id) => names.get(id)).filter(Boolean) as string[];
+    // Not running for want of an AI server: the fix sits beside the row for who can make it.
+    const fix = serverFixHref && presence.label === NO_AI_SERVER_LABEL;
     return (
-      <li key={node.id}>
+      <li key={node.id} className={fix ? 'flex items-center' : undefined}>
         <Link
           href={agentPageHref(node.id)}
           {...warmAgent(node.id)}
-          className="flex items-start gap-3 py-3 pr-4 transition-colors hover:bg-white/[0.03] focus:outline-none focus-visible:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 lg:pr-5"
+          className={`flex min-w-0 items-start gap-3 py-3 transition-colors hover:bg-white/[0.03] focus:outline-none focus-visible:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${fix ? 'flex-1 pr-3' : 'pr-4 lg:pr-5'}`}
           style={{ paddingLeft: `calc(1rem + ${depth * INDENT}px)` }}
         >
           <AgentAvatar id={node.id} name={node.name} src={node.avatar_url ?? entry?.avatar ?? null} presence={dot} label={presence.label} size="sm" />
@@ -199,6 +207,13 @@ export function AgentOrgChart({ onHire, agentsPaused = false, agentServerConnect
             </p>
           </div>
         </Link>
+        {fix && (
+          <div className="flex-shrink-0 pr-4 lg:pr-5">
+            <Button size="sm" variant="secondary" href={serverFixHref} aria-label={`Set up the AI server so ${node.name} can run`}>
+              <span className="sm:hidden">Fix</span><span className="hidden sm:inline">Set up AI server</span>
+            </Button>
+          </div>
+        )}
       </li>
     );
   }

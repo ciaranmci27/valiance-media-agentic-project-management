@@ -16,6 +16,7 @@ import { isTelemetryEvent } from '@/lib/agent-events';
 import { activityAfterName, teamActivityHref } from '@/lib/team-activity';
 import { appLocale } from '@/lib/region';
 import { formatInZone } from '@/lib/time-format';
+import { taskPath } from '@/lib/task-path';
 
 const MAX_VISIBLE = 15;
 
@@ -384,7 +385,7 @@ export function ActivityTimeline({
             ? `/contacts/${selected.reference_id}`
             : selected.project_id
               ? selected.reference_type === 'task' && selected.reference_id
-                ? `/projects/${selected.project_id}?task=${selected.reference_id}`
+                ? taskPath(selected.reference_id)
                 : `/projects/${selected.project_id}`
               : null;
         const jumpLabel = selected.reference_type === 'task' ? 'View Task'

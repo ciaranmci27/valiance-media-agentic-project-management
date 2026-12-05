@@ -5,7 +5,7 @@ import { EmailHandlerSection } from '@/components/settings/email/EmailHandlerSec
 
 export default function EmailHandlerPage() {
   return (
-    <EmailSubpage title="Shared inboxes" need="inbox">
+    <EmailSubpage title="Team inboxes" need="inbox">
       <EmailHandlerSection />
     </EmailSubpage>
   );

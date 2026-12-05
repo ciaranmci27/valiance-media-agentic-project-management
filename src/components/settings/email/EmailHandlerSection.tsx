@@ -7,7 +7,7 @@ import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHead
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
 import { CopyValueButton, EmailConnectChecklist } from '@/components/settings/EmailConnectChecklist';
-import { InboxCard, inboxEditButtonId } from '@/components/settings/email/InboxCard';
+import { InboxCard, inboxEditButtonId, inboxRowId } from '@/components/settings/email/InboxCard';
 import {
   InboxForm,
   emptyInboxForm,
@@ -60,8 +60,6 @@ export function EmailHandlerSection() {
   const { show } = useSettingsAccess();
   /** The inbox whose members are open in the side panel. */
   const [membersOf, setMembersOf] = useState<InboxSettings | null>(null);
-  /** People the email groups update added so nobody lost access (Owners only). */
-  const [addedByUpdate, setAddedByUpdate] = useState(0);
   const groups = useRead(isDemoMode ? null : allGroupsRead(isDemoMode)).data ?? [];
   const liveProjects = useMemo(() => projects.filter((p) => !p.archived_at).map((p) => ({ id: p.id, name: p.name })), [projects]);
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
@@ -124,7 +122,6 @@ export function EmailHandlerSection() {
       const data = await client.list();
       setRelay(data.relay_domain);
       setInboxes(data.inboxes);
-      setAddedByUpdate(data.added_by_update ?? 0);
       setLoadError(null);
       setLoaded(true);
       return data;
@@ -177,6 +174,24 @@ export function EmailHandlerSection() {
   }, [anyWaiting, loadError, load]);
 
   const domains = useMemo(() => domainsOf({ relay_domain: relay, inboxes }), [relay, inboxes]);
+
+  // A link from the Email overview (?inbox=<id>, &members=1 for who reads it) opens that inbox once the list is in.
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const linked = useRef(false);
+  useEffect(() => {
+    if (!loaded || linked.current) return;
+    linked.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const target = inboxesRef.current.find((inbox) => inbox.id === params.get('inbox'));
+    if (!target) return;
+    setHighlightId(target.id);
+    if (params.get('members') === '1') setMembersOf(target);
+    requestAnimationFrame(() => {
+      const row = document.getElementById(inboxRowId(target.id));
+      row?.scrollIntoView({ block: 'center' });
+      row?.focus({ preventScroll: true });
+    });
+  }, [loaded, inboxes]);
 
   useEffect(() => {
     inboxesRef.current = inboxes;
@@ -339,12 +354,6 @@ export function EmailHandlerSection() {
         </div>
       )}
 
-      {isOwner && addedByUpdate > 0 && !loadError && (
-        <p role="status" className="mb-4 rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-300 ring-1 ring-inset ring-white/[0.06]">
-          {addedByUpdate === 1 ? '1 person was' : `${addedByUpdate} people were`} added as members so nobody lost access; remove anyone who should not be here.
-          <span className="text-zinc-400"> Shared inboxes are now read by their members only. Open an inbox&apos;s members to review.</span>
-        </p>
-      )}
 
       {loadError ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-4 py-3">
@@ -366,6 +375,7 @@ export function EmailHandlerSection() {
                 team={team}
                 groups={groups}
                 projects={liveProjects}
+                highlighted={highlightId === inbox.id}
                 toggling={togglingIds.has(inbox.id)}
                 editing={showForm && editing?.id === inbox.id}
                 onEdit={() => openForm(inbox)}
@@ -444,9 +454,9 @@ export function EmailHandlerSection() {
 
       {membersOf && (
         <TaskPanelShell labelledBy="inbox-members-title" onClose={() => { setMembersOf(null); void load(true); }}
-          header={<PanelHeader id="inbox-members-title" title={`${membersOf.name} members`} detail={membersOf.address} onClose={() => { setMembersOf(null); void load(true); }} />}>
+          header={<PanelHeader id="inbox-members-title" title={`Who reads ${membersOf.name}`} detail={membersOf.address} onClose={() => { setMembersOf(null); void load(true); }} />}>
           <div className="px-5 pb-5">
-            <p className="mb-4 text-sm text-zinc-400">Members read its mail, like a group. Handlers also sort it and act on it. Managing inboxes alone does not read them.</p>
+            <p className="mb-4 text-sm text-zinc-400">Everyone here reads its mail. Whoever sorts it also files it and acts on it. Managing inboxes alone does not let you read them.</p>
             <InboxMembers inboxId={membersOf.id} />
           </div>
         </TaskPanelShell>
@@ -471,8 +481,8 @@ function SectionHeading({ action = null }: { action?: React.ReactNode }) {
   return (
     <SettingsSectionHeader
       icon={Inbox}
-      title="Shared inboxes"
-      description="Inboxes the team shares: who reads the mail that reaches your addresses, and who else can see it. Replies are never sent from here; you answer from your own mail."
+      title="Team inboxes"
+      description="Addresses the team shares: who reads the mail that reaches them, and who sorts it. Nothing is ever sent from here; you reply from your own mail."
       action={action}
     />
   );

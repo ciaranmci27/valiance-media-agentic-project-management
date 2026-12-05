@@ -8,7 +8,7 @@ import { mergeClientSenders, type ProjectContactAddress } from './mapping';
 import { isPublicEmailDomain, validateClientDomain } from './email/public-domains';
 import { assertId, holdsEmailSetup, inboxAllows, InboxError, inboxReaches, managesInboxesForRead, ownAddresses, type InboxContext } from './inbox-service';
 import { ownerColumnRead, ownersReadPersonalInboxes } from './inbox-visibility';
-import { addedByUpdateCount, assertNotAddingSelf } from './inbox-members';
+import { addedByUpdateCount, assertNotAddingSelf, membersOf } from './inbox-members';
 import { DEFAULT_COLUMNS, inboxDefaults, inboxHandlerRows, isMissingSchema, NO_DEFAULTS, readDefaults, type InboxDefaults } from './inbox-handlers';
 import type { InboxSettingsRequest, MyInboxRequest, ProjectAddressPatch, ProjectAddressRequest, YourAddressPatch, YourAddressRequest } from './schemas';
 import type {
@@ -211,7 +211,7 @@ export async function listInboxSettings(ctx: InboxContext): Promise<InboxSetting
   const shared = rows.filter((row) => !row.owner_member_id);
   // Someone's personal inbox (even that it exists) is for Owners alone in Settings, never an Admin who manages shared ones.
   const personal = ctx.access.role === 'owner' ? rows.filter((row) => row.owner_member_id) : [];
-  const [counts, addressCounts, personalCounts, owners, extras] = await Promise.all([
+  const [counts, addressCounts, personalCounts, owners, extras, members] = await Promise.all([
     Promise.all(shared.map((inbox) => messageCount(ctx.service, inbox.id as string))),
     Promise.all(shared.map((inbox) => projectAddressCount(ctx.service, inbox.id as string))),
     Promise.all(personal.map((inbox) => messageCount(ctx.service, inbox.id as string))),
@@ -219,6 +219,8 @@ export async function listInboxSettings(ctx: InboxContext): Promise<InboxSetting
       ? many<{ id: string; name: string }>(ctx.service.from('team_members').select('id, name').in('id', [...new Set(personal.map((row) => row.owner_member_id as string))]))
       : Promise.resolve([]),
     inboxExtras(ctx.service, shared.map((inbox) => inbox.id as string)),
+    // Who reads each one, in one batch: the overview counts them without a read per inbox.
+    membersOf(ctx.service, shared.map((inbox) => inbox.id as string)),
   ]);
   const ownerName = new Map(owners.map((row) => [row.id, row.name]));
   return {
@@ -232,6 +234,7 @@ export async function listInboxSettings(ctx: InboxContext): Promise<InboxSetting
     )),
     personal: personal.map((inbox, index) => presentHealth(inbox, ownerName.get(inbox.owner_member_id as string) ?? null, personalCounts[index])),
     owners_read_personal: ownersRead,
+    members: Object.fromEntries(members),
     // Owners review who the update added; nobody else changes it alone.
     ...(ctx.access.role === 'owner' ? { added_by_update: await addedByUpdateCount(ctx.service) } : {}),
   };

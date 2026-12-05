@@ -9,6 +9,33 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.86 (2026-12-05)
+
+### Added
+
+- Quotes in chat: quote a whole message or highlight part of one, and each quote sits as a bubble above the message box with its own reply (up to 5 per message). Sent quotes show in the bubble; clicking one jumps to the quoted words. On phones, "Quote part" opens a reader to pick the words.
+- Ctrl+F (Cmd+F) searches the open conversation, including older messages, with next and previous.
+- Every task has its own address, `/tasks/<id>`, that opens as a full page with "Back to <project>". `/projects/<id>/tasks/<id>` redirects there.
+- Guides for Your inbox, Team inboxes, Your assistant and Company AI, each opened from a Guide button on the screen it explains (Settings > Email's cards, AI's tabs) and shown only to people who can use it. Back returns where it was opened. Example prompts open the chat with the words typed in.
+- AI > Your assistant: a setup wizard that is the whole page until it is done and resumes on any device, How to use me, what it remembers with Forget and Undo for a day, and Ask for one for team members who have none (guests are never offered one).
+- AI > Company AI: a first-run checklist that leads the tab, then folds into a health line, Who you can ask, and Needs you in one place.
+- API and MCP: chat messages take `quotes`; `GET .../conversations/:id?since=` returns only what changed; search returns `hits` and `total`; tools to ask for and manage your own assistant and its memory.
+
+### Changed
+
+- Opening a task from anywhere (notifications, the bell, Needs you, chat, lists) opens it beside what you are doing, never by way of the project page. With the chat open, the task and the chat sit side by side from 1024px; Escape closes the top one.
+- The floating Ask button is an overlay: it no longer moves page content, stays visible on phones, and on larger screens steps aside only over a button it would mostly hide.
+- Chat shows references as compact pills with at most one card, refreshes only what changed while an agent types, and says why a message was refused, with Edit.
+- Settings > Email adapts to each person's role and setup, with wizards for your own inbox, team inboxes and the app's mail address. Inbox handlers are called "Sorted by".
+- AI is always shown with the robot icon; the design check rejects sparkle icons.
+- Links the server builds to a task (in API responses, notices and activity) now use `/tasks/<id>`, and an older `/projects/<id>?task=<id>` link opened from outside the app goes to the task's own page. The inbox's task filter parameter is `for_task`.
+- `quote_of` on chat messages is deprecated in favour of `quotes`, kept at least three releases.
+
+### Database
+
+- `20261206400000_assistant_setup.sql`
+- `20261206500000_chat_quotes.sql`
+
 ## 2.0.85 (2026-12-04)
 
 ### Changed

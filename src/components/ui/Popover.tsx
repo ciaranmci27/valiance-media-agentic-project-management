@@ -122,7 +122,7 @@ export function Popover({
     <div
       ref={menuRef}
       role="menu"
-      className={`fixed z-[9999] overflow-y-auto animate-scaleIn ${className}`}
+      className={`fixed z-(--z-popover) overflow-y-auto animate-scaleIn ${className}`}
       style={{
         top: pos.top,
         bottom: pos.bottom,

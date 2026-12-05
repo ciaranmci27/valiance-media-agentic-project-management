@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Layers, Plus, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Layers, Plus, X } from 'lucide-react';
 import type { AppChatRef, AppChatRefItem, AppChatRefKind } from '@/lib/chat/app-chat';
 import type { SlashAction } from '@/lib/chat/compose';
 import { ICONS } from '@/lib/icons';
@@ -139,7 +139,7 @@ export function RefPicker({ listId, items, loading, query, active, full, agentNa
 }
 
 const SLASH_ICONS: Record<SlashAction['id'], ReactNode> = {
-  summarize: <Sparkles size={13} aria-hidden="true" />,
+  summarize: <ICONS.ai size={13} aria-hidden="true" />,
   create_task: <ICONS.task size={13} aria-hidden="true" />,
   reminder: <CalendarClock size={13} aria-hidden="true" />,
   next: <ICONS.needsYou size={13} aria-hidden="true" />,

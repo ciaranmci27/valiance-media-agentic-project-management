@@ -28,6 +28,7 @@ import { gateAgentWork, notifyAgentManagers } from './agent-access';
 import { assertProjectWritable } from './request-gate';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
 import { readPage } from './pagination';
+import { taskPath } from '@/lib/task-path';
 
 /**
  * Agent runs for the API (v1, MCP): one run of an agent, started, updated
@@ -666,7 +667,7 @@ export async function updateRun(ctx: RunsContext, id: string, input: UpdateAgent
       await notifyAgentManagers(ctx.db, agentId, {
         title: `${name} is blocked`,
         message: reason,
-        link: row.task_id && row.project_id ? `/projects/${row.project_id}?task=${row.task_id}` : `/agent/${agentId}`,
+        link: row.task_id && row.project_id ? taskPath(row.task_id as string) : `/agent/${agentId}`,
         entityType: row.task_id ? 'task' : 'member',
         entityId: (row.task_id ?? agentId) as string,
       });

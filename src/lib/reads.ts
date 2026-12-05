@@ -15,10 +15,10 @@ import {
 import { useApp } from '@/lib/store';
 import { TELEMETRY_EVENT_TYPES } from '@/lib/agent-events';
 import { toLocalDateString } from '@/lib/date-utils';
-import { inboxClient } from '@/lib/communications/inbox-client';
+import { inboxClient, inboxSettingsClient } from '@/lib/communications/inbox-client';
 import { comms } from '@/lib/communications/db';
 import {
-  INBOX_TABLES, type InboxTab, type InboxThreadDetail, type InboxThreadList, type InboxThreadSummary, type TaskSourceEmails,
+  INBOX_TABLES, type InboxMembershipList, type InboxTab, type MyInboxList, type InboxThreadDetail, type InboxThreadList, type InboxThreadSummary, type TaskSourceEmails,
 } from '@/lib/communications/inbox-types';
 import { listTaskFiles, taskFileCandidates, type TaskFileCandidates, type TaskFileView } from '@/lib/task-files/client';
 import { invalidateTables, peekRead, useRead, warmReads, type Read } from '@/lib/query-cache';
@@ -62,7 +62,8 @@ import {
   DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_ASSISTANT_SETUPS, DEMO_ASSISTANT_STATUS, DEMO_CHAT_CONNECTIONS, DEMO_MY_ASSISTANT, DEMO_MY_ASSISTANT_ACTIVITY,
 } from '@/lib/assistant-demo';
 import type { ChatConnectionView } from '@/lib/chat/types';
-import type { AppChatSettingsView, AppChatSummary, AppChatThread } from '@/lib/chat/app-chat';
+import type { AppChatSettingsView, AppChatSummary, AppChatThread, AppChatThreadSince } from '@/lib/chat/app-chat';
+import { joinWhole, mergeSince, sinceCursor } from '@/lib/chat/chat-ui';
 import type { ScopedBrief, ScopeRef } from '@/lib/context-scopes';
 import { templateSummary, type TaskTemplateRunView, type TaskTemplateSummary, type TaskTemplateView } from '@/lib/task-templates';
 import { profileTimeZone } from '@/lib/time-zone';
@@ -1898,14 +1899,44 @@ export function appChatsRead(isDemo: boolean): Read<AppChatSummary[]> {
   };
 }
 
-/** The person's timeline with one agent, across channels (the newest page). */
+/** A cached conversation is read whole again after this long, so its files' signed links (an hour) never run out on screen. */
+const APP_CHAT_FULL_EVERY_MS = 30 * 60_000;
+/** When each conversation was last read whole. */
+const appChatFullAt = new Map<string, number>();
+
+/**
+ * The person's timeline with one agent, across channels (the newest page).
+ * Read whole once; after that each refresh (live sync hears every answer,
+ * claim and typing ping) asks only for what changed since the newest message
+ * it has (?since=) and merges it in, keeping unchanged messages as the same
+ * objects (mergeSince), so an agent typing costs a few hundred bytes and
+ * never redraws the thread. Read whole again when more than a page changed
+ * (has_gap) or the page is half an hour old.
+ */
 export function appChatThreadRead(agentId: string): Read<AppChatThread> {
-  return {
+  const url = `/api/workspace/app-chat/conversations/${agentId}`;
+  const read: Read<AppChatThread> = {
     key: `app-chat:${agentId}`,
     tables: APP_CHAT_TABLES,
     ttlMs: 30_000,
-    load: () => workspaceApi<AppChatThread>(`/api/workspace/app-chat/conversations/${agentId}`),
+    load: async () => {
+      const whole = async () => {
+        const thread = await workspaceApi<AppChatThread>(url);
+        appChatFullAt.set(agentId, Date.now());
+        // Onto what the cache grew to (answers since the last whole read), so no hole opens above the newest page.
+        return joinWhole(peekRead(read), thread);
+      };
+      const cached = peekRead(read);
+      const since = sinceCursor(cached);
+      const fullAt = appChatFullAt.get(agentId) ?? 0;
+      if (!cached || !since || Date.now() - fullAt > APP_CHAT_FULL_EVERY_MS) return whole();
+      const changes = await workspaceApi<AppChatThreadSince>(`${url}?since=${encodeURIComponent(since)}`);
+      if (changes.has_gap) return whole();
+      // The cache may have moved on while this was in flight (a send, a whole read): merge into what is there now.
+      return mergeSince(peekRead(read) ?? cached, changes);
+    },
   };
+  return read;
 }
 
 /** Unread answers in the app, and whether there is anyone to ask: the Ask button. */
@@ -1926,3 +1957,20 @@ export const appChatSettingsRead: Read<AppChatSettingsView> = {
   load: () => workspaceApi<AppChatSettingsView>('/api/workspace/app-chat/settings'),
 };
 
+/** The signed-in person's own inboxes (the Your inbox guide's live state; Settings > Email reads the same route). */
+export function myInboxesRead(isDemo: boolean): Read<MyInboxList> {
+  return {
+    key: `my-inboxes:${isDemo ? 'demo' : 'live'}`,
+    tables: ['communications.inboxes', 'communications.inbox_access'],
+    load: () => inboxSettingsClient(isDemo).myInboxes(),
+  };
+}
+
+/** The shared inboxes the signed-in person is in, with who else reads each (the Shared inboxes guide). */
+export function inboxMembershipsRead(isDemo: boolean): Read<InboxMembershipList> {
+  return {
+    key: `inbox-memberships:${isDemo ? 'demo' : 'live'}`,
+    tables: ['communications.inboxes', 'communications.inbox_access'],
+    load: () => inboxSettingsClient(isDemo).memberships(),
+  };
+}

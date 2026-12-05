@@ -15,7 +15,7 @@ import { buildAgentNeedsYou } from '@/lib/agents-tab';
 import {
   AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
   hubOrder, legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
-  myHubItems, orgChartRows, orgChartSplit, orgPresence, aiHomeState, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer, type HubItem,
+  myHubItems, orgChartRows, orgChartSplit, orgPresence, aiHomeState, companySetup, namesInWords, companyRunByLine, companyHealthParts, needsSummary, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer, type HubItem,
 } from '@/lib/ai-home';
 import type { QuestionView } from '@/lib/questions';
 import { SETTINGS_GROUPS, movedSectionHref, settingsHrefForSection } from '@/components/settings/settings-groups';
@@ -403,6 +403,92 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     && !existsSync(join(process.cwd(), 'src', 'components', 'agent', 'hire', 'PersonalHireFlow.tsx')));
 }
 
+// ── Company AI's first run, who runs it, and Needs you once ─────────────
+{
+  const ownerState = (fields: Partial<AiHomeStateInput> = {}) => aiHomeState({
+    role: 'owner', agentsOn: true, assistantsOn: true, manageAgents: true, manageTeam: true,
+    chatConnections: [], companyAgents: [], hostKeys: [], ...fields,
+  });
+  const fresh = companySetup(ownerState(), { serverLive: false });
+  check('first run: an Owner with nothing set up gets the checklist, the AI server first', fresh.mode === 'checklist' && fresh.next === 'server' && fresh.done === 0 && fresh.total === 3, fresh);
+  const live = companySetup(ownerState(), { serverLive: true });
+  check('first run: a live heartbeat finishes the AI server step, hiring is next', live.mode === 'checklist' && live.steps[0].done === true && live.next === 'hire', live);
+  const usedKey = companySetup(ownerState({ hostKeys: [{ last_used_at: '2026-12-01T00:00:00Z' }] }), { serverLive: false });
+  check('first run: a used company agents key counts as a connected AI server', usedKey.steps[0].done === true, usedKey);
+  const hired = companySetup(ownerState({ companyAgents: [{ retired_at: null }] }), { serverLive: true });
+  check('first run: a hired agent finishes hiring, a chat app is next', hired.next === 'chat' && hired.done === 2, hired);
+  const retiredOnly = companySetup(ownerState({ companyAgents: [{ retired_at: '2026-11-01T00:00:00Z' }] }), { serverLive: true });
+  check('first run: a retired agent alone is not a hire', retiredOnly.steps[1].done === false, retiredOnly);
+  const offChat = companySetup(ownerState({ companyAgents: [{}], chatConnections: [{ kind: 'company', enabled: false }, { kind: 'personal', enabled: true }] }), { serverLive: true });
+  check('first run: a switched-off company bot or a personal one is not the chat app step', offChat.steps[2].done === false && offChat.mode === 'checklist', offChat);
+  const all = companySetup(ownerState({ companyAgents: [{}], chatConnections: [{ kind: 'company', enabled: true }] }), { serverLive: true });
+  check('first run: all three done collapses to the health line', all.mode === 'health' && all.next === null && all.done === 3, all);
+  const unknown = companySetup(ownerState({ chatConnections: null }), { serverLive: null });
+  check('first run: an Owner whose facts are still loading sees nothing flash', unknown.mode === 'loading', unknown);
+  check('first run: nothing in the demo', companySetup(ownerState(), { serverLive: false, demo: true }).mode === 'none');
+  check('first run: nothing with the module off', companySetup(ownerState({ agentsOn: false }), { serverLive: false }).mode === 'none');
+  check('first run: a guest sees nothing', companySetup(aiHomeState({ role: 'guest', agentsOn: true, assistantsOn: true, manageAgents: false, manageTeam: false }), { serverLive: null }).mode === 'none');
+  const member = companySetup(aiHomeState({ role: 'member', agentsOn: true, assistantsOn: true, manageAgents: false, manageTeam: false }), { serverLive: null });
+  check('first run: a member is told who runs company AI', member.mode === 'ask', member);
+  const admin = (agents: number) => companySetup(aiHomeState({ role: 'admin', agentsOn: true, assistantsOn: true, manageAgents: true, manageTeam: true, companyAgents: Array.from({ length: agents }, () => ({})) }), { serverLive: null });
+  check('first run: an admin who manages agents is told who sets it up while there are none', admin(0).mode === 'ask', admin(0));
+  check('first run: an admin with agents gets the chart, no line', admin(2).mode === 'none', admin(2));
+
+  check('names: one, two, three, many', namesInWords(['Ciara']) === 'Ciara' && namesInWords(['Ciara', 'Sam']) === 'Ciara and Sam'
+    && namesInWords(['A', 'B', 'C']) === 'A, B and C' && namesInWords(['A', 'B', 'C', 'D', 'E']) === 'A, B and 3 others', namesInWords(['A', 'B', 'C', 'D', 'E']));
+  const runBy = companyRunByLine(['Ciara'], { manageAgents: false });
+  check('who runs it: names the Owner and says to ask them', runBy === 'Ciara runs the company\'s agents. To get help from one, or to change what one does, ask Ciara.', runBy);
+  check('who runs it: no names known, the Owners', companyRunByLine([], { manageAgents: false }).startsWith('your workspace Owners run'), companyRunByLine([], { manageAgents: false }));
+  check('who runs it: a manager is pointed at hiring', companyRunByLine(['Ciara', 'Sam'], { manageAgents: true }).includes('Ask them to hire your first agent'));
+  check('who runs it: never an em dash', !/—/.test(runBy + companyRunByLine(['A', 'B'], { manageAgents: true })));
+
+  const health = companyHealthParts({ serverLive: true, activeAgents: 3, agentsPaused: false, chatApps: ['Telegram', 'Slack', 'Telegram'] });
+  check('health: server, agents running, chat apps once each', health.join(' | ') === 'AI server connected | 3 agents running | Telegram and Slack connected', health);
+  const down = companyHealthParts({ serverLive: false, activeAgents: 3, agentsPaused: false, chatApps: ['Telegram'] });
+  check('health: with the AI server down, agents wait rather than run', down.join(' | ') === 'AI server not connected | 3 agents waiting | Telegram connected', down);
+  check('health: unknown server state still reads running', companyHealthParts({ serverLive: null, activeAgents: 1, agentsPaused: false, chatApps: [] })[1] === '1 agent running');
+  check('health: paused and no chat app read plainly', companyHealthParts({ serverLive: true, activeAgents: 1, agentsPaused: true, chatApps: [] }).join(' | ') === 'AI server connected | Every agent paused | No chat app');
+
+  const howTo = companyAgentHowTo({ title: 'Developer', description: 'Builds features from tasks. Opens pull requests for review.', projects: ['Site', 'App'],
+    rules: { agent_self_assign: true, agent_close_policy: 'review', agent_create_policy: 'approval' } });
+  check('how to use: its own description first, then its projects and rules', howTo.does.join(' | ') === 'Builds features from tasks | Opens pull requests for review | Works on Site and App | Picks up work nobody has taken on its projects', howTo.does);
+  check('how to use: what it will not do follows its rules', howTo.doesNot.join(' | ') === 'Close a task before a person has checked it | Add tasks without a person approving them | Change its own rules or what it may do', howTo.doesNot);
+  check('how to use: an example names its first project', howTo.examples.length === 3 && howTo.examples[1] === 'What is left to do on Site?', howTo.examples);
+  const bare = companyAgentHowTo({ title: 'Support lead' });
+  check('how to use: no description, its title says its job', bare.does[0] === 'Works as your support lead' && bare.examples[1] === 'What could you take off my plate this week?', bare);
+  check('how to use: knowing nothing still says something plain', companyAgentHowTo({}).does[0] === 'Takes on work you hand it and reports back');
+
+  check('strip: nothing waiting, no line', needsSummary([]) === null);
+  const summary = needsSummary([{ kind: 'suggestion' }, { kind: 'review' }, { kind: 'blocked' }, { kind: 'question' }, { kind: 'approval' }, { kind: 'merge' }]);
+  check('strip: most pressing first, in plain words', summary === '1 stuck, 2 decisions, 2 to check, 1 suggestion', summary);
+
+  // On Your assistant, someone who also sees Company AI's Needs you gets only what is asked of them by name.
+  const needs = buildAgentNeedsYou({
+    needsYou: [
+      { kind: 'question', openQuestion: question('to-me') },
+      { kind: 'question', openQuestion: question('to-group', { asked_to: null, asked_to_name: null }) },
+      { kind: 'question', openQuestion: question('to-mate', { asked_to: MATE, asked_to_name: 'Aleisha Mate' }) },
+    ] as never,
+    tasks: [], team, suggestions: [], projects,
+  });
+  // A member asking for an assistant: a person's approval to each Owner (action assistant.create), not an agent's.
+  const request = buildAgentNeedsYou({
+    needsYou: [
+      { kind: 'question', openQuestion: question('ask-assistant', { asked_by: MATE, asked_by_name: 'Aleisha Mate', kind: 'approval', action: { type: 'assistant.create', summary: 'Give Aleisha an assistant' } as never }) },
+      { kind: 'question', openQuestion: question('person-other', { asked_by: MATE, asked_by_name: 'Aleisha Mate' }) },
+    ] as never,
+    tasks: [], team, suggestions: [], projects,
+  });
+  const ownerMine = myHubItems({ needs: request, drafts: [], me: ME, myAssistantId: null, addressedOnly: true });
+  check('assistant request: an Owner finds a member\'s ask for an assistant in Your AI', ownerMine.some((i) => i.key === 'q:ask-assistant' && i.kind === 'approval'), ownerMine.map((i) => i.key));
+  check('assistant request: it is not an agent\'s, so Company AI leaves it out', !companyHubItems(request).some((i) => i.key === 'q:ask-assistant'), companyHubItems(request).map((i) => i.key));
+  check('assistant request: any other question from a person stays out of AI', !ownerMine.some((i) => i.key === 'q:person-other'));
+  const everything = myHubItems({ needs, drafts: [], me: ME, myAssistantId: null });
+  const addressed = myHubItems({ needs, drafts: [], me: ME, myAssistantId: null, addressedOnly: true });
+  check('addressed: without the filter every question I may answer is mine', everything.length === 3, everything.map((i) => i.key));
+  check('addressed: with it, only the one asked to me by name', addressed.map((i) => i.key).join() === 'q:to-me', addressed.map((i) => i.key));
+}
+
 // ── Agent server: make the key, then bind it (the setup dialog) ────────
 const setupChecks = (async () => {
   const made = { key: { id: 'k1', name: 'Agent server' }, secret: 'pk_live_x' };
@@ -424,6 +510,18 @@ const setupChecks = (async () => {
 
 // The setup dialog's checks are async: report once they are done.
 void setupChecks.then(() => {
+  {
+    // An Owner's first run: company AI's three steps lead the tab, above agent notices and the views.
+    const home = readFileSync(join(process.cwd(), 'src', 'components', 'ai', 'AiHomePage.tsx'), 'utf8');
+    const company = home.slice(home.indexOf("panel('company'"));
+    const first = company.indexOf('{settingUp && <CompanySetupCard');
+    check('company: setup leads the tab while it is unfinished', /const settingUp = isOwner && setup\.mode === 'checklist'/.test(home)
+      && first > 0 && first < company.indexOf('<AgentUpdatesCard />') && first < company.indexOf('<SubNav'));
+    check('guest: without an assistant the page is Your AI, with no assistant guide', /const guestWithout = access\?\.role === 'guest' && !hub\.assistant\?\.assistant;/.test(home)
+      && home.includes('const assistantsOn = hub.access.assistantContent && !guestWithout;') && home.includes("!(guestWithout && active === 'assistant')")
+      && assistantTabLabel(false, null) === 'Your AI');
+    check('company: once set up, its health line stays in Agents', company.includes('{isOwner && !settingUp && <CompanySetupCard'));
+  }
   if (failures.length) {
     console.error(`ai-home: ${failures.length} failed, ${passed} passed`);
     for (const failure of failures) console.error(`  x ${failure}`);

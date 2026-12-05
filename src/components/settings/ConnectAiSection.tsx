@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Bot, KeyRound, Loader2, Sparkles, Unplug } from 'lucide-react';
+import { Bot, KeyRound, Loader2, Unplug } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog';
 import { CopyButton } from '@/components/agent/ConnectPanel';
@@ -100,7 +101,7 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false }: {
   return (
     <section id="connect-ai" className="glass-card scroll-mt-6 rounded-xl p-4 lg:p-5" aria-labelledby="connect-ai-heading">
       <SettingsSectionHeader
-        icon={Sparkles}
+        icon={ICONS.ai}
         headingId="connect-ai-heading"
         title="Connect AI"
         description="Use Claude, ChatGPT or another AI tool with your projects and tasks. It signs in as you and can only do what you can do here."

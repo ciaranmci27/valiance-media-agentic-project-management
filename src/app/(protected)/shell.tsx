@@ -14,8 +14,11 @@ import { LoadErrorBanner } from '@/components/layout/LoadErrorBanner';
 import { UpdateNotice } from '@/components/settings/updates/UpdateNotice';
 import { KeyboardShortcuts } from '@/components/layout/KeyboardShortcuts';
 import { AskHost } from '@/components/chat/AskPanel';
+import { RecordPeekHost } from '@/components/tasks/RecordPeekHost';
 import { AskButton } from '@/components/chat/AskButton';
 import { ToastContainer } from '@/components/ui/Toast';
+import { PanelRoot } from '@/components/ui/panel-stack';
+import { setPanelNavigator } from '@/lib/panels';
 import { BrandLoader } from '@/components/ui/BrandLoader';
 import { Button } from '@/components/ui/Button';
 import { useSetupGate } from '@/components/welcome/use-setup-gate';
@@ -121,6 +124,11 @@ function StoreGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (gate.redirect) router.replace(gate.redirect);
   }, [gate.redirect, router]);
+  // openLink (src/lib/panels.ts) navigates through the router.
+  useEffect(() => {
+    setPanelNavigator((href) => router.push(href));
+    return () => setPanelNavigator(null);
+  }, [router]);
   const ready = storeState === 'ready' && !gate.pending && !gate.redirect;
 
   return (
@@ -144,9 +152,13 @@ function StoreGate({ children }: { children: React.ReactNode }) {
           </main>
           <KeyboardShortcuts />
           <AskHost />
+          {/* The one task peek: a task opens over any page, beside the chat (RecordPeekHost). */}
+          <RecordPeekHost />
           <AskButton />
         </>
       )}
+      {/* Every side panel renders here (panel-stack.tsx): after the page, one dialog container. */}
+      <PanelRoot />
     </>
   );
 }

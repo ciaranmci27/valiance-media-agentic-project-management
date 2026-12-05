@@ -154,7 +154,7 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
       onClick: () => copyText(taskAsText(task, { projectName: getProject(task.project_id)?.name, team, tasks }), 'Task details'),
       divider: true,
     },
-    { label: 'Copy link', icon: <Link2 size={14} />, onClick: () => copyText(taskUrl(task), 'Task link') },
+    { label: 'Copy link', icon: <Link2 size={14} />, onClick: () => copyText(taskUrl(task.id), 'Task link') },
     { label: 'Copy ID', icon: <Hash size={14} />, onClick: () => copyText(task.id, 'Task ID') },
     ...(canDelete && onDelete
       ? [{ label: 'Move to Trash', icon: <Trash2 size={14} />, onClick: () => onDelete(task.id), variant: 'danger' as const, divider: true }]

@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { useBottomInset } from '@/components/ui/panel-stack';
 
 /**
  * Saving a form (DESIGN.md Rule 8): a bar pinned to the bottom of its
@@ -45,25 +46,18 @@ export function SaveBar({
   className?: string;
 }) {
   const shown = dirty || saving;
-  // Pinned to the screen, it tells the page (data-save-bar) so the floating Ask button rises above Save.
-  useEffect(() => {
-    if (!shown || placement !== 'screen') return;
-    const root = document.documentElement;
-    root.dataset.saveBar = String(Number(root.dataset.saveBar ?? 0) + 1);
-    return () => {
-      const left = Number(root.dataset.saveBar ?? 1) - 1;
-      if (left > 0) root.dataset.saveBar = String(left);
-      else delete root.dataset.saveBar;
-    };
-  }, [shown, placement]);
+  // Pinned to the screen, it publishes its height (--bottom-inset) so the floating Ask button and toasts rise above Save.
+  const ref = useRef<HTMLDivElement>(null);
+  useBottomInset(ref, shown && placement === 'screen');
   // Kept mounted while saving, so the bar does not vanish under the busy Save.
   if (!shown) return null;
   return (
     <div
+      ref={ref}
       role="region"
       aria-label="Unsaved changes"
       className={`flex flex-shrink-0 items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3 animate-slideInUp ${
-        placement === 'screen' ? 'sticky bottom-0 z-20 bg-surface-raised/95 shadow-overlay rounded-b-xl' : ''
+        placement === 'screen' ? 'sticky bottom-0 z-(--z-sticky) bg-surface-raised/95 shadow-overlay rounded-b-xl' : ''
       } ${className}`}
     >
       <p className="min-w-0 truncate text-xs text-zinc-400" aria-live="polite">{message}</p>

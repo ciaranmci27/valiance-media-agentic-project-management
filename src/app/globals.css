@@ -1291,13 +1291,42 @@ a.bg-brand-500 {
   animation-delay: 0.3s;
 }
 
-/* Ask AI (components/chat/AskButton): the round button bottom right, clear of
-   the phone's safe area; it rises above a pinned save bar, and pages leave
-   room under their last row while it shows. */
+/* The z scale: every layer that floats, one value each (DESIGN.md, "Panels
+   and layers"). Use them as z-(--z-panel); raw z-50 and up, and z-[n] from
+   30, fail npm run check:design. Small local stacking (z-[1], z-10) is fine. */
+:root {
+  --z-sticky: 20; /* sticky headers, SelectionBar, SaveBar on a screen */
+  --z-fab: 30; /* the floating Ask button */
+  --z-nav: 40; /* the phone sidebar drawer and its scrim */
+  --z-panel: 50; /* PanelRoot: every side panel, one backdrop */
+  --z-dialog: 60; /* Modal, ConfirmDialog, file and invoice previews */
+  --z-sheet: 70; /* chat action sheets, the quote reader sheet */
+  --z-toast: 80; /* toasts: above panels and dialogs */
+  --z-popover: 90; /* menus, popovers, ref previews */
+  --z-tooltip: 100;
+}
+
+/* Ask AI (components/chat/AskButton): the round button bottom right, a pure
+   overlay that never changes the page's layout. It sits above any bar pinned
+   to the bottom (--bottom-inset, published by SaveBar and SelectionBar
+   through useBottomInset), and fades out, unclickable, while something it
+   would cover is under it (data-covered, set by its own hit-test). */
+:root {
+  --fab-size: 3rem;
+}
+@media (min-width: 640px) {
+  :root {
+    --fab-size: 3.25rem;
+  }
+}
 .ask-fab {
   right: calc(1.5rem + env(safe-area-inset-right));
-  bottom: calc(1.5rem + env(safe-area-inset-bottom));
-  transition: bottom 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  bottom: calc(1.5rem + var(--bottom-inset, 0px) + env(safe-area-inset-bottom));
+  transition: bottom 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
+}
+.ask-fab[data-covered] {
+  opacity: 0;
+  pointer-events: none;
 }
 .ask-fab-button {
   box-shadow: var(--shadow-overlay);
@@ -1319,35 +1348,10 @@ a.bg-brand-500 {
     transform: none;
   }
 }
-[data-save-bar] .ask-fab {
-  bottom: calc(5.25rem + env(safe-area-inset-bottom));
-}
-/* Toasts stack above it, never under it. */
-[data-ask-fab] .toast-stack {
-  bottom: calc(5.25rem + env(safe-area-inset-bottom));
-}
-[data-ask-fab][data-save-bar] .toast-stack {
-  bottom: calc(9rem + env(safe-area-inset-bottom));
-}
-/* --fab-inset: the button's real footprint, its size plus its offset from
-   the edge (48 + 24 on phones, 52 + 24 from sm). A scrolling page gets it as
-   bottom padding, so its last row scrolls clear; only the views sized to the
-   screen reserve it as a band: the Inbox column (100dvh less it) and the
-   fill-height views (useFillHeight: boards, project email). */
-[data-ask-fab] {
-  --fab-inset: calc(4.5rem + env(safe-area-inset-bottom));
-}
-@media (min-width: 640px) {
-  [data-ask-fab] {
-    --fab-inset: calc(4.75rem + env(safe-area-inset-bottom));
-  }
-}
-[data-ask-fab] .app-main {
-  padding-bottom: var(--fab-inset);
-}
-/* A page that fills the screen keeps to it: the band is part of the screen, never extra scroll. */
-[data-ask-fab] .app-main .min-h-screen {
-  min-height: calc(100vh - var(--fab-inset));
+/* Toasts stack above the bottom bars and the button (AskButton sets
+   --fab-clear, its size plus a gap, while it shows), never under them. */
+.toast-stack {
+  bottom: calc(1rem + var(--bottom-inset, 0px) + var(--fab-clear, 0px) + env(safe-area-inset-bottom));
 }
 
 /* In-app chat: the agent's typing bubble, as in iMessage: three even dots
@@ -1641,3 +1645,37 @@ a.bg-brand-500 {
 
 /* The install's own theme, src/custom/theme.css, loads after this file (see
    src/app/layout.tsx), so its variables and rules override the ones above. */
+
+/* ── Guides: the email journey's flowing copy (EmailJourney) ─ */
+/* Three dots travel along the forwarding arrow, staggered, so the arrow reads
+   as "a copy moves this way". Sideways on a wide journey, downwards when it
+   stacks. Hidden under reduced motion: the arrow alone says it. */
+.guide-flow-dot {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-brand-400);
+  opacity: 0;
+  animation: guide-flow-x 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.guide-flow-dot[data-axis='y'] {
+  animation-name: guide-flow-y;
+}
+.guide-flow-dot:nth-child(2) { animation-delay: 0.8s; }
+.guide-flow-dot:nth-child(3) { animation-delay: 1.6s; }
+@keyframes guide-flow-x {
+  0% { left: 0; opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { left: calc(100% - 6px); opacity: 0; }
+}
+@keyframes guide-flow-y {
+  0% { top: 0; opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { top: calc(100% - 6px); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-flow-dot { display: none; }
+}

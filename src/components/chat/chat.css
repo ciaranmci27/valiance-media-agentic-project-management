@@ -1,0 +1,39 @@
+/*
+ * The conversation's own styles (imported by ChatThread), kept out of
+ * globals.css: the status dot of a task pill, a name not known yet, and the
+ * off-screen skipping that keeps a long thread cheap. Colors are theme
+ * tokens, so light and dark both read. The search and quote highlight
+ * colors (::highlight) are not here: the build's CSS parser rejects them,
+ * so ThreadSearch's ensureHighlightStyles adds them at runtime.
+ */
+
+/* A group of messages off screen skips layout and paint; auto keeps its last real size, so scrolling stays steady. */
+.chat-group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+/* A task pill's status dot, in its Pill tone. */
+.chat-ref-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  align-self: center;
+  background-color: var(--color-zinc-400);
+}
+.chat-ref-dot[data-tone='good'] { background-color: var(--color-emerald-400); }
+.chat-ref-dot[data-tone='waiting'] { background-color: var(--color-amber-400); }
+.chat-ref-dot[data-tone='info'] { background-color: var(--color-brand-400); }
+.chat-ref-dot[data-tone='problem'] { background-color: var(--color-red-400); }
+
+/* A name not known yet: a quiet bar the width of a short name, never the raw id. */
+.chat-ref-pending {
+  display: inline-block;
+  width: 4.5rem;
+  height: 0.6rem;
+  border-radius: 4px;
+  background-color: rgba(var(--ink), 0.08);
+  align-self: center;
+}

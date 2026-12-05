@@ -22,7 +22,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
@@ -124,7 +124,11 @@ async function migrationChecks() {
   check('migration: no role_permissions row changes', !/role_permissions/i.test(migration.replace(/^--.*$/gm, '')));
   const at = SCHEMA_SQL.indexOf(SECTION);
   const banner = SCHEMA_SQL.lastIndexOf('\n-- ====', at);
-  check('schema.sql: the section is there, last', at > 0 && banner > 0 && SCHEMA_SQL.indexOf('\n-- ====', at + SECTION.length + 70) === -1);
+  // Sections sit in migration order (AGENTS.md): only later migrations' sections may follow this one.
+  const MIGRATIONS_DIR = join(__dirname, '..', 'supabase', 'migrations');
+  const later = readdirSync(MIGRATIONS_DIR).filter((file) => file.endsWith('.sql') && file > MIGRATION).sort();
+  const following = [...SCHEMA_SQL.slice(at + SECTION.length).matchAll(/\n-- [A-Z][A-Z0-9 ]+ \((\d{14}_[a-z0-9_]+\.sql)\)/g)].map((m) => m[1]);
+  check('schema.sql: the section is there, followed only by later migrations', at > 0 && banner > 0 && following.every((file) => later.includes(file)), following);
   const body = migration.slice(migration.indexOf('CREATE OR REPLACE FUNCTION')).trim();
   check('schema.sql: the section mirrors the migration body', body.length > 300 && SCHEMA_SQL.slice(at).includes(body));
 
@@ -132,6 +136,8 @@ async function migrationChecks() {
   try {
     await old.exec(migration);
     await old.exec(migration);
+    // Then every migration after it, in order, as an install would.
+    for (const file of later) await old.exec(readFileSync(join(MIGRATIONS_DIR, file), 'utf8'));
     const fresh = await createFullSchemaDatabase();
     try {
       const diff = diffSnapshots(await pmSnapshot(fresh), await pmSnapshot(old));

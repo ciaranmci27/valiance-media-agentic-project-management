@@ -68,6 +68,32 @@ export const appChatRefSchema = z.object({
 }).strict();
 export type AppChatRefInput = z.infer<typeof appChatRefSchema>;
 
+/** The most quotes one message carries. */
+export const APP_CHAT_QUOTES_MAX = 5;
+/** The longest excerpt a quote carries (a longer selection is cut on a word with "..."). */
+export const APP_CHAT_QUOTE_MAX = 1000;
+
+/**
+ * One quote in a message as sent: part of a message in this person's
+ * conversation with this agent, and the reply tied to it.
+ */
+export interface AppChatQuote {
+  /** A message in this person's conversation with this agent. */
+  message_id: string;
+  /** Plain text, 1..1000 chars; the source range is its first occurrence. */
+  excerpt: string;
+  /** The reply tied to this quote, 0..APP_CHAT_TEXT_MAX. */
+  note: string;
+}
+/** A quote as shown: who wrote the quoted message (from your side) and their name. */
+export interface AppChatQuoteView extends AppChatQuote { from: 'me' | 'agent'; author: string }
+
+export const appChatQuoteSchema = z.object({
+  message_id: z.uuid('message_id is a message id'),
+  excerpt: z.string().trim().min(1, 'A quote needs its words').max(APP_CHAT_QUOTE_MAX, `A quote is at most ${APP_CHAT_QUOTE_MAX} characters`),
+  note: z.string().trim().max(APP_CHAT_TEXT_MAX, `At most ${APP_CHAT_TEXT_MAX} characters`).default(''),
+}).strict();
+
 /** POST /api/v1/chat/app/messages: a person writes to an agent from the app. */
 export const appChatSendSchema = z.object({
   agent_id: z.uuid('agent_id is the agent you write to'),
@@ -75,7 +101,9 @@ export const appChatSendSchema = z.object({
   context: appChatContextSchema.optional(),
   /** What it points at (@-mentions), each one the sender can open; the first task or project is also its context when context is left out. */
   refs: z.array(appChatRefSchema).max(APP_CHAT_REFS_MAX, `At most ${APP_CHAT_REFS_MAX} things per message`).optional(),
-  /** The message in this conversation it quotes (the quoted words are in text too). */
+  /** Parts of messages in this conversation it quotes, in order, each with the reply tied to it; text is then the general message. */
+  quotes: z.array(appChatQuoteSchema).max(APP_CHAT_QUOTES_MAX, `Up to ${APP_CHAT_QUOTES_MAX} quotes per message`).optional(),
+  /** Deprecated (use quotes): a message in this conversation it quotes whole. Taken as one quote of the whole message with no reply of its own. */
   quote_of: z.uuid('quote_of is a message id').optional(),
   /** The sender's own id for this message: a retry with the same id is the same message, never a second one. */
   client_id: z.string().trim().regex(/^[A-Za-z0-9_-]{8,64}$/, 'client_id is 8 to 64 letters, digits, _ or -').optional(),
@@ -84,7 +112,9 @@ export const appChatSendSchema = z.object({
   /** Try again: your earlier message to this agent whose files go again with this one (still stored, or 409 files_gone). */
   retry_of: z.uuid('retry_of is a message id').optional(),
 }).strict()
-  .refine((body) => body.text.length > 0 || (body.files?.length ?? 0) > 0 || !!body.retry_of, { message: 'Write a message or attach a file', path: ['text'] })
+  .refine((body) => body.text.length > 0 || (body.files?.length ?? 0) > 0 || !!body.retry_of || !!body.quotes?.some((quote) => quote.note.length > 0), { message: 'Write a message or attach a file', path: ['text'] })
+  .refine((body) => !(body.quotes?.length && body.quote_of), { message: 'Send quotes or quote_of, not both', path: ['quote_of'] })
+  .refine((body) => body.text.length + (body.quotes ?? []).reduce((sum, quote) => sum + quote.note.length, 0) <= APP_CHAT_TEXT_MAX, { message: `At most ${APP_CHAT_TEXT_MAX} characters with the replies to quotes`, path: ['text'] })
   .refine((body) => !(body.retry_of && body.files?.length), { message: 'Send files or retry_of, not both', path: ['files'] });
 export type AppChatSendInput = z.infer<typeof appChatSendSchema>;
 
@@ -189,8 +219,10 @@ export interface AppChatMessageView {
   context: AppChatContext | null;
   /** What your message pointed at (@-mentions), in order; empty when none. */
   refs: AppChatRef[];
-  /** The message yours quotes, or null. */
+  /** The first message yours quotes, or null (kept for older clients: read quotes). */
   quote_of: string | null;
+  /** What your message quotes, in order, each with the reply tied to it; text is the general message. Empty when none. */
+  quotes: AppChatQuoteView[];
   /** For a line the app said: where it points in the app ({ label, path }), the path on the text's last line; the app shows this link in its place. */
   link?: { label: string; path: string } | null;
   /** For an answer: the message it answers. */
@@ -212,12 +244,40 @@ export interface AppChatThread {
   working_until: string | null;
   /** Example questions to start with (the agent's template examples, else by its kind). */
   examples: string[];
+  /** Every record this page's messages point at (links and bare ids in their text) that you can open, by id: no per-message lookups. */
+  ref_items: Record<string, AppChatRefItem>;
+}
+
+/**
+ * GET /conversations/{agentId}?since=<at>: what changed since the newest
+ * message the client has, to merge into its cached page. A typing-only
+ * change answers no messages and a few hundred bytes.
+ */
+export interface AppChatThreadSince {
+  agent: AppChatAgent;
+  /** Messages at or after since, oldest first (merge by id); empty when has_gap. */
+  messages: AppChatMessageView[];
+  /** More changed than one page: reload the page whole instead. */
+  has_gap: boolean;
+  /** Your own messages of the last day on the newest page, with their status and hold now. */
+  statuses: Pick<AppChatMessageView, 'id' | 'status' | 'hold'>[];
+  read_at: string | null;
+  working_until: string | null;
+  /** The records the new messages point at, as on the full page. */
+  ref_items: Record<string, AppChatRefItem>;
 }
 
 /** A page of the timeline around one message (around=): the message, a few before it, and those after it. */
 export interface AppChatAroundPage extends AppChatThread {
   /** Newer messages exist after the last one here (the page does not reach the newest). */
   has_newer: boolean;
+}
+
+/** GET /search: up to 30 results to show, and with them every matching message id (up to 500, newest first) and how many match. */
+export interface AppChatSearchResult {
+  results: AppChatSearchHit[];
+  hits: { id: string; at: string; agent_id: string }[];
+  total: number;
 }
 
 export interface AppChatSearchHit {
@@ -370,7 +430,7 @@ export function plainPreview(text: string): string {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/<(https?:\/\/[^>\s]+)>/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/^\s{0,3}(?:>\s?)+/gm, '')
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, '')
     .replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/gm, '')
     .replace(/`([^`]*)`/g, '$1')

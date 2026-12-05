@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Bot, Check, Clock, KeyRound, ListChecks, Plug, Power, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowRight, Bot, Check, Clock, KeyRound, ListChecks, Plug, Power, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables, useRead } from '@/lib/query-cache';
@@ -240,7 +241,7 @@ export function AiSetupFlow({ exitHref, onManual, projectName }: { exitHref: str
                       <p className="text-xs text-zinc-400">Signs in from {chosen.redirect_host}. Today it works with your projects and tasks only.</p>
                     </div>
                   </div>
-                  <Button className="mt-4 w-full sm:w-auto" icon={<Sparkles size={15} aria-hidden="true" />} onClick={() => { setNow(Date.now()); setConsentFor(chosen); }} disabled={busy !== null}>
+                  <Button className="mt-4 w-full sm:w-auto" icon={<ICONS.ai size={15} aria-hidden="true" />} onClick={() => { setNow(Date.now()); setConsentFor(chosen); }} disabled={busy !== null}>
                     Let {chosen.client_name} set up agents for the next hour
                   </Button>
                 </div>

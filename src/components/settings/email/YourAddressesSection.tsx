@@ -581,7 +581,7 @@ export function YourAddressesSection() {
     <section id="email-addresses" aria-labelledby={headingId} className="glass-card rounded-xl p-4 lg:p-5 scroll-mt-6">
       <SettingsSectionHeader
         icon={AtSign}
-        title="Your addresses"
+        title="Addresses and projects"
         headingId={headingId}
         focusableHeading
         description={`Mail sent to these reaches the app. Mail to one of yours reads as written to you: ${handler} treats it as a message addressed to you. Give one a project and its mail is filed there.`}
@@ -734,7 +734,7 @@ export function YourAddressesSection() {
             <span />
           </div>
           {visible.length > 0 ? (
-            <ul className="divide-y divide-white/[0.06]" aria-label="Your addresses">
+            <ul className="divide-y divide-white/[0.06]" aria-label="Addresses and projects">
               {visible.map((row) => (
                 <AddressRow
                   key={row.id}

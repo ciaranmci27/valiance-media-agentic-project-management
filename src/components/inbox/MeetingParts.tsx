@@ -16,6 +16,7 @@ import { PLAIN_SUGGESTION_REASONS } from '@/lib/communications/triage-policy';
 import { usePending } from '@/lib/action-outbox';
 import { PendingFailure, PendingMark } from '@/components/ui/PendingMark';
 import { SelectCheckbox } from '@/components/ui/SelectionBar';
+import { taskPath } from '@/lib/task-path';
 
 /** Guests shown before "Show all": a long list folds. */
 const ATTENDEES_SHOWN = 4;
@@ -164,7 +165,7 @@ export function SuggestionRow({ item, onAdd, onSkip, busy, showProject, select, 
   // Why it waits, when that says more than "a suggestion" (money, an unknown sender, a person set it).
   const reason = item.decision_reason && !PLAIN_SUGGESTION_REASONS.includes(item.decision_reason) ? item.decision_reason : null;
   // A comment's task opens where it lives, so the person can read it before adding to it.
-  const taskHref = item.type === 'comment' && item.task_id && item.project_id ? `/projects/${item.project_id}?task=${item.task_id}` : null;
+  const taskHref = item.type === 'comment' && item.task_id && item.project_id ? taskPath(item.task_id) : null;
   const long = (item.body?.length ?? 0) > BODY_FOLD;
   return (
     <li className={`min-w-0 ${className} ${select?.checked ? 'bg-brand-500/[0.06]' : ''}`}>

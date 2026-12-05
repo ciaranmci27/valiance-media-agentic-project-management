@@ -1,0 +1,265 @@
+'use client';
+
+import { BookA, CheckCircle2, CircleHelp, Eye, Forward, Lightbulb, Mail, PauseCircle, Route, Settings2, User, Users } from 'lucide-react';
+import { ICONS } from '@/lib/icons';
+import { Button } from '@/components/ui/Button';
+import { Pill } from '@/components/ui/Pill';
+import { EmailJourney } from '@/components/guides/EmailJourney';
+import {
+  GuideCallout, GuideFacts, GuideGlossary, GuideHero, GuideLiveState, GuidePage, GuideRows, GuideSteps, GuideText, type GuideSection,
+} from '@/components/guides/GuidePage';
+import { GUIDE_SETUP_HREFS } from '@/components/guides/registry';
+import { PersonalForwardingTabs } from '@/components/guides/email/ForwardingTabs';
+import { EMAIL_PAGES } from '@/components/settings/settings-groups';
+import { useEmailGuideViewer } from '@/components/guides/email/email-guide-data';
+import { mailState } from '@/lib/email-home';
+import { useRead } from '@/lib/query-cache';
+import { myInboxesRead } from '@/lib/reads';
+import { formatAgo, formatDay } from '@/lib/time-format';
+import { OWNERS_READ_PERSONAL_LINE, type InboxSettings } from '@/lib/communications/inbox-types';
+
+/**
+ * The "Your inbox" guide: how a person's own email reaches the app, in plain
+ * words. The promise it leads with: we never get access to your mailbox; you
+ * forward a copy, and you can stop any time. Live: the viewer's own inbox
+ * (Receiving since, waiting, a problem, or not set up), the domain they
+ * write from and their assistant's name, all read at render.
+ */
+export default function MyInboxGuide() {
+  const { isDemo, domainFromEmail, assistantFor } = useEmailGuideViewer();
+  const read = useRead(myInboxesRead(isDemo));
+  const inbox = read.data?.inboxes[0] ?? null;
+  const ownersRead = !!read.data?.owners_read_personal;
+  const domain = inbox ? inbox.address.split('@')[1] : domainFromEmail;
+  const assistant = assistantFor(inbox?.handler_member_id ?? null);
+  const assistantName = assistant?.name ?? 'Your assistant';
+  const setup = (label: string, variant: 'primary' | 'secondary' = 'primary') => (
+    <Button href={GUIDE_SETUP_HREFS.myInbox} variant={variant} size="sm">{label}</Button>
+  );
+
+  const sections: GuideSection[] = [
+    {
+      id: 'short-version',
+      title: 'The short version',
+      icon: <Lightbulb />,
+      children: (
+        <GuideRows
+          rows={[
+            { icon: <Mail />, title: 'Your mail stays where it is', detail: 'Gmail, Outlook or whatever you use now keeps working exactly as before. Nothing moves.' },
+            { icon: <Forward />, title: 'You forward a copy', detail: 'You turn on forwarding in your own email. A copy of each new email comes here; the original stays with you.' },
+            { icon: <PauseCircle />, title: 'You can stop any time', detail: 'Turn forwarding off and nothing new arrives. You never gave us a password, so there is nothing to take back.' },
+          ]}
+        />
+      ),
+    },
+    {
+      id: 'how-it-works',
+      title: 'How it works',
+      icon: <Route />,
+      children: (
+        <div className="space-y-4">
+          <EmailJourney variant="personal" domain={domain} address={inbox?.address} agentName={assistant?.name} />
+          <GuideText>
+            <p>
+              Forwarding is something your email already does: it sends a copy of each new email to another address.
+              The app gives you a private address to forward to. That is the only connection.
+            </p>
+          </GuideText>
+        </div>
+      ),
+    },
+    {
+      id: 'privacy',
+      title: 'What we can and can’t see',
+      icon: <Eye />,
+      children: (
+        <div className="space-y-4">
+          <GuideFacts
+            yesTitle="What the app gets"
+            yes={[
+              'Only the emails you forward, from the moment you turn it on.',
+              'Who sent each one, the subject, the message and its attachments.',
+            ]}
+            noTitle="What the app never gets"
+            no={[
+              'Your email password, or any way to sign in to your mailbox.',
+              'Older emails, other folders, or anything you don’t forward.',
+              'A way to send, change or delete anything in your mailbox.',
+            ]}
+          />
+          <div>
+            <p className="mb-3 text-sm font-medium text-white">Who in the app can read it</p>
+            <GuideRows
+              rows={[
+                { icon: <User />, title: 'You', detail: 'It is your inbox. It shows in the Inbox under your name, for you.' },
+                { icon: <ICONS.ai />, title: assistantName, detail: 'Only if you let it sort your mail. It never reads anyone else’s inbox.' },
+                { icon: <Users />, title: 'People you choose', detail: 'Nobody else, unless you share your inbox with them yourself.' },
+                {
+                  icon: <Eye />,
+                  title: 'Owners of this workspace',
+                  aside: read.data ? <Pill tone={ownersRead ? 'waiting' : 'good'} dot>{ownersRead ? 'On here' : 'Off here'}</Pill> : null,
+                  detail: ownersRead
+                    ? `${OWNERS_READ_PERSONAL_LINE}. This is a workspace setting, and your inbox's settings always say so.`
+                    : 'Not here. A workspace can turn this on; if it ever does, your inbox’s settings say so.',
+                },
+              ]}
+            />
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'set-it-up',
+      title: 'Set it up',
+      icon: <Settings2 />,
+      action: setup(inbox ? 'Open your inbox setup' : 'Set up your inbox', inbox ? 'secondary' : 'primary'),
+      children: (
+        <div className="space-y-5">
+          <GuideSteps
+            steps={[
+              { title: 'Tell the app your address', detail: 'The one you read every day. It takes a few seconds.' },
+              { title: 'Copy your private forwarding address', detail: 'The app makes one just for you.' },
+              { title: 'Turn on forwarding in your email', detail: 'Pick where your email lives below for the exact clicks.' },
+              { title: 'Send yourself a test', detail: 'Setup turns to Receiving on its own when it arrives. About two minutes in all.' },
+            ]}
+          />
+          <PersonalForwardingTabs forwardTo={inbox?.routing_address} />
+        </div>
+      ),
+    },
+    {
+      id: 'assistant',
+      title: `What ${assistant ? assistant.name : 'your assistant'} does with it`,
+      icon: <ICONS.ai />,
+      children: (
+        <div className="space-y-4">
+          <GuideRows
+            rows={[
+              { icon: <CheckCircle2 />, title: 'Done', aside: <Pill tone="good" dot>Done</Pill>, detail: 'Small, safe things it did itself, like filing an email on its project. Each one has Undo. Only when you allow it to act on its own.' },
+              { icon: <CircleHelp />, title: 'Done, worth a look', aside: <Pill tone="waiting" dot>Check this</Pill>, detail: 'It acted but wasn’t fully sure, so it shows you what it did. Undo is one tap away.' },
+              { icon: <Lightbulb />, title: 'Suggested', aside: <Pill tone="info" dot>Suggested</Pill>, detail: 'Tasks, reminders and reply drafts wait for your OK. Anything about money, accounts or people it doesn’t know always waits.' },
+            ]}
+          />
+          <GuideCallout tone="privacy" title="It never sends email">
+            Replies are drafts. You read them and send them from your own email, when you want to.
+          </GuideCallout>
+        </div>
+      ),
+    },
+    {
+      id: 'stop',
+      title: 'Stop or pause',
+      icon: <PauseCircle />,
+      action: inbox ? <Button href={EMAIL_PAGES.mine} variant="secondary" size="sm">Your inbox settings</Button> : undefined,
+      children: (
+        <GuideRows
+          rows={[
+            { icon: <Forward />, title: 'Stop for good', detail: 'Turn off forwarding in Gmail or Outlook. Nothing new arrives from that moment.' },
+            { icon: <PauseCircle />, title: 'Pause in the app', detail: 'Turn your inbox off in Settings, Email, Your inbox. Mail forwarded while it is off is dropped, not kept.' },
+            { icon: <ICONS.ai />, title: 'Keep the mail, stop the sorting', detail: `Switch off ${assistant ? assistant.name : 'your assistant'} for your inbox. Your mail still arrives; nothing is sorted for you.` },
+          ]}
+        />
+      ),
+    },
+    {
+      id: 'words',
+      title: 'Words you’ll see',
+      icon: <BookA />,
+      children: (
+        <GuideGlossary
+          terms={[
+            { term: 'Forwarding', meaning: 'Your email sending a copy of each new email to another address. You turn it on and off.' },
+            { term: 'Forwarding address', meaning: 'The private address the app gives you to forward to. Only your copies arrive there.' },
+            { term: 'Receiving', meaning: 'Mail is arriving. The app shows since when.' },
+            { term: 'Your inbox', meaning: 'Your forwarded email inside the app, in the Inbox under your name.' },
+            { term: 'Suggestion', meaning: 'Something your assistant thinks you should do. Nothing happens until you say yes.' },
+            { term: 'Undo', meaning: 'Puts back anything your assistant did, right where it did it.' },
+          ]}
+        />
+      ),
+    },
+  ];
+
+  return (
+    <GuidePage
+      hero={(
+        <GuideHero
+          icon={<Mail />}
+          lead="Forward your email here and your assistant turns it into tasks, reminders and replies for you."
+          live={<LiveState loading={read.loading} failed={read.failed} onRetry={read.reload} inbox={inbox} />}
+        >
+          <p>You don&apos;t give us access to your email. You set up a forwarder, and only what you forward comes here.</p>
+        </GuideHero>
+      )}
+      sections={sections}
+    />
+  );
+}
+
+function LiveState({ loading, failed, onRetry, inbox }: {
+  loading: boolean;
+  failed: boolean;
+  onRetry: () => void;
+  inbox: InboxSettings | null;
+}) {
+  if (loading) return <GuideLiveState tone="waiting" label="" loading />;
+  if (failed) {
+    return (
+      <GuideLiveState
+        tone="problem"
+        label="Couldn't check"
+        detail="Your inbox didn't load."
+        action={<Button variant="secondary" size="sm" onClick={onRetry}>Try again</Button>}
+      />
+    );
+  }
+  if (!inbox) {
+    return (
+      <GuideLiveState
+        tone="waiting"
+        label="Not set up yet"
+        detail="About two minutes, start to finish."
+        action={<Button href={GUIDE_SETUP_HREFS.myInbox} size="sm">Set up your inbox</Button>}
+      />
+    );
+  }
+  const state = mailState(inbox);
+  if (state === 'receiving') {
+    const since = inbox.verified_at ?? inbox.last_received_at ?? inbox.created_at;
+    return (
+      <GuideLiveState
+        tone="done"
+        label={`Receiving since ${formatDay(since)}`}
+        detail={inbox.last_received_at ? `Last email ${formatAgo(inbox.last_received_at, { midSentence: true })}.` : undefined}
+      />
+    );
+  }
+  if (state === 'problem') {
+    return (
+      <GuideLiveState
+        tone="problem"
+        label="Mail isn't arriving"
+        detail={inbox.last_error ?? undefined}
+        action={<Button href={GUIDE_SETUP_HREFS.myInbox} size="sm">Fix</Button>}
+      />
+    );
+  }
+  if (state === 'off') {
+    return (
+      <GuideLiveState
+        tone="off"
+        label="Off"
+        detail="Mail forwarded while it is off is dropped."
+        action={<Button href={EMAIL_PAGES.mine} variant="secondary" size="sm">Turn it on</Button>}
+      />
+    );
+  }
+  return (
+    <GuideLiveState
+      tone="waiting"
+      label="No mail yet"
+      detail="Turn on forwarding, then send yourself a test."
+      action={<Button href={GUIDE_SETUP_HREFS.myInbox} size="sm">Finish setup</Button>}
+    />
+  );
+}
