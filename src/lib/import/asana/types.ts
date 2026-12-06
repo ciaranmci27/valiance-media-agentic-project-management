@@ -18,8 +18,12 @@ export const IMPORT_TYPE_LABELS: Record<ImportCountType, { one: string; many: st
 
 export type ImportJobStatus = 'running' | 'paused' | 'cancelled' | 'finished' | 'failed';
 
-/** added; skipped because already here (present) or deleted here (deleted); skipped (a dependency whose other task was not imported). */
-export type ImportCounts = Record<'added' | 'present' | 'deleted' | 'skipped', Partial<Record<ImportCountType, number>>>;
+/**
+ * added; updated (already here, brought up to date from Asana); left as it
+ * is because already here and current (present) or deleted here (deleted);
+ * skipped (a dependency whose other task was not imported).
+ */
+export type ImportCounts = Record<'added' | 'updated' | 'present' | 'deleted' | 'skipped', Partial<Record<ImportCountType, number>>>;
 
 export interface ImportFailure {
   type: string;

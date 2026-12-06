@@ -82,7 +82,7 @@ export function jobView(row: JobRow, options: { failures?: number } = {}): Impor
     workspace: { id: row.workspace_id, name: row.workspace_name },
     projects: row.selection,
     restore_deleted: !!row.restore_deleted,
-    counts: { added: row.counts?.added ?? {}, present: row.counts?.present ?? {}, deleted: row.counts?.deleted ?? {}, skipped: row.counts?.skipped ?? {} },
+    counts: { added: row.counts?.added ?? {}, updated: row.counts?.updated ?? {}, present: row.counts?.present ?? {}, deleted: row.counts?.deleted ?? {}, skipped: row.counts?.skipped ?? {} },
     failure_count: row.failure_count,
     failures: (row.failures ?? []).slice(0, options.failures ?? 20),
     unmatched: row.unmatched ?? [],
@@ -390,8 +390,8 @@ const csvCell = (value: unknown) => {
 /** The results as CSV: one line per count, unmatched person and failure. */
 export function resultsCsv(job: ImportJobView): string {
   const lines: unknown[][] = [['section', 'type', 'count', 'asana_id', 'name', 'detail']];
-  const words = { added: 'added', present: 'skipped: already here', deleted: 'skipped: deleted here', skipped: 'skipped: the other task was not imported' } as const;
-  for (const bucket of ['added', 'present', 'deleted', 'skipped'] as const) {
+  const words = { added: 'added', updated: 'updated from Asana', present: 'skipped: already here', deleted: 'skipped: deleted here', skipped: 'skipped: the other task was not imported' } as const;
+  for (const bucket of ['added', 'updated', 'present', 'deleted', 'skipped'] as const) {
     for (const [type, n] of Object.entries(job.counts[bucket] ?? {})) {
       lines.push([words[bucket], type, n, '', '', '']);
     }
@@ -404,7 +404,7 @@ export function resultsCsv(job: ImportJobView): string {
 
 // ── The run ──────────────────────────────────────────────────────────────
 
-type ApplyRow = { external_id: string; status: 'added' | 'present' | 'deleted' | 'again' | 'waiting' | 'failed'; entity_id: string | null; reason: string | null };
+type ApplyRow = { external_id: string; status: 'added' | 'updated' | 'present' | 'deleted' | 'again' | 'waiting' | 'failed'; entity_id: string | null; reason: string | null };
 type Kind = 'project' | 'task' | 'comment' | 'file' | 'dependency';
 
 /**
@@ -431,12 +431,12 @@ async function apply(worker: Worker, kind: Kind, rows: object[]): Promise<ApplyR
   if (error) throw error;
   const result = data as { stopped: boolean; rows: ApplyRow[] };
   if (result.stopped) throw new Stopped();
-  // Only something new counts as getting further: rows seen again on a retried step do not.
-  if (result.rows.some((row) => row.status === 'added')) worker.progressed = true;
+  // Only something new or changed counts as getting further: rows seen again on a retried step are neither.
+  if (result.rows.some((row) => row.status === 'added' || row.status === 'updated')) worker.progressed = true;
   return result.rows;
 }
 
-const kept = (row: ApplyRow | undefined) => !!row && (row.status === 'added' || row.status === 'present' || row.status === 'again');
+const kept = (row: ApplyRow | undefined) => !!row && (row.status === 'added' || row.status === 'updated' || row.status === 'present' || row.status === 'again');
 
 function mergeUnmatched(current: ImportUnmatchedPerson[], seen: Map<string, ImportUnmatchedPerson>): ImportUnmatchedPerson[] {
   const merged = new Map(current.map((p) => [p.id, { ...p }]));
@@ -703,11 +703,17 @@ async function finish(worker: Worker, job: JobRow) {
   const done = data as JobRow;
   if (done.created_by) {
     const added = addedSentence(done.counts);
+    const updated = addedSentence(done.counts, 'updated');
     const failed = done.failure_count > 0 ? ` ${done.failure_count} could not be imported.` : '';
+    const from = done.workspace_name || 'Asana';
+    const said = added && updated ? `Added ${added}, and updated ${updated}, from ${from}.`
+      : added ? `Added ${added} from ${from}.`
+        : updated ? `Updated ${updated} from ${from}.`
+          : `Nothing new to add or update from ${from}.`;
     await upsertNotification(worker.service, {
       userId: done.created_by,
-      title: added ? 'Asana import finished' : 'Asana import: everything was already here',
-      message: added ? `Added ${added} from ${done.workspace_name || 'Asana'}.${failed}` : `Nothing new to add from ${done.workspace_name || 'Asana'}.${failed}`,
+      title: added || updated ? 'Asana import finished' : 'Asana import: everything was already here',
+      message: `${said}${failed}`,
       link: `/settings/import?job=${done.id}`,
       entityType: null,
       entityId: null,

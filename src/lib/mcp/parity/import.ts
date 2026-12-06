@@ -3,7 +3,7 @@ import { routeTool, type PmTool } from '../core';
 import { id } from './shared';
 
 const asanaId = (what: string) => z.string().trim().regex(/^\d{1,40}$/, `${what} is an Asana id (digits)`);
-const NEVER = 'It only adds what is missing here: nothing already here is changed or removed, and anything imported and then deleted here stays deleted.';
+const NEVER = 'One way, and the app always wins: it adds what is missing and updates tasks (title, status, due date, assignee) and comments (author once matched, text) already here, each field only while it still holds what the import wrote, never one changed here. Nothing is removed, and anything imported and then deleted here stays deleted.';
 
 /**
  * Import from Asana (Settings > Data): the same routes and permission
@@ -35,7 +35,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'start_asana_import',
     lead: 'Import chosen Asana projects into the app.',
-    detail: `project_ids from preview_asana_import, in workspace_id. Runs in the background: follow it with get_asana_import_job. ${NEVER} restore_deleted true (default false) imports again, in the chosen projects only, what was imported before and deleted here since; what was deleted stays in Trash and nothing still here changes. One import at a time (409 import_open).`,
+    detail: `project_ids from preview_asana_import, in workspace_id. Runs in the background: follow it with get_asana_import_job. ${NEVER} restore_deleted true (default false) imports again, in the chosen projects only, what was imported before and deleted here since; what was deleted stays in Trash. One import at a time (409 import_open).`,
     input: z.object({ workspace_id: asanaId('workspace_id'), project_ids: z.array(asanaId('project_id')).min(1).max(500), restore_deleted: z.boolean().optional() }).strict(),
     permission: 'data.import',
     method: 'POST',
@@ -45,7 +45,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_asana_import_job',
     lead: "Follow an Asana import's progress.",
-    detail: 'status running, paused, cancelled, finished or failed; progress { projects_done, projects_total, project_name, tasks_seen }; counts { added, present, deleted } per type; failure_count and the first failures; unmatched people; message (what it waits on).',
+    detail: 'status running, paused, cancelled, finished or failed; progress { projects_done, projects_total, project_name, tasks_seen }; counts { added, updated, present, deleted } per type; failure_count and the first failures; unmatched people; message (what it waits on).',
     input: z.object({ job_id: id('job_id') }).strict(),
     permission: 'data.import',
     method: 'GET',

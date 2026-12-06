@@ -9,6 +9,15 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.98 (2026-12-05)
+
+### Changed
+- **Running the Asana import again brings what it imported up to date.** A task takes Asana's new title, status (with when it was done), due date and assignee, and a comment takes Asana's edits, each only while nobody changed it here: an edit made in the app always wins. Tasks and comments of people added to Team since the last run (matched by email) are assigned to them, and "From Asana: <name>" comments move to their author. Deleted items stay deleted unless "Also bring back items deleted here" is ticked. The progress, Done screen and notice count what was updated.
+- Tasks imported before this release: a re-run fills an empty assignee when Asana's assignee now matches someone on Team, and moves untouched "From Asana" comments to their author. Other fields update only where the app still agrees with Asana.
+
+### Database
+- 20261207100000_asana_import_updates.sql
+
 ## 2.0.97 (2026-12-05)
 
 ### Added

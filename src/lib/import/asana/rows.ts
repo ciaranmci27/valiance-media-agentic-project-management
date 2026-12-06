@@ -20,6 +20,28 @@
  * - Comments keep when they were written. A person matched by email is their
  *   author; anyone else's comment is written as the person who started the
  *   import and starts with "From Asana: <name>", so nobody is impersonated.
+ * - People match by email only; nobody is invited or made.
+ *
+ * Running it again (one way, Asana to the app; the app always wins):
+ * - What is missing is added. What was deleted here stays deleted unless
+ *   the run brings deleted items back on purpose.
+ * - A task already here takes Asana's title, status (with when it was
+ *   done), due date and assignee, each only while the app still holds what
+ *   the import last wrote there (pm.import_sources.snapshot). A field
+ *   changed here is the app's from then on, unless it later agrees with
+ *   Asana again. An assignee is one person: a task with someone else or
+ *   several people assigned here keeps them.
+ * - A comment already here moves to its author once they match a member
+ *   (without the "From Asana" line), and takes Asana's edits, while its
+ *   text is still what the import wrote. An author who matched once and
+ *   is no longer on the team keeps the comment, in the form it has.
+ * - Rows imported before re-runs updated anything have no snapshot: an
+ *   empty assignee is filled when Asana's assignee now matches a member; a
+ *   "From Asana: <name>" comment whose text is still exactly as imported
+ *   (that line plus Asana's text) moves to the member who now matches,
+ *   without the line; any other field is taken on only where the app
+ *   already holds what the import would write now, and otherwise left
+ *   alone.
  */
 
 export interface AsanaUserRef { gid: string; name?: string | null; email?: string | null }
@@ -220,6 +242,8 @@ export function taskRow(task: AsanaTask, context: {
     created_at: stamp(task.created_at),
     completed_at: status === 'done' ? stamp(task.completed_at) : null,
     assignee_id: assignee?.member_id ?? null,
+    /** Asana's assignee, kept so a later run can tell a reassignment from a person who left the team. */
+    asana_assignee: personRef(task.assignee),
   };
 }
 
@@ -228,15 +252,27 @@ export function isComment(story: AsanaStory): boolean {
   return story.resource_subtype === 'comment_added' || (story.type === 'comment' && !story.resource_subtype);
 }
 
+/** An Asana person as the snapshot keeps them. */
+function personRef(ref: AsanaUserRef | null | undefined): { gid: string; email: string | null; name: string | null } | null {
+  if (!ref?.gid) return null;
+  return { gid: ref.gid, email: ref.email?.trim().toLowerCase() || null, name: ref.name?.trim() || null };
+}
+
 export function commentRow(story: AsanaStory, taskGid: string, people: Map<string, PersonMatch>) {
   const author = matchPerson(people, story.created_by);
   const text = (story.text ?? '').trim();
+  const unmatched = `From Asana: ${author?.name ?? 'Someone'}\n\n${text}`;
   return {
     external_id: story.gid,
     label: text.slice(0, 80),
     task_external_id: taskGid,
     user_id: author?.member_id ?? null,
-    text: author?.member_id ? text : `From Asana: ${author?.name ?? 'Someone'}\n\n${text}`,
+    text: author?.member_id ? text : unmatched,
+    /** The text as written for an author nobody here matched: how a comment imported that way is recognized. */
+    unmatched_text: unmatched,
+    /** Asana's text alone: kept for a comment whose author matched once and no longer does. */
+    plain_text: text,
+    author: personRef(story.created_by),
     created_at: stamp(story.created_at),
   };
 }

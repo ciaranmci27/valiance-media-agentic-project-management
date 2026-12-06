@@ -32,8 +32,9 @@ import {
  * Settings > Data > Import from Asana, as a guided flow (DESIGN.md Rule 18,
  * the FlowShell family): Connect (paste a token), Choose (projects), People
  * (who matches whom), Import (live progress, Pause, Resume, Cancel), Done
- * (what came over). It can run again any time: only what is missing is
- * added, and nothing here is ever changed or removed.
+ * (what came over). It can run again any time: what is missing is added,
+ * and tasks and comments already here are updated from Asana wherever
+ * nobody changed them here (rows.ts has the rules). Nothing is removed.
  */
 
 const STEPS: readonly FlowStep[] = [
@@ -93,7 +94,7 @@ export function AsanaImportFlow() {
   return (
     <FlowShell
       title="Import from Asana"
-      subtitle="Bring your projects, tasks, comments and files over. Run it again any time: it only adds what is missing and never changes anything here."
+      subtitle="Bring your projects, tasks, comments and files over. Run it again any time: it adds what is missing and updates tasks and comments from Asana, except anything changed here."
       exitHref="/settings/data"
       exitLabel={step >= 3 ? 'Close' : 'Cancel'}
       stepper={<Stepper steps={STEPS} current={step} reached={jobId ? 0 : reached} onJump={jobId ? undefined : (i) => { if (i < 3) setStep(i); }} label="Import steps" />}
@@ -357,7 +358,7 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
         <div className="space-y-3">
           {unmatched > 0 && (
             <p className="rounded-lg bg-amber-500/[0.1] px-3.5 py-2.5 text-sm text-zinc-200">
-              {unmatched === 1 ? '1 person has' : `${unmatched} people have`} no account here with the same email. Their tasks come over unassigned, and their comments say who wrote them. Add them in Team first if you want them matched.
+              {unmatched === 1 ? '1 person has' : `${unmatched} people have`} no account here with the same email. Their tasks come over unassigned, and their comments say who wrote them. Add them in Team with the same email, before or after, and the next import moves their tasks and comments to them.
             </p>
           )}
           <div className="glass-card overflow-hidden rounded-xl">
@@ -388,7 +389,7 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
           checked={restore}
           onChange={setRestore}
           label={<span className="text-sm text-white">Also bring back items deleted here</span>}
-          description={<span className="text-xs text-zinc-400">Off: anything imported before and then deleted in this app stays deleted. On: it is imported again, in the projects you chose only. What you deleted stays in Trash; nothing that is still here changes.</span>}
+          description={<span className="text-xs text-zinc-400">Off: anything imported before and then deleted in this app stays deleted. On: it is imported again, in the projects you chose only. What you deleted stays in Trash.</span>}
         />
       </div>
       <StepFooter onBack={onBack} onNext={() => void start()} nextLabel={`Import ${selected.size} ${selected.size === 1 ? 'project' : 'projects'}`} busy={busy} busyLabel="Starting" nextDisabled={!preview.data?.workspace} error={error} />
@@ -417,6 +418,7 @@ function ProgressStep({ job }: { job: ImportJobView }) {
   const running = job.status === 'running';
   const total = Math.max(job.progress.projects_total, 1);
   const pct = Math.min(100, Math.round((job.progress.projects_done / total) * 100));
+  const updatedSoFar = countTotal(job.counts, 'updated');
 
   // Nobody is moving it (no scheduler on this install, or a worker ended):
   // while this page is open, it nudges the run on. The server ignores a
@@ -448,7 +450,7 @@ function ProgressStep({ job }: { job: ImportJobView }) {
   };
 
   return (
-    <StepPanel stepKey="import" title={running ? 'Importing from Asana' : 'Import paused'} description={running ? 'It runs on its own in the background: you can close this page and come back. Nothing here is changed or removed.' : 'Nothing is lost. Resume picks up where it stopped.'}>
+    <StepPanel stepKey="import" title={running ? 'Importing from Asana' : 'Import paused'} description={running ? 'It runs on its own in the background: you can close this page and come back. Nothing changed here is overwritten, and nothing is removed.' : 'Nothing is lost. Resume picks up where it stopped.'}>
       <div className="glass-card rounded-xl p-4 lg:p-5">
         <div className="flex flex-wrap items-start gap-4">
           <ProviderLogo provider="asana" size="lg" tile badge={running ? 'waiting' : 'problem'} decorative />
@@ -461,6 +463,7 @@ function ProgressStep({ job }: { job: ImportJobView }) {
               {job.progress.projects_done} of {job.progress.projects_total} {job.progress.projects_total === 1 ? 'project' : 'projects'} done
               {job.progress.project_name && running && job.progress.projects_done < job.progress.projects_total ? `. Now: ${job.progress.project_name}` : ''}
               {job.progress.tasks_seen ? `. ${job.progress.tasks_seen.toLocaleString('en-US')} tasks read` : ''}
+              {updatedSoFar ? `. ${updatedSoFar.toLocaleString('en-US')} updated from Asana` : ''}
             </p>
           </div>
           <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
@@ -494,18 +497,19 @@ function ProgressStep({ job }: { job: ImportJobView }) {
 function DoneStep({ job, onAgain }: { job: ImportJobView; onAgain: () => void }) {
   const [shown, setShown] = useState(20);
   const added = addedSentence(job.counts);
+  const updated = addedSentence(job.counts, 'updated');
   const present = countTotal(job.counts, 'present');
   const deleted = countTotal(job.counts, 'deleted');
   const skippedLinks = job.counts.skipped?.dependency ?? 0;
-  const nothingNew = !added && job.status === 'finished';
+  const nothingNew = !added && !updated && job.status === 'finished';
   const title = job.status === 'cancelled' ? 'Import cancelled' : job.status === 'failed' ? 'Import stopped partway' : nothingNew ? 'Everything is already here' : 'Imported from Asana';
   const lead = job.status === 'cancelled'
     ? `What it added stays${added ? `: ${added}` : ''}. Import again to add the rest.`
     : job.status === 'failed'
       ? `${job.message ?? 'It could not finish.'}${added ? ` It added ${added}.` : ''}`
       : nothingNew
-        ? 'Nothing in the chosen projects is missing here. Run it again after more work lands in Asana.'
-        : `Added ${added}. Open Projects to see them.`;
+        ? 'Nothing in the chosen projects is missing or out of date here. Run it again after more work lands in Asana.'
+        : `${added ? `Added ${added}` : ''}${added && updated ? ', and updated ' : updated ? 'Updated ' : ''}${updated ?? ''}. Open Projects to see them.`;
   const ImportIcon = ICONS.importData;
 
   return (
@@ -527,12 +531,12 @@ function DoneStep({ job, onAgain }: { job: ImportJobView; onAgain: () => void })
           </div>
         </div>
       </div>
-      {!nothingNew && <StatStrip className="mt-6" label="Added" stats={countsStats(job)} />}
+      {added && <StatStrip className="mt-6" label="Added" stats={countsStats(job)} />}
 
       {job.unmatched.length > 0 && (
         <section className="mt-6" aria-labelledby="import-unmatched">
           <h3 id="import-unmatched" className="text-sm font-semibold text-white">Not matched to anyone here</h3>
-          <p className="mt-0.5 text-xs text-zinc-400">Their tasks are unassigned, and their comments start with their name.</p>
+          <p className="mt-0.5 text-xs text-zinc-400">Their tasks are unassigned, and their comments start with their name. Add them in Team with the same email and import again: their tasks and comments move to them.</p>
           <ul className="glass-card mt-3 divide-y divide-white/[0.06] overflow-hidden rounded-xl">
             {job.unmatched.slice(0, 20).map((person) => (
               <li key={person.id} className="flex items-center gap-3 px-4 py-3">

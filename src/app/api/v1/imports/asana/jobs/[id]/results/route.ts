@@ -6,7 +6,7 @@ import { importResults, resultsCsv } from '@/lib/import/asana/service';
 export const dynamic = 'force-dynamic';
 
 /**
- * An import's results: added per type, skipped because already here or
+ * An import's results: added and updated per type, skipped because already here or
  * deleted here, Asana people with no member of the same email, and every
  * failure (the first 500) with its reason. ?format=csv answers a CSV file.
  */

@@ -2,9 +2,9 @@ import type { EndpointDoc } from '../docs-data';
 
 const SCOPE = ['data.import (Owners by default)'];
 const idParam = { name: 'id', type: 'uuid', required: true, description: 'The import' };
-const NEVER = 'An import only adds what is missing here: nothing already here is changed or removed (even if it changed in Asana), and anything imported and then deleted here stays deleted unless restore_deleted is true.';
+const NEVER = 'One way, Asana to here, and the app always wins. Running it again adds what is missing and brings tasks and comments already here up to date: a task\'s title, status, due date and assignee, and a comment\'s author (once their email matches a member, without the "From Asana" line) and text, each only while it still holds what the import wrote; a field someone changed here is never overwritten. Projects, files and dependencies already here are left as they are, no row is removed, and anything imported and then deleted here stays deleted unless restore_deleted is true.';
 const MAPPING = 'Projects keep their name, notes, color, dates and archived or completed state (time tracking off; the person who started it and every matched assignee become members). Asana sections have no match here: a task\'s section becomes one of its tags, and a section named like Backlog, In progress or Review sets its status; completed is Done. Asana tags are tags; a Priority custom field sets the priority; other custom fields, the start date and the link back to Asana are lines under the description. Subtasks are subtasks, one level deep. Comments keep their time and author when the author\'s email matches a member; otherwise they are written as the person who started the import, starting "From Asana: <name>". Files Asana holds are copied into task files; others are links. Dependencies are blockers.';
-const JOB = 'Answers the import: { id, status (running, paused, cancelled, finished, failed), workspace, projects, progress { projects_done, projects_total, project_name, tasks_seen }, restore_deleted, counts { added, present, deleted, skipped } per type (project, task, subtask, comment, file, link, dependency; skipped: a dependency whose other task was not imported), failure_count, failures (the first 20), unmatched [{ id, name, email, items }], message, working, wait_until, started_by, started_at, finished_at }.';
+const JOB = 'Answers the import: { id, status (running, paused, cancelled, finished, failed), workspace, projects, progress { projects_done, projects_total, project_name, tasks_seen }, restore_deleted, counts { added, updated, present, deleted, skipped } per type (project, task, subtask, comment, file, link, dependency; skipped: a dependency whose other task was not imported), failure_count, failures (the first 20), unmatched [{ id, name, email, items }], message, working, wait_until, started_by, started_at, finished_at }.';
 
 /** Import from Asana (Settings > Data). */
 export const IMPORT_ENDPOINTS: EndpointDoc[] = [
@@ -34,7 +34,7 @@ export const IMPORT_ENDPOINTS: EndpointDoc[] = [
     body: [
       { name: 'workspace_id', type: 'string', required: true, description: 'The Asana workspace' },
       { name: 'project_ids', type: 'string[]', required: true, description: 'Asana project ids in it, 1 to 500' },
-      { name: 'restore_deleted', type: 'boolean', required: false, description: 'Default false. True: what was imported before and then deleted here is imported again, in these projects only (the deleted record stays in Trash; nothing that still exists changes)' },
+      { name: 'restore_deleted', type: 'boolean', required: false, description: 'Default false. True: what was imported before and then deleted here is imported again, in these projects only (the deleted record stays in Trash)' },
     ],
   },
   {
@@ -59,7 +59,7 @@ export const IMPORT_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/imports/asana/jobs/:id/results', group: 'Import', scopes: SCOPE,
-    description: 'The results: as GET .../jobs/:id with every failure (up to 500) and its reason. ?format=csv answers them as a CSV file (added per type, skipped because already here or deleted here, unmatched people, failures). MCP: get_asana_import_results.',
+    description: 'The results: as GET .../jobs/:id with every failure (up to 500) and its reason. ?format=csv answers them as a CSV file (added and updated per type, skipped because already here or deleted here, unmatched people, failures). MCP: get_asana_import_results.',
     params: [idParam],
     queryParams: [{ name: 'format', type: 'csv', description: 'Answer a CSV file instead of JSON' }],
   },

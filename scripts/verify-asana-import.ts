@@ -31,6 +31,8 @@ import { sampleData, startAsanaStub, type Stub } from './asana-stub';
 
 const MIGRATION = '20261205000000_asana_import.sql';
 const MIGRATION_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', MIGRATION), 'utf8');
+const UPDATES = '20261207100000_asana_import_updates.sql';
+const UPDATES_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', UPDATES), 'utf8');
 
 let passed = 0;
 const failures: string[] = [];
@@ -45,13 +47,18 @@ async function main() {
   const schema = readFileSync(SCHEMA_PATH, 'utf8');
   const banner = schema.indexOf(`-- ASANA IMPORT (${MIGRATION})`);
   check('schema.sql ends with the migration under its banner, word for word', banner > 0 && schema.slice(banner).includes(MIGRATION_SQL.trim()));
+  const updatesBanner = schema.indexOf(`-- ASANA IMPORT UPDATES (${UPDATES})`);
+  check('schema.sql carries the updates migration under its banner, word for word', updatesBanner > banner && schema.slice(updatesBanner).includes(UPDATES_SQL.trim()));
 
   const h = await createHarness(check);
   const stub: Stub = await startAsanaStub(sampleData());
   process.env.ASANA_API_URL = stub.url;
   try {
+    // Both migrations again, in order (the later one replaces pm.import_apply).
     await h.db.exec(MIGRATION_SQL);
-    check('the migration runs twice', true);
+    await h.db.exec(UPDATES_SQL);
+    await h.db.exec(UPDATES_SQL);
+    check('the migrations run twice', true);
     await scenario(h, stub);
   } catch (error) {
     check('ran without throwing', false, (error as Error).stack);
@@ -205,6 +212,87 @@ async function scenario(h: Harness, stub: Stub) {
   check('second run: a file already imported is not downloaded again', attachmentFetches === 1, attachmentFetches);
   const nothingNotice = await q("SELECT title FROM pm.team_member_notifications WHERE user_id = $1 AND category = 'data_import' AND title LIKE '%already here%'", [members.owner]);
   check('second run: its notice says everything was already here', nothingNotice.length === 1, nothingNotice);
+
+  // ── A re-run brings what is already here up to date ────────────────────
+  // Zed joins the team (matched by email); Asana edits three tasks; one is
+  // edited here first and one is deleted here. Task 3002 and Zed's comment
+  // were imported before this release (no snapshot).
+  const zed = (await q<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Zed Outsider', 'zed@elsewhere.test', 'member') RETURNING id"))[0].id;
+  const zedComment = (await q<{ id: string }>("SELECT c.id FROM pm.task_comments c JOIN pm.import_sources s ON s.entity_id = c.id WHERE s.external_id = '4002'"))[0]?.id;
+  const legacy = await q("UPDATE pm.import_sources SET snapshot = NULL WHERE external_id IN ('3002', '4002') RETURNING 1").catch(() => []);
+  const untouched = byTitle(rows, 'Launch checklist')!;
+  const editedHere = byTitle(rows, 'Check the forms')!;
+  const trashed = byTitle(rows, 'Test the contact form')!;
+  await q("UPDATE pm.tasks SET title = 'Forms (ours)' WHERE id = $1", [editedHere.id]);
+  await q('UPDATE pm.tasks SET deleted_at = now() WHERE id = $1', [trashed.id]);
+  Object.assign(stub.data.tasks['2001'][2], { name: 'Launch checklist (final)', completed: true, completed_at: '2026-04-02T09:00:00.000Z', due_on: '2026-04-30' });
+  Object.assign(stub.data.subtasks['3003'][0], { name: 'Check every form', due_on: '2026-04-20' });
+  Object.assign(stub.data.subtasks['3201'][0], { name: 'Test the contact form again' });
+  const updating = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
+  await drain(db, service, updating.id);
+  const updatingView = await service.importResults(db, updating.id);
+  const one = async (id: string) => (await q<TaskRow & { deleted_at: string | null }>('SELECT title, status, due_date, completed_at, deleted_at FROM pm.tasks WHERE id = $1', [id]))[0];
+  check('update: tasks imported before this release can be marked as such (snapshot column)', legacy.length === 2, legacy);
+  check('update (1): a task whose Asana assignee now matches a member by email is assigned to them', JSON.stringify(await assignees(copy?.id)) === JSON.stringify([zed]),
+    await assignees(copy?.id));
+  const reauthored = (await q<{ user_id: string; text: string }>('SELECT user_id, text FROM pm.task_comments WHERE id = $1', [zedComment]))[0];
+  check('update (2): a "From Asana: <name>" comment moves to the member who now matches, without the prefix', reauthored?.user_id === zed && reauthored.text === 'Can we try blue?', reauthored);
+  const final = await one(untouched.id);
+  check('update (3): a task nobody edited here takes Asana\'s title, status (with when) and due date', final?.title === 'Launch checklist (final)' && final.status === 'done'
+    && final.due_date === '2026-04-30' && !!final.completed_at && new Date(final.completed_at).toISOString() === '2026-04-02T09:00:00.000Z', final);
+  const forms2 = await one(editedHere.id);
+  check('update (4): a field edited here keeps the edit; its other fields still follow Asana', forms2?.title === 'Forms (ours)' && forms2.due_date === '2026-04-20', forms2);
+  const trashed2 = await one(trashed.id);
+  check('update (5): a task deleted here stays deleted and unchanged, counted as deleted here', !!trashed2?.deleted_at && trashed2.title === 'Test the contact form'
+    && (updatingView.counts.deleted.subtask ?? 0) === 1 && (await q("SELECT 1 FROM pm.tasks WHERE title = 'Test the contact form again'")).length === 0, { trashed2, counts: updatingView.counts });
+  check('update: counted as updated per type, nothing added', updatingView.counts.updated?.task === 2 && updatingView.counts.updated?.subtask === 1 && updatingView.counts.updated?.comment === 1
+    && Object.values(updatingView.counts.added).every((n) => !n), updatingView.counts);
+  const tracked = (await q<{ snapshot: Record<string, unknown> | null }>("SELECT snapshot FROM pm.import_sources WHERE external_id = '3002'"))[0]?.snapshot;
+  check('update: a task from before this release starts tracking the fields that agree with Asana', tracked?.title === 'Write the copy' && tracked?.assignee_id === zed, tracked);
+  const updateNotice = await q<{ message: string }>("SELECT message FROM pm.team_member_notifications WHERE user_id = $1 AND category = 'data_import' AND message LIKE 'Updated %'", [members.owner]);
+  check('update: the notice says what was updated', updateNotice.length === 1 && updateNotice[0].message.includes('2 tasks'), updateNotice);
+  const again3 = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
+  await drain(db, service, again3.id);
+  check('update: a run with nothing new in Asana updates nothing', Object.values((await service.importResults(db, again3.id)).counts.updated ?? {}).every((n) => !n),
+    (await service.importResults(db, again3.id)).counts);
+  // Unassigned here: stays unassigned, however many runs follow.
+  await q('DELETE FROM pm.task_assignees WHERE task_id = $1', [copy?.id]);
+  for (let i = 0; i < 2; i++) {
+    const run = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
+    await drain(db, service, run.id);
+  }
+  check('update: an assignee removed here stays removed on every later run', (await assignees(copy?.id)).length === 0, await assignees(copy?.id));
+  // Taken over here entirely (every tracked field changed, assignee removed): still left alone.
+  const takenOver = byTitle(rows, 'Launch checklist')!;
+  await q("UPDATE pm.tasks SET title = 'Ours now', status = 'in_progress', due_date = '2027-01-01' WHERE id = $1", [takenOver.id]);
+  const takenBefore = await assignees(takenOver.id);
+  await q('DELETE FROM pm.task_assignees WHERE task_id = $1', [takenOver.id]);
+  await q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [takenOver.id, members.owner]);
+  Object.assign(stub.data.tasks['2001'][2], { assignee: { gid: '9001', name: 'Max Member', email: 'member@example.com' } });
+  const takeRun = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
+  await drain(db, service, takeRun.id); // every field differs from what the import wrote: nothing is tracked any more
+  await q('DELETE FROM pm.task_assignees WHERE task_id = $1', [takenOver.id]);
+  for (let i = 0; i < 2; i++) {
+    const run = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
+    await drain(db, service, run.id);
+  }
+  const takenAfter = await one(takenOver.id);
+  check('update: a task taken over here (every field changed, unassigned) stays as it is on every later run', (await assignees(takenOver.id)).length === 0
+    && takenAfter?.title === 'Ours now' && takenAfter.status === 'in_progress', { takenAfter, assignees: await assignees(takenOver.id) });
+  Object.assign(stub.data.tasks['2001'][2], { assignee: null });
+  await q("UPDATE pm.tasks SET title = 'Launch checklist (final)', status = 'done', due_date = '2026-04-30' WHERE id = $1", [takenOver.id]);
+  for (const id of takenBefore) await q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [takenOver.id, id]);
+  // An author who matched once and is no longer on the team keeps their comment as it is.
+  await q("UPDATE pm.team_members SET status = 'suspended' WHERE id = $1", [zed]);
+  const leftRun = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
+  await drain(db, service, leftRun.id);
+  const kept = (await q<{ user_id: string; text: string }>('SELECT user_id, text FROM pm.task_comments WHERE id = $1', [zedComment]))[0];
+  check('update: a matched author who leaves the team keeps their comment, with no "From Asana" line added', kept?.user_id === zed && kept.text === 'Can we try blue?', kept);
+  await q("UPDATE pm.team_members SET status = 'active' WHERE id = $1", [zed]);
+  await q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [copy?.id, zed]);
+  // Back as the later checks expect it.
+  await q('UPDATE pm.tasks SET deleted_at = NULL WHERE id = $1', [trashed.id]);
+  Object.assign(stub.data.tasks['2001'][2], { name: 'Launch checklist', completed: false, completed_at: null, due_on: null });
 
   // ── Edits here win; deletions here stay; new Asana work arrives ────────
   await q("UPDATE pm.tasks SET title = 'Homepage (ours)', status = 'todo' WHERE id = $1", [design?.id]);

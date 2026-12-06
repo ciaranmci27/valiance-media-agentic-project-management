@@ -7,13 +7,23 @@ import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHead
 import { ICONS } from '@/lib/icons';
 import { useRead } from '@/lib/query-cache';
 import { formatAgo } from '@/lib/time-format';
-import { addedSentence } from '@/lib/import/asana/types';
+import { addedSentence, type ImportCounts } from '@/lib/import/asana/types';
 import { importStatusRead } from './import-data';
 
 /**
  * Settings > Data: the way into Import from Asana, with where the last
  * import stands (live while one runs).
  */
+/** What the last finished run did, in a few words. */
+function lastSummary(counts: ImportCounts): string {
+  const added = addedSentence(counts);
+  const updated = addedSentence(counts, 'updated');
+  if (added && updated) return `added ${added}, and updated ${updated}`;
+  if (added) return `added ${added}`;
+  if (updated) return `updated ${updated}`;
+  return 'everything was already here';
+}
+
 export function AsanaImportSection() {
   const { data } = useRead(importStatusRead);
   const open = data?.open_job ?? null;
@@ -21,7 +31,7 @@ export function AsanaImportSection() {
   const line = open
     ? `${open.status === 'paused' ? 'Paused' : 'Importing'}: ${open.progress.projects_done} of ${open.progress.projects_total} ${open.progress.projects_total === 1 ? 'project' : 'projects'} done.`
     : last?.status === 'finished'
-      ? `Last import ${formatAgo(last.finished_at ?? last.started_at, { midSentence: true })}: ${addedSentence(last.counts) ? `added ${addedSentence(last.counts)}` : 'everything was already here'}.`
+      ? `Last import ${formatAgo(last.finished_at ?? last.started_at, { midSentence: true })}: ${lastSummary(last.counts)}.`
       : last
         ? `Last import ${formatAgo(last.started_at, { midSentence: true })} ${last.status === 'cancelled' ? 'was cancelled' : 'stopped partway'}. Import again to add the rest.`
         : data?.token.saved ? 'Asana is connected. Choose projects to bring over.' : 'Paste an Asana token, choose projects, and they come over with their tasks, comments and files.';
@@ -31,7 +41,7 @@ export function AsanaImportSection() {
       <SettingsSectionHeader
         icon={ICONS.importData}
         title="Import from Asana"
-        description="Run it as often as you like: it only adds what is missing and never changes or removes anything here."
+        description="Run it as often as you like: it adds what is missing and updates tasks and comments from Asana, except anything changed here. It never removes anything."
         action={<Button href={open ? `/settings/import?job=${open.id}` : '/settings/import'} size="sm" variant={open ? 'secondary' : 'primary'} className="flex-shrink-0">{open ? 'Open' : 'Import'}</Button>}
       />
       <div className="mt-4 flex items-center gap-3 rounded-lg bg-white/[0.03] px-3 py-2.5">
