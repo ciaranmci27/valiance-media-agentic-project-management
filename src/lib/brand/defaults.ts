@@ -27,6 +27,7 @@ export const DEFAULT_BRAND: Brand = {
   showNameUnderLogo: false,
   sidebarProjects: 'list',
   sidebarActiveProjects: true,
+  sidebarSearch: true,
 };
 
 /**

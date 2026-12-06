@@ -111,5 +111,5 @@ for (const file of SCOPE.flatMap(files)) {
 }
 
 console.log(`soft delete reads: ${checked} queries checked, ${problems.length} problems`);
-for (const problem of problems) console.log(`  ${problem}`);
+for (const problem of problems) console.error(`  FAIL ${problem}`);
 if (problems.length) process.exit(1);

@@ -50,13 +50,17 @@ async function seed(db: PGlite) {
   // Planner may manage every task; Builder only what he is on.
   const plannerKey = await key(planner, ['tasks.read', 'tasks.create', 'tasks.manage_all', 'tasks.manage_assigned', 'projects.read', 'projects.read_all']);
   const builderKey = await key(builder, ['tasks.read', 'tasks.create', 'tasks.manage_assigned', 'projects.read']);
+  // A person deletes: an agent's delete waits for a person's approval (agent autonomy), which is not what these checks are about.
+  const owner = (await q<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Olive', 'olive@example.com', 'member') RETURNING id"))[0].id;
+  for (const id of [apex, bright]) await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [id, owner]);
+  const personKey = await key(owner, ['tasks.read', 'tasks.create', 'tasks.manage_all', 'tasks.manage_assigned', 'projects.read', 'projects.read_all']);
   const task = async (projectId: string, title: string, assignee?: string) => {
     const id = (await q<{ id: string }>('INSERT INTO pm.tasks (project_id, title) VALUES ($1, $2) RETURNING id', [projectId, title]))[0].id;
     if (assignee) await q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [id, assignee]);
     return id;
   };
   return {
-    q, planner, builder, apex, bright, plannerKey, builderKey,
+    q, planner, builder, apex, bright, plannerKey, builderKey, personKey,
     launch: await task(apex, 'Launch site', builder),
     pricing: await task(apex, 'Pricing page'),
     loose: await task(apex, 'Hero copy'),
@@ -179,12 +183,12 @@ async function main() {
     const topAfter = JSON.stringify(await s.q('SELECT id, sort_order FROM pm.tasks WHERE parent_task_id IS NULL ORDER BY id'));
     check('reordering a subtask stays among its siblings',
       moved.status === 200 && order2[0]?.id === firstId && topBefore === topAfter, { status: moved.status, first: order2[0]?.id === firstId, top: topBefore === topAfter });
-    const removed = await call(legacyOne.DELETE, 'DELETE', `/api/v1/tasks/${s.pricing}/subtasks/${quickId}`, { id: s.pricing, subtaskId: quickId });
+    const removed = await call(legacyOne.DELETE, 'DELETE', `/api/v1/tasks/${s.pricing}/subtasks/${quickId}`, { id: s.pricing, subtaskId: quickId }, undefined, s.personKey);
     const pricingRead = await call(legacy.GET, 'GET', `/api/v1/tasks/${s.pricing}/subtasks`, { id: s.pricing });
     check('DELETE /subtasks/:id moves it to Trash', removed.status === 200 && pricingRead.body.meta?.total === 0, pricingRead.body.meta);
 
     // --- Trash ------------------------------------------------------------------------------
-    const trashed = await call(one.DELETE, 'DELETE', `/api/v1/tasks/${s.launch}`, { id: s.launch });
+    const trashed = await call(one.DELETE, 'DELETE', `/api/v1/tasks/${s.launch}`, { id: s.launch }, undefined, s.personKey);
     const hidden = await get(firstId);
     const listed = await call(list.GET, 'GET', `/api/v1/tasks?project_id=${s.apex}`, {});
     const ids = (listed.body.data as unknown as { id: string }[]).map((t) => t.id);

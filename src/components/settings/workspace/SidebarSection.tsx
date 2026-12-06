@@ -13,19 +13,20 @@ import { SwitchRow } from './BrandSection';
 import { OutcomeLine, type Outcome } from './OutcomeLine';
 import { saveBrand, settingsFromBrand, workspaceBrandRead, type SidebarField, type SidebarInput } from './brand-settings';
 
-const DESCRIPTION = 'What the sidebar shows under your logo and how it lists your projects, for everyone in the workspace.';
+const DESCRIPTION = 'What the sidebar shows under your logo, how it lists your projects and whether it shows Search, for everyone in the workspace.';
 
 /** The line a change leaves, by what it changed to. */
 function changedText<K extends SidebarField>(field: K, value: SidebarInput[K]): string {
   if (field === 'showNameUnderLogo') return value ? 'Your name now shows under the logo.' : 'Your name no longer shows under the logo.';
   if (field === 'sidebarProjects') return value === 'menu' ? 'Projects now opens a menu of your active projects.' : 'Projects now opens the Projects page.';
+  if (field === 'sidebarSearch') return value ? 'Search now shows in the sidebar.' : 'Search no longer shows in the sidebar. Ctrl K or Cmd K still opens it.';
   return value ? 'Your active projects now show in the sidebar.' : 'Your active projects no longer show in the sidebar.';
 }
 
 /**
  * Settings > Workspace > Sidebar (Owners only): whether the name shows under
- * the logo, whether Projects opens its page or a menu, and whether the
- * active projects get a section of their own. Each change saves at once and
+ * the logo, whether Projects opens its page or a menu, whether the
+ * active projects get a section of their own, and whether Search shows. Each change saves at once and
  * leaves one line with Undo. It writes the same brand record as Brand, but
  * sends only the field it changed, so an unsaved Brand draft (or a Brand
  * save) never loses or overwrites it. How the logo itself renders (invert)
@@ -55,6 +56,7 @@ export function SidebarSection() {
     showNameUnderLogo: pending.showNameUnderLogo ?? stored.showNameUnderLogo,
     sidebarProjects: pending.sidebarProjects ?? stored.sidebarProjects,
     sidebarActiveProjects: pending.sidebarActiveProjects ?? stored.sidebarActiveProjects,
+    sidebarSearch: pending.sidebarSearch ?? stored.sidebarSearch,
   } : null;
   const locked = !!migration || saving;
 
@@ -146,6 +148,13 @@ export function SidebarSection() {
               checked={values.sidebarActiveProjects}
               disabled={locked}
               onChange={(next) => { void change('sidebarActiveProjects', next, values.sidebarActiveProjects); }}
+            />
+            <SwitchRow
+              label="Show Search"
+              description="Puts Search under Notifications, for mouse and phone. Ctrl K or Cmd K opens search either way."
+              checked={values.sidebarSearch}
+              disabled={locked}
+              onChange={(next) => { void change('sidebarSearch', next, values.sidebarSearch); }}
             />
           </ul>
           {outcome && <OutcomeLine outcome={outcome} busy={saving} className="mt-4" />}

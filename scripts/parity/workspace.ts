@@ -114,16 +114,22 @@ export async function workspaceArea(h: Harness) {
     check('workspace brand: a color that is not hex is a 400 in Settings\' words', badColor.status === 400 && /hex color/.test(badColor.json.error?.message ?? ''), badColor.json);
     const adminBrand = await call(brand.PATCH, adminKey, 'PATCH', '/api/v1/workspace/brand', {}, { name: 'Ada was here' });
     check('workspace brand: an admin is refused, owner_only', adminBrand.status === 403 && adminBrand.json.error?.details?.reason === 'owner_only', adminBrand.json);
-    const brandOver = await tool(ownerKey, 'update_workspace_brand', { tagline: 'Built by parity', sidebar_projects: 'menu' });
-    const taglineRow = (await q<{ tagline: string | null; sidebar_projects: string | null; name: string | null }>('SELECT tagline, sidebar_projects, name FROM pm.workspace_brand LIMIT 1'))[0];
+    const brandOver = await tool(ownerKey, 'update_workspace_brand', { tagline: 'Built by parity', sidebar_projects: 'menu', sidebar_search: false });
+    const taglineRow = (await q<{ tagline: string | null; sidebar_projects: string | null; name: string | null; sidebar_search: boolean }>('SELECT tagline, sidebar_projects, name, sidebar_search FROM pm.workspace_brand LIMIT 1'))[0];
     check('workspace brand mcp: update_workspace_brand saves tagline and sidebar, keeps the name', brandOver.result.ok === true
       && taglineRow?.tagline === 'Built by parity' && taglineRow?.sidebar_projects === 'menu' && taglineRow?.name === 'Parity Test Workshop', { result: brandOver.result, taglineRow });
+    check('workspace brand mcp: update_workspace_brand hides the Search entry', taglineRow?.sidebar_search === false && brandOver.result.data?.settings?.sidebarSearch === false, { result: brandOver.result, taglineRow });
+    const searchBack = await call(brand.PATCH, ownerKey, 'PATCH', '/api/v1/workspace/brand', {}, { sidebarSearch: true });
+    const searchRow = (await q<{ sidebar_search: boolean; tagline: string | null }>('SELECT sidebar_search, tagline FROM pm.workspace_brand LIMIT 1'))[0];
+    check('workspace brand: PATCH sidebarSearch shows it again and keeps the rest', searchBack.status === 200 && searchBack.json.data?.settings?.sidebarSearch === true
+      && searchBack.json.data?.brand?.sidebarSearch === true && searchRow?.sidebar_search === true && searchRow?.tagline === 'Built by parity', { answer: searchBack.json, searchRow });
     const brandBack = await call(brand.PATCH, ownerKey, 'PATCH', '/api/v1/workspace/brand', {}, {
       name: storedBrand.name ?? null, tagline: storedBrand.tagline ?? null, description: storedBrand.description ?? null,
       brandColor: storedBrand.brandColor ?? null, accentColor: storedBrand.accentColor ?? null, brandShades: storedBrand.brandShades ?? null,
       invertLogoInSidebar: storedBrand.invertLogoInSidebar ?? false, showNameUnderLogo: storedBrand.showNameUnderLogo ?? false,
       ...(storedBrand.sidebarProjects ? { sidebarProjects: storedBrand.sidebarProjects } : {}),
       ...(typeof storedBrand.sidebarActiveProjects === 'boolean' ? { sidebarActiveProjects: storedBrand.sidebarActiveProjects } : {}),
+      ...(typeof storedBrand.sidebarSearch === 'boolean' ? { sidebarSearch: storedBrand.sidebarSearch } : {}),
     });
     check('workspace brand: put back as it was', brandBack.status === 200 && (brandBack.json.data?.settings?.name ?? null) === (storedBrand.name ?? null), brandBack.json);
 
@@ -233,9 +239,9 @@ export async function workspaceArea(h: Harness) {
     if (!brandRowBefore) await q('DELETE FROM pm.workspace_brand');
     else {
       await q(`UPDATE pm.workspace_brand SET name = $1, tagline = $2, description = $3, brand_color = $4, brand_shades = $5, accent_color = $6,
-        invert_logo_in_sidebar = $7, show_name_under_logo = $8, sidebar_projects = $9, sidebar_active_projects = $10`,
+        invert_logo_in_sidebar = $7, show_name_under_logo = $8, sidebar_projects = $9, sidebar_active_projects = $10, sidebar_search = $11`,
       [brandRowBefore.name, brandRowBefore.tagline, brandRowBefore.description, brandRowBefore.brand_color, brandRowBefore.brand_shades === null ? null : JSON.stringify(brandRowBefore.brand_shades),
-        brandRowBefore.accent_color, brandRowBefore.invert_logo_in_sidebar, brandRowBefore.show_name_under_logo, brandRowBefore.sidebar_projects, brandRowBefore.sidebar_active_projects]);
+        brandRowBefore.accent_color, brandRowBefore.invert_logo_in_sidebar, brandRowBefore.show_name_under_logo, brandRowBefore.sidebar_projects, brandRowBefore.sidebar_active_projects, brandRowBefore.sidebar_search ?? true]);
     }
     if (!regionRowBefore) await q('DELETE FROM pm.workspace_region');
     else {

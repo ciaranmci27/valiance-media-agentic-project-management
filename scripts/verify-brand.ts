@@ -126,6 +126,14 @@ function parsing() {
     && rowToSettings({ ...oldRow, sidebar_projects: 'list', sidebar_active_projects: false }).sidebarActiveProjects === false);
   check('resolve: active projects carry to the brand, on by default', resolveBrand({ ...EMPTY_BRAND_SETTINGS, sidebarActiveProjects: false }).sidebarActiveProjects === false
     && DEFAULT_BRAND.sidebarActiveProjects === true && EMPTY_BRAND_SETTINGS.sidebarActiveProjects === true);
+  // The sidebar's Search entry: its own option, on unless an Owner turns it off.
+  check('parse: search left out stays out, so the stored value is kept', ok.data !== null && !('sidebarSearch' in ok.data), ok.data);
+  check('parse: search off is accepted', parseBrandInput({ sidebarSearch: false }).data?.sidebarSearch === false);
+  check('parse: a non-boolean search is refused', parseBrandInput({ sidebarSearch: 'no' }).error !== null);
+  check('row: without the column, search shows', rowToSettings(oldRow).sidebarSearch === true && rowToSettings({ ...oldRow, sidebar_search: null }).sidebarSearch === true);
+  check('row: a stored off hides search', rowToSettings({ ...oldRow, sidebar_search: false }).sidebarSearch === false);
+  check('resolve: search carries to the brand, on by default', resolveBrand({ ...EMPTY_BRAND_SETTINGS, sidebarSearch: false }).sidebarSearch === false
+    && DEFAULT_BRAND.sidebarSearch === true && EMPTY_BRAND_SETTINGS.sidebarSearch === true && resolveBrand(EMPTY_BRAND_SETTINGS).sidebarSearch === true);
   check('parse: a body that is not an object is refused', parseBrandInput(null).error !== null && parseBrandInput([]).error !== null);
   check('parse: shades that are not an object are refused', parseBrandInput({ brandShades: ['#FFFFFF'] }).error !== null);
 }
@@ -161,6 +169,11 @@ function sectionSaves() {
   const reset = patchStored(afterBrand, brandChanges(EMPTY_INPUT) as unknown as Record<string, unknown>);
   check('sections: Brand reset clears the name and colors and keeps the sidebar options', reset.name === null && reset.brandColor === null
     && reset.showNameUnderLogo === true && reset.sidebarProjects === 'menu' && reset.sidebarActiveProjects === false, reset);
+  const searchOff = patchStored(afterBrand, { sidebarSearch: false });
+  check('sections: turning search off keeps every other option', searchOff.sidebarSearch === false && searchOff.name === 'Acme Studio'
+    && searchOff.sidebarActiveProjects === false && searchOff.sidebarProjects === 'menu', searchOff);
+  check('sections: a brand save keeps search off', patchStored(searchOff, brandChanges(brandDraft) as unknown as Record<string, unknown>).sidebarSearch === false);
+  check('sections: search belongs to Sidebar', (SIDEBAR_FIELDS as readonly string[]).includes('sidebarSearch'));
   check('sections: a changed sidebar option alone leaves Brand clean', sameInput(toInput(stored), toInput(afterSidebar)));
   check('sections: the invert switch stays with Brand', 'invertLogoInSidebar' in brandChanges(brandDraft));
 }
@@ -238,6 +251,8 @@ async function database() {
   check('db: an unknown projects style is refused', !!(await failure(db, "UPDATE pm.workspace_brand SET sidebar_projects = 'grid'")));
   check('db: active projects start shown', (await db.query<{ v: boolean }>('SELECT sidebar_active_projects AS v FROM pm.workspace_brand')).rows[0]?.v === true);
   check('db: active projects off is stored', (await failure(db, 'UPDATE pm.workspace_brand SET sidebar_active_projects = false')) === null);
+  check('db: search starts shown', (await db.query<{ v: boolean }>('SELECT sidebar_search AS v FROM pm.workspace_brand')).rows[0]?.v === true);
+  check('db: search off is stored', (await failure(db, 'UPDATE pm.workspace_brand SET sidebar_search = false')) === null);
   check('db: shades that are not an object are refused', !!(await failure(db, `UPDATE pm.workspace_brand SET brand_shades = '["#FFFFFF"]'`)));
   const after = await db.query<{ name: string; brand_color: string }>('SELECT name, brand_color FROM pm.workspace_brand');
   check('db: a refused write leaves the row as it was', after.rows[0].name === 'Acme' && after.rows[0].brand_color === '#4F46E5', after.rows);
@@ -264,6 +279,21 @@ async function activeProjectsMigration() {
     check(`migration: a second run keeps a ${style} workspace's own choice`, second === (style !== 'list'), second);
     await db.close();
   }
+}
+
+/** The Search entry's migration on a database from before it: shown everywhere, and a second run keeps an Owner's choice. */
+async function searchMigration() {
+  const migration = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261208000000_sidebar_search.sql'), 'utf8');
+  const db = await createFullSchemaDatabase();
+  await db.exec('ALTER TABLE pm.workspace_brand DROP COLUMN sidebar_search');
+  await db.exec(migration);
+  const first = (await db.query<{ v: boolean }>('SELECT sidebar_search AS v FROM pm.workspace_brand')).rows[0]?.v;
+  check('migration: search shows after the upgrade', first === true, first);
+  await db.exec('UPDATE pm.workspace_brand SET sidebar_search = false');
+  await db.exec(migration);
+  const second = (await db.query<{ v: boolean }>('SELECT sidebar_search AS v FROM pm.workspace_brand')).rows[0]?.v;
+  check('migration: a second run keeps search off', second === false, second);
+  await db.close();
 }
 
 /** Settings cleanup (SE1): four logo slots on the old three columns plus one, their fallbacks and guards. */
@@ -340,6 +370,7 @@ async function main() {
   await upgrade();
   await database();
   await activeProjectsMigration();
+  await searchMigration();
   await squareDarkMigration();
 
   console.log(`${passed} checks passed`);

@@ -75,6 +75,9 @@ function tag(cls: RiskClass, does: string, ...keys: string[]) {
 
 // ── 1. Read and talk ──────────────────────────────────────────────────────
 tag(1, 'report what it is doing', 'POST /agent-activities', 'POST /agents/heartbeat', 'POST /agents/health', 'POST /ai-server/heartbeat');
+// The AI server's own encrypted backups, like its heartbeat: only the AI server key may call them (403
+// ai_server_key_only), never an agent's key, so they never ask; the class only names them.
+tag(1, 'back up the AI server', 'POST /ai-server/backups', 'POST /ai-server/backups/{id}/complete');
 tag(1, 'record its own run', 'POST /agents/runs', 'PATCH /agents/runs/{id}', 'POST /agents/runs/{id}/finish');
 tag(1, 'ask a question', 'POST /questions', 'POST /approvals', 'POST /questions/{id}/answer', 'POST /questions/{id}/cancel');
 tag(1, 'handle a chat message', 'POST /chat/messages/{id}/claim', 'POST /chat/messages/{id}/extend', 'POST /chat/messages/{id}/release', 'POST /chat/messages/{id}/handled',
@@ -83,6 +86,9 @@ tag(1, 'handle a chat message', 'POST /chat/messages/{id}/claim', 'POST /chat/me
 // Minting a pass to act for the person who just wrote to it (and dropping it) is how an agent answers
 // that person; its own checks (agents.act_for, a recent message) bound it, and every write made with it is gated.
 tag(1, 'act for the person who wrote to it', 'POST /delegations', 'DELETE /delegations/{id}');
+// Asking to link an identity starts a handshake (a one-time link) the person confirms themselves:
+// that confirmation is the approval, so the request never waits on another.
+tag(1, 'ask to link an identity', 'POST /identities/link-requests');
 tag(1, 'claim a task', 'POST /tasks/{id}/claim', 'POST /tasks/{id}/claim/extend', 'DELETE /tasks/{id}/claim');
 tag(1, 'keep its own notes', 'POST /context', 'PATCH /context/{entryId}', 'DELETE /context/{entryId}', 'POST /context/clear', 'POST /context/restore');
 tag(1, 'tidy its own notifications', 'POST /notifications/done', 'POST /notifications/mark-all-read', 'POST /notifications/snoozes', 'DELETE /notifications/snoozes/{kind}/{itemId}',
@@ -154,7 +160,7 @@ tag(5, 'change chat connections', 'PATCH /chat/connections/{id}', 'PUT /chat/con
   'PATCH /chat/connections/{id}/channels/{channelId}');
 tag(5, 'change who has access', 'POST /team-members', 'PATCH /team-members/{id}', 'POST /team-members/{id}/invite', 'POST /team-members/{id}/email',
   'POST /groups', 'PATCH /groups/{id}', 'POST /groups/{id}/members', 'PATCH /groups/{id}/members/{memberId}',
-  'POST /identities', 'POST /identities/{id}/move', 'POST /identities/link-requests', 'PUT /projects/{id}/agents/{agentId}', 'PATCH /agents/{id}/projects',
+  'POST /identities', 'POST /identities/{id}/move', 'PUT /projects/{id}/agents/{agentId}', 'PATCH /agents/{id}/projects',
   'PUT /projects/{id}/credentials/{credentialId}/members', 'POST /projects/{id}/credentials', 'PATCH /projects/{id}/credentials/{credentialId}');
 tag(5, 'hire or change agents', 'POST /agents', 'POST /agents/hire', 'POST /agents/import', 'POST /agents/{id}/template', 'PUT /agents/{id}/powers', 'PUT /agents/{id}/access',
   'POST /agents/{id}/retire', 'POST /agents/{id}/restore', 'PUT /agents/pause-all', 'POST /agent-profiles', 'PATCH /agent-profiles/{value}', 'POST /agent-templates',
@@ -217,15 +223,40 @@ const PEOPLE_ONLY = new Set([
   'POST /me/assistant/memory/forget', 'POST /me/assistant/memory/restore', 'POST /me/assistant/request', 'POST /me/assistant/undo', 'POST /me/email', 'POST /me/inboxes',
   'POST /payroll/adjustments', 'POST /payroll/payouts', 'POST /payroll/rates', 'POST /projects/{id}/email-addresses', 'POST /projects/{id}/email-domains',
   'POST /projects/{id}/email-senders', 'PUT /agents/{id}/autonomy', 'PUT /ai-budgets', 'POST /ai-budgets/extend', 'PUT /imports/asana/token', 'PUT /inbox/personal-policy', 'PUT /me/inboxes/{id}',
-  'PUT /projects/{id}/credentials/{credentialId}/members', 'PUT /workspace/projects-mode'
+  'PUT /projects/{id}/credentials/{credentialId}/members', 'PUT /workspace/projects-mode', 'PUT /agents/{id}/billing'
 ].map((key) => key.replace(' ', ` ${P}`)));
 
-/** Whether an agent is refused this write anyway (people only): nothing to ask about. */
-export function isPeopleOnlyWrite(method: string, pathname: string): boolean {
+/**
+ * Writes a person alone makes when the body sets one of these fields (the
+ * handler refuses an agent's key for them, 403 people_only): an agent's
+ * copies at once and where it runs. Skipped by the gate the same way, by
+ * the body sent; verify-agent-autonomy keeps it in step with the code.
+ */
+const PEOPLE_ONLY_FIELDS: Record<string, readonly string[]> = Object.fromEntries(Object.entries({
+  'PATCH /agents/{id}': ['max_copies', 'runtime_hosted'],
+}).map(([key, fields]) => [key.replace(' ', ` ${P}`), fields]));
+
+/**
+ * Whether an agent is refused this write anyway (people only): nothing to
+ * ask about, so the agent hears 403 people_only at once and no person is
+ * asked to approve what no agent may do. With the body for a write refused
+ * only for some fields (peopleOnlyNeedsBody).
+ */
+export function isPeopleOnlyWrite(method: string, pathname: string, body?: unknown): boolean {
   const upper = method.toUpperCase();
-  return PEOPLE_ONLY_MATCHERS.some((m) => m.method === upper && m.regex.test(pathname));
+  if (PEOPLE_ONLY_MATCHERS.some((m) => m.method === upper && m.regex.test(pathname))) return true;
+  const fields = PEOPLE_ONLY_FIELD_MATCHERS.find((m) => m.method === upper && m.regex.test(pathname))?.fields;
+  if (!fields || !body || typeof body !== 'object' || Array.isArray(body)) return false;
+  return fields.some((field) => (body as Record<string, unknown>)[field] !== undefined);
+}
+
+/** Whether this write's being people only depends on its body. */
+export function peopleOnlyNeedsBody(method: string, pathname: string): boolean {
+  const upper = method.toUpperCase();
+  return PEOPLE_ONLY_FIELD_MATCHERS.some((m) => m.method === upper && m.regex.test(pathname));
 }
 export const PEOPLE_ONLY_WRITES: ReadonlySet<string> = PEOPLE_ONLY;
+export const PEOPLE_ONLY_FIELD_WRITES: Readonly<Record<string, readonly string[]>> = PEOPLE_ONLY_FIELDS;
 
 /** Every tagged write, by "METHOD template". */
 export const WRITE_RISK: Readonly<Record<string, WriteRisk>> = table;
@@ -246,6 +277,10 @@ const MATCHERS: { method: string; template: string; regex: RegExp; specificity: 
 const PEOPLE_ONLY_MATCHERS = [...PEOPLE_ONLY].map((key) => {
   const [method, template] = key.split(' ');
   return { method, regex: templateRegex(template) };
+});
+const PEOPLE_ONLY_FIELD_MATCHERS = Object.entries(PEOPLE_ONLY_FIELDS).map(([key, fields]) => {
+  const [method, template] = key.split(' ');
+  return { method, regex: templateRegex(template), fields };
 });
 
 /** The table's template for a concrete path, or null when it has none. */

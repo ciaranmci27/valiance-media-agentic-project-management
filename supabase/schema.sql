@@ -3135,6 +3135,8 @@ CREATE TABLE IF NOT EXISTS pm.workspace_brand (
   show_name_under_logo boolean NOT NULL DEFAULT false,
   -- How the Projects item works: 'list' opens the Projects page, 'menu' folds every active project under it.
   sidebar_projects text NOT NULL DEFAULT 'list' CONSTRAINT workspace_brand_sidebar_projects_check CHECK (sidebar_projects IN ('list', 'menu')),
+  -- The sidebar shows the Search entry (20261208000000); Ctrl K / Cmd K opens search either way.
+  sidebar_search boolean NOT NULL DEFAULT true,
   updated_by uuid REFERENCES pm.team_members(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -43495,3 +43497,14 @@ $$;
 
 REVOKE ALL ON FUNCTION pm.import_apply(uuid, text, jsonb, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION pm.import_apply(uuid, text, jsonb, uuid) TO service_role;
+
+-- ============================================================
+-- SIDEBAR SEARCH (20261208000000_sidebar_search.sql)
+-- Whether the sidebar shows the Search entry under Notifications.
+-- ============================================================
+
+ALTER TABLE pm.workspace_brand
+  ADD COLUMN IF NOT EXISTS sidebar_search boolean NOT NULL DEFAULT true;
+
+COMMENT ON COLUMN pm.workspace_brand.sidebar_search IS
+  'The sidebar shows the Search entry; Ctrl K / Cmd K opens search either way.';

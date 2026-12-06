@@ -66,6 +66,7 @@ export const WORKSPACE_ENDPOINTS: EndpointDoc[] = [
       { name: 'showNameUnderLogo', type: 'boolean', required: false, description: 'Show the name under the logo' },
       { name: 'sidebarProjects', type: 'list|menu', required: false, description: 'How the sidebar shows projects' },
       { name: 'sidebarActiveProjects', type: 'boolean', required: false, description: 'Show the active projects section' },
+      { name: 'sidebarSearch', type: 'boolean', required: false, description: 'Show the Search entry under Notifications (on by default); Ctrl K / Cmd K opens search either way' },
     ],
   },
   {

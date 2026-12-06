@@ -200,13 +200,14 @@ export const EMPTY_INPUT: BrandSettingsInput = {
   showNameUnderLogo: false,
   sidebarProjects: 'list',
   sidebarActiveProjects: true,
+  sidebarSearch: true,
 };
 
 /**
  * Which section owns each saved field. Brand: the name, colors and how the
  * logo renders. Sidebar: how the sidebar shows the name and the projects.
  */
-export const SIDEBAR_FIELDS = ['showNameUnderLogo', 'sidebarProjects', 'sidebarActiveProjects'] as const;
+export const SIDEBAR_FIELDS = ['showNameUnderLogo', 'sidebarProjects', 'sidebarActiveProjects', 'sidebarSearch'] as const;
 export type SidebarField = typeof SIDEBAR_FIELDS[number];
 export type SidebarInput = Pick<BrandSettingsInput, SidebarField>;
 export const BRAND_FORM_FIELDS = ['name', 'tagline', 'description', 'brandColor', 'brandShades', 'accentColor', 'invertLogoInSidebar'] as const;
@@ -240,6 +241,7 @@ export function toInput(settings: BrandSettings): BrandSettingsInput {
     showNameUnderLogo: settings.showNameUnderLogo,
     sidebarProjects: settings.sidebarProjects,
     sidebarActiveProjects: settings.sidebarActiveProjects,
+    sidebarSearch: settings.sidebarSearch,
   };
 }
 
@@ -319,6 +321,7 @@ export function settingsFromBrand(brand: Brand): BrandSettings {
     showNameUnderLogo: brand.showNameUnderLogo,
     sidebarProjects: brand.sidebarProjects,
     sidebarActiveProjects: brand.sidebarActiveProjects,
+    sidebarSearch: brand.sidebarSearch,
   };
 }
 

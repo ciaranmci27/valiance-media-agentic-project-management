@@ -435,10 +435,20 @@ async function main() {
     const v1Bad = await v1Mint(s.keys.ana, { member_id: s.ana, expires_in_days: 0 });
     const v1Capped = await v1Mint(s.keys.ana, { member_id: s.ana, expires_in_days: null });
     // An agent's own key over the API (no Owner): its lifetime caps it, as the MCP create_api_key would.
-    const agentOwnNever = await v1Mint(s.keys.scoutMint, { member_id: s.scout, expires_in_days: null });
-    const agentOwnLong = await v1Mint(s.keys.scoutMint, { member_id: s.scout, expires_in_days: 400 });
-    check('v1 keys: a non-Owner key is refused no expiry and capped, for a person\'s key and an agent\'s', near(v1Capped.body?.data?.key?.expires_at, 90)
-      && near(agentOwnNever.body?.data?.key?.expires_at, 30) && near(agentOwnLong.body?.data?.key?.expires_at, 30), [v1Capped.body, agentOwnNever.body, agentOwnLong.body]);
+    // A key is access, so an agent's mint always waits for a person's approval (agent autonomy): approve it here, then read the key it made.
+    const { performPendingWrite } = await import('../src/lib/api/autonomy');
+    const agentMintApproved = async (body: Loose) => {
+      const held = await v1Mint(s.keys.scoutMint, body);
+      if (held.status !== 202 || held.body?.data?.status !== 'awaiting_approval') return { held: held.body, expires_at: undefined };
+      const ran = await performPendingWrite(service, held.body.data.pending_write_id);
+      const id = (ran.data as Loose)?.key?.id as string | undefined;
+      const made = id ? (await s.q<{ expires_at: string | null }>('SELECT expires_at FROM pm.api_keys WHERE id = $1', [id]))[0] : undefined;
+      return { held: held.body, ran, expires_at: made?.expires_at ? new Date(made.expires_at).toISOString() : made?.expires_at };
+    };
+    const agentOwnNever = await agentMintApproved({ member_id: s.scout, expires_in_days: null });
+    const agentOwnLong = await agentMintApproved({ member_id: s.scout, expires_in_days: 400 });
+    check('v1 keys: a non-Owner key is refused no expiry and capped, for a person\'s key and an agent\'s (once its mint is approved)', near(v1Capped.body?.data?.key?.expires_at, 90)
+      && near(agentOwnNever.expires_at, 30) && near(agentOwnLong.expires_at, 30), [v1Capped.body, agentOwnNever, agentOwnLong]);
     check('v1 keys: expires_in_days sets it; left out, the person\'s default or the agent\'s lifetime', own7.status === 201 && near(own7.body.data.key.expires_at, 7)
       && near(ownDefault.body?.data?.key?.expires_at, 90) && near(agentDefault.body?.data?.key?.expires_at, 30) && agentForever.body?.data?.key?.expires_at === null && v1Bad.status === 422,
     [own7.body, ownDefault.body, agentDefault.body, agentForever.body, v1Bad.status]);

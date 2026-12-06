@@ -207,6 +207,9 @@ export async function readWorkspaceBrand(service: SupabaseClient): Promise<Brand
   return brandPayload((await storedBrand(service)).settings);
 }
 
+/** Brand columns a newer release added, newest first: a save leaves them out until their migration runs. */
+const LATER_BRAND_COLUMNS = ['sidebar_search', 'sidebar_active_projects'] as const;
+
 async function writeBrand(service: SupabaseClient, memberId: string, input: ParsedBrandInput, before: StoredBrand, method: 'PUT' | 'PATCH'): Promise<SettingsWrite<BrandPayload>> {
   const row = {
     id: true,
@@ -224,14 +227,21 @@ async function writeBrand(service: SupabaseClient, memberId: string, input: Pars
       ? { sidebar_projects: input.sidebarProjects } : {}),
     ...(input.sidebarActiveProjects !== undefined && input.sidebarActiveProjects !== before.settings.sidebarActiveProjects
       ? { sidebar_active_projects: input.sidebarActiveProjects } : {}),
+    ...(input.sidebarSearch !== undefined && input.sidebarSearch !== before.settings.sidebarSearch
+      ? { sidebar_search: input.sidebarSearch } : {}),
     updated_by: memberId,
   };
   let { error } = await service.from('workspace_brand').upsert(row, { onConflict: 'id' });
-  // Code deployed before its migration: save everything the table already has.
-  if (error && isSchemaMissing(error) && 'sidebar_active_projects' in row) {
-    const { sidebar_active_projects: _later, ...rest } = row;
+  // Code deployed before its migration: save everything the table already
+  // has, leaving out the newest columns one at a time.
+  let saving: Record<string, unknown> = row;
+  for (const later of LATER_BRAND_COLUMNS) {
+    if (!error || !isSchemaMissing(error)) break;
+    if (!(later in saving)) continue;
+    const { [later]: _later, ...rest } = saving;
     void _later;
-    ({ error } = await service.from('workspace_brand').upsert(rest, { onConflict: 'id' }));
+    saving = rest;
+    ({ error } = await service.from('workspace_brand').upsert(saving, { onConflict: 'id' }));
   }
   if (error) throw isSchemaMissing(error) ? migrationRequired() : error;
 

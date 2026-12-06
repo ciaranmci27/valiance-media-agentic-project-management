@@ -32,7 +32,7 @@ import { join, relative } from 'node:path';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase, SCHEMA_PATH, schemaAt, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
-import { askedClasses, asksFor, isPeopleOnlyWrite, PEOPLE_ONLY_WRITES, riskOf, WRITE_RISK } from '../src/lib/api/write-risk';
+import { askedClasses, asksFor, isPeopleOnlyWrite, PEOPLE_ONLY_FIELD_WRITES, PEOPLE_ONLY_WRITES, riskOf, WRITE_RISK } from '../src/lib/api/write-risk';
 import { trustHint } from '../src/lib/api/autonomy';
 
 let passed = 0;
@@ -119,23 +119,93 @@ function writeRoutesOnDisk(): string[] {
   return found.sort();
 }
 
+const sortedKeys = (value: Record<string, string[]>) => Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** One exported function's body in a lib source, comments stripped (up to its closing brace at column 0). */
+function functionBody(source: string, name: string): string | null {
+  const start = source.search(new RegExp(`export (?:async )?function ${name}\\b`));
+  if (start < 0) return null;
+  const end = source.indexOf('\n}\n', start);
+  return source.slice(start, end < 0 ? undefined : end + 2);
+}
+
+/**
+ * Whether a route's handler refuses agents through a lib function it calls:
+ * all (assertPersonCaller, or a local helper that makes it, at the function's
+ * top level) or only for the fields of `if (body.<field> !== undefined)` around it.
+ */
+function libRefusals(routeSource: string, handler: string): { all: boolean; fields: string[] } {
+  const srcRoot = join(__dirname, '..', 'src');
+  const fields = new Set<string>();
+  let all = false;
+  for (const m of routeSource.matchAll(/import \{([^}]*)\} from '@\/(lib\/[^']+)'/g)) {
+    let lib: string;
+    try {
+      lib = readFileSync(join(srcRoot, `${m[2]}.ts`), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    } catch {
+      continue;
+    }
+    // The helpers in that file that refuse an agent at their top level.
+    const refusers = ['assertPersonCaller'];
+    for (const h of lib.matchAll(/^(?:export )?(?:async )?function (\w+)\(/gm)) {
+      const own = lib.slice(h.index!, lib.indexOf('\n}\n', h.index!));
+      if (/^ {2}assertPersonCaller\(/m.test(own)) refusers.push(h[1]);
+    }
+    const names = m[1].split(',').map((part) => part.trim().split(/\s+as\s+/).pop()!.trim()).filter((name) => name && !name.startsWith('type '));
+    for (const name of names) {
+      if (!new RegExp(`\\b${name}\\(`).test(handler)) continue;
+      const body = functionBody(lib, name);
+      if (!body) continue;
+      // Fields count only when the request's body is what it is handed (not a body the route builds).
+      const passesBody = new RegExp(`\\b${name}\\([^;]*\\bbody\\)`).test(handler);
+      const lines = body.split('\n');
+      lines.forEach((line, at) => {
+        const call = line.match(new RegExp(`^( +)(?:await )?(${refusers.join('|')})\\(`));
+        if (!call) return;
+        if (call[1].length === 2) { all = true; return; }
+        for (let up = at - 1; up >= 0; up--) {
+          const guard = lines[up].match(/^ +if \(body\.(\w+) !== undefined\)/);
+          if (guard) { if (passesBody) fields.add(guard[1]); return; }
+        }
+      });
+    }
+  }
+  return { all, fields: [...fields] };
+}
+
 function pureRules() {
   const routes = writeRoutesOnDisk();
   const untagged = routes.filter((route) => !WRITE_RISK[route] && !route.startsWith('DELETE '));
   check('classes: every v1 write route on disk has its class (tagged, or a DELETE)', routes.length > 300 && untagged.length === 0, { count: routes.length, untagged });
-  // People only: every write whose handler refuses agents (assertPersonCaller) is skipped by the gate, and nothing else.
+  // People only: every write whose handler refuses agents (assertPersonCaller, in the route or
+  // in the lib function it calls) is skipped by the gate, and nothing else; one refused only for
+  // some fields of the body it is sent (inside `if (body.<field> !== undefined)`) when the body sets them.
   const peopleOnly: string[] = [];
+  const peopleOnlyFields: Record<string, string[]> = {};
   const v1Root = join(__dirname, '..', 'src', 'app', 'api', 'v1');
   for (const route of routes) {
     const [method, path] = route.split(' ');
     const source = readFileSync(join(v1Root, path.replace('/api/v1/', '').replace(/\{([^}]+)\}/g, '[$1]'), 'route.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
     const parts = source.split(/export (?:const|async function) (GET|POST|PUT|PATCH|DELETE)\b/);
-    for (let i = 1; i < parts.length; i += 2) if (parts[i] === method && /assertPersonCaller\(/.test(parts[i + 1])) peopleOnly.push(route);
+    for (let i = 1; i < parts.length; i += 2) {
+      if (parts[i] !== method) continue;
+      if (/assertPersonCaller\(/.test(parts[i + 1])) { peopleOnly.push(route); continue; }
+      const refusals = libRefusals(source, parts[i + 1]);
+      if (refusals.all) peopleOnly.push(route);
+      else if (refusals.fields.length) peopleOnlyFields[`${method} ${path}`] = refusals.fields.sort();
+    }
   }
   const listed = [...PEOPLE_ONLY_WRITES].sort();
   check('people only: the gate skips exactly the writes whose route refuses agents', peopleOnly.length > 40 && JSON.stringify(peopleOnly.sort()) === JSON.stringify(listed),
     { missing: peopleOnly.filter((r) => !listed.includes(r)), extra: listed.filter((r) => !peopleOnly.includes(r)) });
+  const listedFields = Object.fromEntries(Object.entries(PEOPLE_ONLY_FIELD_WRITES).map(([key, fields]) => [key, [...fields].sort()]));
+  check('people only: the gate skips exactly the fields a route refuses agents', JSON.stringify(sortedKeys(peopleOnlyFields)) === JSON.stringify(sortedKeys(listedFields)),
+    { found: peopleOnlyFields, listed: listedFields });
   check('people only: a concrete path matches its template', isPeopleOnlyWrite('POST', `/api/v1/inbox/threads/${id(3)}/handled`) && !isPeopleOnlyWrite('POST', `/api/v1/tasks/${id(3)}/comments`));
+  check("people only: an agent's billing, and its copies or where it runs, by the body sent",
+    isPeopleOnlyWrite('PUT', `/api/v1/agents/${id(3)}/billing`)
+    && isPeopleOnlyWrite('PATCH', `/api/v1/agents/${id(3)}`, { max_copies: 2 }) && isPeopleOnlyWrite('PATCH', `/api/v1/agents/${id(3)}`, { name: 'x', runtime_hosted: true })
+    && !isPeopleOnlyWrite('PATCH', `/api/v1/agents/${id(3)}`, { name: 'x' }) && !isPeopleOnlyWrite('PATCH', `/api/v1/agents/${id(3)}`));
   const stale = Object.keys(WRITE_RISK).filter((key) => !routes.includes(key));
   check('classes: the table names only routes that exist', stale.length === 0, stale);
   check('classes: an untagged DELETE is 5, any other untagged write 3, a read 1',

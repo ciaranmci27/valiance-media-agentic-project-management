@@ -380,7 +380,10 @@ async function main() {
     const createTools = ['create_task', 'add_task_comment', 'ask_human', 'add_reminder', 'add_task_file', 'add_subtask', 'add_acceptance_criterion', 'create_task_suggestion', 'notify_owner', 'add_project_context', 'log_lead_interaction'];
     check('MCP: every create tool takes idempotency_key', createTools.every((name) => 'idempotency_key' in tool(name).input.shape), createTools.filter((name) => !('idempotency_key' in tool(name).input.shape)));
 
-    // A schema-less route (as custom /api/x routes are) reads the request itself.
+    // A schema-less route (as custom /api/x routes are) reads the request itself. An untagged
+    // write is outward (class 3), which an agent that asks would hold: Builder runs fully
+    // autonomous here, so the route runs and the checks stay on idempotency.
+    await s.q("UPDATE pm.team_members SET autonomy = 'autonomous', outside_content_at = NULL WHERE id = $1", [s.builder]);
     let ranSchemaless = 0;
     const schemaless = (request: NextRequest) => withApi(async () => {
       ranSchemaless++;
@@ -403,6 +406,7 @@ async function main() {
       && plain2.body.data?.run === 1 && ranSchemaless === 1, { status: plain2.status, run: plain2.body.data?.run, ran: ranSchemaless });
     const plain3 = await postSchemaless(k7, { week: 48 });
     check('idempotency: a schema-less route checks the body too', plain3.status === 422 && plain3.body.error?.details?.reason === 'idempotency_key_reused' && ranSchemaless === 1, plain3.status);
+    await s.q("UPDATE pm.team_members SET autonomy = DEFAULT WHERE id = $1", [s.builder]);
 
     // --- The task brief ------------------------------------------------------------------------
     const brief = (id: string, apiKey: string) => call(briefRoute.GET, 'GET', `/api/v1/tasks/${id}/brief`, { id }, apiKey);

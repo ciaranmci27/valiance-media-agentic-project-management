@@ -736,6 +736,7 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
           permissions: configuredPermissions,
           via: apiRequestContext.getStore()?.via ?? 'rest',
           replay,
+          caller: { memberId: keyRow.team_member_id, access, scopes },
         });
         if (pending) {
           const response = pendingResponse(pending);

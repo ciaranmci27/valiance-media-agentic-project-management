@@ -25,6 +25,8 @@ export interface WorkspaceBrandRow {
   sidebar_projects?: string | null;
   /** Missing until migration 20261123000200 is applied: read as the section the style used to bring (on with 'list'). */
   sidebar_active_projects?: boolean | null;
+  /** Missing until migration 20261208000000 is applied: read as shown. */
+  sidebar_search?: boolean | null;
 }
 
 // Every column, so a column a newer release adds reads as its default until
@@ -46,6 +48,7 @@ export const EMPTY_BRAND_SETTINGS: BrandSettings = {
   showNameUnderLogo: false,
   sidebarProjects: 'list',
   sidebarActiveProjects: true,
+  sidebarSearch: true,
 };
 
 /** The public URL of an object in the brand bucket. */
@@ -88,6 +91,7 @@ export function rowToSettings(row: WorkspaceBrandRow | null, supabaseUrl?: strin
     showNameUnderLogo: row.show_name_under_logo === true,
     sidebarProjects: row.sidebar_projects === 'menu' ? 'menu' : 'list',
     sidebarActiveProjects: typeof row.sidebar_active_projects === 'boolean' ? row.sidebar_active_projects : row.sidebar_projects !== 'menu',
+    sidebarSearch: row.sidebar_search !== false,
   };
 }
 
@@ -114,6 +118,7 @@ export function resolveBrand(settings: BrandSettings): Brand {
     showNameUnderLogo: settings.showNameUnderLogo,
     sidebarProjects: settings.sidebarProjects,
     sidebarActiveProjects: settings.sidebarActiveProjects,
+    sidebarSearch: settings.sidebarSearch,
   };
 }
 

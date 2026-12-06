@@ -547,9 +547,14 @@ async function main() {
     check('owners: an unknown group is refused', notGroup.status === 422 && reason(notGroup) === 'owner_group_not_found', notGroup.body);
 
     // ── Linked identities: the link handshake ───────────────────────────
-    const tokenOf = (url: string) => url.slice(url.lastIndexOf('/') + 1);
+    // The token from a made link: a link not made at once (refused, or held for an approval) is a failed check, never a crash.
+    const tokenOf = (made: Loose, label: string) => {
+      const url = made.body?.data?.url;
+      check(`link: ${label} is made at once (201 with its URL)`, made.status === 201 && typeof url === 'string', { status: made.status, body: made.body });
+      return typeof url === 'string' ? url.slice(url.lastIndexOf('/') + 1) : 'pl_not_made';
+    };
     const link = await v1(v1LinkRequests.POST, 'POST', '/api/v1/identities/link-requests', {}, s.keys.finn, { provider: 'slack', external_id: 'U0MORGAN', workspace_id: 'T1', handle: '@morgan' });
-    const token = tokenOf(link.body?.data?.url ?? '');
+    const token = tokenOf(link, 'a link for the asker');
     check('link: a one-time URL on the app, never cached', link.status === 201 && link.body.data.url.startsWith('https://pm.example.com/link/pl_') && link.headers.get('cache-control') === 'no-store', link.body);
     check('link: only its hash is stored', await count('SELECT count(*)::int AS n FROM pm.identity_link_requests WHERE token_hash = $1', [createHash('sha256').update(token).digest('hex')]) === 1
       && await count('SELECT count(*)::int AS n FROM pm.identity_link_requests WHERE token_hash = $1', [token]) === 0);
@@ -565,21 +570,21 @@ async function main() {
     const replay = await session(linkRoute.POST, 'POST', `/api/workspace/identities/link/${token}`, { token });
     check('link: used once (a replay is 409 link_used)', replay.status === 409 && replay.body?.error?.details?.reason === 'link_used', replay.body);
     const expiring = await v1(v1LinkRequests.POST, 'POST', '/api/v1/identities/link-requests', {}, s.keys.finn, { provider: 'telegram', external_id: '777' });
-    const expiringToken = tokenOf(expiring.body.data.url);
-    await s.q("UPDATE pm.identity_link_requests SET expires_at = now() - interval '1 minute' WHERE id = $1", [expiring.body.data.id]);
+    const expiringToken = tokenOf(expiring, 'a link to expire');
+    await s.q("UPDATE pm.identity_link_requests SET expires_at = now() - interval '1 minute' WHERE id = $1", [expiring.body?.data?.id ?? null]);
     const expired = await session(linkRoute.POST, 'POST', `/api/workspace/identities/link/${expiringToken}`, { token: expiringToken });
     check('link: an expired link is 410 link_expired and links nothing', expired.status === 410 && expired.body?.error?.details?.reason === 'link_expired'
       && await count("SELECT count(*)::int AS n FROM pm.member_identities WHERE provider = 'telegram'") === 0, expired.body);
     const forNina = await v1(v1LinkRequests.POST, 'POST', '/api/v1/identities/link-requests', {}, s.keys.finn, { provider: 'slack', external_id: 'U0NINA', workspace_id: 'T1', member_id: s.nina });
-    const ninaToken = tokenOf(forNina.body.data.url);
+    const ninaToken = tokenOf(forNina, 'a link for a named member');
     const wrong = await session(linkRoute.POST, 'POST', `/api/workspace/identities/link/${ninaToken}`, { token: ninaToken });
     check('link: a link for someone else is 403 wrong_member and stays unused', wrong.status === 403 && wrong.body?.error?.details?.reason === 'wrong_member'
-      && await count('SELECT count(*)::int AS n FROM pm.identity_link_requests WHERE id = $1 AND consumed_at IS NULL', [forNina.body.data.id]) === 1, wrong.body);
+      && await count('SELECT count(*)::int AS n FROM pm.identity_link_requests WHERE id = $1 AND consumed_at IS NULL', [forNina.body?.data?.id ?? null]) === 1, wrong.body);
     as(LOGINS.nina);
     const ninaOk = await session(linkRoute.POST, 'POST', `/api/workspace/identities/link/${ninaToken}`, { token: ninaToken });
     check('link: the named member confirms it', ninaOk.status === 200 && ninaOk.body.data.member_id === s.nina, ninaOk.body);
     const steal = await v1(v1LinkRequests.POST, 'POST', '/api/v1/identities/link-requests', {}, s.keys.finn, { provider: 'slack', external_id: 'U0MORGAN', workspace_id: 'T1' });
-    const stealToken = tokenOf(steal.body.data.url);
+    const stealToken = tokenOf(steal, 'a link for an account linked elsewhere');
     const stolen = await session(linkRoute.POST, 'POST', `/api/workspace/identities/link/${stealToken}`, { token: stealToken });
     check('link: an account linked to someone else is never moved by a link', stolen.status === 409 && stolen.body?.error?.details?.reason === 'identity_linked_elsewhere'
       && (await s.q<{ member_id: string }>("SELECT member_id FROM pm.member_identities WHERE external_id = 'U0MORGAN'"))[0].member_id === s.morgan, stolen.body);

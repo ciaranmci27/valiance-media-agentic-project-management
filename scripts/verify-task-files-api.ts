@@ -135,6 +135,16 @@ async function main() {
     return { status: response.status, body: await response.json() as Body };
   };
   const base = `/api/v1/tasks/${s.task}/files`;
+  // Moving a file to Trash is a delete, so an agent's waits for a person's approval (agent autonomy, checked in
+  // verify-agent-autonomy). These checks are about the delete itself: approve it, then read what the run answered.
+  const { performPendingWrite } = await import('../src/lib/api/autonomy');
+  const { getServiceClient } = await import('../src/lib/api/supabase-service');
+  const trash = async (fileId: unknown) => {
+    const held = await call(one.DELETE, 'DELETE', `${base}/${fileId}`, { id: s.task, fileId: String(fileId) });
+    if (held.status !== 202 || held.body.data?.status !== 'awaiting_approval') return { held: true, ...held };
+    const ran = await performPendingWrite(getServiceClient(), String(held.body.data.pending_write_id));
+    return { status: ran.status, body: { success: ran.outcome === 'done', data: ran.data, error: ran.error } as Body };
+  };
   const add = (body: unknown, task = s.task, apiKey = s.planner) => call(files.POST, 'POST', `/api/v1/tasks/${task}/files`, { id: task }, body, apiKey);
   const objectsIn = (bucket: string) => [...storage.objects.keys()].filter((key) => key.startsWith(`${bucket}/`));
 
@@ -228,9 +238,9 @@ async function main() {
     check('change: rename your own file and clear its note', renamed.status === 200 && renamed.body.data?.name === 'final banner.png' && renamed.body.data?.note === null, renamed);
 
     await q("UPDATE pm.task_files SET added_by = $1 WHERE id = $2", [s.owner, guide.body.data?.id]);
-    const notYours = await call(one.DELETE, 'DELETE', `${base}/${guide.body.data?.id}`, { id: s.task, fileId: guide.body.data?.id });
+    const notYours = await trash(guide.body.data?.id);
     check("trash: someone else's file needs files.manage", notYours.status === 403, notYours);
-    const trashed = await call(one.DELETE, 'DELETE', `${base}/${spec.body.data?.id}`, { id: s.task, fileId: spec.body.data?.id });
+    const trashed = await trash(spec.body.data?.id);
     const afterTrash = await call(files.GET, 'GET', base, { id: s.task });
     check('trash: your own file goes to Trash and leaves the list; its bytes stay for a restore',
       trashed.status === 200 && !(afterTrash.body.data as unknown as { id: string }[]).some((file) => file.id === spec.body.data?.id)
@@ -262,7 +272,7 @@ async function main() {
     // The sibling task already has the screenshot's bytes as an upload, and links it too.
     await add({ content_base64: SHOT.toString('base64'), name: 'screenshot copy.png' }, s.sibling);
     const siblingLink = await add({ email_attachment_id: ids.shot }, s.sibling);
-    const trashedDoc = await call(one.DELETE, 'DELETE', `${base}/${doc.body.data?.id}`, { id: s.task, fileId: doc.body.data?.id });
+    const trashedDoc = await trash(doc.body.data?.id);
     // A second email whose file is gone from Storage: its copy fails, so it waits.
     const lost = { message: '00000000-0000-4000-8000-0000000000a8', attachment: '00000000-0000-4000-8000-0000000000b6' };
     await q(`INSERT INTO pm.messages (id, inbox_id, thread_id, status, provider, provider_email_id, internet_message_id, subject, received_at)
@@ -355,10 +365,12 @@ async function main() {
     check('link: never opened inline, whatever its name says', inlineLink.status === 415, inlineLink);
     const relabelled = await call(one.PATCH, 'PATCH', `${base}/${fileId}`, { id: s.task, fileId }, { name: 'Roxanne / the walkthrough' });
     check('link: a rename keeps its slashes', relabelled.body.data?.name === 'Roxanne / the walkthrough', relabelled);
-    await call(one.DELETE, 'DELETE', `${base}/${fileId}`, { id: s.task, fileId });
+    await trash(fileId);
     const addedBack = await add({ url: 'https://www.loom.com/share/abc123' });
     check('link: one in Trash can be added again', addedBack.status === 201 && addedBack.body.data?.id !== fileId, addedBack);
   } finally {
+    // An approved delete's audit row and webhook kick run after its answer: let them finish before the database goes.
+    await new Promise((resolve) => setTimeout(resolve, 300));
     await server.close();
     await db.close();
   }

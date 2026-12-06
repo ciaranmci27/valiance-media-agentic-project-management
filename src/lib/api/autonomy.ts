@@ -6,13 +6,14 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { accessAllows, resolveMemberAccess } from './access';
 import { managerToAsk, memberManagesAgent } from './agent-access';
+import { canChangeOwners, canManageAgent, type AgentCaller } from './agent-owners';
 import { ApiError, forbidden, notFound } from './errors';
 import { apiRequestContext } from './request-context';
 import { success } from './response';
 import type { ActionPerformer, Performs } from './question-actions';
 import {
   AUTONOMY_LEVELS, OUTSIDE_CONTENT_MINUTES, PENDING_WRITE_BODY_MAX, PENDING_WRITE_DAYS, WRITE_DECLINED_HOURS,
-  askedClasses, asksFor, canonicalJson, describeWrite, nextLevel, riskNeedsBody, isPeopleOnlyWrite, riskOf,
+  askedClasses, asksFor, canonicalJson, describeWrite, nextLevel, riskNeedsBody, isPeopleOnlyWrite, peopleOnlyNeedsBody, riskOf,
   type AutonomyLevel, type RiskClass,
 } from './write-risk';
 
@@ -139,6 +140,30 @@ export interface AutonomyGateInput {
   permissions: PermissionKey[];
   via: 'rest' | 'mcp';
   replay: { pendingWriteId: string } | null;
+  /** The key's member, access and scopes: what the route's own checks read (refusedAnyway). */
+  caller?: AgentCaller;
+}
+
+/** Fields of PATCH /agents/{id} that change the agent's profile (canManageAgent decides them). */
+const AGENT_PROFILE_FIELDS = ['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'paused'];
+
+/**
+ * Whether the route refuses this agent's write whatever a person would
+ * approve (an approved write runs again as the agent, through the same
+ * checks): PATCH /agents/{id} of an agent it may not manage (403
+ * not_agent_owner), or of owners it may not change (an agent never rewrites
+ * its own, nor owns another). Held, it would ask a person to approve what
+ * then fails; refused at once, the agent hears why.
+ */
+async function refusedAnyway(db: SupabaseClient, input: AutonomyGateInput, body: unknown): Promise<boolean> {
+  if (!input.caller || input.method.toUpperCase() !== 'PATCH' || !body || typeof body !== 'object' || Array.isArray(body)) return false;
+  const target = input.pathname.match(new RegExp(`^/api/v1/agents/(${UUID})/?$`, 'i'))?.[1];
+  if (!target) return false;
+  const sent = body as Record<string, unknown>;
+  const sets = (field: string) => sent[field] !== undefined;
+  if ((sets('owner_ids') || sets('owner_group_ids')) && !(await canChangeOwners(db, input.caller, target))) return true;
+  if (AGENT_PROFILE_FIELDS.some(sets) && !(await canManageAgent(db, input.caller, target))) return true;
+  return false;
 }
 
 export function pendingResponse(pending: AutonomyPending): Response {
@@ -202,6 +227,7 @@ const NAMED: Array<[string, string, string, string]> = [
 ];
 
 async function titleOf(db: SupabaseClient, table: string, column: string, id: string): Promise<string | null> {
+  // trash-checked: only names the write's target in the approval question; the route itself refuses a record in Trash.
   const { data, error } = await db.from(table).select(column).eq('id', id).maybeSingle();
   if (error) return null;
   const value = (data as Row | null)?.[column];
@@ -213,6 +239,7 @@ export async function writeTarget(db: SupabaseClient, pathname: string): Promise
   const parts = pathname.replace(/^\/api\/v1\//, '').replace(/\/$/, '').split('/');
   const isId = (value: string | undefined) => !!value && new RegExp(`^${UUID}$`, 'i').test(value);
   if (parts[0] === 'tasks' && isId(parts[1])) {
+    // includes-deleted: only names the task in the approval question; the route itself refuses a task in Trash.
     const { data } = await db.from('tasks').select('title, project:projects(name)').eq('id', parts[1]).maybeSingle();
     const row = data as Row | null;
     const sub = parts[2];
@@ -310,7 +337,7 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
   if (isPeopleOnlyWrite(input.method, input.pathname)) return null;
   // Its own access and powers: the route refuses an agent at once (own_access, own_powers).
   if (new RegExp(`^/api/v1/agents/${input.agentId}/(access|powers)/?$`, 'i').test(input.pathname)) return null;
-  const needsBody = riskNeedsBody(input.method, input.pathname);
+  const needsBody = riskNeedsBody(input.method, input.pathname) || peopleOnlyNeedsBody(input.method, input.pathname);
   const route = riskOf(input.method, input.pathname);
   if (route.class === 1 && !needsBody) return null;
   const agent = await loadAutonomy(db, input.agentId);
@@ -321,6 +348,10 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
   if (needsBody) {
     text = await input.bodyText();
     body = parseBody(text);
+    // A field only a person sets (an agent's copies, where it runs): refused at once, as above.
+    if (isPeopleOnlyWrite(input.method, input.pathname, body)) return null;
+    // A change the route refuses this agent whoever approves it: refused at once too.
+    if (await refusedAnyway(db, input, body)) return null;
   }
   const risk = needsBody ? riskOf(input.method, input.pathname, body) : route;
   if (!asksFor(agent.autonomy, risk.class, outside)) return null;

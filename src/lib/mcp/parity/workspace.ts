@@ -111,7 +111,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_workspace_brand',
     lead: "Change the workspace's brand name, colors or sidebar.",
-    detail: `Send only what changes; null puts a text or color back to the default. name and tagline 60 characters at most, description 200; colors are hex like #5B8A8A (brand_shades: shade to hex, overriding the generated scale). sidebar_projects list or menu; sidebar_active_projects shows the active projects section. Logos upload in Settings. ${OWNER_ONLY} Everyone sees it on their next page load. Answers as get_workspace_brand.`,
+    detail: `Send only what changes; null puts a text or color back to the default. name and tagline 60 characters at most, description 200; colors are hex like #5B8A8A (brand_shades: shade to hex, overriding the generated scale). sidebar_projects list or menu; sidebar_active_projects shows the active projects section; sidebar_search shows the Search entry under Notifications (Ctrl K / Cmd K works either way). Logos upload in Settings. ${OWNER_ONLY} Everyone sees it on their next page load. Answers as get_workspace_brand.`,
     input: z.object({
       name: z.string().max(60).nullable().optional(),
       tagline: z.string().max(60).nullable().optional(),
@@ -123,6 +123,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
       show_name_under_logo: z.boolean().optional(),
       sidebar_projects: z.enum(['list', 'menu']).optional(),
       sidebar_active_projects: z.boolean().optional(),
+      sidebar_search: z.boolean().optional(),
     }).strict(),
     permission: 'settings.manage',
     method: 'PATCH',
@@ -139,6 +140,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
         showNameUnderLogo: args.show_name_under_logo,
         sidebarProjects: args.sidebar_projects,
         sidebarActiveProjects: args.sidebar_active_projects,
+        sidebarSearch: args.sidebar_search,
       },
     }),
   }),

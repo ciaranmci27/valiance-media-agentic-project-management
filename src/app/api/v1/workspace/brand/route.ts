@@ -18,6 +18,7 @@ const brandPatchSchema = z.object({
   showNameUnderLogo: z.boolean().optional(),
   sidebarProjects: z.enum(['list', 'menu']).optional(),
   sidebarActiveProjects: z.boolean().optional(),
+  sidebarSearch: z.boolean().optional(),
 }).strict().refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one field');
 
 /**

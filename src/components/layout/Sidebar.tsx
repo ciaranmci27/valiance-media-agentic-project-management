@@ -1,7 +1,7 @@
 'use client';
 
 import { GroupLabel } from '@/components/ui/GroupLabel';
-import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
@@ -50,15 +50,10 @@ import { activeHomeNavTab, homeNavTabs, type ProjectView } from '@/lib/project-t
 import { useProjectViews } from '@/components/projects/use-project-views';
 import { AiNudgeCard } from './AiNudge';
 import { openQuickSearch } from './QuickSearch';
-import { isMacPlatform } from '@/components/chat/AskPanel';
-import { quickSearchShortcutLabel } from '@/lib/quick-search';
 import { useCustomNavItems } from '@/lib/extensions/hooks';
 import type { InboxAttention } from '@/lib/communications/inbox-view';
 import { useOwnerUpdateSignal } from '@/components/settings/updates/use-owner-updates';
 import { UpdateIndicator } from '@/components/settings/updates/UpdateIndicator';
-
-/** The platform never changes while the page is open. */
-const noSubscribe = () => () => {};
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -219,8 +214,25 @@ export function Sidebar() {
   const navItems = placeNavItems<NavEntry>(coreNavItems, customNavItems);
 
   const closeSidebar = () => setIsOpen(false);
-  // Read after mount: the server cannot know the platform (Ctrl K, or ⌘K on a Mac).
-  const searchShortcut = useSyncExternalStore(noSubscribe, () => quickSearchShortcutLabel(isMacPlatform()), () => quickSearchShortcutLabel(false));
+  // Quick search, right under Notifications: the same dialog as Ctrl K / Cmd K,
+  // for mouse and phone. Settings > Workspace > Sidebar can hide it; the
+  // shortcut works either way (QuickSearch listens for it on its own).
+  const showSearch = brand.sidebarSearch;
+  const searchEntry = (
+    <button
+      key="quick-search"
+      type="button"
+      onClick={() => { closeSidebar(); openQuickSearch(); }}
+      aria-haspopup="dialog"
+      aria-keyshortcuts="Control+K Meta+K"
+      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+    >
+      <span className="relative flex-shrink-0 leading-none">
+        <Search size={18} aria-hidden="true" />
+      </span>
+      <span className="text-sm font-medium flex-1 text-left">Search</span>
+    </button>
+  );
 
   const renderEntry = (item: NavEntry) => {
     const isActive = item.active ?? navActive(pathname, item.href);
@@ -398,21 +410,9 @@ export function Sidebar() {
 
         {/* Main nav */}
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto sidebar-scroll">
-          {/* Quick search: the same dialog as Ctrl K / Cmd K, for mouse and phone. */}
-          <button
-            type="button"
-            onClick={() => { closeSidebar(); openQuickSearch(); }}
-            aria-haspopup="dialog"
-            aria-keyshortcuts="Control+K Meta+K"
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-          >
-            <span className="relative flex-shrink-0 leading-none">
-              <Search size={18} aria-hidden="true" />
-            </span>
-            <span className="text-sm font-medium flex-1 text-left">Search</span>
-            <kbd className="hidden lg:inline font-sans text-[11px] text-zinc-500">{searchShortcut}</kbd>
-          </button>
-          {navItems.map(renderEntry)}
+          {navItems.map((item) => item.href === '/notifications' && showSearch
+            ? [renderEntry(item), searchEntry]
+            : renderEntry(item))}
 
           {/* Active projects section (Settings > Workspace > Sidebar), with either Projects style */}
           {showActiveProjects && !homeOnly && (loading || projects.length > 0) && (

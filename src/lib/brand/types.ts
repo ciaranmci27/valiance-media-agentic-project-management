@@ -75,6 +75,8 @@ export interface Brand {
   sidebarProjects: SidebarProjectsStyle;
   /** The sidebar lists the first five active projects in a section of their own. */
   sidebarActiveProjects: boolean;
+  /** The sidebar shows the Search entry under Notifications; Ctrl K / Cmd K opens search either way. */
+  sidebarSearch: boolean;
 }
 
 /**
@@ -99,6 +101,7 @@ export interface BrandSettings {
   showNameUnderLogo: boolean;
   sidebarProjects: SidebarProjectsStyle;
   sidebarActiveProjects: boolean;
+  sidebarSearch: boolean;
 }
 
 /** The fields the settings page saves (logos upload on their own route). */

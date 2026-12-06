@@ -322,6 +322,9 @@ async function seed(db: PGlite) {
   for (const m of [ops, finance]) {
     await q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'agents.act_for', 'api', 'allow') ON CONFLICT DO NOTHING", [m]);
   }
+  // Posting into a channel is outward (class 3): at the default level it waits for a person's approval (agent
+  // autonomy, checked in verify-agent-autonomy). These checks are about who may post where, so the agents act on their own.
+  await q("UPDATE pm.team_members SET autonomy = 'autonomous' WHERE id = ANY($1)", [[nova, ops, finance, jeff]]);
   // Only the Finance Bot may message people unasked.
   await q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'chat.notify', 'api', 'allow') ON CONFLICT DO NOTHING", [finance]);
   const key = async (memberId: string, scopes: string[]) => {

@@ -9,6 +9,20 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.99 (2026-12-06)
+
+### Added
+- **Hide Search from the sidebar.** Settings > Workspace > Sidebar has a "Show Search" switch (on by default). Ctrl K or Cmd K opens search either way. API and MCP: `sidebarSearch` on `PATCH /api/v1/workspace/brand` and `sidebar_search` on `update_workspace_brand`.
+
+### Changed
+- Search sits under Notifications in the sidebar, without the shortcut label.
+- An agent is refused at once (403), instead of being held for approval, for a write it may never make: setting its own billing, copies or hosting, changing its own owners, or managing an agent it does not manage.
+- An agent's identity link request (`POST /api/v1/identities/link-requests`) is no longer held for approval: the person confirming the link is the approval.
+- The tests every install runs on an update pass again (2.0.98's update stopped at Run the checks).
+
+### Database
+- 20261208000000_sidebar_search.sql
+
 ## 2.0.98 (2026-12-05)
 
 ### Changed
