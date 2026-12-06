@@ -18,6 +18,9 @@ import {
   myHubItems, orgChartRows, orgChartSplit, orgPresence, aiHomeState, companySetup, namesInWords, companyRunByLine, companyHealthParts, needsSummary, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer, type HubItem,
 } from '@/lib/ai-home';
 import type { QuestionView } from '@/lib/questions';
+import { budgetWaitView, extendAmountProblem, extendedLine, extendLabel, extendStepOf, usedUpMeta, usedUpTitle, withExtension } from '@/lib/ai-budgets-ui';
+import { chatWait, type AppChatBudgetWait } from '@/lib/chat/app-chat';
+import type { AiBudgetUsage } from '@/lib/ai-budgets';
 import { SETTINGS_GROUPS, movedSectionHref, settingsHrefForSection } from '@/components/settings/settings-groups';
 import { HOST_KEY_EXPIRES_IN_DAYS, hostKeyExpiry, hostRunsLine, hostServesSummary, makeHostKey } from '@/lib/host-keys-ui';
 import type { Comment, Project, Task, TeamMember } from '@/lib/types';
@@ -528,6 +531,44 @@ void setupChecks.then(() => {
       && home.includes('const assistantsOn = hub.access.assistantContent && !guestWithout;') && home.includes("!(guestWithout && active === 'assistant')")
       && assistantTabLabel(false, null) === 'Your AI');
     check('company: once set up, its health line stays in Agents', company.includes('{isOwner && !settingUp && <CompanySetupCard'));
+  }
+  // ── AI budgets, used up (slice 2): Extend reads the same everywhere ──
+  {
+    const dec = '2026-12-01T00:00:00.000Z';
+    check('Extend names the step', extendLabel(25) === 'Extend by $25' && extendLabel(12.5) === 'Extend by $12' && extendLabel(5) === 'Extend by $5', [extendLabel(25), extendLabel(12.5)]);
+    check("the step is the server's when it sends one, else 25% of the monthly amount to $5, at least $5",
+      extendStepOf({ base_usd: 50, extend_step_usd: 15 }) === 15 && extendStepOf({ base_usd: 50 }) === 15 && extendStepOf({ base_usd: 100 }) === 25 && extendStepOf({ base_usd: 8 }) === 5,
+      [extendStepOf({ base_usd: 50 }), extendStepOf({ base_usd: 100 }), extendStepOf({ base_usd: 8 })]);
+    check('the Undo line says what was added, to whom, for which month', extendedLine('Dana', 25, dec) === "Added $25 to Dana's budget for December.", extendedLine('Dana', 25, dec));
+    check('your own budget reads "your budget"', extendedLine('you', 10, dec) === 'Added $10 to your budget for December.', extendedLine('you', 10, dec));
+    check('Needs you: title and meta', usedUpTitle('Dana') === "Dana's AI budget is used up" && usedUpMeta({ used_usd: 50.4, limit_usd: 50, period_start: dec }) === 'about $50 of $50 · December',
+      [usedUpTitle('Dana'), usedUpMeta({ used_usd: 50.4, limit_usd: 50, period_start: dec })]);
+    check('Other amount refuses nothing, zero and more than $100,000', extendAmountProblem('') !== null && extendAmountProblem(0) !== null && extendAmountProblem(100_001) !== null && extendAmountProblem(40) === null);
+
+    const row = { base_usd: 50, extended_usd: 0, limit_usd: 50, used_usd: 50.2, percent: 1.004, state: 'used_up', reached_at: dec } as Pick<AiBudgetUsage, 'base_usd' | 'extended_usd' | 'limit_usd' | 'used_usd' | 'percent' | 'state' | 'reached_at'>;
+    const more = withExtension(row, 25);
+    check('extended by $25 it is no longer used up, at once', more.limit_usd === 75 && more.extended_usd === 25 && more.state === 'under' && more.reached_at === null, more);
+    const back = withExtension(more, -25);
+    check('Undo takes it back to used up, never under $0 added', back.limit_usd === 50 && back.state === 'used_up' && withExtension(row, -10).extended_usd === 0, back);
+
+    const budget: AppChatBudgetWait = { line: "This month's AI budget is used up. Olivia has been told.", told: { id: 'olivia', name: 'Olivia' }, can_extend: false, extend_step_usd: 15, subject_id: 'dana', subject_name: 'Dana' };
+    const member = budgetWaitView(budget, 'dana');
+    check('a person who cannot manage budgets gets the line and no button', member.line === budget.line && member.extend === null, member);
+    const manager = budgetWaitView({ ...budget, can_extend: true }, 'dana');
+    check('a manager gets the same line plus Extend by the step, on their own budget', manager.line === budget.line && manager.extend?.amountUsd === 15 && manager.extend.name === 'you' && manager.extend.subjectId === 'dana', manager);
+    const under = budgetWaitView({ ...budget, can_extend: true }, 'dana', false);
+    check("under the app's own line a manager gets Extend without the line again", under.line === null && under.extend?.amountUsd === 15, under);
+    check("a manager in someone else's chat extends theirs by name", budgetWaitView({ ...budget, can_extend: true }, 'mia').extend?.name === 'Dana');
+
+    const now = Date.parse('2026-12-05T12:00:00Z');
+    const sent = [{ from: 'me' as const, status: 'waiting' as const, at: '2026-12-05T11:59:00Z', hold: 'held' as const }];
+    const held = chatWait({ messages: sent, working: false, agent: { state: 'on_hold', state_words: 'AI budget used up', budget }, now });
+    check('a held message under a used-up budget waits with why budget', held?.kind === 'away' && held.why === 'budget', held);
+    const told = [...sent, { from: 'app' as const, status: null, at: '2026-12-05T11:59:01Z' }];
+    check("under the app's own line a member sees nothing more", chatWait({ messages: told, working: false, agent: { state: 'on_hold', state_words: 'AI budget used up', budget }, now }) === null);
+    const extendable = chatWait({ messages: told, working: false, agent: { state: 'on_hold', state_words: 'AI budget used up', budget: { ...budget, can_extend: true } }, now });
+    check("under the app's own line a manager still gets Extend, without the line", extendable?.kind === 'away' && extendable.why === 'budget' && extendable.show_line === false, extendable);
+    check('with no app line above, the wait shows its line', held?.kind === 'away' && held.why === 'budget' && held.show_line === true, held);
   }
   if (failures.length) {
     console.error(`ai-home: ${failures.length} failed, ${passed} passed`);

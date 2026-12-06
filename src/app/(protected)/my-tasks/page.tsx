@@ -11,7 +11,7 @@ import { PriorityBadge } from '@/components/ui/Badge';
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import { useTaskWarmer } from '@/lib/reads';
 import { useNeedsYou } from '@/lib/use-needs-you';
-import { companyHubItems } from '@/lib/ai-home';
+import { budgetHubItems, companyHubItems, hubOrder } from '@/lib/ai-home';
 import { NeedsYouView } from '@/components/agent/NeedsYouView';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { QuestionCard } from '@/components/questions/QuestionCard';
@@ -121,8 +121,10 @@ function RadarPageContent() {
   const hubRows = useMemo(() => {
     const here = new Set(needsYou.flatMap((item) => (['blocked', 'merge', 'review'].includes(item.kind) && item.task ? [item.task.id] : [])));
     const serverDown = needsYou.some((item) => item.kind === 'ai_server');
-    return companyHubItems(needsState.agents).filter((row) => (row.kind === 'ai_server' && serverDown)
+    const agentWork = companyHubItems(needsState.agents).filter((row) => (row.kind === 'ai_server' && serverDown)
       || (['blocked', 'merge', 'review'].includes(row.kind) && !!row.taskId && here.has(row.taskId)));
+    // A used-up AI budget (for whoever manages them) is counted here, so it is listed here too, with Extend.
+    return hubOrder([...agentWork, ...budgetHubItems(needsYou)]);
   }, [needsYou, needsState.agents]);
   const hubTaskIds = useMemo(() => new Set(hubRows.map((row) => row.taskId)), [hubRows]);
   // Who asked, by face, as on every Needs you row.
@@ -282,8 +284,8 @@ function RadarPageContent() {
   };
 
   const needsYouFlag = (item: NeedsYouItem): Flag | null => {
-    // Suggestions render in their own band, questions and the AI server as their own rows.
-    if (item.kind === 'suggestions' || item.kind === 'question' || item.kind === 'ai_server' || !item.task) return null;
+    // Suggestions render in their own band, questions and the AI server as their own rows; a used-up AI budget lives in AI's Needs you.
+    if (item.kind === 'suggestions' || item.kind === 'question' || item.kind === 'ai_server' || item.kind === 'budget' || !item.task) return null;
     const task = item.task;
     // Drawn as a Needs you row above (agent work); only a person's own review or due task is a task row here.
     if (item.kind !== 'due' && hubTaskIds.has(task.id)) return null;

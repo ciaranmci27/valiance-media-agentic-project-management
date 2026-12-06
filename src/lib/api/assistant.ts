@@ -1,6 +1,7 @@
 import { insertAuditRows } from './audit';
 import { auditDoorFields, type AuditDoor } from './audit-door';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { aiBudgetStopsOf, type AiBudgetStop } from './ai-budgets';
 import { isModuleEnabled, API_ENDPOINT_PERMISSION_SET, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { findAgentTemplate } from '@/lib/agent-templates';
 import {
@@ -188,13 +189,15 @@ async function pausesOf(service: SupabaseClient, agentIds: string[]): Promise<{ 
  * Each agent's state (lib/assistant.ts decides it), with when that spell
  * began: the one read every caller uses (My Assistant, Status, chat).
  */
-export async function statesOf(service: SupabaseClient, agents: Row[]): Promise<Map<string, AssistantStatus & { since: string | null }>> {
+export async function statesOf(service: SupabaseClient, agents: Row[]): Promise<Map<string, AssistantStatus & { since: string | null; budget?: AiBudgetStop }>> {
   const ids = agents.map((agent) => agent.id as string);
   // Assistants off holds personal agents only; a company agent never reads the switch.
   const anyPersonal = agents.some((agent) => !!agent.delegate_of);
-  const [keys, health, pauses, assistantsOn] = await Promise.all([
+  const [keys, health, pauses, assistantsOn, budgets] = await Promise.all([
     keysOf(service, ids), healthOf(service, ids), pausesOf(service, ids),
     anyPersonal ? readAssistantSettings(service).then((settings) => settings.enabled) : Promise.resolve(true),
+    // An AI budget used up this month holds it (budget_used_up), company agents too.
+    aiBudgetStopsOf(service, agents.map((agent) => ({ id: agent.id as string, delegate_of: (agent.delegate_of as string | null) ?? null }))),
   ]);
   return new Map(agents.map((agent) => {
     const input = {
@@ -209,9 +212,11 @@ export async function statesOf(service: SupabaseClient, agents: Row[]): Promise<
       assistantsOff: !!agent.delegate_of && !assistantsOn,
       workspacePausedAt: pauses.workspace,
       agentPausedAt: pauses.agents.get(agent.id) ?? null,
+      budgetReachedAt: budgets.get(agent.id)?.reached_at ?? null,
     };
     const status = assistantState(input);
-    return [agent.id as string, { ...status, since: assistantStateSince(input, status) }];
+    const budget = status.state === 'on_hold' && status.reason === 'budget_used_up' ? budgets.get(agent.id) : undefined;
+    return [agent.id as string, { ...status, since: assistantStateSince(input, status), ...(budget ? { budget } : {}) }];
   }));
 }
 

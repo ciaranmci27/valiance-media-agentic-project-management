@@ -1,23 +1,25 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { AccessContext } from '@/lib/access-control';
+import { hasPermission, type AccessContext } from '@/lib/access-control';
 import { accessAllows, accessAllowsEntity, accessAllowsProject, resolveMemberAccess } from '@/lib/api/access';
 import { afterResponse } from '@/lib/api/after-response';
 import { gateAgentWork, loadAgentAccess, memberMayUseAgent, missingHierarchy } from '@/lib/api/agent-access';
 import { findPersonalAgent, missingAssistantSchema, readAssistantSettings, readPreferences, statesOf } from '@/lib/api/assistant';
+import type { AiBudgetStop } from '@/lib/api/ai-budgets';
+import { extendStep } from '@/lib/ai-budgets';
 import { ApiError, forbidden, notFound } from '@/lib/api/errors';
 import { enabledModuleSet } from '@/lib/modules/server';
 import { assertPersonCaller } from '@/lib/api/people-only';
-import { companyQuietWords, deliver, deliverHeldChat, quietWords } from './inbound';
+import { budgetHoldWords, budgetSpell, companyQuietWords, deliver, deliverHeldChat, quietWords } from './inbound';
 import { chatAdapter } from './providers';
 import { notRespondingAgents } from './unanswered';
 import { appChatFileViews, claimAppChatFiles, reuseAppChatFiles, signAppChatFiles } from './app-files';
 import { filesPreview } from './app-files-shared';
-import { chatProviderLabel, type ChatConnectionKind } from './types';
+import { chatProviderLabel, QUIET_WORDS, type ChatConnectionKind } from './types';
 import { guestPeerIds, isGuestReader } from '@/lib/team/guest-reach';
 import { taskPath } from '@/lib/task-path';
 import {
   APP_CHAT_AWAY_HOURLY_LIMIT, APP_CHAT_AWAY_MS, APP_CHAT_DEFAULT_EXAMPLES, APP_CHAT_PAGE, APP_CHAT_PROVIDER, APP_CHAT_REF_KINDS, APP_CHAT_REF_NAME_MAX, APP_CHAT_WORDS, APP_TYPING_LASTS_SECONDS,
-  type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchResult, type AppChatSendInput, type AppChatSettingsView,
+  type AppChatAgent, type AppChatBudgetWait, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchResult, type AppChatSendInput, type AppChatSettingsView,
   type AppChatSummary, type AppChatThread, type AppChatThreadSince, noticeParts,
 } from './app-chat';
 import { chatPlainText, excerptInMessageWords, previewWords, quoteExcerpt, readStoredQuotes, refIdsIn, type StoredChatQuote } from './plain-text';
@@ -237,13 +239,30 @@ function appState(status: { state: string; reason?: string | null; hostDown?: bo
   switch (status.state) {
     case 'working': return { state: 'ready', state_words: null };
     case 'paused': return { state: 'paused', state_words: 'Paused' };
-    case 'on_hold': return { state: 'on_hold', state_words: status.hostDown ? "Can't answer right now" : 'On hold' };
+    case 'on_hold': return { state: 'on_hold', state_words: status.hostDown ? "Can't answer right now" : status.reason === 'budget_used_up' ? 'AI budget used up' : 'On hold' };
     case 'getting_ready': return { state: 'offline', state_words: 'Getting ready' };
     default: return { state: 'offline', state_words: "Can't answer right now" };
   }
 }
 
-async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'assistant' | 'company' }[], working: Map<string, string | null>): Promise<AppChatAgent[]> {
+/**
+ * Why chat with it is held by a used-up AI budget, for the reader: the line
+ * (who was told, left out when it is the reader), and whether they may
+ * extend it (agents.budgets) and by how much in one tap.
+ */
+export function budgetWaitOf(stop: AiBudgetStop, agent: { name: string; kind: 'assistant' | 'company' }, reader: AppChatPerson): AppChatBudgetWait {
+  const told = stop.told && stop.told.id !== reader.id ? stop.told.name : null;
+  return {
+    line: agent.kind === 'company' ? QUIET_WORDS.companyBudgetUsedUp(agent.name, told) : QUIET_WORDS.budgetUsedUp(told),
+    told: stop.told,
+    can_extend: hasPermission(reader.access, 'agents.budgets'),
+    extend_step_usd: extendStep(stop.base_usd),
+    subject_id: stop.subject_id,
+    subject_name: stop.subject_name,
+  };
+}
+
+async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'assistant' | 'company' }[], working: Map<string, string | null>, reader: AppChatPerson): Promise<AppChatAgent[]> {
   const [states, quiet] = rows.length
     ? await Promise.all([statesOf(service, rows.map((entry) => entry.row)), notRespondingAgents(service, rows.map((entry) => entry.row.id as string))])
     : [new Map(), new Set<string>()];
@@ -252,7 +271,9 @@ async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'a
     tones.set(entry.row.id, (await readPreferences(service, entry.row.id).catch(() => null))?.avatar_tone ?? null);
   }
   return rows.map(({ row, kind }) => {
-    const state = appState(states.get(row.id));
+    const status = states.get(row.id);
+    const state = appState(status);
+    const budget = status?.budget ? budgetWaitOf(status.budget, { name: row.name ?? 'Agent', kind }, reader) : null;
     const until = working.get(row.id);
     const busy = state.state === 'ready' && !!until && Date.parse(until) > Date.now();
     return {
@@ -265,6 +286,7 @@ async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'a
       ...(busy ? { state: 'working' as const, state_words: 'Working' }
         : state.state === 'ready' && quiet.has(row.id) ? { state: 'not_responding' as const, state_words: 'Not responding' }
           : state),
+      budget,
     };
   });
 }
@@ -755,7 +777,7 @@ export async function listAppChats(service: SupabaseClient, person: AppChatPerso
   const entries = [...(assistant ? [{ row: assistant, kind: 'assistant' as const }] : []), ...company.map((row) => ({ row, kind: 'company' as const }))];
   const ids = entries.map((entry) => entry.row.id as string);
   const working = await workingUntil(service, person.id, ids, appIds, timelines);
-  const agents = await presentAgents(service, entries, working);
+  const agents = await presentAgents(service, entries, working, person);
 
   // The newest messages with these agents, to find each one's last message.
   const last = new Map<string, AppChatMessageView>();
@@ -883,7 +905,7 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   const page = rows.slice(0, limit);
   const asked = askedIn(rows);
   const working = await workingUntil(service, person.id, [agentId], appIds, timelines);
-  const [agent] = await presentAgents(service, [target], working);
+  const [agent] = await presentAgents(service, [target], working, person);
   const messages = page.reverse().map((row) => presentMessage(row, connections, asked));
   const [refs] = await Promise.all([refItemsFor(service, person, page), signAppChatFiles(service, person, page, messages)]);
   return {
@@ -934,7 +956,7 @@ async function sinceChanges(service: SupabaseClient, person: AppChatPerson, agen
   const own = (mine.data ?? []) as Row[];
   const asked = askedIn([...own, ...page]);
   const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines);
-  const [agent] = await presentAgents(service, [at.target], working);
+  const [agent] = await presentAgents(service, [at.target], working, person);
   const messages = page.map((row) => presentMessage(row, at.connections, asked));
   const [refs] = await Promise.all([refItemsFor(service, person, page), signAppChatFiles(service, person, page, messages)]);
   return {
@@ -981,7 +1003,7 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
   const rows = [...before.slice(0, AROUND_BEFORE).reverse(), anchor, ...after.slice(0, AROUND_AFTER)];
   const asked = askedIn(all);
   const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines);
-  const [agent] = await presentAgents(service, [at.target], working);
+  const [agent] = await presentAgents(service, [at.target], working, person);
   const messages = rows.map((row) => presentMessage(row, at.connections, asked));
   const [refs] = await Promise.all([refItemsFor(service, person, rows), signAppChatFiles(service, person, rows, messages)]);
   return {
@@ -1297,8 +1319,16 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   }
 
   const status = (await statesOf(service, [target.row])).get(target.row.id)!;
-  const spell = `${status.state}:${status.reason ?? ''}:${status.since ?? ''}`;
+  // Held by a used-up AI budget, its own or its person's: one line per budget per month, for either kind.
+  const budget = status.budget ?? null;
+  const spell = budget ? budgetSpell(budget) : `${status.state}:${status.reason ?? ''}:${status.since ?? ''}`;
   let quiet: string | null;
+  if (budget) {
+    quiet = await budgetHoldWords(service, budget, { agentName: target.row.name, company: kind === 'company', readerId: person.id });
+    const row = await record({ status: 'unrouted' });
+    await appNotice(service, at(row), quiet, `quiet:${person.id}:${target.row.id}:${spell}`);
+    return { message: presentMessage(row, connections), delivery: 'held', notice: quiet };
+  }
   if (kind === 'personal') {
     const settings = await readAssistantSettings(service);
     quiet = quietWords(status, target.row.name, settings.label, '/assistant', 'admin');
@@ -1316,6 +1346,8 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
       if (quiet) await appNotice(service, at(row), quiet, `quiet:${person.id}:${target.row.id}:${spell}`);
       return { message: presentMessage(row, connections), delivery: 'not_sent', notice: quiet };
     }
+    // Anything held for it while its budget was used up goes first, oldest first.
+    await deliverHeldChat(service, target.row.id);
   }
 
   const row = await record({ status: 'pending' });

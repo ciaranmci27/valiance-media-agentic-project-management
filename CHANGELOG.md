@@ -9,6 +9,13 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.95 (2026-12-05)
+
+### Added
+- **Agents stop at 100% of their AI budget.** An agent or assistant whose budget is used up for the period no longer starts runs, claims new tasks or picks up chat; a run already going finishes. Chat sent to it waits and is delivered, oldest first, once the budget is extended, raised or removed, or the next period starts. The person and everyone who manages AI budgets are told once a period.
+- **Extend a budget for the rest of the period.** People with Manage AI budgets choose "Extend by $X" (or another amount) on AI > Budgets, in Needs you, on the chat's wait line and on Your assistant, with Undo. Undo that puts a budget back over its limit tells nobody again.
+- API and MCP: `POST /api/v1/ai-budgets/extend` (`extend_ai_budget`), people only. Run start, task claim and chat claim answer 402 `ai_budget_used_up` when the budget is used up, and the agent status answer gains `ai_budget`.
+
 ## 2.0.94 (2026-12-05)
 
 ### Added

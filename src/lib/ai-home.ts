@@ -4,7 +4,7 @@ import type { Presence } from '@/lib/agents-ui';
 import type { PillTone } from '@/components/ui/Pill';
 import { formatElapsed } from '@/lib/time-format';
 import type { Comment, Task, TeamMember } from '@/lib/types';
-import { BLOCKED_COMMENT_PREFIX, type BlockedCommentSignal } from '@/lib/autonomy';
+import { BLOCKED_COMMENT_PREFIX, type BlockedCommentSignal, type NeedsYouItem } from '@/lib/autonomy';
 
 /**
  * The AI home (/ai): one place for everything AI, in three parts.
@@ -539,7 +539,7 @@ export function blockedCommentSignals(tasks: Task[], team: Pick<TeamMember, 'id'
   return out.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
-export type HubKind = 'ai_server' | 'question' | 'approval' | 'blocked' | 'merge' | 'review' | 'suggestion' | 'draft';
+export type HubKind = 'ai_server' | 'question' | 'approval' | 'blocked' | 'merge' | 'review' | 'suggestion' | 'draft' | 'budget';
 
 /** One thing waiting on the person, keyed so the same thing is counted once wherever it shows. */
 export interface HubItem {
@@ -553,7 +553,7 @@ export interface HubItem {
 
 /** The AI server down first (nothing works until it is back), then stuck work (it holds everything behind it), then decisions, then work to check, then ideas; longest waiting first in each. */
 const KIND_RANK: Record<HubKind, number> = {
-  ai_server: -1, blocked: 0, approval: 1, question: 1, merge: 2, review: 2, draft: 2, suggestion: 3,
+  ai_server: -1, blocked: 0, budget: 1, approval: 1, question: 1, merge: 2, review: 2, draft: 2, suggestion: 3,
 };
 
 export function hubOrder<T extends HubItem>(items: T[]): T[] {
@@ -578,6 +578,18 @@ export function companyHubItems(needs: AgentNeedsYou, options: { personRequests?
     ...needs.pendingSuggestions.map((s): HubItem => ({ key: `s:${s.id}`, kind: 'suggestion', at: s.created_at, agentId: s.proposed_by, taskId: null })),
     ...(needs.aiServer ? [{ key: AI_SERVER_HUB_KEY, kind: 'ai_server' as const, at: needs.aiServer.since, agentId: null, taskId: null }] : []),
   ]);
+}
+
+/**
+ * Budgets used up this month, from Needs you (computeNeedsYou, snoozes left
+ * out), as hub rows keyed by their subject (g:<id>): a decision to make, so
+ * ranked with questions. Only someone who manages AI budgets has any.
+ */
+export function budgetHubItems(items: readonly Pick<NeedsYouItem, 'kind' | 'budget' | 'since'>[]): HubItem[] {
+  return items.flatMap((item): HubItem[] => (item.kind === 'budget' && item.budget ? [{
+    key: `g:${item.budget.subject.id}`, kind: 'budget', at: item.since ?? item.budget.period_start,
+    agentId: item.budget.subject.kind === 'agent' ? item.budget.subject.id : null, taskId: null,
+  }] : []));
 }
 
 /** Whether a task is this person's: assigned to them. */
@@ -632,7 +644,9 @@ export function needsSummary(items: readonly Pick<HubItem, 'kind'>[]): string | 
   const check = count(['merge', 'review', 'draft']);
   const ideas = count(['suggestion']);
   if (count(['ai_server'])) parts.push('AI server not responding');
+  const budgets = count(['budget']);
   if (stuck) parts.push(`${stuck} stuck`);
+  if (budgets) parts.push(`${budgets} ${budgets === 1 ? 'budget' : 'budgets'} used up`);
   if (decisions) parts.push(`${decisions} ${decisions === 1 ? 'decision' : 'decisions'}`);
   if (check) parts.push(`${check} to check`);
   if (ideas) parts.push(`${ideas} ${ideas === 1 ? 'suggestion' : 'suggestions'}`);

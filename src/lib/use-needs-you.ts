@@ -6,7 +6,8 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useRead, warmRead } from '@/lib/query-cache';
-import { aiServerRead, blockedCommentsRead, mySnoozesRead, useBlockedRuns, useOpenQuestions } from '@/lib/reads';
+import { aiBudgetUsedUpRead, aiServerRead, blockedCommentsRead, mySnoozesRead, useBlockedRuns, useOpenQuestions } from '@/lib/reads';
+import type { AiBudgetUsage } from '@/lib/ai-budgets';
 import { computeNeedsYou, type BlockedCommentSignal, type NeedsYouItem } from '@/lib/autonomy';
 import { buildAgentNeedsYou, type AgentNeedsYou } from '@/lib/agents-tab';
 import { blockedCommentSignals } from '@/lib/ai-home';
@@ -25,6 +26,7 @@ export interface NeedsYou {
 
 const NO_SNOOZES: Snooze[] = [];
 const NO_BLOCKED: BlockedCommentSignal[] = [];
+const NO_BUDGETS: AiBudgetUsage[] = [];
 /** setTimeout's ceiling; a later wake re-arms when this one fires. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -58,6 +60,9 @@ export function useNeedsYou(): NeedsYou {
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [watchServer]);
+  // Budgets used up this month, for whoever manages AI budgets (part of the agents module).
+  const manageBudgets = !!teamMemberId && isModuleEnabled(access, 'agents') && hasPermission(access, 'agents.budgets');
+  const usedUpBudgets = useRead(manageBudgets ? aiBudgetUsedUpRead(isDemoMode) : null).data ?? NO_BUDGETS;
 
   // The moment snoozes are judged at; moved on when the next one wakes.
   const [now, setNow] = useState(() => Date.now());
@@ -84,7 +89,9 @@ export function useNeedsYou(): NeedsYou {
     // A failed tasks or projects read is not proof anything went to Trash.
     placesLoaded: !loading && !loadErrors.includes('tasks') && !loadErrors.includes('projects'),
     aiServer: watchServer ? { down_since: aiServerDownSince } : null,
-  }), [tasks, taskSuggestions, projects, teamMemberId, oversight, agentActivity, questions, blockedRuns, blockedComments, loading, loadErrors, watchServer, aiServerDownSince]);
+    manageBudgets,
+    usedUpBudgets,
+  }), [tasks, taskSuggestions, projects, teamMemberId, oversight, agentActivity, questions, blockedRuns, blockedComments, loading, loadErrors, watchServer, aiServerDownSince, manageBudgets, usedUpBudgets]);
 
   return useMemo(() => {
     const hidden = activeSnoozes(snoozes, now);

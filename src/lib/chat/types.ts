@@ -481,4 +481,10 @@ export const QUIET_WORDS = {
     `${name} can't answer right now${why ? `: ${why}` : ''}. ${fixer === 'admin' ? 'Your admin has been told.' : 'Fix it in AI > Setup.'}`,
   /** A company agent that is paused, suspended, never connected, or whose host stopped reporting. */
   companyDown: (name: string) => `${name} can't answer right now. Try again later.`,
+  /** An assistant held by its person's (or its own) AI budget, used up this month; told: who was told, left out when it is the reader. */
+  budgetUsedUp: (told: string | null) => `This month's AI budget is used up.${told ? ` ${told} has been told.` : ''}`,
+  /** A company agent held by its own AI budget, used up this month. */
+  companyBudgetUsedUp: (name: string, told: string | null) => `${name}'s AI budget for this month is used up.${told ? ` ${told} has been told.` : ''}`,
+  /** After the line, in a chat app, for someone who manages AI budgets. */
+  budgetExtendLink: (url: string) => `Extend it on AI > Budgets:\n${url}`,
 } as const;

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
+import { aiHomeHref } from '@/lib/ai-home';
 import { assistantStatusReadFor } from '@/lib/reads';
 import { ASSISTANT_SERVICE_ANCHOR, HOST_DOWN_WORDS, reasonWords, type AssistantState, type AssistantStatusRow } from '@/lib/assistant';
 
@@ -26,11 +27,13 @@ const WINDOW = 24;
  * Where a row's fix lives: the AI server card on this page for one that
  * is not working or whose host is down (it has no key, its key lapsed, or
  * its service stopped: the agent's own page cannot fix any of those), its
- * agent page for one paused there or by an admin, nowhere for the rest.
+ * agent page for one paused there or by an admin, AI > Budgets for one
+ * whose AI budget is used up (extended there), nowhere for the rest.
  */
 function fixFor(row: AssistantStatusRow): { label: string; href: string } | null {
   if (row.state === 'broken' || row.host_down) return { label: 'Fix', href: `#${ASSISTANT_SERVICE_ANCHOR}` };
   if (row.state === 'on_hold' && (row.reason === 'paused_by_admin' || row.reason === 'agent_paused')) return { label: 'Open', href: `/ai/agents/${row.id}` };
+  if (row.state === 'on_hold' && row.reason === 'budget_used_up') return { label: 'Open', href: aiHomeHref('budgets', { subject: row.person.id }) };
   return null;
 }
 

@@ -1,12 +1,19 @@
 'use client';
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
 import { Check, CheckCircle2, Clock, Eye, GitMerge, Lightbulb, Mail, MessageSquareWarning, MoreHorizontal, Send, Server, X, Zap } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { decidedQuestionsRead, useTaskWarmer } from '@/lib/reads';
+import { aiBudgetUsedUpRead, decidedQuestionsRead, useTaskWarmer } from '@/lib/reads';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { aiHomeHref } from '@/lib/ai-home';
+import { budgetTargetName, extendStepOf, usedUpMeta, usedUpTitle } from '@/lib/ai-budgets-ui';
+import type { AiBudgetUsage } from '@/lib/ai-budgets';
+import { Avatar } from '@/components/ui/Avatar';
+import { ExtendBudget } from '@/components/ai/budgets/ExtendBudget';
 import { useNeedsYou } from '@/lib/use-needs-you';
 import { useNeedsYouActions } from '@/lib/needs-you-actions';
 import { suggestionsInReach } from '@/lib/suggestion-reach';
@@ -20,8 +27,8 @@ import type { AssistantDraft } from '@/lib/assistant';
 import { timeAgo } from '@/lib/task-times';
 import { formatDateTime, formatFull } from '@/lib/time-format';
 import { aiServerDownSinceWords } from '@/lib/ai-server';
-import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice, type SnoozeKind } from '@/lib/notifications';
-import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { BUDGET_SNOOZE_KIND, SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice, type SnoozeKind } from '@/lib/notifications';
+import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -64,10 +71,11 @@ type Row = HubItem & (
   | { kind: 'suggestion'; payload: { suggestion: AgentNeedsYou['pendingSuggestions'][number] } }
   | { kind: 'draft'; payload: { draft: AssistantDraft } }
   | { kind: 'ai_server'; payload: { since: string } }
+  | { kind: 'budget'; payload: { budget: AiBudgetUsage } }
 );
 
 /** The rows behind the items, in the items' order; an item whose source is gone is left out. */
-function rowsOf(items: HubItem[], needs: AgentNeedsYou, drafts: AssistantDraft[]): Row[] {
+function rowsOf(items: HubItem[], needs: AgentNeedsYou, drafts: AssistantDraft[], budgets: readonly AiBudgetUsage[]): Row[] {
   const rest = (key: string) => key.slice(2);
   return items.flatMap((item): Row[] => {
     const id = rest(item.key);
@@ -96,6 +104,10 @@ function rowsOf(items: HubItem[], needs: AgentNeedsYou, drafts: AssistantDraft[]
       }
       case 'ai_server':
         return needs.aiServer ? [{ ...item, kind: 'ai_server', payload: { since: needs.aiServer.since } }] : [];
+      case 'budget': {
+        const budget = budgets.find((b) => b.subject.id === id && b.state === 'used_up');
+        return budget ? [{ ...item, kind: 'budget', payload: { budget } }] : [];
+      }
     }
   });
 }
@@ -109,9 +121,12 @@ function snoozeTarget(row: Row): { kind: SnoozeKind; id: string } | null {
     case 'merge':
     case 'review': return { kind: 'task', id: row.payload.review.task.id };
     case 'suggestion': return { kind: 'suggestion', id: row.payload.suggestion.id };
+    case 'budget': return { kind: BUDGET_SNOOZE_KIND, id: row.payload.budget.subject.id };
     default: return null;
   }
 }
+
+const NO_BUDGETS: AiBudgetUsage[] = [];
 
 /** How many rows show at first, and how many each "Show more" adds. */
 const FIRST = 5;
@@ -142,6 +157,12 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
   const { tasks, taskSuggestions, projects, team, timeEntries, updateSuggestion } = useApp();
   const actions = useNeedsYouActions();
   const warmTask = useTaskWarmer();
+  const router = useRouter();
+  const { access } = useAuth();
+  const { isDemoMode } = useDemo();
+  // Used-up budgets (the same read Needs you counts them from), for whoever manages AI budgets.
+  const manageBudgets = isModuleEnabled(access, 'agents') && hasPermission(access, 'agents.budgets');
+  const budgets = useRead(manageBudgets ? aiBudgetUsedUpRead(isDemoMode) : null).data ?? NO_BUDGETS;
   const [approveModalId, setApproveModalId] = useState<string | null>(null);
   const [editModalId, setEditModalId] = useState<string | null>(null);
   const [declineModalId, setDeclineModalId] = useState<string | null>(null);
@@ -161,7 +182,7 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const memberById = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
   const items = useMemo(() => givenItems ?? companyHubItems(needs), [givenItems, needs]);
-  const rows = useMemo(() => rowsOf(items, needs, drafts), [items, needs, drafts]);
+  const rows = useMemo(() => rowsOf(items, needs, drafts, budgets), [items, needs, drafts, budgets]);
   /** Rows whose Reply box is open (an agent's blocked comment), and what is typed in each. */
   const [replying, setReplying] = useState<ReadonlySet<string>>(() => new Set());
   const [replies, setReplies] = useState<Record<string, string>>({});
@@ -197,9 +218,9 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
    * time comes, then it is back on its own. Undo brings it back now. A reply
    * draft has nothing to snooze.
    */
-  const snoozeMenu = (row: Row): ReactNode => {
+  const snoozeActions = (row: Row): RowAction[] => {
     const target = snoozeTarget(row);
-    if (!target) return null;
+    if (!target) return [];
     const snooze = async (choice: SnoozeChoice) => {
       const until = snoozeUntil(choice);
       const outcome = await actions.snooze(target.kind, target.id, until);
@@ -211,17 +232,16 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
         action: { label: 'Undo', onClick: () => void actions.unsnooze(target.kind, target.id) },
       });
     };
-    return (
-      <RowActionsMenu
-        label="Snooze"
-        icon={<MoreHorizontal size={16} aria-hidden="true" />}
-        actions={SNOOZE_CHOICES.map((choice) => ({
-          label: `Snooze: ${choice.label.toLowerCase()}`,
-          icon: <Clock size={14} aria-hidden="true" />,
-          onClick: () => void snooze(choice.key),
-        }))}
-      />
-    );
+    return SNOOZE_CHOICES.map((choice) => ({
+      label: `Snooze: ${choice.label.toLowerCase()}`,
+      icon: <Clock size={14} aria-hidden="true" />,
+      onClick: () => void snooze(choice.key),
+    }));
+  };
+  const snoozeMenu = (row: Row): ReactNode => {
+    const items = snoozeActions(row);
+    if (items.length === 0) return null;
+    return <RowActionsMenu label="Snooze" icon={<MoreHorizontal size={16} aria-hidden="true" />} actions={items} />;
   };
 
   const approveTarget = approveModalId ? taskSuggestions.find((s) => s.id === approveModalId) : undefined;
@@ -407,6 +427,38 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
             </>
           ),
         });
+      }
+      case 'budget': {
+        // A used-up budget: Extend in one tap; Other amount, Open budgets and Snooze in its one menu.
+        const { budget } = row.payload;
+        const { subject } = budget;
+        return (
+          <div className={`flex items-start gap-3 ${pad}`}>
+            {subject.kind === 'agent'
+              ? <AgentAvatar id={subject.id} name={subject.name} src={subject.avatar_url} size="sm" />
+              : <Avatar id={subject.id} name={subject.name} src={subject.avatar_url ?? undefined} size="sm" />}
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-sm font-medium text-white">{usedUpTitle(subject.name)}</p>
+              <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-zinc-500">
+                {subject.kind === 'person' && subject.assistants.length > 0 && (
+                  <><span className="truncate font-medium text-zinc-300">{budgetTargetName(subject)}</span><span className="text-zinc-600" aria-hidden="true">·</span></>
+                )}
+                <span className="tabular-nums">{usedUpMeta(budget)}</span>
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <ExtendBudget
+                  undo="toast"
+                  target={{ subjectId: subject.id, name: subject.name, periodStart: budget.period_start, stepUsd: extendStepOf(budget) }}
+                  menuLabel={`More for ${subject.name}'s budget`}
+                  actions={[
+                    { label: 'Open budgets', onClick: () => router.push(aiHomeHref('budgets', { subject: subject.id })) },
+                    ...snoozeActions(row).map((action, i) => (i === 0 ? { ...action, divider: true } : action)),
+                  ]}
+                />
+              </div>
+            </div>
+          </div>
+        );
       }
       case 'draft': {
         const draft = row.payload.draft;

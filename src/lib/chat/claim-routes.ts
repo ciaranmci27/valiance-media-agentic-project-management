@@ -3,6 +3,7 @@ import { success } from '@/lib/api/response';
 import { logAudit } from '@/lib/api/audit';
 import { requireAgentsEnabled } from '@/lib/api/agents';
 import { forbidden } from '@/lib/api/errors';
+import { aiBudgetStop } from '@/lib/api/ai-budgets';
 import { hostedAgent, isHostKey } from '@/lib/api/host-keys';
 import { requireCaller } from './messages';
 import { chatClaim, type ChatClaimAction, type ChatClaimInput, type ChatClaimSubject } from './claims';
@@ -41,6 +42,9 @@ export function chatClaimHandler(subject: ChatClaimSubject, action: ChatClaimAct
     const { supabase, params, body, apiKeyId, teamMemberId } = ctx;
     const input = body ?? {};
     const agentId = await chatLeaseAgent(ctx, input.agent_id);
+    // Picking up new chat is a new turn: refused while an AI budget that covers the agent is used up (402 ai_budget_used_up).
+    // Extend and release go on, so a turn already running finishes.
+    if (action === 'claim') await aiBudgetStop(supabase, agentId);
     const result = await chatClaim(supabase, agentId, subject, params.id, action, input);
     // The person sees the agent working (typing, or Slack's reaction), best effort, after the answer.
     signalWorkingAfterLease(supabase, agentId, subject, params.id, action);

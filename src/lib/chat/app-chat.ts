@@ -186,8 +186,28 @@ export interface AppChatAgent {
   role: string | null;
   /** How it is right now: ready, working (on a message from this person), paused, on_hold, offline (not connected), not_responding (its last 3 requests went unanswered, until it answers again). */
   state: 'ready' | 'working' | 'paused' | 'on_hold' | 'offline' | 'not_responding';
-  /** The words for a state that is not ready ("Paused", "Can't answer right now"), or null. */
+  /** The words for a state that is not ready ("Paused", "Can't answer right now", "AI budget used up"), or null. */
   state_words: string | null;
+  /** On hold because an AI budget that covers it is used up this month: what the wait line says and whether the reader may extend it. Null otherwise. */
+  budget?: AppChatBudgetWait | null;
+}
+
+/**
+ * Chat held by a used-up AI budget (the agent's own, or its person's), as
+ * the reader sees it under their message (ThreadWait, away reason budget).
+ */
+export interface AppChatBudgetWait {
+  /** "This month's AI budget is used up. Olivia has been told." (a company agent: "Atlas's AI budget for this month is used up. ..."); who was told is left out when it is the reader. */
+  line: string;
+  /** Who was told it ran out, or null. */
+  told: { id: string; name: string } | null;
+  /** The reader manages AI budgets (agents.budgets): show "Extend by $X". */
+  can_extend: boolean;
+  /** The one-tap amount: extendStep(base), 25% of the monthly amount rounded to $5, at least $5. */
+  extend_step_usd: number;
+  /** Whose budget it is (POST /api/workspace/ai-budgets/extend subject_id): the agent itself, or its person. */
+  subject_id: string;
+  subject_name: string;
 }
 
 /** One chat (a person and an agent) in the list. */
@@ -373,7 +393,9 @@ export function idsIn(text: string): string[] {
  *   (the dots show at once after Send, as in any messaging app, never forever).
  * - away: the agent is paused, on hold, getting ready or offline, or holds it
  *   for a paused assistant: it answers when it is back, and the dots never
- *   claim otherwise.
+ *   claim otherwise. why budget: an AI budget that covers it is used up this
+ *   month; it carries the line, who was told and, for someone who manages
+ *   budgets, the one-tap Extend (shown even under the app's own line).
  * - unanswered: no agent answered it in time (the server's sweep); Try again.
  * Null when there is nothing to wait for: answered, handled, not sent (the
  * app's own line says why), or the newest message is the agent's.
@@ -381,19 +403,23 @@ export function idsIn(text: string): string[] {
 export type AppChatWait =
   | { kind: 'typing'; claimed: boolean }
   | { kind: 'unanswered' }
-  | { kind: 'away'; why: 'paused' | 'on_hold' | 'getting_ready' | 'offline' };
+  | { kind: 'away'; why: 'paused' | 'on_hold' | 'getting_ready' | 'offline' }
+  /** show_line false: the app's own line already says it, right above; show only Extend (can_extend). */
+  | { kind: 'away'; why: 'budget'; budget: AppChatBudgetWait; show_line: boolean };
 
 export function chatWait(input: {
   /** The timeline, oldest first, with the outbox's own messages (delivery sending or failed) at the end. */
   messages: readonly (Pick<AppChatMessageView, 'from' | 'status' | 'at'> & { hold?: AppChatMessageView['hold']; delivery?: 'sending' | 'failed' })[];
   /** working_until is live: the agent holds one of yours or shows typing. */
   working: boolean;
-  agent: Pick<AppChatAgent, 'state' | 'state_words'> | null;
+  agent: (Pick<AppChatAgent, 'state' | 'state_words'> & { budget?: AppChatBudgetWait | null }) | null;
   now: number;
 }): AppChatWait | null {
   const last = [...input.messages].reverse().find((m) => m.from !== 'app');
   const mine = !!last && last.from === 'me' && last.delivery !== 'failed';
+  const budget = input.agent?.state === 'on_hold' && input.agent.budget ? input.agent.budget : null;
   const away = (): AppChatWait | null => {
+    if (budget) return { kind: 'away', why: 'budget', budget, show_line: !saidAlready };
     switch (input.agent?.state) {
       case 'paused': return { kind: 'away', why: 'paused' };
       case 'on_hold': return { kind: 'away', why: input.agent.state_words === 'On hold' ? 'on_hold' : 'offline' };
@@ -401,8 +427,10 @@ export function chatWait(input: {
       default: return null;
     }
   };
-  // The app already said why, right under your message: the line would only repeat it.
-  const explained = input.messages[input.messages.length - 1]?.from === 'app';
+  // The app already said why, right under your message: the line would only repeat it
+  // (a budget wait with Extend, for someone who manages AI budgets, stays: Extend only, show_line false).
+  const saidAlready = input.messages[input.messages.length - 1]?.from === 'app';
+  const explained = saidAlready && !budget?.can_extend;
   if (mine && last.hold === 'held') return explained ? null : away() ?? { kind: 'away', why: 'paused' };
   // No agent answered in time: say so (or why, when it is away), with Try again.
   if (mine && last.status === 'unanswered' && !input.working) return away() ?? { kind: 'unanswered' };

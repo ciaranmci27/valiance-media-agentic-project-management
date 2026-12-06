@@ -1,5 +1,5 @@
 import type { PillTone } from '@/components/ui/Pill';
-import { AI_BUDGET_ROLE_LABELS, type AiBudgetRole, type AiBudgetState, type AiBudgetUsage } from '@/lib/ai-budgets';
+import { AI_BUDGET_ROLE_LABELS, aiBudgetPercent, budgetState, extendStep, type AiBudgetRole, type AiBudgetState, type AiBudgetUsage } from '@/lib/ai-budgets';
 
 /**
  * What the AI budget screens say (AI > Budgets, the Your assistant card).
@@ -86,4 +86,77 @@ export function usageCounts(rows: readonly { state: AiBudgetState }[]): { near: 
 export function usedThisMonth(rows: readonly { used_usd: number; subject: { id: string; kind: string; delegate_of: string | null } }[]): number {
   const people = new Set(rows.filter((r) => r.subject.kind === 'person').map((r) => r.subject.id));
   return rows.reduce((sum, r) => (r.subject.delegate_of && people.has(r.subject.delegate_of) ? sum : sum + Math.max(0, r.used_usd)), 0);
+}
+
+// ── Extend (used up at 100%) ────────────────────────────────────────────
+
+/** The one-tap extension for a row: the server's step (extend_step_usd), else 25% of the monthly amount, rounded to $5, never under $5. */
+export function extendStepOf(row: { base_usd: number; extend_step_usd?: number | null }): number {
+  return row.extend_step_usd != null && row.extend_step_usd > 0 ? row.extend_step_usd : extendStep(row.base_usd);
+}
+
+/** The Extend button: "Extend by $25". */
+export function extendLabel(amountUsd: number): string {
+  return `Extend by ${usd(amountUsd)}`;
+}
+
+/** The month a budget period is in, in words (UTC): "December". */
+export function budgetMonth(periodStart: string): string {
+  return new Date(periodStart).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
+}
+
+/** "Dana's", "Atlas's": who a budget belongs to; "you" reads "your". */
+export const possessive = (name: string) => (name === 'you' ? 'your' : `${name}'s`);
+
+/** The line Extend leaves behind, before Undo: "Added $25 to Dana's budget for December." */
+export function extendedLine(name: string, amountUsd: number, periodStart: string): string {
+  return `Added ${usd(amountUsd)} to ${possessive(name)} budget for ${budgetMonth(periodStart)}.`;
+}
+
+/** A used-up budget in Needs you: "Dana's AI budget is used up". */
+export function usedUpTitle(name: string): string {
+  return `${possessive(name)} AI budget is used up`;
+}
+
+/** Its meta line: "about $50 of $50 · December". */
+export function usedUpMeta(row: Pick<AiBudgetUsage, 'used_usd' | 'limit_usd' | 'period_start'>): string {
+  return `${aboutUsed(row.used_usd, row.limit_usd)} · ${budgetMonth(row.period_start)}`;
+}
+
+/**
+ * A row after adding `amountUsd` this month (negative takes it back, never
+ * under 0 added): the limit, share and state as the server would answer.
+ * What Extend shows at once, before the server's answer replaces it.
+ */
+export function withExtension<T extends Pick<AiBudgetUsage, 'base_usd' | 'extended_usd' | 'limit_usd' | 'used_usd' | 'percent' | 'state' | 'reached_at'>>(row: T, amountUsd: number): T {
+  const extended = Math.max(0, Math.round((row.extended_usd + amountUsd) * 100) / 100);
+  const limit = row.base_usd + extended;
+  const state = budgetState(row.used_usd, limit);
+  return { ...row, extended_usd: extended, limit_usd: limit, percent: aiBudgetPercent(row.used_usd, limit), state, reached_at: state === 'used_up' ? row.reached_at : null };
+}
+
+/** An amount someone typed for "Other amount": a problem in words, or null when it can be added. */
+export function extendAmountProblem(amount: number | ''): string | null {
+  if (amount === '' || !(amount > 0)) return 'Enter an amount above $0.';
+  if (amount > 100_000) return 'Enter at most $100,000.';
+  return null;
+}
+
+/**
+ * The chat's budget wait (chatWait away, why budget), as the row under
+ * your message shows it: the server's line, and Extend only for someone
+ * who may extend it (a manager); everyone else gets the line alone and can
+ * still write (it answers once the budget is extended or the month turns).
+ */
+export function budgetWaitView(
+  budget: { line: string; can_extend: boolean; extend_step_usd: number; subject_id: string; subject_name: string },
+  viewerId: string | null,
+  /** False when the app's own line right above already says it: Extend alone (chatWait show_line). */
+  showLine = true,
+): { line: string | null; extend: { subjectId: string; name: string; amountUsd: number } | null } {
+  const extend = budget.can_extend && budget.subject_id && budget.extend_step_usd > 0
+    // The reader's own budget (them with their assistants) reads "your budget".
+    ? { subjectId: budget.subject_id, name: budget.subject_id === viewerId ? 'you' : budget.subject_name, amountUsd: budget.extend_step_usd }
+    : null;
+  return { line: showLine ? budget.line : null, extend };
 }

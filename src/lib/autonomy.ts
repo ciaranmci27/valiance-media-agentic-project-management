@@ -109,10 +109,13 @@ export const LANE_HINT: Record<TaskLane, string> = {
 
 import { parseDateOnly } from '@/lib/date-utils';
 import type { QuestionView } from '@/lib/questions';
+import { aiBudgetMonth, type AiBudgetUsage } from '@/lib/ai-budgets';
 
 export interface NeedsYouItem {
-  kind: 'question' | 'blocked' | 'merge' | 'review' | 'due' | 'suggestions' | 'ai_server';
+  kind: 'question' | 'blocked' | 'merge' | 'review' | 'due' | 'suggestions' | 'ai_server' | 'budget';
   task?: Task;
+  /** budget only: a budget used up this month (its subject: a person with their assistants, or an agent), for someone who manages AI budgets. */
+  budget?: AiBudgetUsage;
   lane?: TaskLane;
   count?: number;
   /** blocked only: the agent's question, verbatim. */
@@ -250,6 +253,12 @@ export function computeNeedsYou(input: {
    * for everyone else.
    */
   aiServer?: { down_since: string | null } | null;
+  /**
+   * The viewer manages AI budgets (agents.budgets), and this month's budgets
+   * that are used up: one row each ("Dana's AI budget is used up", Extend).
+   */
+  manageBudgets?: boolean;
+  usedUpBudgets?: readonly AiBudgetUsage[];
 }): NeedsYouItem[] {
   const { tasks, suggestions, projects, teamMemberId, includeSuggestions, oversight, agentActivity = [], blockedRuns = [], blockedComments = [], placesLoaded = false } = input;
   const questions = placesLoaded
@@ -331,6 +340,19 @@ export function computeNeedsYou(input: {
       kind: 'blocked', task, question: signal.text.replace(BLOCKED_COMMENT_PREFIX, ''),
       agentId: signal.agent_id, commentId: signal.comment_id, since: signal.created_at,
     });
+  }
+
+  // Budgets used up this month: their agents stop until someone extends one
+  // or the month turns, so they come right after stuck work. Only for people
+  // who manage budgets; one row per budget, gone once it is extended.
+  if (teamMemberId && input.manageBudgets) {
+    const { start } = aiBudgetMonth();
+    const seen = new Set<string>();
+    for (const budget of input.usedUpBudgets ?? []) {
+      if (budget.state !== 'used_up' || seen.has(budget.subject.id) || Date.parse(budget.period_start) < start.getTime()) continue;
+      seen.add(budget.subject.id);
+      items.push({ kind: 'budget', budget, since: budget.reached_at ?? budget.period_start });
+    }
   }
 
   // Agent PRs sitting in review: the build is done and the only remaining

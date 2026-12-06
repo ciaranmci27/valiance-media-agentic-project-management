@@ -1,4 +1,4 @@
-import { aiBudgetMonth, aiBudgetPercent, budgetState, sortUsage, type AiBudgetUsage } from '@/lib/ai-budgets';
+import { aiBudgetMonth, aiBudgetPercent, budgetState, extendStep, sortUsage, type AiBudgetUsage } from '@/lib/ai-budgets';
 import type { AiBudgetEntry, AiBudgetList, MyAiBudget } from '@/lib/api/ai-budgets';
 import { demoTeam } from '@/lib/demo-data';
 
@@ -46,7 +46,7 @@ function usage(subject: AiBudgetUsage['subject'], binding: AiBudgetUsage['bindin
     subject, binding, base_usd: base, extended_usd: extended, limit_usd: limit, used_usd: used, percent: aiBudgetPercent(used, limit), state,
     period_start: start.toISOString(), period_end: end.toISOString(),
     warned_at: state === 'under' ? null : daysAgo(2), reached_at: state === 'used_up' ? daysAgo(1) : null,
-    told: state === 'used_up' ? by : null, about: true,
+    told: state === 'used_up' ? by : null, extend_step_usd: extendStep(base), about: true,
   };
 }
 

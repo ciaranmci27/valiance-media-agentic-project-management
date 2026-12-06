@@ -162,7 +162,8 @@ export type AssistantUndo = z.infer<typeof assistantUndoSchema>;
  */
 export type AssistantState = 'working' | 'paused' | 'on_hold' | 'getting_ready' | 'broken';
 export type BrokenReason = 'no_key' | 'key_lapsed' | 'offline';
-export type HoldReason = 'assistants_off' | 'paused_by_admin' | 'agents_paused' | 'agent_paused';
+/** budget_used_up: an AI budget that applies to it is used up this month (src/lib/api/ai-budgets.ts); it is back when one is extended, raised or removed, or next month. */
+export type HoldReason = 'assistants_off' | 'paused_by_admin' | 'agents_paused' | 'agent_paused' | 'budget_used_up';
 export type AssistantReason = BrokenReason | HoldReason;
 
 /** A state with its reason: broken and on_hold always say why, the rest never do. */
@@ -193,6 +194,8 @@ export interface AssistantStateInput {
   workspacePausedAt?: string | null;
   /** This agent paused on its agent page (team_members.agent_paused_at). */
   agentPausedAt?: string | null;
+  /** When an AI budget that applies to it was used up this month (pm.ai_budget_periods.reached_at), or null. */
+  budgetReachedAt?: string | null;
   now?: number;
 }
 
@@ -213,6 +216,7 @@ export function assistantState(input: AssistantStateInput): AssistantStatus {
   if (input.assistantsOff) return hold('assistants_off');
   if (input.workspacePausedAt) return hold('agents_paused');
   if (input.agentPausedAt) return hold('agent_paused');
+  if (input.budgetReachedAt) return hold('budget_used_up');
   if (input.liveKeys === 0) {
     // It had a key once: that key ran out or was revoked, no grace.
     if (input.lastKeyAt) return { state: 'broken', reason: 'key_lapsed' };
@@ -234,6 +238,7 @@ export function assistantStateSince(input: AssistantStateInput, status: Assistan
   if (status.state === 'on_hold') {
     if (status.reason === 'paused_by_admin') return input.suspendedAt ?? null;
     if (status.reason === 'assistants_off') return null;
+    if (status.reason === 'budget_used_up') return input.budgetReachedAt ?? null;
     return (status.reason === 'agents_paused' ? input.workspacePausedAt : input.agentPausedAt) ?? null;
   }
   if (status.state !== 'broken') return null;
@@ -266,6 +271,10 @@ export const HOLD_WORDS: Record<HoldReason, { person: string; owner: string }> =
   agent_paused: {
     person: ADMIN_PAUSED_PERSON,
     owner: 'Paused on its agent page.',
+  },
+  budget_used_up: {
+    person: 'This month\'s AI budget is used up. Your assistant is back when someone who manages AI budgets extends it, or next month.',
+    owner: 'Budget used up.',
   },
 };
 

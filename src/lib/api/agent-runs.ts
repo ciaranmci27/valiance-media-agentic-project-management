@@ -24,6 +24,7 @@ import { requireAgentsEnabled } from './agents';
 import { afterResponse } from './after-response';
 import { enforceCopiesLimit } from './agent-copies';
 import { checkBudgetAfterUsage, enforceRunSpend, enforceRunStart, runSpendCap, runSpendExceeded } from './agent-limits';
+import { aiBudgetStop } from './ai-budgets';
 import { evaluateAiBudgets } from './ai-budgets';
 import { gateAgentWork, notifyAgentManagers } from './agent-access';
 import { assertProjectWritable } from './request-gate';
@@ -529,6 +530,8 @@ export async function startRun(ctx: RunsContext, input: StartAgentRunInput): Pro
   }
   // A new run, past the agent's limits: 409 limit_concurrent_runs or 402 budget_exceeded.
   await enforceRunStart(ctx.db, agentId);
+  // An AI budget that covers it used up this month: 402 ai_budget_used_up (a run already going keeps writing).
+  await aiBudgetStop(ctx.db, agentId);
   // A start already reporting more than one run may spend: 402 run_spend_exceeded, nothing made.
   if (input.cost_usd !== undefined) {
     const cap = await runSpendCap(ctx.db, agentId);

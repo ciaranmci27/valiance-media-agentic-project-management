@@ -2,7 +2,7 @@ import type { EndpointDoc } from '../docs-data';
 
 const MANAGE = ['agents.budgets (Owners by role, Admins by default; module AI agents)'];
 const ABOUT = 'Amounts are about: tokens with no reported cost are priced from a table in code (src/lib/ai-prices.ts).';
-const USAGE_ROW = '{ subject { id, kind (person or agent), name, avatar_url, role, delegate_of, assistants }, binding (member, family or role), base_usd, extended_usd, limit_usd, used_usd, percent (0.8 is 80%), state (under, near or used_up), period_start, period_end (UTC month), warned_at, reached_at, told { id, name }, about: true }';
+const USAGE_ROW = '{ subject { id, kind (person or agent), name, avatar_url, role, delegate_of, assistants }, binding (member, family or role), base_usd, extended_usd, limit_usd, used_usd, percent (0.8 is 80%), state (under, near or used_up), period_start, period_end (UTC month), warned_at, reached_at, told { id, name }, extend_step_usd (the one-tap extension: 25% of base_usd rounded to $5, at least $5), about: true }';
 
 /** AI budgets: a monthly amount of AI spend per role, per person with their assistants, and per agent. */
 export const BUDGETS_ENDPOINTS: EndpointDoc[] = [
@@ -29,6 +29,14 @@ export const BUDGETS_ENDPOINTS: EndpointDoc[] = [
       { name: 'member_id', type: 'uuid', description: 'One person (and their assistants\' own budgets) or agent' },
       { name: 'page', type: 'number', description: 'From 1' },
       { name: 'limit', type: 'number', description: '1-100, default 25' },
+    ],
+  },
+  {
+    method: 'POST', path: '/api/v1/ai-budgets/extend', group: 'AI Budgets', scopes: [...MANAGE, 'people only: an agent\'s key is 403 people_only (an agent must never raise its own cap)'],
+    description: `Adds to one budget for this month only (the next month starts from its monthly amount again). A negative amount takes an extension back (Undo); what was added this month never goes below 0 (422 below_zero). When it brings the budget back under 100%, chat held for its agents goes to them and the person is told "Your AI budget was extended. <Assistant> is back.". 404 for no such member; 422 no_budget when no budget applies to it, invalid_body; 503 migration_pending. Audited. Answers the subject's row: ${USAGE_ROW}. MCP: extend_ai_budget.`,
+    body: [
+      { name: 'subject_id', type: 'uuid', required: true, description: 'An agent with its own budget, or a person (their budget covers their assistants)' },
+      { name: 'amount_usd', type: 'number', required: true, description: 'US dollars to add this month, -100000 to 100000, 2 decimals, never 0; negative takes some back' },
     ],
   },
   {

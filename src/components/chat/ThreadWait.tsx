@@ -5,6 +5,10 @@ import { RefreshCw } from 'lucide-react';
 import { APP_CHAT_UNCLAIMED_TYPING_MS, chatWait, type AppChatAgent, type AppChatWait } from '@/lib/chat/app-chat';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { Button } from '@/components/ui/Button';
+import { ExtendBudget } from '@/components/ai/budgets/ExtendBudget';
+import { aiBudgetMonth } from '@/lib/ai-budgets';
+import { budgetWaitView } from '@/lib/ai-budgets-ui';
+import { useAuth } from '@/lib/auth-context';
 import { chatPresence } from './chat-ui';
 import { BUBBLE_AGENT, type ThreadItem } from './MessageBubble';
 
@@ -77,7 +81,7 @@ function TypingBubble({ agent, claimed, leaving = false }: { agent: AppChatAgent
   );
 }
 
-const AWAY_WORDS: Record<Extract<AppChatWait, { kind: 'away' }>['why'], string> = {
+const AWAY_WORDS: Record<Exclude<Extract<AppChatWait, { kind: 'away' }>['why'], 'budget'>, string> = {
   paused: 'is paused right now',
   on_hold: 'is on hold right now',
   getting_ready: 'is getting ready',
@@ -85,12 +89,29 @@ const AWAY_WORDS: Record<Extract<AppChatWait, { kind: 'away' }>['why'], string> 
 };
 
 function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatWait; onRetry: () => void }) {
+  const viewerId = useAuth().teamMemberId || null;
   if (wait.kind === 'unanswered') {
     return (
       <div className="animate-fadeIn mt-3 flex items-center gap-2" role="status">
         <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
         <p className="min-w-0 text-xs leading-relaxed text-zinc-400">{agent.name} couldn&apos;t answer this.</p>
         <Button variant="ghost" size="sm" icon={<RefreshCw size={13} />} onClick={onRetry}>Try again</Button>
+      </div>
+    );
+  }
+  if (wait.kind === 'away' && wait.why === 'budget') {
+    // This month's AI budget is used up: the server's line ("<Name> has been told."), and
+    // Extend for someone who may (a manager). Everyone can still write: it answers once extended.
+    // show_line false: the app's own line right above already says it, so Extend stands alone.
+    const view = budgetWaitView(wait.budget, viewerId, wait.show_line);
+    if (!view.line && !view.extend) return null;
+    return (
+      <div className="animate-fadeIn mt-3 flex flex-wrap items-center gap-2" role="status">
+        <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
+        {view.line && <p className="min-w-0 text-xs leading-relaxed text-zinc-400">{view.line}</p>}
+        {view.extend && (
+          <ExtendBudget undo="toast" target={{ subjectId: view.extend.subjectId, name: view.extend.name, periodStart: aiBudgetMonth().start.toISOString(), stepUsd: view.extend.amountUsd }} />
+        )}
       </div>
     );
   }

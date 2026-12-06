@@ -4,13 +4,18 @@
  * subtask of yours and an agent subtask holding for your merge still do.
  * A question or approval whose task or project went to Trash leaves every
  * Needs you list and count (the hub, an agent's own list, the badges) and
- * comes back with it. Pure logic; nothing touches a database.
+ * comes back with it. A budget used up this month is one row for whoever
+ * manages AI budgets (gone once extended, snoozable, ranked with decisions).
+ * Pure logic; nothing touches a database.
  *
  *   npm run -s test:needs-you
  */
 import { computeNeedsYou } from '@/lib/autonomy';
 import { buildAgentNeedsYou, needsForAgent } from '@/lib/agents-tab';
 import type { QuestionView } from '@/lib/questions';
+import { aiBudgetMonth, type AiBudgetUsage } from '@/lib/ai-budgets';
+import { needsYouWithoutSnoozed, budgetSnoozeKey } from '@/lib/notifications';
+import { budgetHubItems, hubOrder, needsSummary } from '@/lib/ai-home';
 import type { Project, Task, TeamMember } from '@/lib/types';
 
 const ME = 'member-owner';
@@ -126,6 +131,37 @@ check('restored from Trash, they show again', ['on-trashed-task', 'approval-in-t
 // Before the workspace's tasks and projects have loaded, nothing is judged missing.
 const loading = questionIds(live([], [], false));
 check('while tasks and projects load, no question is hidden', loading.length === questions.length, loading);
+
+// ── AI budgets used up (slice 2): one row each for whoever manages budgets ──
+{
+  const month = aiBudgetMonth();
+  const usage = (id: string, name: string, state: AiBudgetUsage['state'], periodStart = month.start.toISOString()): AiBudgetUsage => ({
+    subject: { id, kind: 'person', name, avatar_url: null, role: 'member', delegate_of: null, assistants: [{ id: `${id}-aria`, name: 'Aria' }] },
+    binding: 'role', base_usd: 50, extended_usd: 0, limit_usd: 50, used_usd: state === 'used_up' ? 50.2 : 30, percent: state === 'used_up' ? 1.004 : 0.6, state,
+    period_start: periodStart, period_end: month.end.toISOString(), warned_at: null, reached_at: state === 'used_up' ? '2026-12-03T10:00:00Z' : null, told: null, extend_step_usd: 15, about: true,
+  });
+  const dana = usage('dana', 'Dana', 'used_up');
+  const base = { tasks: [] as Task[], suggestions: [], projects: [PROJECT], teamMemberId: ME, includeSuggestions: false, oversight: true };
+  const budgets = (input: Partial<Parameters<typeof computeNeedsYou>[0]>) => computeNeedsYou({ ...base, ...input }).filter((item) => item.kind === 'budget');
+
+  const managed = budgets({ manageBudgets: true, usedUpBudgets: [dana, usage('lee', 'Lee', 'near'), dana] });
+  check('a used-up budget is one Needs you row for a budget manager', managed.length === 1 && managed[0].budget?.subject.id === 'dana', managed.map((i) => i.budget?.subject.id));
+  check('it waits since the budget ran out', managed[0]?.since === '2026-12-03T10:00:00Z', managed[0]?.since);
+  check('without agents.budgets there is no budget row', budgets({ manageBudgets: false, usedUpBudgets: [dana] }).length === 0);
+  check('once extended (no longer used up) the row is gone', budgets({ manageBudgets: true, usedUpBudgets: [{ ...dana, state: 'near', extended_usd: 25, limit_usd: 75 }] }).length === 0);
+  const lastMonth = new Date(Date.UTC(month.start.getUTCFullYear(), month.start.getUTCMonth() - 1, 1)).toISOString();
+  check("last month's used-up budget is not this month's row", budgets({ manageBudgets: true, usedUpBudgets: [usage('old', 'Old', 'used_up', lastMonth)] }).length === 0);
+
+  const all = computeNeedsYou({ ...base, manageBudgets: true, usedUpBudgets: [dana] });
+  check('snoozed by its subject, it leaves Needs you', needsYouWithoutSnoozed(all, new Set([budgetSnoozeKey('dana')])).every((i) => i.kind !== 'budget'));
+  check('a snooze of another subject leaves it', needsYouWithoutSnoozed(all, new Set([budgetSnoozeKey('lee')])).some((i) => i.kind === 'budget'));
+
+  const hub = budgetHubItems(all);
+  check('the hub keys it by its subject (g:<id>), never an agent for a person', hub.length === 1 && hub[0].key === 'g:dana' && hub[0].kind === 'budget' && hub[0].agentId === null, hub);
+  const ordered = hubOrder([{ key: 's:1', kind: 'suggestion', at: '2026-12-01T00:00:00Z', agentId: null, taskId: null }, ...hub, { key: 'b:1', kind: 'blocked', at: '2026-12-04T00:00:00Z', agentId: null, taskId: null }]);
+  check('stuck work first, then the budget, then ideas', ordered.map((i) => i.kind).join(',') === 'blocked,budget,suggestion', ordered.map((i) => i.kind));
+  check('the strip names it', needsSummary(hub) === '1 budget used up', needsSummary(hub));
+}
 
 if (failures.length) {
   console.error(`needs-you: ${failures.length} failed, ${passed} passed`);

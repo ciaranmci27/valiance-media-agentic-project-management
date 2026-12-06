@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { agentLimitsOf, budgetSpent, type AgentLimits, type BudgetPeriod } from '@/lib/agent-limits';
 import { loadLimitState, missingLimitsSchema, notifyBudgetSpent, type LimitState } from './agent-limits';
 import { afterResponse } from './after-response';
+import { agentAiBudget, type AgentAiBudget } from './ai-budgets';
 
 /**
  * What an agent checks before each turn (GET /api/v1/agents/me/status, MCP
@@ -18,8 +19,11 @@ import { afterResponse } from './after-response';
 
 /** assistants_off: a personal agent while assistants are switched off for the workspace (on hold, like a pause). */
 export type PauseReason = 'agents_paused' | 'assistants_off' | 'agent_paused';
-/** time_tracking_off: the project asked about tracks no time and the agent's work needs a timer (lib/api/readiness.ts). */
-export type SkipReason = PauseReason | 'budget_exceeded' | 'time_tracking_off';
+/**
+ * time_tracking_off: the project asked about tracks no time and the agent's work needs a timer (lib/api/readiness.ts).
+ * ai_budget_used_up: an AI budget that covers it (its own, or its person's) is used up this month (lib/api/ai-budgets.ts).
+ */
+export type SkipReason = PauseReason | 'budget_exceeded' | 'ai_budget_used_up' | 'time_tracking_off';
 
 export interface AgentBudgetStatus {
   period: BudgetPeriod;
@@ -41,7 +45,7 @@ export interface AgentStatus {
   agent: boolean;
   /** False while paused or over budget: skip the turn. */
   can_start_work: boolean;
-  /** Why not, the first that applies: agents_paused, assistants_off, agent_paused, budget_exceeded; null when it may. */
+  /** Why not, the first that applies: agents_paused, assistants_off, agent_paused, budget_exceeded, ai_budget_used_up; null when it may. */
   skip_reason: SkipReason | null;
   paused: boolean;
   /** agents_paused (every agent, by an Owner) wins over assistants_off (a personal agent while assistants are off), then agent_paused (this agent). */
@@ -54,6 +58,8 @@ export interface AgentStatus {
   budget: AgentBudgetStatus;
   /** The agent's limits; null when none are set. */
   limits: AgentLimits | null;
+  /** Its AI budget this month (AI > Budgets: its own or its person's, the one with the least left), about; null with none. */
+  ai_budget: AgentAiBudget | null;
   checked_at: string;
   /**
    * What in the app would stop its work, before it starts: on the projects
@@ -88,6 +94,8 @@ export function composeAgentStatus(input: {
   assistantsOff?: boolean;
   state: LimitState | null;
   resetsAt?: string | null;
+  /** Its AI budget this month; used_up stops it (ai_budget_used_up). */
+  aiBudget?: AgentAiBudget | null;
   now?: Date;
 }): AgentStatus {
   const workspace = input.agent ? iso(input.workspacePausedAt) : null;
@@ -99,7 +107,8 @@ export function composeAgentStatus(input: {
   const period = limits?.budget_period ?? 'month';
   const periodStart = iso(usage?.period_start) ?? '';
   const exceeded = input.agent && !!usage && budgetSpent(limits, usage);
-  const skip: SkipReason | null = pausedReason ?? (exceeded ? 'budget_exceeded' : null);
+  const aiBudget = input.agent ? input.aiBudget ?? null : null;
+  const skip: SkipReason | null = pausedReason ?? (exceeded ? 'budget_exceeded' : aiBudget?.state === 'used_up' ? 'ai_budget_used_up' : null);
   return {
     member_id: input.memberId,
     agent: input.agent,
@@ -122,6 +131,7 @@ export function composeAgentStatus(input: {
       exceeded,
     },
     limits,
+    ai_budget: aiBudget,
     checked_at: (input.now ?? new Date()).toISOString(),
   };
 }
@@ -145,9 +155,18 @@ function limitStateOf(state: Row | null | undefined): LimitState | null {
   };
 }
 
+/** An agent's AI budget this month (null for a person, or with none): its person is read to find their budget. */
+async function aiBudgetOf(db: SupabaseClient, memberId: string): Promise<AgentAiBudget | null> {
+  const { data, error } = await db.from('team_members').select('role, delegate_of').eq('id', memberId).maybeSingle();
+  if (error) throw error;
+  const member = data as Row | null;
+  if (member?.role !== 'agent') return null;
+  return agentAiBudget(db, memberId, member.delegate_of ?? null);
+}
+
 /** The calling member's status now. One database call; a database before the migration takes a few. */
 export async function loadAgentStatus(db: SupabaseClient, memberId: string): Promise<AgentStatus> {
-  const { data, error } = await db.rpc('agent_status', { p_member_id: memberId });
+  const [{ data, error }, aiBudget] = await Promise.all([db.rpc('agent_status', { p_member_id: memberId }), aiBudgetOf(db, memberId)]);
   let status: AgentStatus;
   let state: LimitState | null = null;
   if (error && missingStatus(error)) {
@@ -163,6 +182,7 @@ export async function loadAgentStatus(db: SupabaseClient, memberId: string): Pro
       memberId, agent, state,
       workspacePausedAt: (settings as Row | null)?.agents_paused_at ?? null,
       agentPausedAt: (member as Row | null)?.agent_paused_at ?? null,
+      aiBudget,
     });
   } else {
     if (error) throw error;
@@ -175,6 +195,7 @@ export async function loadAgentStatus(db: SupabaseClient, memberId: string): Pro
       // Before 20261127001000 the database does not say; the request gate still holds such an agent's writes.
       assistantsOff: row.assistants_off === true,
       resetsAt: row.period_end ?? null,
+      aiBudget,
     });
   }
   // A spent budget nobody told about yet: tell the owners and send budget.exceeded, once a period.

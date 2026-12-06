@@ -6,6 +6,7 @@ import { accessAllows } from './access';
 import { afterResponse } from './after-response';
 import { loadMemberRules } from './agent-rules';
 import { enforceClaimLimit } from './agent-limits';
+import { aiBudgetStop } from './ai-budgets';
 import { enforceCopiesLimit, recordClaimCopy } from './agent-copies';
 import { projectBlockers, workNeedsTimer } from './readiness';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
@@ -178,7 +179,11 @@ export async function claimTask(actor: ClaimActor, taskId: string, leaseMinutes?
 
   // A new claim (not renewing one it holds) past the agent's limit: 409 limit_concurrent_claims.
   const renewing = task.claimed_by === memberId && !!task.claim_expires_at && new Date(task.claim_expires_at as string).getTime() > Date.now();
-  if (!renewing && actor.access.role === 'agent') await enforceClaimLimit(supabase, memberId);
+  if (!renewing && actor.access.role === 'agent') {
+    await enforceClaimLimit(supabase, memberId);
+    // An AI budget that covers it used up this month: 402 ai_budget_used_up (renewing one it holds goes on).
+    await aiBudgetStop(supabase, memberId);
+  }
   // A copy new to the agent's work, past its copies at once: 409 copies_limit_reached.
   const releaseCopy = await enforceCopiesLimit(supabase, memberId, instanceId, 'claim');
 

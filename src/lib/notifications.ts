@@ -384,9 +384,17 @@ export function nextSnoozeWake(snoozes: readonly Snooze[], now: number): number 
 }
 
 /**
+ * A used-up AI budget in Needs you is snoozed as kind notification with its
+ * subject's id (the snooze kinds are fixed in the database; a subject id never
+ * names a notification, so it hides nothing else).
+ */
+export const BUDGET_SNOOZE_KIND: SnoozeKind = 'notification';
+export const budgetSnoozeKey = (subjectId: string) => `${BUDGET_SNOOZE_KIND}:${subjectId}`;
+
+/**
  * Needs you without what the person snoozed: a question by its id, a task's
  * rows (blocked, merge, review, due) by the task, a block that names a
- * snoozed question with it.
+ * snoozed question with it, a used-up budget by its subject.
  */
 export function needsYouWithoutSnoozed(items: NeedsYouItem[], hidden: ReadonlySet<string>): NeedsYouItem[] {
   if (hidden.size === 0) return items;
@@ -394,6 +402,7 @@ export function needsYouWithoutSnoozed(items: NeedsYouItem[], hidden: ReadonlySe
     if (item.openQuestion && hidden.has(`question:${item.openQuestion.id}`)) return false;
     if (item.questionId && hidden.has(`question:${item.questionId}`)) return false;
     if (item.task && hidden.has(`task:${item.task.id}`)) return false;
+    if (item.budget && hidden.has(budgetSnoozeKey(item.budget.subject.id))) return false;
     return true;
   });
 }

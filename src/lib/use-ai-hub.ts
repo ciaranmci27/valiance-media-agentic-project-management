@@ -15,7 +15,7 @@ import { useNeedsYou } from '@/lib/use-needs-you';
 import type { AgentNeedsYou } from '@/lib/agents-tab';
 import type { AssistantDraft, MyAssistantView } from '@/lib/assistant';
 import {
-  aiHomeAccess, aiHomeState, companyHubItems, companyServerConnected, knownHostKeys, hubCount, hubOrder, myHubItems, myNeeds, unreadAgentUpdates,
+  aiHomeAccess, aiHomeState, budgetHubItems, companyHubItems, companyServerConnected, knownHostKeys, hubCount, hubOrder, myHubItems, myNeeds, unreadAgentUpdates,
   type AiHomeAccess, type AiHomeState, type HubItem,
 } from '@/lib/ai-home';
 
@@ -78,10 +78,14 @@ export function useAiHub(): AiHub {
 
   return useMemo(() => {
     const me = teamMemberId || null;
-    const companyItems = homeAccess.companyAgents ? companyHubItems(needsYou.agents) : [];
+    // Used-up budgets (only for whoever manages them) sit in Company AI's list, or in Your assistant's for someone without it
+    // (My Tasks lists and counts them too, so a manager who sees neither still finds them).
+    const budgets = homeAccess.budgets ? budgetHubItems(needsYou.items) : [];
+    const companyItems = homeAccess.companyAgents ? hubOrder([...companyHubItems(needsYou.agents), ...budgets]) : [];
     // Someone who sees Company AI's Needs you gets only what is asked of them by name here, so the lists never repeat each other.
     const addressedOnly = homeAccess.companyAgents;
-    const mineItems = homeAccess.assistant ? myHubItems({ needs: needsYou.agents, drafts, me, myAssistantId, addressedOnly }) : [];
+    const mineOnly = homeAccess.assistant ? myHubItems({ needs: needsYou.agents, drafts, me, myAssistantId, addressedOnly }) : [];
+    const mineItems = homeAccess.assistant && !homeAccess.companyAgents ? hubOrder([...mineOnly, ...budgets]) : mineOnly;
     const byKey = new Map([...companyItems, ...mineItems].map((item) => [item.key, item]));
     const unread = homeAccess.entry ? unreadAgentUpdates(updates, subjects, byKey) : 0;
     return {
@@ -94,7 +98,7 @@ export function useAiHub(): AiHub {
       updates: unread,
       badge: hubCount(companyItems, mineItems) + unread,
     };
-  }, [homeAccess, teamMemberId, needsYou.agents, drafts, myAssistantId, assistant, updates, subjects]);
+  }, [homeAccess, teamMemberId, needsYou.agents, needsYou.items, drafts, myAssistantId, assistant, updates, subjects]);
 }
 
 /**

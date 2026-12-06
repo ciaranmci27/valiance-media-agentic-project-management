@@ -48,6 +48,16 @@ export const setAiBudgetSchema = z.object({
   .refine((value) => value.budget_period === undefined || value.scope === 'member', { message: 'Only an agent budget (scope member) takes budget_period', path: ['budget_period'] });
 export type SetAiBudget = z.infer<typeof setAiBudgetSchema>;
 
+export const AI_BUDGET_EXTEND_MAX_USD = 100_000;
+
+/** POST /api/v1/ai-budgets/extend: an amount added to a budget this month, or taken back (Undo) with a negative one. */
+export const extendAiBudgetSchema = z.object({
+  subject_id: z.uuid('subject_id must be a uuid'),
+  amount_usd: z.number().min(-AI_BUDGET_EXTEND_MAX_USD).max(AI_BUDGET_EXTEND_MAX_USD).multipleOf(0.01, 'amount_usd has at most 2 decimals')
+    .refine((value) => value !== 0, 'amount_usd is not 0'),
+}).strict();
+export type ExtendAiBudget = z.infer<typeof extendAiBudgetSchema>;
+
 /** The UTC calendar month holding `now`: [start, end). */
 export function aiBudgetMonth(now: Date = new Date()): { start: Date; end: Date } {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
@@ -116,6 +126,8 @@ export interface AiBudgetUsage {
   reached_at: string | null;
   /** Who was told it ran out (whoever set it while they still manage budgets, else the earliest Owner). */
   told: { id: string; name: string } | null;
+  /** The one-tap extension for it: extendStep(base_usd). */
+  extend_step_usd: number;
   about: true;
 }
 

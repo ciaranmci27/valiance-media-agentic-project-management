@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { AlertTriangle, CalendarDays, CircleDollarSign, Gauge, Plus, Users, Wallet } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -8,7 +9,7 @@ import { useRead } from '@/lib/query-cache';
 import { aiBudgetsRead, aiBudgetUsageRead } from '@/lib/reads';
 import { AI_BUDGET_ROLE_LABELS, AI_BUDGET_ROLES, sortUsage, type AiBudgetRole, type AiBudgetUsage } from '@/lib/ai-budgets';
 import {
-  aboutUsed, bindingLabel, budgetAmount, budgetTargetName, roleBudgetLine, usageCounts, usagePill, usd, usedThisMonth,
+  aboutUsed, bindingLabel, budgetAmount, budgetTargetName, extendedLine, extendStepOf, roleBudgetLine, usageCounts, usagePill, usd, usedThisMonth,
 } from '@/lib/ai-budgets-ui';
 import type { AiBudgetEntry } from '@/lib/api/ai-budgets';
 import { formatDay } from '@/lib/time-format';
@@ -26,10 +27,17 @@ import { UndoLine } from '@/components/ui/UndoLine';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { BudgetPanel, type BudgetPanelTarget } from './BudgetPanel';
 import { budgetErrorText, saveAiBudget } from './budget-actions';
+import { ExtendBudget, useExtendBudget, type ExtendTarget } from './ExtendBudget';
 
 const PAGE = 24;
 
 type Removed = { entry: AiBudgetEntry; card: 'roles' | 'others' };
+type Extended = { target: ExtendTarget; amountUsd: number };
+
+/** What Extend adds to on a This month row: the budget's subject, its month and its step. */
+const extendTargetOf = (row: AiBudgetUsage): ExtendTarget => ({
+  subjectId: row.subject.id, name: row.subject.name, periodStart: row.period_start, stepUsd: extendStepOf(row),
+});
 
 /** Who a budget covers, for the undo line and the menu's label. */
 const entryName = (entry: AiBudgetEntry) => (entry.scope === 'role' ? `the ${AI_BUDGET_ROLE_LABELS[entry.target.role as AiBudgetRole]} budget` : `${entry.target.name}'s budget`);
@@ -45,7 +53,9 @@ const bodyOf = (entry: AiBudgetEntry, monthly: number | null) => (entry.scope ==
  * AI > Budgets (?tab=budgets), for whoever manages AI budgets: this month at
  * a glance, a budget per role, budgets for one person with their assistants
  * or one agent, and This month (worst first). Each budget opens in the side
- * panel; Remove acts at once with Undo in its card. Amounts are about:
+ * panel; Remove acts at once with Undo in its card. A used-up row has
+ * Extend (lib/ai-budgets-ui), its Undo line at the top of This month, since
+ * the row stops being used up at once. Amounts are about:
  * priced from the tokens used. The demo shows sample rows with saving off.
  */
 export function BudgetsTab() {
@@ -56,8 +66,22 @@ export function BudgetsTab() {
   const [panel, setPanel] = useState<BudgetPanelTarget | null>(null);
   const [removed, setRemoved] = useState<Removed | null>(null);
   const [undoing, setUndoing] = useState(false);
+  const [extended, setExtended] = useState<Extended | null>(null);
+  const extender = useExtendBudget();
+  // Opened for one budget (?subject=, from Needs you or a notice): its row leads This month.
+  const subject = useSearchParams().get('subject');
 
-  const rows = useMemo(() => sortUsage(usage.data?.rows ?? []), [usage.data]);
+  const rows = useMemo(() => {
+    const sorted = sortUsage(usage.data?.rows ?? []);
+    const first = subject ? sorted.filter((row) => row.subject.id === subject) : [];
+    return first.length ? [...first, ...sorted.filter((row) => row.subject.id !== subject)] : sorted;
+  }, [usage.data, subject]);
+  const scrolledTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (!subject || scrolledTo.current === subject || !rows.some((row) => row.subject.id === subject)) return;
+    scrolledTo.current = subject;
+    document.getElementById('ai-budget-usage')?.scrollIntoView({ block: 'start' });
+  }, [subject, rows]);
   const counts = usageCounts(rows);
   const list = budgets.data;
   const isOwner = access?.role === 'owner';
@@ -82,6 +106,10 @@ export function BudgetsTab() {
     } finally {
       setUndoing(false);
     }
+  };
+  const onExtended = (row: AiBudgetUsage, amountUsd: number) => setExtended({ target: extendTargetOf(row), amountUsd });
+  const undoExtend = async () => {
+    if (extended && await extender.run(extended.target, -extended.amountUsd)) setExtended(null);
   };
   const undoLine = (card: Removed['card']) => removed?.card === card && (
     <UndoLine onUndo={() => void undo()} busy={undoing} className="px-4 pb-3 lg:px-5">
@@ -159,6 +187,7 @@ export function BudgetsTab() {
     { key: 'applies', header: 'Budget that applies', className: 'whitespace-nowrap', render: (row) => <span className="text-sm text-zinc-300">{bindingLabel(row)}</span> },
     { key: 'used', header: 'Used', className: 'whitespace-nowrap', render: (row) => <span className="text-sm text-zinc-300 tabular-nums">{aboutUsed(row.used_usd, row.limit_usd)}</span> },
     { key: 'state', header: <span className="sr-only">Status</span>, width: 'w-36', render: (row) => <UsagePill row={row} /> },
+    { key: 'extend', header: <span className="sr-only">Extend</span>, className: 'whitespace-nowrap text-right', render: (row) => (row.state === 'used_up' ? <ExtendBudget target={extendTargetOf(row)} onExtended={(amount) => onExtended(row, amount)} /> : null) },
   ];
 
   return (
@@ -231,6 +260,11 @@ export function BudgetsTab() {
       </CardRow>
 
       <Card title="This month" icon={<CalendarDays />} id="ai-budget-usage" description="Every budget in use, the closest to its limit first. Amounts are about." bodyClassName="border-t border-white/[0.06]">
+        {extended && (
+          <UndoLine onUndo={() => void undoExtend()} busy={extender.busy} className="border-b border-white/[0.06] px-4 py-2 lg:px-5">
+            {extendedLine(extended.target.name, extended.amountUsd, extended.target.periodStart)}
+          </UndoLine>
+        )}
         {usage.failed ? (
           <EmptyState compact variant="error" title="Could not load this month" description="Check your connection, then try again." onRetry={usage.reload} />
         ) : usage.loading ? (
@@ -253,7 +287,10 @@ export function BudgetsTab() {
                   <SubjectName row={row} />
                   <p className="text-xs text-zinc-400">{bindingLabel(row)} · <span className="tabular-nums">{aboutUsed(row.used_usd, row.limit_usd)}</span></p>
                 </div>
-                <UsagePill row={row} />
+                <div className="flex flex-col items-end gap-2">
+                  <UsagePill row={row} />
+                  {row.state === 'used_up' && <ExtendBudget target={extendTargetOf(row)} onExtended={(amount) => onExtended(row, amount)} />}
+                </div>
               </div>
             )}
           />

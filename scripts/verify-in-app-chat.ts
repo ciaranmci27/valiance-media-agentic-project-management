@@ -171,6 +171,18 @@ async function main() {
       && chatWait({ messages: [{ ...mineWaiting, status: 'unanswered' }], working: false, agent: { state: 'paused', state_words: 'Paused' }, now: Date.now() })?.kind === 'away');
     check('wait: answered, nothing shows', chatWait({ messages: [{ ...mineWaiting, status: 'answered' }, { from: 'agent', status: null, at: justNow }], working: false, agent: ready, now: Date.now() }) === null);
     check('wait: an offline agent never shows typing: away, offline', JSON.stringify(chatWait({ messages: [mineWaiting], working: false, agent: { state: 'offline', state_words: "Can't answer right now" }, now: Date.now() })) === JSON.stringify({ kind: 'away', why: 'offline' }));
+    // Held by a used-up AI budget: the line, and Extend for someone who manages budgets (even under the app's own line).
+    const budgetWait = { line: "This month's AI budget is used up. Olivia has been told.", told: { id: 'o', name: 'Olivia' }, can_extend: false, extend_step_usd: 5, subject_id: 's', subject_name: 'Dana' };
+    const budgetHeldMine = { ...mineWaiting, hold: 'held' as const };
+    const budgetAppLine = { from: 'app' as const, status: null, at: justNow };
+    const onBudget = (canExtend: boolean) => ({ state: 'on_hold' as const, state_words: 'AI budget used up', budget: { ...budgetWait, can_extend: canExtend } });
+    check('wait: held by a used-up AI budget reads away, budget, with its line', JSON.stringify(chatWait({ messages: [budgetHeldMine], working: false, agent: onBudget(false), now: Date.now() }))
+      === JSON.stringify({ kind: 'away', why: 'budget', budget: budgetWait, show_line: true }));
+    check('wait: under the app\'s own budget line, nothing more for someone who cannot extend; Extend still shows for a manager',
+      chatWait({ messages: [budgetHeldMine, budgetAppLine], working: false, agent: onBudget(false), now: Date.now() }) === null
+      && (chatWait({ messages: [budgetHeldMine, budgetAppLine], working: false, agent: onBudget(true), now: Date.now() }) as Loose)?.budget?.can_extend === true
+      && (chatWait({ messages: [budgetHeldMine, budgetAppLine], working: false, agent: onBudget(true), now: Date.now() }) as Loose)?.show_line === false
+      && (chatWait({ messages: [budgetHeldMine], working: false, agent: onBudget(true), now: Date.now() }) as Loose)?.show_line === true);
     check('wait: when the app\'s own line already says why (right after yours), no second line', chatWait({ messages: [{ from: 'me', status: 'waiting', hold: 'held', at: justNow }, { from: 'app', status: null, at: justNow }], working: false, agent: { state: 'paused', state_words: 'Paused' }, now: Date.now() }) === null
       && chatWait({ messages: [mineWaiting, { from: 'app', status: null, at: justNow }], working: false, agent: { state: 'offline', state_words: "Can't answer right now" }, now: Date.now() }) === null);
     check('wait: held for a paused assistant: away, paused', chatWait({ messages: [{ from: 'me', status: 'waiting', hold: 'held', at: justNow }], working: false, agent: ready, now: Date.now() })?.kind === 'away');

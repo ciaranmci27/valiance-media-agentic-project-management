@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { routeTool, type PmTool } from '../core';
 import { API_ENDPOINT_PERMISSIONS } from '@/lib/access-control';
-import { AI_BUDGET_MAX_USD, AI_BUDGET_ROLES } from '@/lib/ai-budgets';
+import { AI_BUDGET_EXTEND_MAX_USD, AI_BUDGET_MAX_USD, AI_BUDGET_ROLES } from '@/lib/ai-budgets';
 import { id, limit, page } from './shared';
 
 const ABOUT = 'Amounts are about: tokens with no reported cost are priced from a table in code.';
@@ -38,7 +38,7 @@ export const BUDGETS_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_ai_budget_usage',
     lead: 'See this month\'s standing of every AI budget, worst first.',
-    detail: `Needs agents.budgets. Each row: subject (person or agent, with a person's assistants), binding (member, family or role), base_usd, extended_usd, limit_usd, used_usd, percent (0.8 is 80%), state (under, near or used_up), period_start, period_end, warned_at, reached_at, told. ${ABOUT} state near keeps those from 80%, used_up those at 100%; member_id keeps one person (and their assistants) or agent.`,
+    detail: `Needs agents.budgets. Each row: subject (person or agent, with a person's assistants), binding (member, family or role), base_usd, extended_usd, limit_usd, used_usd, percent (0.8 is 80%), state (under, near or used_up), period_start, period_end, warned_at, reached_at, told, extend_step_usd (the one-tap extension: 25% of base_usd rounded to $5, at least $5). ${ABOUT} state near keeps those from 80%, used_up those at 100%; member_id keeps one person (and their assistants) or agent.`,
     input: z.object({
       state: z.enum(['near', 'used_up']).optional(),
       member_id: id('member_id').optional(),
@@ -49,6 +49,20 @@ export const BUDGETS_TOOLS: PmTool[] = [
     method: 'GET',
     path: '/api/v1/ai-budgets/usage',
     request: (query) => ({ query }),
+  }),
+  routeTool({
+    name: 'extend_ai_budget',
+    lead: 'Extend one AI budget for this month.',
+    detail: `Needs agents.budgets, and a person's own key or connected AI tool: never an agent (403 people_only), so an agent never raises its own cap or anyone's. subject_id: an agent with its own budget, or a person (with their assistants). amount_usd in US dollars (-${AI_BUDGET_EXTEND_MAX_USD.toLocaleString('en-US')} to ${AI_BUDGET_EXTEND_MAX_USD.toLocaleString('en-US')}, never 0); negative takes an extension back (Undo), and what was added this month never goes below 0 (422 below_zero). It lasts this month only. 422 no_budget when no budget applies. Back under 100%, chat held for its agents goes to them and the person is told. Answers the subject's row as get_ai_budget_usage has it (extend_step_usd is the usual one-tap amount). ${ABOUT}`,
+    input: z.object({
+      subject_id: id('subject_id').describe('The agent with its own budget, or the person (with their assistants)'),
+      amount_usd: z.number().min(-AI_BUDGET_EXTEND_MAX_USD).max(AI_BUDGET_EXTEND_MAX_USD).describe('US dollars to add this month; negative takes some back'),
+    }).strict(),
+    permission: 'agents.budgets',
+    peopleOnly: true,
+    method: 'POST',
+    path: '/api/v1/ai-budgets/extend',
+    request: (body) => ({ body }),
   }),
   routeTool({
     name: 'get_my_ai_budget',

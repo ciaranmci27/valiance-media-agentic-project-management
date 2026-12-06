@@ -1,9 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext } from '@/lib/access-control';
 import {
-  AI_BUDGET_ROLE_LABELS, AI_BUDGET_ROLES, aiBudgetMonth, aiBudgetPercent, budgetState, sortUsage,
-  type AiBudgetRole, type AiBudgetState, type AiBudgetUsage, type SetAiBudget,
+  AI_BUDGET_ROLE_LABELS, AI_BUDGET_ROLES, aiBudgetMonth, extendAiBudgetSchema, aiBudgetPercent, budgetState, extendStep, sortUsage,
+  type AiBudgetRole, type AiBudgetState, type AiBudgetUsage, type ExtendAiBudget, type SetAiBudget,
 } from '@/lib/ai-budgets';
+
+export { extendAiBudgetSchema, type ExtendAiBudget };
 import { priceTokens } from '@/lib/ai-prices';
 import { formatUsd } from '@/lib/agent-limits';
 import { ApiError, forbidden, notFound } from './errors';
@@ -18,8 +20,11 @@ import { afterResponse } from './after-response';
  * src/lib/ai-budgets.ts): reading and setting budgets, this month's standing
  * of each, and evaluateAiBudgets, which after each usage report and each
  * budget change stores the standing (pm.ai_budget_periods) and tells people
- * once at 80% and once at 100%. This release only tells: nothing is stopped
- * or held at 100% yet.
+ * once at 80% and once at 100%. At 100% the agents it covers stop: before a
+ * turn (aiBudgetStop: GET /api/v1/agents/me/status, run start, task claim,
+ * chat claim) they are refused, and chat for them is held until the budget
+ * is extended (extendAiBudget), raised or removed, or the month ends. Writes
+ * during a running turn are never refused by a budget here.
  *
  * A database before the migration reads as no budgets; setting one answers
  * 503 migration_pending.
@@ -204,6 +209,7 @@ function usageOf(subject: Subject, period: { start: Date; end: Date }, names: Ma
     warned_at: subject.stored?.warned_at ?? null,
     reached_at: subject.stored?.reached_at ?? null,
     told: told ? { id: told, name: names.get(told) ?? 'An Owner' } : null,
+    extend_step_usd: extendStep(subject.base_usd),
     about: true,
   };
 }
@@ -287,8 +293,10 @@ async function subjectAudience(db: SupabaseClient, subject: Subject): Promise<st
 /**
  * After the standing is stored: 80% tells the subject's own people once a
  * month; 100% tells them, and every manager once ("Dana's AI budget is used
- * up"), and names who was told. Back under 100% (a raise), reached_at clears
- * so the next time is told again. Each step is claimed first (compare and
+ * up"), and names who was told, once a month: back under 100% (extended
+ * or raised), reached_at clears and held chat goes to its working agents;
+ * used up again the same month holds chat again and tells nobody. Each step
+ * is claimed first (compare and
  * swap on its column), so two reports at once tell once.
  */
 async function transitions(db: SupabaseClient, subject: Subject, row: Row, period: { start: Date; end: Date }, managers: () => Promise<MemberRow[]>): Promise<void> {
@@ -310,10 +318,16 @@ async function transitions(db: SupabaseClient, subject: Subject, row: Row, perio
   const category = budgetNoticeCategory({ kind: subject.kind, delegate_of: subject.member.delegate_of });
 
   if (state === 'used_up' && !row.reached_at) {
+    // Told once a month: used up again the same month (an Undo, or more use after an extension) is silent.
+    // told_member_id is set when it is first used up and stays when it goes back under.
+    const toldThisMonth = !!row.told_member_id;
     const everyone = await managers();
-    const told = toldOf(subject.set_by, everyone);
+    const told = toldThisMonth ? row.told_member_id as string : toldOf(subject.set_by, everyone);
     const now = new Date().toISOString();
     if (!await claim({ reached_at: now, warned_at: row.warned_at ?? now, told_member_id: told }, 'reached_at')) return;
+    // Its agents stop: chat waiting for them, not yet picked up, is held until the budget is back under.
+    await holdPendingChat(db, agentsOfSubject(subject));
+    if (toldThisMonth) return;
     // A company agent's owners hear once: here, or already from its limits' own check.
     const ownersHeard = subject.kind === 'agent' && !assistantOf && !await claimAgentAlert(db, subject.member.id);
     const toldName = everyone.find((m) => m.id === told)?.name ?? null;
@@ -324,7 +338,7 @@ async function transitions(db: SupabaseClient, subject: Subject, row: Row, perio
       const manages = managerIds.has(userId);
       const title = subject.kind === 'person' ? 'This month\'s AI budget is used up' : `${name}'s AI budget for this month is used up`;
       const message = manages
-        ? `${about(used, limit)} used in ${monthName(period.start)}. Raise it on AI > Budgets.`
+        ? `${about(used, limit)} used in ${monthName(period.start)}. Extend it on AI > Budgets.`
         : `${about(used, limit)} used in ${monthName(period.start)}.${toldName ? ` ${toldName} has been told.` : ''} It starts again on ${nextMonthDay(period.end)}.`;
       await notify(db, [userId], { title, message, link: manages ? `/ai?tab=budgets&subject=${subject.member.id}` : '/ai', subjectId: subject.member.id, category });
     }
@@ -339,9 +353,11 @@ async function transitions(db: SupabaseClient, subject: Subject, row: Row, perio
     return;
   }
   if (state !== 'used_up' && row.reached_at) {
-    const { error } = await db.from('ai_budget_periods').update({ reached_at: null })
-      .eq('subject_id', subject.member.id).gte('period_start', start).lt('period_start', end).not('reached_at', 'is', null);
+    const { data: cleared, error } = await db.from('ai_budget_periods').update({ reached_at: null })
+      .eq('subject_id', subject.member.id).gte('period_start', start).lt('period_start', end).not('reached_at', 'is', null).select('subject_id');
     if (error) throw error;
+    // Back under (extended, raised, or less used): what was held goes to its agents, unless another budget still stops them.
+    if ((cleared ?? []).length) await releaseHeldChat(db, agentsOfSubject(subject));
   }
   if (state === 'near' && !row.warned_at) {
     if (!await claim({ warned_at: new Date().toISOString() }, 'warned_at')) return;
@@ -394,8 +410,14 @@ export async function evaluateAiBudgetsFor(db: SupabaseClient, target: { agentId
     for (const agent of named) if (agent.delegate_of && !subjects.some((s) => s.member.id === agent.delegate_of)) candidates.add(agent.delegate_of);
   }
   if (candidates.size) {
-    const { error } = await db.from('ai_budget_periods').delete().gte('period_start', start).lt('period_start', end).in('subject_id', [...candidates]);
+    const { data: gone, error } = await db.from('ai_budget_periods').delete().gte('period_start', start).lt('period_start', end).in('subject_id', [...candidates]).select('subject_id, reached_at');
     if (error) throw error;
+    // A budget removed while used up: its agents are back (unless another still stops them).
+    const freed = ((gone ?? []) as Row[]).filter((row) => row.reached_at).map((row) => row.subject_id as string);
+    if (freed.length) {
+      const [subjects, assistants] = await Promise.all([membersWhere(db, 'id', freed), membersWhere(db, 'delegate_of', freed)]);
+      await releaseHeldChat(db, [...subjects, ...assistants].filter((m) => m.role === 'agent').map((m) => m.id));
+    }
   }
   if (!subjects.length) return;
 
@@ -510,7 +532,7 @@ export async function setAiBudget(db: SupabaseClient, caller: BudgetCaller, body
       });
     }
     const saved = await setAgentLimits(db, agent.id, body.monthly_usd === null ? { budget_usd: null } : { budget_usd: body.monthly_usd, budget_period: period }, caller.memberId);
-    await evaluateAiBudgetsFor(db, { agentIds: [agent.id] }).catch((error) => console.error('[ai-budgets] re-check after a budget change failed', error));
+    // setAgentLimits checks the agent's budgets again itself.
     const [setter] = await membersWhere(db, 'id', [caller.memberId]);
     return {
       before: current?.budget_usd ?? null,
@@ -661,4 +683,307 @@ export async function myAiBudget(db: SupabaseClient, memberId: string, role: str
 /** The session routes' gate for reading and setting budgets (the v1 routes check agents.budgets in withApi). */
 export function assertBudgetManager(holds: boolean): void {
   if (!holds) throw forbidden('Managing AI budgets needs permission to manage AI budgets. Owners and Admins have it.', { reason: 'forbidden', needs: 'agents.budgets' });
+}
+
+// ── Stopped at 100% ─────────────────────────────────────────────────────
+
+/** The agents a subject's budget covers: an agent itself, or a person's assistants. */
+function agentsOfSubject(subject: Subject): string[] {
+  return subject.kind === 'agent' ? [subject.member.id] : subject.assistants.map((a) => a.id);
+}
+
+/** A used-up budget that stops an agent this month. Amounts are about. */
+export interface AiBudgetStop {
+  /** The agent itself (scope member) or its person (family or role). */
+  subject_id: string;
+  subject_name: string;
+  scope: 'member' | 'family' | 'role';
+  base_usd: number;
+  extended_usd: number;
+  limit_usd: number;
+  used_usd: number;
+  period_start: string;
+  period_end: string;
+  reached_at: string;
+  /** Who was told it ran out, or null. */
+  told: { id: string; name: string } | null;
+  about: true;
+}
+
+/**
+ * Of these agents, the ones a used-up budget stops this month, each with the
+ * budget that stops it (an agent's own, or its person's; of two, the one
+ * furthest over). One read of this month's used-up standings (an index holds
+ * only those), and the names only when something is used up. A database
+ * before the migration stops nobody.
+ */
+export async function aiBudgetStopsOf(db: SupabaseClient, agents: { id: string; delegate_of?: string | null }[], now = new Date()): Promise<Map<string, AiBudgetStop>> {
+  const out = new Map<string, AiBudgetStop>();
+  if (!agents.length) return out;
+  const period = aiBudgetMonth(now);
+  const { data, error } = await db.from('ai_budget_periods').select('subject_id, period_start, period_end, base_usd, extended_usd, used_usd, binding, reached_at, told_member_id')
+    .gte('period_start', period.start.toISOString()).lt('period_start', period.end.toISOString()).not('reached_at', 'is', null);
+  if (error) {
+    if (missingLimitsSchema(error)) return out;
+    throw error;
+  }
+  const rows = new Map(((data ?? []) as Row[]).map((row) => [row.subject_id as string, row]));
+  if (!rows.size) return out;
+  const relevant = agents.flatMap((a) => [a.id, a.delegate_of ?? null]).filter((sid): sid is string => !!sid && rows.has(sid));
+  if (!relevant.length) return out;
+  const names = await namesOf(db, [...relevant, ...relevant.map((sid) => rows.get(sid)!.told_member_id)]);
+  const stopOf = (row: Row): AiBudgetStop => {
+    const limit = round2(num(row.base_usd) + num(row.extended_usd));
+    return {
+      subject_id: row.subject_id, subject_name: names.get(row.subject_id) ?? 'Someone',
+      scope: row.binding === 'member' ? 'member' : row.binding === 'role' ? 'role' : 'family',
+      base_usd: round2(num(row.base_usd)), extended_usd: round2(num(row.extended_usd)), limit_usd: limit, used_usd: round4(num(row.used_usd)),
+      period_start: new Date(row.period_start).toISOString(), period_end: new Date(row.period_end).toISOString(), reached_at: new Date(row.reached_at).toISOString(),
+      told: row.told_member_id ? { id: row.told_member_id, name: names.get(row.told_member_id) ?? 'An Owner' } : null,
+      about: true,
+    };
+  };
+  for (const agent of agents) {
+    const own = rows.get(agent.id);
+    const person = agent.delegate_of ? rows.get(agent.delegate_of) : undefined;
+    const stops = [own, person].filter((row): row is Row => !!row).map(stopOf);
+    if (!stops.length) continue;
+    out.set(agent.id, stops.reduce((worst, stop) => (aiBudgetPercent(stop.used_usd, stop.limit_usd) > aiBudgetPercent(worst.used_usd, worst.limit_usd) ? stop : worst)));
+  }
+  return out;
+}
+
+/**
+ * The used-up budget that stops this agent now, or null. With only its id,
+ * its person is read only when some person's budget is used up this month.
+ */
+export async function aiBudgetStopOf(db: SupabaseClient, agent: string | { id: string; delegate_of?: string | null }): Promise<AiBudgetStop | null> {
+  if (typeof agent !== 'string') return (await aiBudgetStopsOf(db, [agent])).get(agent.id) ?? null;
+  const first = (await aiBudgetStopsOf(db, [{ id: agent }])).get(agent);
+  if (first) return first;
+  const { data, error } = await db.from('team_members').select('delegate_of').eq('id', agent).maybeSingle();
+  if (error) throw error;
+  const delegateOf = (data as Row | null)?.delegate_of ?? null;
+  if (!delegateOf) return null;
+  return (await aiBudgetStopsOf(db, [{ id: agent, delegate_of: delegateOf }])).get(agent) ?? null;
+}
+
+/** The 402 for an agent whose AI budget is used up this month. */
+export function aiBudgetUsedUp(stop: AiBudgetStop): ApiError {
+  const whose = stop.scope === 'member' ? 'This agent\'s' : `${stop.subject_name}'s`;
+  return new ApiError(402, 'BUDGET_EXCEEDED', `${whose} AI budget for this month is used up (${about(stop.used_usd, stop.limit_usd).toLowerCase()}). Nothing new starts until it is extended or the month ends.`, {
+    reason: 'ai_budget_used_up',
+    scope: stop.scope,
+    subject_id: stop.subject_id,
+    limit_usd: stop.limit_usd,
+    used_usd: stop.used_usd,
+    period_end: stop.period_end,
+    told: stop.told,
+    about: true,
+    hint: `Skip this turn. ${stop.told ? `${stop.told.name} has been told. ` : ''}It starts again on ${nextMonthDay(new Date(stop.period_end))}, or sooner when someone who manages AI budgets extends it.`,
+  });
+}
+
+/**
+ * Before a turn (run start, task claim, chat claim): 402 BUDGET_EXCEEDED
+ * reason ai_budget_used_up while a budget that covers the agent is used up
+ * this month. Writes during a running turn are never refused here.
+ */
+export async function aiBudgetStop(db: SupabaseClient, agentId: string): Promise<void> {
+  const stop = await aiBudgetStopOf(db, agentId);
+  if (stop) throw aiBudgetUsedUp(stop);
+}
+
+/**
+ * A budget reached 100%: chat waiting for these agents that none of them has
+ * picked up (pending or sent to a webhook, no live claim) is held, as for a
+ * paused assistant (unrouted, not handled), so nobody is told it went
+ * unanswered. The reverse of deliverHeldChat. Answers how many were held.
+ */
+export async function holdPendingChat(db: SupabaseClient, agentIds: string[]): Promise<number> {
+  if (!agentIds.length) return 0;
+  const waiting = () => db.from('chat_messages').update({ status: 'unrouted' })
+    .in('agent_id', [...new Set(agentIds)]).eq('direction', 'inbound').eq('is_request', true).in('status', ['pending', 'notified']).is('handled_at', null);
+  // Never claimed, or its claim ran out: two statements, each a plain filter.
+  let held = 0;
+  for (const query of [waiting().is('claim_expires_at', null), waiting().lt('claim_expires_at', new Date().toISOString())]) {
+    const { data, error } = await query.select('id');
+    if (error) {
+      if (missingLimitsSchema(error)) return held;
+      throw error;
+    }
+    held += (data ?? []).length;
+  }
+  return held;
+}
+
+/**
+ * Sends each agent what was held for it, only to an agent that works now
+ * (statesOf): one its person paused, or held for another reason, keeps it
+ * until it is back. deliverHeldChat also sends nothing while a budget still
+ * stops it. Never throws.
+ */
+async function releaseHeldChat(db: SupabaseClient, agentIds: string[]): Promise<void> {
+  if (!agentIds.length) return;
+  try {
+    const [{ deliverHeldChat }, { statesOf }] = await Promise.all([import('@/lib/chat/inbound'), import('./assistant')]);
+    const { data, error } = await db.from('team_members').select('id, status, suspended_by, suspended_at, delegate_of, created_at').in('id', [...new Set(agentIds)]);
+    if (error) throw error;
+    const states = await statesOf(db, (data ?? []) as Row[]);
+    for (const [agentId, state] of states) if (state.state === 'working') await deliverHeldChat(db, agentId);
+  } catch (error) {
+    console.error('[ai-budgets] could not deliver held chat', (error as { code?: string })?.code ?? error);
+  }
+}
+
+/** An agent's AI budget this month as GET /api/v1/agents/me/status answers it: the one that binds (least left). Amounts are about. */
+export interface AgentAiBudget {
+  used_usd: number;
+  limit_usd: number;
+  /** Used as a share of the limit, 0.8 is 80%. */
+  percent: number;
+  state: AiBudgetState;
+  period_end: string;
+  about: true;
+}
+
+/**
+ * The status's ai_budget: from this month's stored standings of the agent's
+ * own budget and its person's (written at each usage report), the one with
+ * the least left, used up when either is. Null with none.
+ */
+export async function agentAiBudget(db: SupabaseClient, agentId: string, delegateOf: string | null, now = new Date()): Promise<AgentAiBudget | null> {
+  const period = aiBudgetMonth(now);
+  const { data, error } = await db.from('ai_budget_periods').select('subject_id, period_end, base_usd, extended_usd, used_usd, reached_at')
+    .in('subject_id', [agentId, ...(delegateOf ? [delegateOf] : [])]).gte('period_start', period.start.toISOString()).lt('period_start', period.end.toISOString());
+  if (error) {
+    if (missingLimitsSchema(error)) return null;
+    throw error;
+  }
+  const rows = ((data ?? []) as Row[]).map((row) => {
+    const limit = round2(num(row.base_usd) + num(row.extended_usd));
+    const used = round4(num(row.used_usd));
+    return { limit_usd: limit, used_usd: used, reached: !!row.reached_at, period_end: new Date(row.period_end).toISOString() };
+  });
+  if (!rows.length) return null;
+  const stopped = rows.filter((row) => row.reached);
+  const pool = stopped.length ? stopped : rows;
+  const binds = pool.reduce((best, row) => (row.limit_usd - row.used_usd < best.limit_usd - best.used_usd ? row : best));
+  return {
+    used_usd: binds.used_usd, limit_usd: binds.limit_usd, percent: round4(aiBudgetPercent(binds.used_usd, binds.limit_usd)),
+    state: binds.reached ? 'used_up' : budgetState(binds.used_usd, binds.limit_usd),
+    period_end: binds.period_end, about: true,
+  };
+}
+
+// ── Extending ───────────────────────────────────────────────────────────
+
+
+/**
+ * Adds amount_usd to a budget for this month only (a negative amount takes
+ * it back, as Undo does; what was added never goes below 0: 422 below_zero).
+ * The subject is an agent with its own budget, or a person (with their
+ * assistants). People only (403 people_only): an agent must never raise its
+ * own cap, or anyone's. Then the budget is checked again: back under 100%,
+ * held chat goes to its agents and the person hears "Your AI budget was
+ * extended. <Assistant> is back.". 404 for no such member; 422 no_budget
+ * when no budget applies to it this month. Answers the subject's usage row
+ * and what was added before.
+ */
+export async function extendAiBudget(db: SupabaseClient, caller: BudgetCaller, body: ExtendAiBudget): Promise<{ usage: AiBudgetUsage; before: number }> {
+  // An agent must never raise its own cap, or anyone's: an extension is a person's decision.
+  assertPersonCaller(caller.access);
+  const [subject] = await membersWhere(db, 'id', [body.subject_id]);
+  if (!subject) throw notFound('Member');
+  const target = subject.role === 'agent' ? { agentIds: [subject.id] } : { personIds: [subject.id] };
+  // The standing is stored first, so a budget with no usage report yet this month can be extended too.
+  if (await budgetRows(db) === null) throw migrationPending();
+  await evaluateAiBudgetsFor(db, target);
+  const period = aiBudgetMonth();
+  const start = period.start.toISOString();
+  const end = period.end.toISOString();
+  const read = async () => {
+    const { data, error } = await db.from('ai_budget_periods').select('extended_usd, reached_at').eq('subject_id', subject.id).gte('period_start', start).lt('period_start', end).maybeSingle();
+    if (error) throw error;
+    return data as Row | null;
+  };
+  let row = await read();
+  if (!row) {
+    throw new ApiError(422, 'VALIDATION_ERROR', `No AI budget applies to ${subject.name} this month, so there is nothing to extend.`, { reason: 'no_budget', fields: { subject_id: 'Choose a person or agent with a budget' } });
+  }
+  const wasReached = !!row.reached_at;
+  let before = num(row.extended_usd);
+  // Compare and swap on what was added, so two extensions at once both count.
+  for (let attempt = 0; ; attempt++) {
+    const next = round2(before + body.amount_usd);
+    if (next < 0) {
+      throw new ApiError(422, 'VALIDATION_ERROR', `Only ${formatUsd(before)} was added to ${subject.name}'s budget this month, so at most that can be taken back.`, {
+        reason: 'below_zero', extended_usd: round2(before), fields: { amount_usd: `At least -${round2(before)}` },
+      });
+    }
+    const { data, error } = await db.from('ai_budget_periods').update({ extended_usd: next, updated_at: new Date().toISOString() })
+      .eq('subject_id', subject.id).gte('period_start', start).lt('period_start', end).eq('extended_usd', round2(before).toFixed(2)).select('subject_id');
+    if (error) throw error;
+    if ((data ?? []).length) break;
+    if (attempt >= 4) throw new ApiError(409, 'CONFLICT', 'This budget changed at the same moment. Try again.', { reason: 'changed' });
+    row = await read();
+    if (!row) throw notFound('AI budget');
+    before = num(row.extended_usd);
+  }
+  await evaluateAiBudgetsFor(db, target);
+  const usage = (await myUsageRow(db, subject)) ?? null;
+  if (!usage) throw notFound('AI budget');
+  if (wasReached && usage.reached_at === null && body.amount_usd > 0) await tellExtended(db, subject);
+  return { usage, before: round2(before) };
+}
+
+/** One subject's usage row, computed now. */
+async function myUsageRow(db: SupabaseClient, subject: MemberRow): Promise<AiBudgetUsage | null> {
+  const computed = await computeSubjects(db, subject.role === 'agent' ? { agentIds: [subject.id] } : { personIds: [subject.id] });
+  const found = computed.subjects.find((s) => s.member.id === subject.id);
+  if (!found) return null;
+  const names = await namesOf(db, [found.stored?.told_member_id]);
+  return usageOf(found, computed.period, names);
+}
+
+/** Back after an extension: the person hears "Your AI budget was extended. <Assistant> is back." (a company agent's manager extended it themselves). */
+async function tellExtended(db: SupabaseClient, subject: MemberRow): Promise<void> {
+  let personId: string;
+  let back = 'Your assistant is back.';
+  if (subject.role === 'agent') {
+    if (!subject.delegate_of) return;
+    personId = subject.delegate_of;
+    back = `${subject.name} is back.`;
+  } else {
+    personId = subject.id;
+    const assistants = (await membersWhere(db, 'delegate_of', [subject.id])).filter((a) => a.role === 'agent' && a.status === 'active');
+    if (assistants.length === 1) back = `${assistants[0].name} is back.`;
+    else if (assistants.length > 1) back = 'Your assistants are back.';
+  }
+  const [person] = await membersWhere(db, 'id', [personId]);
+  if (!person || person.status !== 'active') return;
+  await notify(db, [person.id], { title: 'Your AI budget was extended', message: `Your AI budget was extended. ${back}`, link: '/ai', subjectId: subject.id, category: 'ai_budgets' });
+}
+
+/**
+ * The audit row for an extension made in the app, as POST
+ * /api/v1/ai-budgets/extend writes one with logAudit: who, what was added
+ * before and after. Written after the response.
+ */
+export function auditBudgetExtend(db: SupabaseClient, change: { memberId: string; body: ExtendAiBudget; before: number; usage: AiBudgetUsage }): void {
+  afterResponse('ai budget extend audit', async () => {
+    const { error } = await insertAuditRows(db, {
+      method: 'POST',
+      endpoint: '/api/workspace/ai-budgets/extend',
+      entity_type: 'ai_budget',
+      entity_id: change.body.subject_id,
+      team_member_id: change.memberId,
+      request_body: change.body,
+      before_snapshot: { extended_usd: change.before },
+      after_snapshot: change.usage,
+      status_code: 200,
+      via: 'app',
+    });
+    if (error) throw error;
+  });
 }

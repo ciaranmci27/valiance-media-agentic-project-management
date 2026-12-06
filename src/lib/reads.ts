@@ -1569,6 +1569,24 @@ export function aiBudgetUsageRead(isDemo: boolean): Read<{ rows: AiBudgetUsage[]
   };
 }
 
+/**
+ * Budgets used up this month (agents.budgets): Needs you's "Dana's AI budget
+ * is used up" rows, each with its one-tap step (extend_step_usd). The first
+ * 100, worst first; more than that waiting at once is the Budgets tab's job.
+ */
+export function aiBudgetUsedUpRead(isDemo: boolean): Read<AiBudgetUsage[]> {
+  return {
+    key: `ai-budget-used-up${isDemo ? ':demo' : ''}`,
+    tables: [...AI_BUDGET_TABLES, 'agent_spend_facts'],
+    ttlMs: 60_000,
+    load: async () => {
+      if (isDemo) return DEMO_AI_BUDGET_USAGE.filter((row) => row.state === 'used_up');
+      const answer = await workspaceApi<{ rows: AiBudgetUsage[]; migration_pending?: boolean }>('/api/workspace/ai-budgets/usage?state=used_up&limit=100');
+      return answer.migration_pending ? [] : (answer.rows ?? []).filter((row) => row.state === 'used_up');
+    },
+  };
+}
+
 /** The signed-in person's own AI budget this month (the Your assistant card). */
 export function myAiBudgetRead(isDemo: boolean): Read<MyAiBudget> {
   return {

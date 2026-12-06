@@ -11,13 +11,14 @@ import { Button } from '@/components/ui/Button';
 import { Pill } from '@/components/ui/Pill';
 import { toast } from '@/components/ui/Toast';
 import { HowToUseMe, type HowToUseMeChannel } from '@/components/ai/HowToUseMe';
-import { isModuleEnabled } from '@/lib/access-control';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { aiHomeHref } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import { myAiBudgetRead, myIdentitiesRead } from '@/lib/reads';
-import { myBudgetLine, myBudgetPill } from '@/lib/ai-budgets-ui';
+import { extendStepOf, myBudgetLine, myBudgetPill } from '@/lib/ai-budgets-ui';
+import { ExtendBudget } from '@/components/ai/budgets/ExtendBudget';
 import type { AiBudgetUsage } from '@/lib/ai-budgets';
 import {
   BROKEN_WORDS, fixerWords, HOLD_WORDS, HOST_DOWN_WORDS, PERSON_STATE_WORDS, type BrokenReason, type HoldReason, type MyAssistantView,
@@ -55,6 +56,7 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
   const { isDemoMode } = useDemo();
   const { access } = useAuth();
   const isOwner = access?.role === 'owner';
+  const manageBudgets = hasPermission(access, 'agents.budgets');
   const identities = useRead(myIdentitiesRead(isDemoMode)).data;
   // Your AI budget this month (you with your assistants): shown from 80%.
   const budget = useRead(myAiBudgetRead(isDemoMode)).data?.budget ?? null;
@@ -90,7 +92,7 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
   if (!progress.finished) {
     return (
       <div className="space-y-6">
-        <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} problemsOnly />
+        <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} problemsOnly />
         {hasNeeds && needs}
         {hasUpdates && updates}
         <AssistantSetupWizard view={view} assistant={assistant} progress={progress} label={label} isDemo={isDemoMode} />
@@ -104,7 +106,7 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
     <div className="space-y-6">
       {needs}
       {updates}
-      <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} />
+      <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} />
       <HowToUseMe
         agent={{ id: assistant.id, name: assistant.name }}
         does={does}
@@ -136,9 +138,10 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
  * it. `problemsOnly` (during setup) leaves out the state line: the wizard
  * already names the assistant, and "Not working" before it is set up only confuses.
  * From 80% of your AI budget, a pill on the state line and one line of how
- * much is used and when it starts again (lib/ai-budgets-ui).
+ * much is used and when it starts again (lib/ai-budgets-ui). Used up, it is
+ * on hold, and someone who manages AI budgets can Extend it right there.
  */
-function StatusLines({ assistant, isOwner, budget, problemsOnly = false }: { assistant: Assistant; isOwner: boolean; budget: AiBudgetUsage | null; problemsOnly?: boolean }) {
+function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly = false }: { assistant: Assistant; isOwner: boolean; budget: AiBudgetUsage | null; manageBudgets: boolean; problemsOnly?: boolean }) {
   const broken = assistant.state === 'broken';
   const budgetPill = budget ? myBudgetPill(budget) : null;
   return (
@@ -179,11 +182,20 @@ function StatusLines({ assistant, isOwner, budget, problemsOnly = false }: { ass
         </div>
       )}
       {assistant.state === 'on_hold' && assistant.reason && (
-        <div role="status" className="flex items-start gap-3 rounded-xl bg-white/[0.04] px-4 py-3">
+        <div role="status" className="flex flex-wrap items-start gap-3 rounded-xl bg-white/[0.04] px-4 py-3">
           <PauseCircle size={16} className="mt-0.5 flex-shrink-0 text-zinc-400" aria-hidden="true" />
-          <p className="text-sm text-zinc-300">
+          <p className="min-w-0 flex-1 text-sm text-zinc-300">
             {assistant.host_down ? `${HOST_DOWN_WORDS} ${fixerWords(assistant.fixer)}` : HOLD_WORDS[assistant.reason as HoldReason].person}
           </p>
+          {assistant.reason === 'budget_used_up' && manageBudgets && budget?.state === 'used_up' && (
+            <ExtendBudget undo="toast" target={{
+              subjectId: budget.subject.id,
+              // Your own budget (you with your assistants) reads "your budget"; an assistant's own, its name.
+              name: budget.subject.kind === 'person' ? 'you' : budget.subject.name,
+              periodStart: budget.period_start,
+              stepUsd: extendStepOf(budget),
+            }} />
+          )}
         </div>
       )}
       {assistant.state === 'getting_ready' && (

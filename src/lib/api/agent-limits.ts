@@ -290,6 +290,21 @@ function withoutUnsetRates(limits: AgentLimits, current: AgentLimits | null): Pa
  * with no limit at all is removed. Answers the limits as they now are.
  */
 export async function setAgentLimits(db: SupabaseClient, agentId: string, patch: AgentLimitsPatch, actorId: string | null): Promise<AgentLimits | null> {
+  const saved = await writeAgentLimits(db, agentId, patch, actorId);
+  // A monthly budget_usd is the agent's own AI budget: its standing is checked again, so a cleared or
+  // raised one no longer stops it (and what was held for it goes to it).
+  if (patch.budget_usd !== undefined || patch.budget_period !== undefined) {
+    try {
+      const { evaluateAiBudgetsFor } = await import('./ai-budgets');
+      await evaluateAiBudgetsFor(db, { agentIds: [agentId] });
+    } catch (error) {
+      console.error('[agent-limits] AI budget re-check after a limits change failed', (error as { code?: string })?.code ?? error);
+    }
+  }
+  return saved;
+}
+
+async function writeAgentLimits(db: SupabaseClient, agentId: string, patch: AgentLimitsPatch, actorId: string | null): Promise<AgentLimits | null> {
   const current = await agentLimitsRow(db, agentId);
   const next: AgentLimits = { ...(current ?? agentLimitsOf(null)), ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) } as AgentLimits;
   const empty = !hasAnyLimit(next);

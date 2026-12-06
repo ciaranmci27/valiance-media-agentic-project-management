@@ -23,6 +23,12 @@
  * - Thresholds: 79% tells nobody, 80% tells the person once (two checks at
  *   once tell once), 100% tells the person (naming who was told) and every
  *   manager once; managers are not told at 80%; a raise clears used up.
+ * - Slice 2: at 100% the agents it covers stop before a turn (status, run
+ *   start, task claim, chat claim: 402 ai_budget_used_up) while a running
+ *   turn still writes; waiting chat is held, new chat held with one line per
+ *   budget a month, the sweep and the event feed leave it; Extend (people
+ *   with the permission only), Undo never below 0, next month fresh, and a
+ *   company agent's own extension lifts its limits' hard stop.
  * - Routes: v1 GET/PUT/usage/mine and the session twins; an agent's key is
  *   refused setting (403 people_only); a Member without the permission is
  *   refused; the usage report route stores the standing.
@@ -438,7 +444,7 @@ async function main() {
     await lib.evaluateAiBudgets(service, oak.id);
     check('told: whoever set it does not manage budgets, so the earliest active Owner', (await period(olivia.id)).told_member_id === olivia.id, await period(olivia.id));
     const oliviaOwn = await notices(olivia.id);
-    check('100%: a manager whose own budget runs out is told where to raise it, not the dead end', oliviaOwn.some((x) => x.title === 'This month\'s AI budget is used up' && /Raise it on AI > Budgets\./.test(x.message)), oliviaOwn);
+    check('100%: a manager whose own budget runs out is told where to extend it, not the dead end', oliviaOwn.some((x) => x.title === 'This month\'s AI budget is used up' && /Extend it on AI > Budgets\./.test(x.message)), oliviaOwn);
     // A company agent: its owners are told, and its limits' alert is claimed so they hear once.
     await spend(bolt.id, 20);
     await lib.evaluateAiBudgets(service, bolt.id);
@@ -550,6 +556,184 @@ async function main() {
     await settle();
     check('report: a usage report stores the person\'s standing after it answers', reported.status < 300 && (await period(ezra.id)) !== null, { reported: reported.body, row: await period(ezra.id) });
     check('report: tokens with no cost are priced (about)', Number((await period(ezra.id))?.used_usd) > 1, await period(ezra.id));
+
+    // ── Slice 2: stopped at 100%, held chat, extend ──
+    const chatLib = await import('../src/lib/chat/app');
+    const inboundLib = await import('../src/lib/chat/inbound');
+    const { statesOf } = await import('../src/lib/api/assistant');
+    const { loadAgentStatus } = await import('../src/lib/api/agent-status');
+    const { resolveMemberAccess } = await import('../src/lib/api/access');
+    const { sweepUnansweredChat } = await import('../src/lib/chat/unanswered');
+    const { chatWait } = await import('../src/lib/chat/app-chat');
+    const { HOLD_WORDS } = await import('../src/lib/assistant');
+    const { enforceRunStart } = await import('../src/lib/api/agent-limits');
+    const v1Extend = await import('../src/app/api/v1/ai-budgets/extend/route');
+    const wsExtend = await import('../src/app/api/workspace/ai-budgets/extend/route');
+    const runsRoute = await import('../src/app/api/v1/agents/runs/route');
+    const taskClaimRoute = await import('../src/app/api/v1/tasks/[id]/claim/route');
+    const chatClaimRoute = await import('../src/app/api/v1/chat/messages/[id]/claim/route');
+    const eventsRoute = await import('../src/app/api/v1/events/route');
+    const v1p = async (handler: (request: NextRequest, context: never) => Promise<Response>, method: string, path: string, apiKey: string, params: Record<string, string>, body?: unknown): Promise<Answer> => {
+      const response = await handler(new NextRequest(`http://localhost${path}`, {
+        method, headers: { 'x-api-key': apiKey, 'content-type': 'application/json' }, ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
+      }), { params: Promise.resolve(params) } as never);
+      return { status: response.status, body: await response.json().catch(() => null) };
+    };
+    const details = (answer: Answer) => answer.body?.error?.details ?? {};
+    const statusOf = async (messageId: string) => (await run<{ status: string; handled_at: string | null }>('SELECT status, handled_at FROM pm.chat_messages WHERE id = $1', [messageId]))[0];
+    await run('UPDATE pm.business_settings SET assistants_enabled = true');
+
+    const pia = await member('Pia', 'member', { login: true });
+    const pax = await member('Pax', 'agent', { delegateOf: pia.id });
+    const paxKey = await key(pax.id, ['tasks.read', 'tasks.manage_assigned', 'projects.read', 'agent_activity.write', 'notifications.manage_own']);
+    const piaPerson = { id: pia.id, access: (await resolveMemberAccess(service, pia.id))!, channel: 'app' as const };
+    const adamPerson = { id: adam.id, access: (await resolveMemberAccess(service, adam.id))!, channel: 'app' as const };
+    await lib.setAiBudget(service, as(olivia, 'owner'), { scope: 'family', member_id: pia.id, monthly_usd: 10 });
+
+    const first = await chatLib.sendAppMessage(service, piaPerson, { agent_id: pax.id, text: 'Draft the weekly note', client_id: randomUUID() });
+    const working = await chatLib.sendAppMessage(service, piaPerson, { agent_id: pax.id, text: 'And the summary', client_id: randomUUID() });
+    // Picked up in a turn already running: a live claim.
+    await run("UPDATE pm.chat_messages SET claimed_at = now(), claim_expires_at = now() + interval '10 minutes' WHERE id = $1", [working.message.id]);
+    check('before 100%: chat goes to the assistant', first.delivery === 'sent' && working.delivery === 'sent', { first, working });
+    await spend(pax.id, 10);
+    await lib.evaluateAiBudgets(service, pax.id);
+    const firstRow = await statusOf(first.message.id);
+    check('100%: chat waiting for the assistant, not picked up, is held', firstRow.status === 'unrouted' && firstRow.handled_at === null, firstRow);
+    check('100%: chat a running turn holds (live claim) is left with it', (await statusOf(working.message.id)).status !== 'unrouted', await statusOf(working.message.id));
+
+    // ── Before a turn ──
+    const before = await loadAgentStatus(service, pax.id);
+    check('before a turn: can_start_work false, skip_reason ai_budget_used_up, ai_budget used up (about)', before.can_start_work === false && before.skip_reason === 'ai_budget_used_up'
+      && before.ai_budget?.state === 'used_up' && before.ai_budget.limit_usd === 10 && before.ai_budget.about === true && before.ai_budget.period_end === end.toISOString(), before);
+    const runStart = await v1p(runsRoute.POST, 'POST', '/api/v1/agents/runs', paxKey, {}, { title: 'Weekly note' });
+    check('run start: 402 ai_budget_used_up with scope, limit, used, period_end and who was told', runStart.status === 402 && reason(runStart) === 'ai_budget_used_up'
+      && details(runStart).scope === 'family' && details(runStart).limit_usd === 10 && details(runStart).used_usd >= 10 && details(runStart).period_end === end.toISOString()
+      && details(runStart).told?.id === olivia.id && details(runStart).told?.name === 'Olivia', runStart.body);
+    const projectId = (await run<{ id: string }>("INSERT INTO pm.projects (name) VALUES ('Budget work') RETURNING id"))[0].id;
+    // A personal assistant reaches what its person reaches.
+    await run('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2), ($1, $3)', [projectId, pax.id, pia.id]);
+    const taskId = (await run<{ id: string }>("INSERT INTO pm.tasks (project_id, title, status, ai_readiness) VALUES ($1, 'Weekly note', 'todo', 'ai_ready') RETURNING id", [projectId]))[0].id;
+    await run('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [taskId, pax.id]);
+    const taskClaim = await v1p(taskClaimRoute.POST, 'POST', `/api/v1/tasks/${taskId}/claim`, paxKey, { id: taskId }, {});
+    check('task claim: 402 ai_budget_used_up, nothing claimed', taskClaim.status === 402 && reason(taskClaim) === 'ai_budget_used_up'
+      && (await run('SELECT claimed_by FROM pm.tasks WHERE id = $1', [taskId]))[0].claimed_by === null, taskClaim.body);
+    const chatClaim = await v1p(chatClaimRoute.POST, 'POST', `/api/v1/chat/messages/${first.message.id}/claim`, paxKey, { id: first.message.id }, {});
+    check('chat claim: 402 ai_budget_used_up', chatClaim.status === 402 && reason(chatClaim) === 'ai_budget_used_up', chatClaim.body);
+    const midTurn = await v1(activities.POST, 'POST', '/api/v1/agent-activities', paxKey, {
+      activity_type: 'usage.recorded', payload: { source_usage_id: `u-${randomUUID()}`, input_tokens: 10, output_tokens: 10, model: 'gpt-5.4', cost_usd: 0.01, recorded_at: new Date().toISOString() },
+    });
+    await settle();
+    check('running turn: its writes still go through (a usage report)', midTurn.status < 300, midTurn.body);
+
+    // ── Holds and notices ──
+    const held = await chatLib.sendAppMessage(service, piaPerson, { agent_id: pax.id, text: 'Are you there?', client_id: randomUUID() });
+    const heldAgain = await chatLib.sendAppMessage(service, piaPerson, { agent_id: pax.id, text: 'Hello?', client_id: randomUUID() });
+    check('held: a new message is held, the line names who was told', held.delivery === 'held' && heldAgain.delivery === 'held'
+      && held.notice === 'This month\'s AI budget is used up. Olivia has been told.', { held, heldAgain });
+    const lines = await run<{ c: string }>("SELECT count(*) AS c FROM pm.chat_messages WHERE direction = 'outbound' AND member_id = $1 AND agent_id = $2 AND text LIKE 'This month%'", [pia.id, pax.id]);
+    check('held: one line per budget per month, however many messages', Number(lines[0].c) === 1, lines);
+    const paxRow = (await run('SELECT * FROM pm.team_members WHERE id = $1', [pax.id]))[0];
+    const paxState = (await statesOf(service, [paxRow])).get(pax.id);
+    check('state: on hold, budget_used_up, with the budget that stops it', paxState?.state === 'on_hold' && paxState.reason === 'budget_used_up' && paxState.budget?.subject_id === pia.id
+      && HOLD_WORDS.budget_used_up.owner === 'Budget used up.', paxState);
+    const piaChats = await chatLib.listAppChats(service, piaPerson);
+    const paxChat = piaChats.chats.find((c) => c.agent.id === pax.id)?.agent;
+    check('app chat: the agent reads AI budget used up, with the line, no Extend for a Member, $5 one tap', paxChat?.state === 'on_hold' && paxChat.state_words === 'AI budget used up'
+      && paxChat.budget?.line === 'This month\'s AI budget is used up. Olivia has been told.' && paxChat.budget.can_extend === false && paxChat.budget.extend_step_usd === 5 && paxChat.budget.subject_id === pia.id, paxChat);
+    const forAdam = paxState?.budget ? chatLib.budgetWaitOf(paxState.budget, { name: 'Pax', kind: 'assistant' }, adamPerson) : null;
+    const forOlivia = paxState?.budget ? chatLib.budgetWaitOf(paxState.budget, { name: 'Pax', kind: 'assistant' }, { ...adamPerson, id: olivia.id }) : null;
+    check('wait: a manager may extend; who was told is left out when it is the reader', forAdam?.can_extend === true && forOlivia?.line === 'This month\'s AI budget is used up.', { forAdam, forOlivia });
+    const wait = paxChat ? chatWait({ messages: [{ from: 'me', status: 'waiting', hold: 'held', at: new Date().toISOString() }], working: false, agent: paxChat, now: Date.now() }) : null;
+    check('wait: under a held message, away for the budget', wait?.kind === 'away' && wait.why === 'budget', wait);
+
+    // The unanswered sweep and the event feed leave held budget chat alone.
+    await run("UPDATE pm.chat_messages SET created_at = now() - interval '10 minutes' WHERE agent_id = $1 AND direction = 'inbound'", [pax.id]);
+    await sweepUnansweredChat(service);
+    const afterSweep = await Promise.all([first.message.id, held.message.id].map(statusOf));
+    check('sweep: held budget chat is never marked unanswered', afterSweep.every((row) => row.status === 'unrouted'), afterSweep);
+    const events = await v1p(eventsRoute.GET, 'GET', '/api/v1/events?types=chat.message', paxKey, {});
+    check('events: the agent polling does not release held budget chat', events.status === 200 && (await statusOf(held.message.id)).status === 'unrouted', { status: events.status, body: events.body, row: await statusOf(held.message.id) });
+    check('deliverHeldChat sends nothing while the budget stops it', (await inboundLib.deliverHeldChat(service, pax.id)) === 0);
+
+    // ── Extend ──
+    const extendBody = { subject_id: pia.id, amount_usd: 5 };
+    const byAgent = await v1(v1Extend.POST, 'POST', '/api/v1/ai-budgets/extend', keys.nova, extendBody);
+    check('extend: an agent\'s key is refused (people_only), even holding the permission', byAgent.status === 403 && reason(byAgent) === 'people_only', byAgent.body);
+    const byMemberKey = await v1(v1Extend.POST, 'POST', '/api/v1/ai-budgets/extend', keys.dana, extendBody);
+    const byMember = await session(wsExtend.POST, 'POST', '/api/workspace/ai-budgets/extend', dana.login, extendBody);
+    check('extend: a Member without the permission is refused (key and app)', byMemberKey.status === 403 && byMember.status === 403, { byMemberKey: byMemberKey.body, byMember: byMember.body });
+    const zero = await v1(v1Extend.POST, 'POST', '/api/v1/ai-budgets/extend', keys.adam, { subject_id: pia.id, amount_usd: 0 });
+    const tooMuch = await v1(v1Extend.POST, 'POST', '/api/v1/ai-budgets/extend', keys.adam, { subject_id: pia.id, amount_usd: 100000.01 });
+    check('extend: 0 and past 100,000 are refused', zero.status >= 400 && zero.status < 500 && tooMuch.status >= 400 && tooMuch.status < 500, { zero: zero.body, tooMuch: tooMuch.body });
+    const extended = await session(wsExtend.POST, 'POST', '/api/workspace/ai-budgets/extend', adam.login, extendBody);
+    await settle();
+    check('extend: +$5 this month, back under 100%, reached cleared', extended.status === 200 && extended.body.data.extended_usd === 5 && extended.body.data.limit_usd === 15
+      && extended.body.data.reached_at === null && extended.body.data.state !== 'used_up' && extended.body.data.extend_step_usd === 5, extended.body);
+    const released = await Promise.all([first.message.id, held.message.id, heldAgain.message.id].map(statusOf));
+    check('extend: held chat goes to the assistant', released.every((row) => row.status === 'pending' || row.status === 'notified'), released);
+    check('extend: the person is told "Your AI budget was extended. Pax is back."', (await notices(pia.id)).some((x) => x.message === 'Your AI budget was extended. Pax is back.'), await notices(pia.id));
+    check('extend: the assistant may start work again', (await loadAgentStatus(service, pax.id)).can_start_work === true && !(await lib.aiBudgetStopOf(service, pax.id)));
+    const extendTrail = await run<Loose>("SELECT team_member_id, before_snapshot, after_snapshot FROM pm.api_audit_log WHERE endpoint = '/api/workspace/ai-budgets/extend' ORDER BY timestamp DESC LIMIT 1");
+    check('extend: audited (who, what was added before and after)', extendTrail[0]?.team_member_id === adam.id && Number(extendTrail[0]?.before_snapshot?.extended_usd) === 0
+      && extendTrail[0]?.after_snapshot?.extended_usd === 5, extendTrail);
+    // Every notice anyone has about Pia's budget, as it stands before the Undo.
+    const piaNotices = async () => run<Loose>("SELECT user_id, title, message, created_at::text AS at, is_read FROM pm.team_member_notifications WHERE entity_id = $1 ORDER BY user_id, created_at", [pia.id]);
+    const beforeUndo = JSON.stringify(await piaNotices());
+    const undo = await v1(v1Extend.POST, 'POST', '/api/v1/ai-budgets/extend', keys.adam, { subject_id: pia.id, amount_usd: -5 });
+    const belowZero = await v1(v1Extend.POST, 'POST', '/api/v1/ai-budgets/extend', keys.adam, { subject_id: pia.id, amount_usd: -5 });
+    check('undo: takes it back to 0, never below (422 below_zero)', undo.status === 200 && undo.body.data.extended_usd === 0 && belowZero.status === 422 && reason(belowZero) === 'below_zero'
+      && Number((await period(pia.id)).extended_usd) === 0, { undo: undo.body, belowZero: belowZero.body });
+    check('undo: used up again, it stops again', !!(await lib.aiBudgetStopOf(service, pax.id)) && (await period(pia.id)).reached_at !== null);
+    check('undo: used up again the same month tells nobody a second time (the person or managers)', JSON.stringify(await piaNotices()) === beforeUndo, { before: JSON.parse(beforeUndo), after: await piaNotices() });
+    // Held again; then Pax is paused on its agent page: an extension sends it nothing until it is back.
+    const whilePaused = await chatLib.sendAppMessage(service, piaPerson, { agent_id: pax.id, text: 'Still there?', client_id: randomUUID() });
+    await run('UPDATE pm.team_members SET agent_paused_at = now() WHERE id = $1', [pax.id]);
+    await lib.extendAiBudget(service, as(adam, 'admin'), { subject_id: pia.id, amount_usd: 5 });
+    check('extend: an assistant paused for another reason keeps what was held', whilePaused.delivery === 'held' && (await statusOf(whilePaused.message.id)).status === 'unrouted', { whilePaused, row: await statusOf(whilePaused.message.id) });
+    await run('UPDATE pm.team_members SET agent_paused_at = NULL WHERE id = $1', [pax.id]);
+    await lib.extendAiBudget(service, as(adam, 'admin'), { subject_id: pia.id, amount_usd: -5 });
+    const noBudget = await v1(v1Extend.POST, 'POST', '/api/v1/ai-budgets/extend', keys.adam, { subject_id: gil.id, amount_usd: 5 });
+    check('extend: someone no budget applies to is 422 no_budget', noBudget.status === 422 && reason(noBudget) === 'no_budget', noBudget.body);
+    await lib.extendAiBudget(service, as(adam, 'admin'), { subject_id: pia.id, amount_usd: 5 });
+    // Next month starts from the monthly amount: what was added lasted this month.
+    const nextMonth = new Date(end.getTime() + 24 * 3600_000);
+    await lib.evaluateAiBudgetsFor(service, { personIds: [pia.id] }, nextMonth);
+    const nextRow = (await run<Loose>('SELECT extended_usd, reached_at FROM pm.ai_budget_periods WHERE subject_id = $1 AND period_start = $2', [pia.id, end.toISOString()]))[0];
+    check('next month: fresh, nothing added, nothing stopped', nextRow && Number(nextRow.extended_usd) === 0 && nextRow.reached_at === null
+      && (await lib.aiBudgetStopsOf(service, [{ id: pax.id, delegate_of: pia.id }], nextMonth)).size === 0 && Number((await period(pia.id)).extended_usd) === 5, nextRow);
+    await run('DELETE FROM pm.ai_budget_periods WHERE period_start >= $1', [end.toISOString()]);
+
+    // ── A company agent's own budget: held the same way, and extending it lifts its limits' hard stop ──
+    const cog = await member('Cog', 'agent');
+    await run('INSERT INTO pm.agent_owners (agent_id, member_id) VALUES ($1, $2)', [cog.id, adam.id]);
+    await lib.setAiBudget(service, as(adam, 'admin'), { scope: 'member', member_id: cog.id, monthly_usd: 5 });
+    await spend(cog.id, 5);
+    await lib.evaluateAiBudgets(service, cog.id);
+    let hardStop: Loose = null;
+    try { await enforceRunStart(service, cog.id); } catch (error) { hardStop = error; }
+    const cogStop = await lib.aiBudgetStopOf(service, cog.id);
+    check('company agent: used up, its limits\' hard stop and the budget stop both apply', hardStop?.details?.reason === 'budget_exceeded' && cogStop?.scope === 'member', { hardStop: hardStop?.details, cogStop });
+    const cogRow = (await run('SELECT * FROM pm.team_members WHERE id = $1', [cog.id]))[0];
+    const cogState = (await statesOf(service, [cogRow])).get(cog.id);
+    const cogWords = cogStop ? await inboundLib.budgetHoldWords(service, cogStop, { agentName: 'Cog', company: true, readerId: dana.id }) : '';
+    const cogManager = cogStop ? await inboundLib.budgetHoldWords(service, cogStop, { agentName: 'Cog', company: true, readerId: olivia.id, appUrl: APP }) : '';
+    check('company agent: on hold for its budget, "Cog\'s AI budget for this month is used up. Adam has been told."', cogState?.reason === 'budget_used_up'
+      && cogWords === 'Cog\'s AI budget for this month is used up. Adam has been told.', { cogState, cogWords });
+    check('company agent: in a chat app a manager also gets where to extend it', cogManager.includes(`${APP}/ai?tab=budgets&subject=${cog.id}`) && cogManager.startsWith('Cog\'s AI budget'), cogManager);
+    await lib.extendAiBudget(service, as(adam, 'admin'), { subject_id: cog.id, amount_usd: 5 });
+    let afterExtend: Loose = null;
+    try { await enforceRunStart(service, cog.id); } catch (error) { afterExtend = error; }
+    check('company agent: extending its own budget lifts its limits\' hard stop too', afterExtend === null && !(await lib.aiBudgetStopOf(service, cog.id)), afterExtend?.details);
+    // Held chat for a company agent goes first when the next message reaches it (Cog has no key, so the extension itself sent nothing).
+    await run(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'agents.act_for', 'api', 'allow')`, [cog.id]);
+    const danaPerson = { id: dana.id, access: (await resolveMemberAccess(service, dana.id))!, channel: 'app' as const };
+    await lib.extendAiBudget(service, as(adam, 'admin'), { subject_id: cog.id, amount_usd: -5 });
+    const cogHeld = await chatLib.sendAppMessage(service, danaPerson, { agent_id: cog.id, text: 'Report please', client_id: randomUUID() });
+    await lib.extendAiBudget(service, as(adam, 'admin'), { subject_id: cog.id, amount_usd: 5 });
+    const cogStill = (await statusOf(cogHeld.message.id)).status;
+    const cogNext = await chatLib.sendAppMessage(service, danaPerson, { agent_id: cog.id, text: 'And the numbers', client_id: randomUUID() });
+    check('company agent: held while used up, sent first when the next message reaches it', cogHeld.delivery === 'held' && cogStill === 'unrouted' && cogNext.delivery === 'sent'
+      && ['pending', 'notified'].includes((await statusOf(cogHeld.message.id)).status), { cogHeld: cogHeld.delivery, cogStill, cogNext: cogNext.delivery, row: await statusOf(cogHeld.message.id) });
   } finally {
     await server.close();
     await db.close();
