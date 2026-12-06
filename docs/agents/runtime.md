@@ -124,6 +124,17 @@ A company chat request from a person needs a pass to act for them (`act_for_requ
 
 `instance_id` (optional, additive) names this runtime, the same on every beat. One live runtime runs on a key: while the accepted one has beaten in the last 3 minutes, a beat from another instance answers `409 runtime_already_connected` with `last_seen_at`, and the AI server card warns "Another server is using this key". Send the same id as the `X-Runtime-Instance` header on collect and rotate: from another instance they get the same `409`. The other instance takes over on its own once the accepted one has been quiet for 3 minutes, or at once when an Owner chooses **Move to this server** on the card (`POST /api/v1/ai-server/keys/{id}/move-runtime`, MCP `move_ai_server_runtime`). Two runtimes on one key would otherwise take each other's agent keys in turn.
 
+### Down alert
+
+The app watches the heartbeat every 2 minutes (`pm.ai_server_watch`, pg_cron `pm-ai-server-watch`). When an AI server key's runtime has sent no heartbeat for more than 10 minutes (10 missed beats, which rides out a restart or an image pull), the AI server is down:
+
+- Every active Owner, and every person who manages agents, gets one notice: "Your AI server stopped responding". Owners' notice opens AI > Setup; the others' opens AI.
+- Owners also see it in Needs you, with **Open AI server**, until it is back. It cannot be snoozed.
+- The AI server card says "Stopped responding 14 min ago" and shows Needs a fix.
+- `GET /api/v1/ai-server/status` (MCP `get_ai_server_status`) gives the key's heartbeat a `down_since`: its last beat. It is null again as soon as a beat arrives.
+
+A beat in the last 3 minutes means it is back: one more notice, "Your AI server is back", only if the first one went out. Each outage is told once. Only the AI server key heard from most recently is watched, so a key left behind when you moved to a new one is never down. Nothing is told for a key that never sent a heartbeat, a revoked or paused key, an outage first seen more than a day after its last beat, or while AI agents is switched off.
+
 ### 9. Pause and retire
 
 - **Paused** (`paused: true`): nothing is handed to it, and its leases answer `423 AGENT_PAUSED`. Keep its key and wait.

@@ -1,4 +1,5 @@
 import { ASSISTANTS_DOCS_URL } from '@/lib/assistant';
+import { formatAgo, formatDateTime, formatDay, formatTime } from '@/lib/time-format';
 
 /**
  * The AI server (the agent runtime): what it is, the key it runs on, the two
@@ -139,6 +140,12 @@ export interface AiServerHeartbeat {
   instance_id?: string | null;
   /** Another runtime refused on this key in the last few minutes: the card offers Move to this server. */
   rival?: { instance_id: string; seen_at: string } | null;
+  /**
+   * Since when the AI server stopped responding (its last beat), while the
+   * down alert holds (pm.ai_server_watch: more than 10 minutes without a
+   * beat); null otherwise.
+   */
+  down_since?: string | null;
 }
 
 /** GET /api/workspace/ai-server and GET /api/v1/ai-server/status. */
@@ -166,6 +173,44 @@ export interface AiServerView {
 
 /** A heartbeat older than this reads as the runtime not reaching the app. */
 export const HEARTBEAT_STALE_SECONDS = 180;
+
+/** Seconds without a heartbeat before the AI server counts as down and people are told (pm.ai_server_watch). */
+export const AI_SERVER_DOWN_SECONDS = 600;
+
+/**
+ * Which key's outage counts, and since when (pm.ai_server_watch's rules, read
+ * at once): only the key heard from most recently among the watched ones
+ * (not paused), only while the watch's mark holds, and only while its last
+ * beat is older than HEARTBEAT_STALE_SECONDS, so a server that is back reads
+ * as back before the next watch clears the mark. Answers each key's
+ * down_since (null for every other key).
+ */
+export function aiServerDownByKey(
+  beats: readonly { api_key_id: string; reported_at: string; watched: boolean }[],
+  marks: ReadonlyMap<string, string>,
+  now: Date = new Date(),
+): Map<string, string | null> {
+  const newest = beats.filter((beat) => beat.watched)
+    .sort((a, b) => new Date(b.reported_at).getTime() - new Date(a.reported_at).getTime())[0] ?? null;
+  return new Map(beats.map((beat) => [beat.api_key_id,
+    beat === newest && marks.has(beat.api_key_id) && now.getTime() - new Date(beat.reported_at).getTime() > HEARTBEAT_STALE_SECONDS * 1000
+      ? marks.get(beat.api_key_id)! : null]));
+}
+
+/** Since when the AI server stopped responding, while the down alert holds: the newest heartbeat's down_since. */
+export function aiServerDownSince(view: Pick<AiServerView, 'heartbeat'> | null | undefined): string | null {
+  return view?.heartbeat?.down_since ?? null;
+}
+
+/** The AI server card's line while it is down: "Stopped responding 14 min ago. Assistants and agents are not answering." */
+export function aiServerDownLine(downSince: string, now: Date = new Date()): string {
+  return `Stopped responding ${formatAgo(downSince, { now, midSentence: true })}. Assistants and agents are not answering.`;
+}
+
+/** The Needs you row's meta: "Since 2:05 PM" today, "Since Nov 26, 2:05 PM" before. */
+export function aiServerDownSinceWords(downSince: string, now: Date = new Date()): string {
+  return `Since ${formatDay(downSince, now) === formatDay(now, now) ? formatTime(downSince) : formatDateTime(downSince, now)}`;
+}
 
 export function heartbeatFresh(heartbeat: AiServerHeartbeat | null, now: Date = new Date()): boolean {
   return !!heartbeat && now.getTime() - new Date(heartbeat.reported_at).getTime() <= HEARTBEAT_STALE_SECONDS * 1000;

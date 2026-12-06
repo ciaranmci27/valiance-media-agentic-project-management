@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { Check, CheckCircle2, Clock, Eye, GitMerge, Lightbulb, Mail, MessageSquareWarning, MoreHorizontal, Send, X, Zap } from 'lucide-react';
+import { Check, CheckCircle2, Clock, Eye, GitMerge, Lightbulb, Mail, MessageSquareWarning, MoreHorizontal, Send, Server, X, Zap } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -19,6 +19,7 @@ import { Textarea } from '@/components/ui/inputs/Textarea';
 import type { AssistantDraft } from '@/lib/assistant';
 import { timeAgo } from '@/lib/task-times';
 import { formatDateTime, formatFull } from '@/lib/time-format';
+import { aiServerDownSinceWords } from '@/lib/ai-server';
 import { SNOOZE_CHOICES, snoozeUntil, type SnoozeChoice, type SnoozeKind } from '@/lib/notifications';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { Button } from '@/components/ui/Button';
@@ -62,6 +63,7 @@ type Row = HubItem & (
   | { kind: 'merge' | 'review'; payload: { review: AgentNeedsYou['inReview'][number] } }
   | { kind: 'suggestion'; payload: { suggestion: AgentNeedsYou['pendingSuggestions'][number] } }
   | { kind: 'draft'; payload: { draft: AssistantDraft } }
+  | { kind: 'ai_server'; payload: { since: string } }
 );
 
 /** The rows behind the items, in the items' order; an item whose source is gone is left out. */
@@ -92,11 +94,13 @@ function rowsOf(items: HubItem[], needs: AgentNeedsYou, drafts: AssistantDraft[]
         const draft = drafts.find((d) => d.id === id);
         return draft ? [{ ...item, kind: 'draft', payload: { draft } }] : [];
       }
+      case 'ai_server':
+        return needs.aiServer ? [{ ...item, kind: 'ai_server', payload: { since: needs.aiServer.since } }] : [];
     }
   });
 }
 
-/** What snoozing a row hides: its question, its task or its suggestion; a reply draft has nothing to snooze. */
+/** What snoozing a row hides: its question, its task or its suggestion; a reply draft has nothing to snooze, and the AI server being down leaves on its own when it is back. */
 function snoozeTarget(row: Row): { kind: SnoozeKind; id: string } | null {
   switch (row.kind) {
     case 'question':
@@ -234,7 +238,8 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
 
   const avatarOf = (agentId: string | null, fallback: ReactNode) => {
     const agent = agentId ? memberById.get(agentId) : undefined;
-    return agent ? <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar || null} size="sm" /> : <span className="mt-1.5 flex w-8 flex-shrink-0 justify-center">{fallback}</span>;
+    // A row no agent raised (the AI server, an unknown agent) keeps its icon in the same 28px slot, so every title lines up.
+    return agent ? <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar || null} size="sm" /> : <span className="flex h-7 w-7 flex-none items-center justify-center self-start">{fallback}</span>;
   };
 
   /**
@@ -247,6 +252,8 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
   const decisionRow = (row: Row, opts: {
     icon: ReactNode; title: string; context: string; taskId?: string | null; taskTitle?: string | null; unblocks?: boolean;
     projectId?: string | null; action: ReactNode; details?: string | null; below?: ReactNode;
+    /** The meta line in place of who asked and how long it waited (a row no agent raised). */
+    meta?: ReactNode;
   }) => {
     const menu = snoozeMenu(row);
     const agent = row.agentId ? memberById.get(row.agentId) : undefined;
@@ -267,6 +274,7 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
         <div className="min-w-0 flex-1">
           <p className={`break-words text-sm font-medium text-white ${open ? 'whitespace-pre-wrap' : 'line-clamp-2'}`} title={open ? undefined : opts.title}>{opts.title}</p>
           <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-zinc-500">
+            {opts.meta ?? <>
             <span className="flex-shrink-0 font-medium text-zinc-300">{agent?.name ?? 'An agent'}</span>
             <span className="text-zinc-600" aria-hidden="true">·</span>
             <span className="flex-shrink-0">{opts.context}</span>
@@ -282,6 +290,7 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
               </>
             )}
             {project && <><span className="text-zinc-600" aria-hidden="true">·</span><span className="truncate">{project.name}</span></>}
+            </>}
           </p>
           {opts.details && open && <p id={detailsId} className="mt-1 whitespace-pre-wrap break-words text-sm text-zinc-300">{opts.details}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2">{actions}</div>
@@ -294,6 +303,17 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
 
   const renderRow = (row: Row) => {
     switch (row.kind) {
+      case 'ai_server': {
+        // An Owner's only: nothing on the AI server answers until it is back. Not snoozable; it leaves when the server beats again.
+        const since = row.payload.since;
+        return decisionRow(row, {
+          icon: <Server size={16} className="text-red-300" aria-hidden="true" />,
+          title: 'Your AI server stopped responding',
+          context: '',
+          meta: <time dateTime={since} title={formatFull(since)} className="flex-shrink-0 tabular-nums">{aiServerDownSinceWords(since)}</time>,
+          action: <Button size="sm" href="/ai?tab=setup#ai-server">Open AI server</Button>,
+        });
+      }
       case 'approval':
       case 'question': {
         const question = row.payload.question;

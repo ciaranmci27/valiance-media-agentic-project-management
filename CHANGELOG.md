@@ -9,6 +9,15 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.94 (2026-12-05)
+
+### Added
+- **AI server down alert.** When the AI server stops sending its heartbeat for 10 minutes, Owners and everyone who manages agents are told once ("Your AI server stopped responding"), and once more when it is back. Owners also get a Needs you item, "Open AI server", until it answers again. The AI server card says how long ago it stopped. Only the AI server key heard from most recently counts, so a replaced key that was never revoked raises no alarm.
+- API and MCP: `GET /api/v1/ai-server/status` (`get_ai_server_status`) gains `down_since` on each key's heartbeat.
+
+### Database
+- 20261206900000_ai_server_backups_and_watch.sql (also adds the private backups bucket and table that AI server backups will use)
+
 ## 2.0.93 (2026-12-05)
 
 ### Added

@@ -117,9 +117,12 @@ function RadarPageContent() {
   const needsYou = needsState.items;
   // Stuck agent work and agent work to review draw as the one Needs you row
   // (the AI home's, the bell's, the page's): Reply, Answer, Review changes in place.
+  // So does an Owner's AI server that stopped responding.
   const hubRows = useMemo(() => {
     const here = new Set(needsYou.flatMap((item) => (['blocked', 'merge', 'review'].includes(item.kind) && item.task ? [item.task.id] : [])));
-    return companyHubItems(needsState.agents).filter((row) => ['blocked', 'merge', 'review'].includes(row.kind) && !!row.taskId && here.has(row.taskId));
+    const serverDown = needsYou.some((item) => item.kind === 'ai_server');
+    return companyHubItems(needsState.agents).filter((row) => (row.kind === 'ai_server' && serverDown)
+      || (['blocked', 'merge', 'review'].includes(row.kind) && !!row.taskId && here.has(row.taskId)));
   }, [needsYou, needsState.agents]);
   const hubTaskIds = useMemo(() => new Set(hubRows.map((row) => row.taskId)), [hubRows]);
   // Who asked, by face, as on every Needs you row.
@@ -279,8 +282,8 @@ function RadarPageContent() {
   };
 
   const needsYouFlag = (item: NeedsYouItem): Flag | null => {
-    // Suggestions render in their own band, questions as their own rows.
-    if (item.kind === 'suggestions' || item.kind === 'question' || !item.task) return null;
+    // Suggestions render in their own band, questions and the AI server as their own rows.
+    if (item.kind === 'suggestions' || item.kind === 'question' || item.kind === 'ai_server' || !item.task) return null;
     const task = item.task;
     // Drawn as a Needs you row above (agent work); only a person's own review or due task is a task row here.
     if (item.kind !== 'due' && hubTaskIds.has(task.id)) return null;

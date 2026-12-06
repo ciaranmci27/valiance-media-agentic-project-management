@@ -111,7 +111,7 @@ import { parseDateOnly } from '@/lib/date-utils';
 import type { QuestionView } from '@/lib/questions';
 
 export interface NeedsYouItem {
-  kind: 'question' | 'blocked' | 'merge' | 'review' | 'due' | 'suggestions';
+  kind: 'question' | 'blocked' | 'merge' | 'review' | 'due' | 'suggestions' | 'ai_server';
   task?: Task;
   lane?: TaskLane;
   count?: number;
@@ -128,7 +128,7 @@ export interface NeedsYouItem {
   agentId?: string;
   /** blocked only: the agent's blocked comment on the task, when that is how it said so. */
   commentId?: string;
-  /** When it started waiting on a person, when known (the block, the comment). */
+  /** When it started waiting on a person, when known (the block, the comment; ai_server: its last heartbeat). */
   since?: string;
 }
 
@@ -244,6 +244,12 @@ export function computeNeedsYou(input: {
    * while they load or when they are a slice.
    */
   placesLoaded?: boolean;
+  /**
+   * The AI server, for an Owner only (the one who can open AI > Setup):
+   * down_since while it stopped responding (pm.ai_server_watch). Left out
+   * for everyone else.
+   */
+  aiServer?: { down_since: string | null } | null;
 }): NeedsYouItem[] {
   const { tasks, suggestions, projects, teamMemberId, includeSuggestions, oversight, agentActivity = [], blockedRuns = [], blockedComments = [], placesLoaded = false } = input;
   const questions = placesLoaded
@@ -261,6 +267,11 @@ export function computeNeedsYou(input: {
   const items: NeedsYouItem[] = [];
   const today = new Date();
   today.setHours(23, 59, 59, 999);
+
+  // The AI server stopped responding: nothing an assistant or agent does
+  // works until it is back, so it outranks everything. Not snoozable: it
+  // leaves on its own when the server is back.
+  if (input.aiServer?.down_since) items.push({ kind: 'ai_server', since: input.aiServer.down_since });
 
   // Questions asked to you come first: whoever asked is waiting on the
   // answer, and each is one action (answer it in place). One row per question.

@@ -139,12 +139,35 @@ export function AiHomePage() {
     page: null,
   }), [setPlace]);
 
-  // A link to a section (#connect-ai, #chat-connections) scrolls there once its part has drawn.
+  // A link to a section (#connect-ai, #chat-connections, #ai-server) scrolls
+  // there as soon as its part has drawn, then follows it while the cards above
+  // load and push it down: each time the section moves, it scrolls again. Up
+  // to 6 seconds, and never after the person scrolls on their own.
   useEffect(() => {
     const id = window.location.hash.slice(1);
     if (!id || !active) return;
-    const timer = window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }), 150);
-    return () => window.clearTimeout(timer);
+    let placed: number | null = null;
+    let tries = 0;
+    const stop = () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      tries += 1;
+      if (tries > 60) { stop(); return; }
+      const target = document.getElementById(id);
+      if (!target) return;
+      const top = target.getBoundingClientRect().top + window.scrollY;
+      // Scroll again whenever it moved, or the first scroll could not reach it yet.
+      if (placed === null || top !== placed || Math.abs(target.getBoundingClientRect().top) > 32) {
+        target.scrollIntoView({ block: 'start' });
+        placed = target.getBoundingClientRect().top + window.scrollY;
+      }
+    }, 100);
+    window.addEventListener('wheel', stop, { once: true, passive: true });
+    window.addEventListener('touchmove', stop, { once: true, passive: true });
+    return () => {
+      stop();
+      window.removeEventListener('wheel', stop);
+      window.removeEventListener('touchmove', stop);
+    };
   }, [active]);
 
   // Each part and view stays mounted once opened (filters and scroll survive a switch).

@@ -539,7 +539,7 @@ export function blockedCommentSignals(tasks: Task[], team: Pick<TeamMember, 'id'
   return out.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
-export type HubKind = 'question' | 'approval' | 'blocked' | 'merge' | 'review' | 'suggestion' | 'draft';
+export type HubKind = 'ai_server' | 'question' | 'approval' | 'blocked' | 'merge' | 'review' | 'suggestion' | 'draft';
 
 /** One thing waiting on the person, keyed so the same thing is counted once wherever it shows. */
 export interface HubItem {
@@ -551,14 +551,17 @@ export interface HubItem {
   taskId: string | null;
 }
 
-/** Stuck work first (it holds everything behind it), then decisions, then work to check, then ideas; longest waiting first in each. */
+/** The AI server down first (nothing works until it is back), then stuck work (it holds everything behind it), then decisions, then work to check, then ideas; longest waiting first in each. */
 const KIND_RANK: Record<HubKind, number> = {
-  blocked: 0, approval: 1, question: 1, merge: 2, review: 2, draft: 2, suggestion: 3,
+  ai_server: -1, blocked: 0, approval: 1, question: 1, merge: 2, review: 2, draft: 2, suggestion: 3,
 };
 
 export function hubOrder<T extends HubItem>(items: T[]): T[] {
   return [...items].sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || (a.at < b.at ? -1 : a.at > b.at ? 1 : 0) || (a.key < b.key ? -1 : 1));
 }
+
+/** The one Needs you row for the AI server being down (its key, counted once wherever it shows). */
+export const AI_SERVER_HUB_KEY = 'a:server';
 
 /**
  * Company AI's Needs you: everything agents wait on people for that this
@@ -573,6 +576,7 @@ export function companyHubItems(needs: AgentNeedsYou, options: { personRequests?
     ...needs.blocked.map((b): HubItem => ({ key: `b:${b.task.id}`, kind: 'blocked', at: b.since ?? b.task.updated_at, agentId: b.agentId, taskId: b.task.id })),
     ...needs.inReview.map((r): HubItem => ({ key: `r:${r.task.id}`, kind: r.reviewerVerdict !== undefined ? 'merge' : 'review', at: r.task.updated_at, agentId: r.agentId || null, taskId: r.task.id })),
     ...needs.pendingSuggestions.map((s): HubItem => ({ key: `s:${s.id}`, kind: 'suggestion', at: s.created_at, agentId: s.proposed_by, taskId: null })),
+    ...(needs.aiServer ? [{ key: AI_SERVER_HUB_KEY, kind: 'ai_server' as const, at: needs.aiServer.since, agentId: null, taskId: null }] : []),
   ]);
 }
 
@@ -627,6 +631,7 @@ export function needsSummary(items: readonly Pick<HubItem, 'kind'>[]): string | 
   const decisions = count(['question', 'approval']);
   const check = count(['merge', 'review', 'draft']);
   const ideas = count(['suggestion']);
+  if (count(['ai_server'])) parts.push('AI server not responding');
   if (stuck) parts.push(`${stuck} stuck`);
   if (decisions) parts.push(`${decisions} ${decisions === 1 ? 'decision' : 'decisions'}`);
   if (check) parts.push(`${check} to check`);

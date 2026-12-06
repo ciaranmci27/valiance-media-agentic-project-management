@@ -2788,7 +2788,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_ai_server_status',
     lead: 'Read whether the AI server is connected and working.',
-    detail: "An Owner's only. The AI server runs every assistant and every company agent set to run on it. Answers app_version (the standard runtime's image tag), its keys (never a secret) each with its last heartbeat (version, provider, provider_ready, feed_connected, agents_hosted, chat_workers, errors, reported_at), the newest heartbeat, the agents it runs ({ total, assistants, company, needs_key }) and how many hold a key it collected. A heartbeat older than 3 minutes means the runtime stopped reaching the app. Making the AI server key is app only (AI > Setup > AI server): it is a secret that never passes through an agent.",
+    detail: "An Owner's only. The AI server runs every assistant and every company agent set to run on it. Answers app_version (the standard runtime's image tag), its keys (never a secret) each with its last heartbeat (version, provider, provider_ready, feed_connected, agents_hosted, chat_workers, errors, reported_at, and down_since: since when it stopped responding while the down alert holds, more than 10 minutes without a beat, else null), the newest heartbeat, the agents it runs ({ total, assistants, company, needs_key }) and how many hold a key it collected. A heartbeat older than 3 minutes means the runtime stopped reaching the app. Making the AI server key is app only (AI > Setup > AI server): it is a secret that never passes through an agent.",
     input: z.object({}).strict(),
     permission: 'api_keys.manage_all',
     module: 'agents',

@@ -180,7 +180,7 @@ export function AiServerCard() {
       <Card
         title="AI server"
         icon={<Server />}
-        id="ai-server"
+        id="ai-server-card"
         description="The server that runs your agents and assistants. This app keeps their work and settings; your AI server runs the AI."
         bodyClassName="pb-1"
       >

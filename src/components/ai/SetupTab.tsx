@@ -53,7 +53,11 @@ export function SetupTab() {
           </div>
         </>
       )}
-      {agentsOn && <AiServerCard />}
+      {agentsOn && (
+        <div id="ai-server" className="scroll-mt-6">
+          <AiServerCard />
+        </div>
+      )}
       {agentsOn && (
         <div id="chat-connections" className="scroll-mt-6">
           <ChatConnectionsSection />

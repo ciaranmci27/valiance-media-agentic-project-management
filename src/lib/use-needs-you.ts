@@ -4,9 +4,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { hasPermission } from '@/lib/access-control';
-import { useRead } from '@/lib/query-cache';
-import { blockedCommentsRead, mySnoozesRead, useBlockedRuns, useOpenQuestions } from '@/lib/reads';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { useRead, warmRead } from '@/lib/query-cache';
+import { aiServerRead, blockedCommentsRead, mySnoozesRead, useBlockedRuns, useOpenQuestions } from '@/lib/reads';
 import { computeNeedsYou, type BlockedCommentSignal, type NeedsYouItem } from '@/lib/autonomy';
 import { buildAgentNeedsYou, type AgentNeedsYou } from '@/lib/agents-tab';
 import { blockedCommentSignals } from '@/lib/ai-home';
@@ -48,6 +48,16 @@ export function useNeedsYou(): NeedsYou {
   const blockedRead = useRead(teamMemberId && !isDemoMode ? blockedCommentsRead() : null).data ?? NO_BLOCKED;
   const blockedComments = useMemo(() => (isDemoMode ? blockedCommentSignals(tasks, team) : blockedRead), [isDemoMode, tasks, team, blockedRead]);
   const oversight = hasPermission(access, 'agents.manage');
+  // The AI server, for an Owner (the one who can open AI > Setup): whether
+  // it stopped responding. Read again when the window regains focus.
+  const watchServer = !isDemoMode && access?.role === 'owner' && isModuleEnabled(access, 'agents');
+  const aiServerDownSince = useRead(watchServer ? aiServerRead : null).data?.heartbeat?.down_since ?? null;
+  useEffect(() => {
+    if (!watchServer) return;
+    const onFocus = () => void warmRead(aiServerRead);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [watchServer]);
 
   // The moment snoozes are judged at; moved on when the next one wakes.
   const [now, setNow] = useState(() => Date.now());
@@ -73,7 +83,8 @@ export function useNeedsYou(): NeedsYou {
     // longer in it went to Trash: it leaves every count at once.
     // A failed tasks or projects read is not proof anything went to Trash.
     placesLoaded: !loading && !loadErrors.includes('tasks') && !loadErrors.includes('projects'),
-  }), [tasks, taskSuggestions, projects, teamMemberId, oversight, agentActivity, questions, blockedRuns, blockedComments, loading, loadErrors]);
+    aiServer: watchServer ? { down_since: aiServerDownSince } : null,
+  }), [tasks, taskSuggestions, projects, teamMemberId, oversight, agentActivity, questions, blockedRuns, blockedComments, loading, loadErrors, watchServer, aiServerDownSince]);
 
   return useMemo(() => {
     const hidden = activeSnoozes(snoozes, now);

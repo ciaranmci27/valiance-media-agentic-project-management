@@ -79,6 +79,8 @@ export interface AgentNeedsYou {
   suggestions: number;
   /** Those suggestions, newest first. */
   pendingSuggestions: TaskSuggestion[];
+  /** The AI server stopped responding (an Owner's only): since its last heartbeat. */
+  aiServer?: { since: string } | null;
   /** Everything above: the tab's count. */
   total: number;
 }
@@ -169,13 +171,17 @@ export function buildAgentNeedsYou(input: {
   const pendingSuggestions = pendingSuggestionsInReach(input.suggestions, input.projects);
   const suggestions = pendingSuggestions.length;
 
+  const down = input.needsYou.find((item) => item.kind === 'ai_server' && item.since);
+  const aiServer = down?.since ? { since: down.since } : null;
+
   return {
     questions,
     blocked,
     inReview,
     suggestions,
     pendingSuggestions,
-    total: questions.length + blocked.length + inReview.length + suggestions,
+    aiServer,
+    total: questions.length + blocked.length + inReview.length + suggestions + (aiServer ? 1 : 0),
   };
 }
 

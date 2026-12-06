@@ -118,6 +118,7 @@ export function notificationCategoryOf(entityType: string | null | undefined, ti
       if (title.endsWith(' spent its budget')) return 'agent_budget';
       if (title.includes('assistant is ')) return 'assistant_alert';
       return 'member';
+    case 'ai_server': return title.endsWith(' is back') ? 'agent_back' : 'agent_offline';
     case 'invoice': return 'invoice_drafts';
     case 'reminder': return 'reminder';
     case 'schedule': return 'schedule_paused';
@@ -410,6 +411,8 @@ export function agentNeedsYouWithoutSnoozed(needs: AgentNeedsYou, hidden: Readon
     inReview,
     suggestions: pendingSuggestions.length,
     pendingSuggestions,
-    total: questions.length + blocked.length + inReview.length + pendingSuggestions.length,
+    // The AI server being down is never snoozed: it leaves when the server is back.
+    aiServer: needs.aiServer ?? null,
+    total: questions.length + blocked.length + inReview.length + pendingSuggestions.length + (needs.aiServer ? 1 : 0),
   };
 }

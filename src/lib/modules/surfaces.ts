@@ -166,8 +166,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'event_feed', 'event_feed_state', 'event_feed_waits',
       // The workers behind an agent (a pool), and chat conversations its workers lease.
       'agent_instances', 'chat_conversations',
-      // An AI server's heartbeats and the usage it collects for its hosted agents.
-      'ai_server_heartbeats', 'ai_server_collects',
+      // An AI server's heartbeats, the key collects in progress, and its encrypted backups.
+      'ai_server_heartbeats', 'ai_server_collects', 'ai_server_backups',
       // Chat with agents in the app: each person's timeline per agent, their chat settings,
       // and the queue of chat files to delete.
       'chat_timelines', 'app_chat_settings', 'chat_file_deletions',

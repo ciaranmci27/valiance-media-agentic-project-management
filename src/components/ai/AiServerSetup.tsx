@@ -10,7 +10,7 @@ import { TextInput } from '@/components/ui/inputs/TextInput';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
 import {
-  agentRuntimeImage, AI_SERVER_DOCS_URL, AI_SERVER_KEY_CAN, AI_SERVER_KEY_CANNOT, aiServerWorking, liveChecks, pmUrlFrom, RUNTIME_PROVIDERS,
+  agentRuntimeImage, AI_SERVER_DOCS_URL, AI_SERVER_KEY_CAN, AI_SERVER_KEY_CANNOT, aiServerDownLine, aiServerDownSince, aiServerWorking, liveChecks, pmUrlFrom, RUNTIME_PROVIDERS,
   runtimeCommands, runtimeComposeFile, runtimeEnvFile, type AiServerView, type LiveCheck, type RuntimeProvider,
 } from '@/lib/ai-server';
 import { invalidateTables } from '@/lib/query-cache';
@@ -268,6 +268,9 @@ function CheckRow({ check }: { check: LiveCheck }) {
 
 /** The AI server's one health line on the card, once set up: Connected, Waiting or Needs a fix, and why. */
 export function aiServerHealth(view: AiServerView | null): { status: 'connected' | 'waiting' | 'problem'; line: string } {
+  // Down (the alert people were told about): said plainly, before any check.
+  const downSince = aiServerDownSince(view);
+  if (downSince) return { status: 'problem', line: aiServerDownLine(downSince) };
   const checks = liveChecks(view, null);
   if (aiServerWorking(checks)) {
     const beat = view?.heartbeat;

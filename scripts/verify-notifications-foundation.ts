@@ -137,7 +137,7 @@ async function migrationChecks() {
     ['project', none, '"Site" was updated', null], ['member', none, 'Scout stopped responding', null], ['member', none, 'Scout is back', null],
     ['member', none, 'Scout spent its budget', null], ['member', none, "Mia's assistant is not working", null], ['member', none, 'Priya joined', null],
     ['invoice', none, 'Ready to review and send', null], ['reminder', none, 'Reminder', null], ['schedule', none, 'A schedule paused', null],
-    ['webhook', none, 'Webhook X keeps failing', null], ['task', none, 'New comment on "X"', null], [null, null, 'Hello', null],
+    ['webhook', none, 'Webhook X keeps failing', null], ['ai_server', none, 'Your AI server stopped responding', null], ['ai_server', none, 'Your AI server is back', null], ['task', none, 'New comment on "X"', null], [null, null, 'Hello', null],
   ];
   const sql = await fq<{ c: string }>(`SELECT pm.notification_category(e, i, t) AS c FROM unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS s(e, i, t, n) ORDER BY n`,
     [samples.map(([e]) => e), samples.map(([, i]) => i), samples.map(([, , t]) => t)]);

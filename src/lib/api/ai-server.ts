@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { API_ENDPOINT_PERMISSION_SET, apiScopesFor, isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { findAgentTemplate } from '@/lib/agent-templates';
-import { AI_SERVER_KEY_NEVER, AI_SERVER_ROUTE_PERMISSIONS, HEARTBEAT_STALE_SECONDS, type AiServerHeartbeat, type AiServerView } from '@/lib/ai-server';
+import { aiServerDownByKey, AI_SERVER_KEY_NEVER, AI_SERVER_ROUTE_PERMISSIONS, HEARTBEAT_STALE_SECONDS, type AiServerHeartbeat, type AiServerView } from '@/lib/ai-server';
 import { currentVersion } from '@/lib/updates/config';
 import { API_KEY_COLUMNS } from '@/lib/supabase/queries';
 import type { ApiKey } from '@/lib/types';
@@ -511,13 +511,20 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
   const keys = ((data ?? []) as Row[]).filter(liveKey);
   if (keys.length === 0) return EMPTY_VIEW(assistantsOn);
   const ids = keys.map((key) => key.id as string);
-  const [{ data: beats }, agents, collected] = await Promise.all([
+  const [{ data: beats }, { data: marks }, agents, collected] = await Promise.all([
     service.from('ai_server_heartbeats').select('*').in('api_key_id', ids),
+    // The down alert (pm.ai_server_watch). Before the migration there is none: no outage.
+    service.from('watchdog_marks').select('subject_id, since').eq('kind', 'ai_server_down').in('subject_id', ids),
     runtimeAgentRows(service).then((rows) => presentAgents(service, rows)),
     readAll<Row>((from, to) => service.from('api_keys').select('team_member_id, expires_at, revoked_at').in('created_by_key_id', ids).is('revoked_at', null).order('id').range(from, to))
       .catch(() => [] as Row[]),
   ]);
-  const beatBy = new Map(((beats ?? []) as Row[]).map((row) => [row.api_key_id as string, presentHeartbeat(row)]));
+  const pausedKeys = new Set(keys.filter((key) => key.paused_at).map((key) => key.id as string));
+  const downBy = aiServerDownByKey(
+    ((beats ?? []) as Row[]).map((row) => ({ api_key_id: row.api_key_id as string, reported_at: row.reported_at as string, watched: !pausedKeys.has(row.api_key_id) })),
+    new Map(((marks ?? []) as Row[]).map((row) => [row.subject_id as string, row.since as string])),
+  );
+  const beatBy = new Map(((beats ?? []) as Row[]).map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), down_since: downBy.get(row.api_key_id) ?? null }]));
   const latest = [...beatBy.values()].sort((a, b) => b.reported_at.localeCompare(a.reported_at))[0] ?? null;
   const running = agents.filter((agent) => !agent.retired);
   return {
