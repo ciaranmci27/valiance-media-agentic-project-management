@@ -29,7 +29,7 @@ import type { NotificationFeedView, NotificationGroupPage, NotificationPage, Not
 import { demoGroupRows, demoNotificationGroups, demoNotificationPage, demoNotificationPreferences, demoSnoozes, demoUnreadAgentSubjects, demoUnreadCount } from '@/lib/demo-notifications';
 import type { NotificationPreferencesView } from '@/lib/api/notification-preferences';
 import {
-  workspaceApi, type AgentDetail, type AgentListItem, type AgentTemplateView, type BriefEntry, type ProjectAgentAssignment, type ProjectBrief,
+  WorkspaceApiError, workspaceApi, type AgentDetail, type AgentListItem, type AgentTemplateView, type BriefEntry, type ProjectAgentAssignment, type ProjectBrief,
 } from '@/lib/agent-workspace';
 import { AGENT_TURNS_CACHE_TABLE, type AgentRunNote, type AgentRunPlanStep, type AgentRunSummary } from '@/lib/agent-runs';
 import {
@@ -43,7 +43,8 @@ import {
   DEMO_ADMIN_TEAM_MEMBER_ID, demoInitiativeDetail, demoInitiativeEntryViews, demoInitiatives, demoInitiativeView, demoProjects,
   demoTaskTemplateRuns, demoTaskTemplates, demoTeam, demoTemplateDrafts, demoScheduleOccurrences, demoSchedules,
 } from '@/lib/demo-data';
-import { demoAgentActivityFor, demoAgentContext, demoAgentDetail } from '@/lib/demo-agent-profile';
+import { demoAgentActivityFor, demoAgentAutonomy, demoAgentContext, demoAgentDetail } from '@/lib/demo-agent-profile';
+import type { AutonomyView } from '@/lib/autonomy-levels';
 import { demoAgentTree, demoDecidedQuestions, demoOpenQuestions, demoRunDetail, demoRunFamily, demoRunFeedPage, demoRunRow } from '@/lib/demo-agents-home';
 import type { AgentTreeNode } from '@/lib/api/agent-hierarchy';
 import type { ScheduleKind, ScheduleOccurrenceView, ScheduleView } from '@/lib/schedules';
@@ -1080,6 +1081,28 @@ export function agentDetailRead(agentId: string, isDemo = false): Read<AgentDeta
       const detail = demoAgentDetail(agentId);
       if (!detail) throw new Error('No such agent');
       return detail;
+    },
+  };
+}
+
+/**
+ * How much an agent asks before it acts, as the viewer may see and set it.
+ * Null when the server has no autonomy yet (an older database answers 503
+ * migration_pending, an older release 404): the screens then show nothing.
+ */
+export function agentAutonomyRead(agentId: string, isDemo = false): Read<AutonomyView | null> {
+  return {
+    key: `agent-autonomy:${isDemo ? 'demo:' : ''}${agentId}`,
+    tables: ['team_members', 'questions'],
+    ttlMs: 60_000,
+    load: async () => {
+      if (isDemo) return demoAgentAutonomy(agentId);
+      try {
+        return await workspaceApi<AutonomyView>(`/api/workspace/agents/${encodeURIComponent(agentId)}/autonomy`);
+      } catch (error) {
+        if (error instanceof WorkspaceApiError && (error.status === 404 || error.status === 503)) return null;
+        throw error;
+      }
     },
   };
 }

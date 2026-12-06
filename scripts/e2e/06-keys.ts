@@ -14,7 +14,7 @@ const scenario: Scenario = {
     const reads = (key: KeyCaller) => key.get('/api/v1/agents/me/context?format=json');
 
     // An Owner's own key that hires agents over the API: the keys it makes record it.
-    const parent = await personalKey(ctx, owner, ['team.manage', 'team.read', 'api_keys.manage_all', 'tasks.read', 'projects.read', 'agent_activity.write'], 'hiring key');
+    const parent = await personalKey(ctx, owner, ['team.manage', 'team.read', 'agents.hire', 'api_keys.manage_all', 'tasks.read', 'projects.read', 'agent_activity.write'], 'hiring key');
     const hireOver = async (name: string) => {
       const result = dataOf(await parent.caller.post('/api/v1/agents/hire', {
         name: `E2E ${name} ${tag}`, create_key: true, request_id: uuid(), scopes: ['tasks.read', 'agent_activity.write'],

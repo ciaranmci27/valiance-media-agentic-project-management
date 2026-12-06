@@ -99,6 +99,33 @@ export function demoOpenQuestions(): QuestionView[] {
       choices: ['Annual first', 'Monthly first'],
       created_at: hoursAgo(26),
     }),
+    // A write Scout was held on (it asks for risky things): what it wants to do, its preview and risk, Approve in one tap.
+    question({
+      id: 'qqqqqqqq-0005-4000-8000-000000000005',
+      asked_by: DEMO_SCOUT,
+      project_id: BLOOMWELL,
+      kind: 'approval',
+      question: 'Scout wants to email Bloomwell\'s client.',
+      choices: ['approve', 'reject'],
+      allow_other: false,
+      action: {
+        type: 'agent.write',
+        summary: 'email Bloomwell\'s client',
+        details: {
+          pending_write_id: 'dddddddd-0005-4000-8000-000000000005', agent_id: DEMO_SCOUT, risk_class: 3,
+          agent_name: 'Scout', target: { type: 'project', id: BLOOMWELL, title: PROJECT_NAMES[BLOOMWELL], project: null },
+          preview: 'Hi Dana, the patient portal sign-in fix is live. Patients stay signed in for 30 minutes.',
+        },
+      },
+      proposed_actions: [{
+        type: 'agent.write', summary: 'email Bloomwell\'s client', details: { risk_class: 3 }, on_choice: 'approve', asked_may_perform: true, you_may_perform: true,
+        sentence: 'Approving lets Scout email Bloomwell\'s client: "Hi Dana, the patient portal sign-in fix is live. Patients stay signed in for 30 minutes."',
+      }],
+      performed: null,
+      decision: null,
+      expires_at: new Date(Date.now() + 7 * 86_400_000 - 40 * 60_000).toISOString(),
+      created_at: hoursAgo(0.7),
+    }),
     // An answer that does something: the app's own sentence shows on the choice that acts.
     question({
       id: 'qqqqqqqq-0004-4000-8000-000000000004',
@@ -120,6 +147,33 @@ export function demoOpenQuestions(): QuestionView[] {
 /** Recently decided questions and approvals, for the Decided view. */
 export function demoDecidedQuestions(): QuestionView[] {
   return [
+    // Approved, but the app could not do it: the decided list says so instead of a success.
+    question({
+      id: 'qqqqqqqq-0015-4000-8000-000000000015',
+      asked_by: DEMO_SCOUT,
+      project_id: BLOOMWELL,
+      kind: 'approval',
+      question: 'Scout wants to post an update on Bloomwell\'s portal.',
+      choices: ['approve', 'reject'],
+      allow_other: false,
+      action: { type: 'agent.write', summary: 'post an update on Bloomwell\'s portal', details: { agent_id: DEMO_SCOUT, agent_name: 'Scout', risk_class: 3 } },
+      status: 'answered',
+      answer_choice: 'approve',
+      answered_by: DEMO_OWNER,
+      answered_by_name: NAMES[DEMO_OWNER],
+      answered_at: hoursAgo(4),
+      decision: 'approved',
+      decided_by: DEMO_OWNER,
+      decided_by_name: NAMES[DEMO_OWNER],
+      decided_via: 'app',
+      performed: {
+        type: 'agent.write', status: 'failed', by: DEMO_OWNER, at: hoursAgo(4),
+        result: { outcome: 'failed', status: 409, error: { code: 'CONFLICT', message: 'The client portal is switched off for this project.', reason: 'portal_off' } },
+      },
+      can_answer: false,
+      can_cancel: false,
+      created_at: hoursAgo(5),
+    }),
     question({
       id: 'qqqqqqqq-0011-4000-8000-000000000011',
       asked_by: DEMO_ATLAS,

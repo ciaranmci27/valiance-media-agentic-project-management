@@ -31,6 +31,14 @@ export interface ApiRequestContext {
    * made by the tool for its person.
    */
   aiSetup?: { sessionId: string | null; memberId: string; clientName: string } | null;
+  /**
+   * An agent's write that waited on an approval, run again as the agent once
+   * someone approved it (lib/api/autonomy.ts, performPendingWrite). Set only
+   * there, in process: withApi then finds the key by its id instead of a
+   * secret (it must still be live, its agent active), acts for the same
+   * person, and lets this one write past the autonomy gate.
+   */
+  replay?: { pendingWriteId: string; keyId: string; principalId: string | null } | null;
 }
 
 export const apiRequestContext = new AsyncLocalStorage<ApiRequestContext>();

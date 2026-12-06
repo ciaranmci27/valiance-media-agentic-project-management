@@ -18,10 +18,14 @@ import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { invalidateTables, loadRead, useRead } from '@/lib/query-cache';
 import {
-  agentActivityRead, agentContextRead, agentDetailRead, agentRolesRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
+  agentActivityRead, agentAutonomyRead, agentContextRead, agentDetailRead, agentRolesRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
   appChatsRead,
 } from '@/lib/reads';
 import { agentRulesOf, type AgentRulesDraft } from '@/lib/agent-rules';
+import { autonomyPill, mayChangeAutonomy, type AutonomyLevel } from '@/lib/autonomy-levels';
+import { saveAgentAutonomy } from '@/components/agent/autonomy-api';
+import { AutonomyRequest } from '@/components/agent/AutonomyRequest';
+import { Pill } from '@/components/ui/Pill';
 import { agentLimitsOf, budgetSpent } from '@/lib/agent-limits';
 import { groupTargetLabel } from '@/lib/groups';
 import { NO_RUN_FILTERS, backlogLine, needsForAgent, runTitle, type RunFeedFilters } from '@/lib/agents-tab';
@@ -126,6 +130,8 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const detail = useRead(agentDetailRead(agentId, isDemoMode));
+  // How much it asks: a pill when it is not the default (none while the server has no levels).
+  const levelPill = autonomyPill(useRead(agentAutonomyRead(agentId, isDemoMode)).data?.level);
   const templates = useRead(agentTemplatesRead(isDemoMode));
   const { entries } = useAgentRoster();
   const needs = useAgentNeedsYou();
@@ -375,6 +381,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
                     }).label === NO_AI_SERVER_LABEL ? NO_AI_SERVER_LABEL : undefined}
                   </PresencePill>
                 )}
+                {levelPill && <Pill tone={levelPill.tone}>{levelPill.label}</Pill>}
                 <p className="min-w-0 text-sm text-zinc-300">{subtitle}</p>
               </div>
               {data ? (
@@ -1113,6 +1120,12 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
   const [zone, setZone] = useState(() => ({ draft: savedZone, over: savedZone }));
   if (zone.over !== savedZone) setZone(zone.draft === zone.over ? { draft: savedZone, over: savedZone } : { draft: zone.draft, over: savedZone });
   const zoneDirty = canEditZone && zone.draft !== savedZone;
+  // How much it asks: its own route (GET and PUT .../autonomy), saved with the same bar. Absent while the server has no levels.
+  const autonomyView = useRead(agentAutonomyRead(agent.id, isDemoMode)).data ?? null;
+  const savedLevel = autonomyView?.level ?? null;
+  const [level, setLevel] = useState<{ draft: AutonomyLevel | null; over: AutonomyLevel | null }>(() => ({ draft: savedLevel, over: savedLevel }));
+  if (level.over !== savedLevel) setLevel(level.draft === level.over ? { draft: savedLevel, over: savedLevel } : { draft: level.draft, over: savedLevel });
+  const levelDirty = !!autonomyView && level.draft !== null && level.draft !== savedLevel;
   const zoneOptions = useMemo<SelectOption[]>(() => timeZoneChoices(Date.now(), zone.draft).map((choice) => ({
     value: choice.id,
     label: choice.label,
@@ -1121,7 +1134,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
   })), [zone.draft]);
   const profileDirty = !sameProfileForm(draft, saved);
   const limitsDirty = showLimits && canEditLimits && !sameLimits(limits.draft, savedLimits);
-  const dirty = profileDirty || limitsDirty || copiesDirty || zoneDirty;
+  const dirty = profileDirty || limitsDirty || copiesDirty || zoneDirty || levelDirty;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
@@ -1143,6 +1156,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
     setLimits({ draft: savedLimits, over: savedLimits });
     setCopies({ draft: savedCopies, over: savedCopies });
     setZone({ draft: savedZone, over: savedZone });
+    setLevel({ draft: savedLevel, over: savedLevel });
   };
   const save = async () => {
     if (blocked) return;
@@ -1151,6 +1165,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
     const submitted = trimmedProfileForm(draft);
     try {
       if (zoneDirty && !(await updateTeamMember(agent.id, { timezone: zone.draft }))) throw new Error('Its time zone did not save');
+      if (levelDirty && level.draft) await saveAgentAutonomy(agent.id, level.draft);
       if (profileDirty || limitsDirty || copiesDirty) await patchAgent(agent.id, {
         ...(profileDirty ? {
           name: submitted.name,
@@ -1222,6 +1237,14 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
             disabled={!canManage}
             escalateDefaultLabel={defaultLabel}
             escalation={personal ? `${personal.name || 'Its person'}. A personal agent always asks the person it works for.` : undefined}
+            autonomy={autonomyView && level.draft ? {
+              value: level.draft,
+              saved: autonomyView.level,
+              maySet: autonomyView.may_set,
+              onChange: (next) => setLevel((l) => ({ ...l, draft: next })),
+              disabled: !mayChangeAutonomy(autonomyView),
+              request: <AutonomyRequest agentId={agent.id} view={autonomyView} isDemo={isDemoMode} />,
+            } : undefined}
           />
         </Card>
       </div>
@@ -1248,7 +1271,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
           <ContextBrief scope={{ scope_type: 'agent', scope_id: agent.id }} label="agent notes" emptyText={`Nothing here yet. Add what ${agent.name} should know about how you work.`} />
         </Card>
       )}
-      {canManage && (
+      {(canManage || levelDirty) && (
         <SaveBar
           dirty={dirty}
           saving={busy}

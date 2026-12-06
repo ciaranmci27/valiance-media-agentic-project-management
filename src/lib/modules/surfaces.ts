@@ -145,7 +145,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       // Groups that own agents, and agents acting for a person (X-Act-For).
       'agent_owner_groups', 'delegation_tokens',
       // Who can use an agent (its audience; orchestrators live on team_members).
-      'agent_audience',
+      'agent_audience', 'agent_pending_writes',
       // What a provider's subscription costs, for the Analytics estimate.
       'provider_plans',
       // Personal agents by role or group.

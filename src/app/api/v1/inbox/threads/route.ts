@@ -3,6 +3,7 @@ import { success } from '@/lib/api/response';
 import { badRequest } from '@/lib/api/errors';
 import { inboxApi, inboxContextOf } from '@/lib/api/inbox-api';
 import { listThreads } from '@/lib/communications/inbox-service';
+import { noteOutsideRead } from '@/lib/api/autonomy';
 import { INBOX_TABS } from '@/lib/communications/inbox-types';
 import { isInboxTab } from '@/lib/communications/inbox-view';
 
@@ -24,7 +25,7 @@ export const GET = withApi(async (ctx) => {
   if (status && !isInboxTab(status)) throw badRequest(`status must be one of ${INBOX_TABS.join(', ')}`);
   const limit = Math.min(Math.max(Number(searchParams.get('limit')) || 50, 1), MAX_LIMIT);
   const offset = Math.max(Number(searchParams.get('offset')) || 0, 0);
-  return success(await inboxApi(() => listThreads(inboxContextOf(ctx), {
+  const page = await inboxApi(() => listThreads(inboxContextOf(ctx), {
     inboxId: searchParams.get('inbox_id') || null,
     projectId: searchParams.get('project_id') || null,
     taskId: searchParams.get('task_id') || null,
@@ -32,5 +33,8 @@ export const GET = withApi(async (ctx) => {
     search: (searchParams.get('q') ?? '').slice(0, 200),
     limit,
     offset,
-  })));
+  }));
+  // Snippets of outside email: a fully autonomous agent asks before outward changes for a while.
+  if (page.threads.some((thread) => thread.snippet)) noteOutsideRead(ctx.supabase, ctx.access, ctx.teamMemberId);
+  return success(page);
 }, { permission: 'inbound_email.read' });

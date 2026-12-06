@@ -299,7 +299,7 @@ const pendingOf = (row: Row, agent: AgentAccessRow): AskFirstPending => ({
 });
 
 /** Who decides: the agent's first active owner, else a group that owns it with a person in it, else the oldest active Owner. Never the requester. */
-async function managerToAsk(db: SupabaseClient, agentId: string, exclude: string[]): Promise<{ asked_to: string | null; asked_to_group: string | null } | null> {
+export async function managerToAsk(db: SupabaseClient, agentId: string, exclude: string[]): Promise<{ asked_to: string | null; asked_to_group: string | null } | null> {
   const owner = await firstActiveOwner(db, agentId);
   if (owner && !exclude.includes(owner)) return { asked_to: owner, asked_to_group: null };
   for (const group of await ownerGroupIds(db, agentId)) {

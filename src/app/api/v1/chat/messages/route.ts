@@ -8,6 +8,7 @@ import { listAssistantMessages } from '@/lib/chat/messages';
 import { sendChatMessage } from '@/lib/chat/outbound';
 import { CHAT_MESSAGE_STATUSES, chatSendSchema, type ChatSendInput } from '@/lib/chat/types';
 import { chatFeedHorizon } from '@/lib/api/event-feed';
+import { noteOutsideRead } from '@/lib/api/autonomy';
 import { LONG_POLL, parseWait, TooManyWaits, tooManyWaitsResponse, waitForEvents, type WaitOutcome } from '@/lib/api/long-poll';
 
 // LONG_POLL.routeMaxDurationSeconds: a wait (at most LONG_POLL.maxWaitSeconds) always ends well inside it.
@@ -37,7 +38,12 @@ export const GET = withApi(async ({ supabase, access, teamMemberId, principalId,
   // Where the feed stands, read before the list so a message arriving in between still wakes the wait.
   const from = wait > 0 ? await chatFeedHorizon(supabase, teamMemberId) : null;
   let data = await listAssistantMessages(supabase, caller, { status, limit });
-  if (wait === 0) return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'no-store' } });
+  // A chat from someone who is not a member is outside content.
+  const markStrangers = () => { if (data.messages.some((message) => !message.person)) noteOutsideRead(supabase, access, teamMemberId); };
+  if (wait === 0) {
+    markStrangers();
+    return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'no-store' } });
+  }
 
   let outcome: WaitOutcome = { ended: 'event', waitedMs: 0 };
   if (data.messages.length === 0) {
@@ -54,6 +60,7 @@ export const GET = withApi(async ({ supabase, access, teamMemberId, principalId,
       throw error;
     }
   }
+  markStrangers();
   return NextResponse.json({
     success: true,
     data,

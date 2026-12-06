@@ -594,6 +594,8 @@ export const NEVER_AGENT_SCOPES: readonly PermissionKey[] = [
   'inbound_email.personal', 'compensation.manage', 'payouts.manage',
   // An agent never raises its own cap (or anyone's): budgets are people's (403 people_only).
   'agents.budgets',
+  // Nor its own autonomy (403 people_only).
+  'agents.autonomy',
 ];
 /** Scopes that let a key set up other keys and webhooks: shown with a warning. */
 export const SENSITIVE_SCOPES: readonly PermissionKey[] = ['api_keys.manage_all', 'webhooks.manage', 'credentials.manage', 'credentials.reveal_shared', 'invoices.manage', 'invoices.record_payments'];

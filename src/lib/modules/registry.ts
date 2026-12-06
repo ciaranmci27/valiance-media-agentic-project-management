@@ -210,6 +210,7 @@ export const PERMISSION_MODULE: Record<PermissionKey, ModuleId | 'core'> = {
   'agents.manage': 'agents',
   'agents.hire': 'agents',
   'agents.budgets': 'agents',
+  'agents.autonomy': 'agents',
   'agents.act_for': 'agents',
   'chat.notify': 'agents',
   // Saved context any AI working the project reads (an agent or a person's own Claude over MCP).

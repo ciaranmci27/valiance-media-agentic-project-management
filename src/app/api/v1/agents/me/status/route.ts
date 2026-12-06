@@ -2,6 +2,7 @@ import { API_ENDPOINT_PERMISSIONS } from '@/lib/access-control';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { loadAgentStatus } from '@/lib/api/agent-status';
+import { autonomyStatus } from '@/lib/api/autonomy';
 import { openWorkProjects, projectBlockers, workNeedsTimer } from '@/lib/api/readiness';
 import { badRequest } from '@/lib/api/errors';
 
@@ -22,6 +23,10 @@ export const dynamic = 'force-dynamic';
  * timer), on the projects of its open work; with project_id or task_id, on
  * that project alone, and can_start_work is false (skip_reason
  * time_tracking_off) while one stands.
+ *
+ * autonomy (agents): its level, the classes it asks for (asks_for) and
+ * outside_content_until; a write in one of those classes answers 202
+ * awaiting_approval and waits on a person.
  *
  * Permission: any API scope the key carries and its member holds, so a key
  * with only agent_activity.write reads it. A paused agent reads it too.
@@ -45,6 +50,7 @@ export const GET = withApi(async ({ supabase, teamMemberId, access, scopes, sear
     status.can_start_work = false;
     status.skip_reason = status.blockers[0].reason;
   }
+  if (status.agent) status.autonomy = await autonomyStatus(supabase, teamMemberId);
   const response = success(status);
   response.headers.set('Cache-Control', 'no-store');
   return response;

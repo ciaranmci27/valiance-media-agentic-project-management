@@ -3,7 +3,7 @@ import { aiServerRoute, isAiServerKey } from './ai-server';
 import { AI_SERVER_ROUTE_PERMISSIONS } from '@/lib/ai-server';
 import { ZodSchema, ZodError } from 'zod';
 import { SupabaseClient } from '@supabase/supabase-js';
-import { isModuleEnabled, PERMISSION_IMPLIED_BY, type AccessContext, type PermissionKey } from '@/lib/access-control';
+import { intersectAccess, isModuleEnabled, PERMISSION_IMPLIED_BY, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { getActorClient, getServiceClient } from './supabase-service';
 import { hashApiKey } from './crypto';
 import { assertBadKeyBudget, noteBadKey, trustedClientIp } from './bad-key-limit';
@@ -14,6 +14,7 @@ import { homeProjectError } from './home-project';
 import { errorResponse } from './response';
 import { JSON_BODY_LIMIT, assertDeclaredBodySize, readBodyText } from './body-limit';
 import { accessAllows, accessAllowsProject, moduleOffFor, resolveMemberAccess } from './access';
+import { autonomyGate, pendingResponse } from './autonomy';
 import { apiRequestContext } from './request-context';
 import { lookupActFor, verifyActFor } from './delegation';
 import { resolveConnection, type ConnectionContext } from './connect-ai';
@@ -181,6 +182,13 @@ export interface ResolveApiKeyOptions {
    * lookup (lib/api/bad-key-limit.ts); null counts nothing.
    */
   clientIp?: string | null;
+  /**
+   * An approved write run again as its agent (request-context replay, set
+   * only in process by lib/api/autonomy.ts): the key is found by its id, not
+   * a secret, and must still be live; the agent acts for the same person it
+   * acted for when it asked (a personal agent: its own person).
+   */
+  replay?: { keyId: string; principalId: string | null } | null;
 }
 
 /**
@@ -201,6 +209,8 @@ export interface ResolveApiKeyOptions {
  * that same person (else 403 delegate_only).
  */
 export async function resolveApiKey(apiKey: string | null, actFor: string | null = null, options: ResolveApiKeyOptions = {}): Promise<ResolvedApiKey> {
+  const replay = options.replay ?? null;
+  if (replay) return resolveReplayKey(replay);
   if (!apiKey) throw unauthorized('Missing x-api-key header', { reason: 'missing_api_key' });
   const clientIp = options.clientIp ?? null;
   // Before any lookup: an address flooding wrong keys never reaches the database.
@@ -227,22 +237,52 @@ export async function resolveApiKey(apiKey: string | null, actFor: string | null
 
   const keyHash = await hashApiKey(apiKey);
   const supabase = getServiceClient();
+  const { keyRow, keyError } = await findLiveKey(supabase, 'key_hash', keyHash);
+
+  if (keyError || !keyRow) {
+    if (!keyError) noteBadKey(clientIp, apiKey);
+    throw unauthorized('Invalid or revoked API key', { reason: 'invalid_api_key' });
+  }
+  // An X-Act-For token is read beside the key's checks (verifyActFor still decides, in order below).
+  const actForLookup = actFor !== null && !isAiSetupKey(apiKey) ? lookupActFor(supabase, actFor) : null;
+  actForLookup?.catch(() => undefined);
+  const access = await checkLiveKey(supabase, keyRow);
+  // A setup key works for its person alone, on the setup routes alone.
+  if (isAiSetupKey(apiKey)) {
+    if (actFor !== null) throw forbidden('This is not available while acting for someone', { reason: 'act_for_not_allowed', hint: 'A setup key acts as its person. Send the request without X-Act-For.' });
+    const aiSetup = await keySetupGrant(supabase, keyRow.id, keyRow.team_member_id, access);
+    return { supabase, keyRow: keyRow as ApiKeyRow, access, principal: null, aiSetup };
+  }
+  if (actFor !== null) {
+    const acting = await verifyActFor(supabase, actFor, keyRow as ApiKeyRow, access, actForLookup);
+    return { supabase, keyRow: keyRow as ApiKeyRow, access: acting.access, principal: { id: acting.principalId, tokenId: acting.tokenId, personal: !!access.principal_id } };
+  }
+  return { supabase, keyRow: keyRow as ApiKeyRow, access, principal: access.principal_id ? { id: access.principal_id, tokenId: null, personal: true } : null };
+}
+
+type LiveKeyRow = ApiKeyRow & { paused_at?: string | null };
+
+/** A key that is not revoked, by its hash (a request) or its id (a replay). */
+async function findLiveKey(supabase: SupabaseClient, by: 'key_hash' | 'id', value: string): Promise<{ keyRow: LiveKeyRow | null; keyError: { code?: string } | null }> {
   const lookup = (columns: string) => supabase
     .from('api_keys')
     .select(columns)
-    .eq('key_hash', keyHash)
+    .eq(by, value)
     .is('revoked_at', null)
     .maybeSingle();
   const KEY_COLUMNS = 'id, permissions, team_member_id, scopes, expires_at, disabled_at';
   let { data: found, error: keyError } = await lookup(`${KEY_COLUMNS}, paused_at`);
   // A database before 20261127000600 has no paused_at: no key there is paused.
   if (missingPauseColumns(keyError)) ({ data: found, error: keyError } = await lookup(KEY_COLUMNS));
-  const keyRow = found as unknown as (ApiKeyRow & { paused_at?: string | null }) | null;
+  return { keyRow: found as unknown as LiveKeyRow | null, keyError };
+}
 
-  if (keyError || !keyRow) {
-    if (!keyError) noteBadKey(clientIp, apiKey);
-    throw unauthorized('Invalid or revoked API key', { reason: 'invalid_api_key' });
-  }
+/**
+ * What every live key must be: enabled, unexpired, not paused (nor its
+ * successor), linked to an active member, the workspace API on, and for an
+ * agent the AI agents module on. Answers the member's access.
+ */
+async function checkLiveKey(supabase: SupabaseClient, keyRow: LiveKeyRow): Promise<AccessContext> {
   if (keyRow.disabled_at) throw unauthorized('API key is disabled', { reason: 'api_key_disabled' });
   if (keyRow.expires_at && new Date(keyRow.expires_at).getTime() <= Date.now()) {
     throw unauthorized('API key is expired', { reason: 'api_key_expired' });
@@ -263,9 +303,6 @@ export async function resolveApiKey(apiKey: string | null, actFor: string | null
   }
   if (!keyRow.team_member_id) throw unauthorized('API key is not linked to a team member', { reason: 'api_key_not_linked' });
 
-  // An X-Act-For token is read beside the agent's own access (verifyActFor still decides, in order below).
-  const actForLookup = actFor !== null && !isAiSetupKey(apiKey) ? lookupActFor(supabase, actFor) : null;
-  actForLookup?.catch(() => undefined);
   const [{ data: businessSettings }, access] = await Promise.all([
     supabase.from('business_settings').select('api_enabled').limit(1).maybeSingle(),
     resolveMemberAccess(supabase, keyRow.team_member_id),
@@ -275,17 +312,35 @@ export async function resolveApiKey(apiKey: string | null, actFor: string | null
   // AI agents switched off: agents (workspace and personal) do nothing, on
   // every route and the MCP server, until an Owner turns the module on again.
   if (access.role === 'agent' && !isModuleEnabled(access, 'agents')) throw moduleOff('agents');
-  // A setup key works for its person alone, on the setup routes alone.
-  if (isAiSetupKey(apiKey)) {
-    if (actFor !== null) throw forbidden('This is not available while acting for someone', { reason: 'act_for_not_allowed', hint: 'A setup key acts as its person. Send the request without X-Act-For.' });
-    const aiSetup = await keySetupGrant(supabase, keyRow.id, keyRow.team_member_id, access);
-    return { supabase, keyRow: keyRow as ApiKeyRow, access, principal: null, aiSetup };
+  return access;
+}
+
+/**
+ * The key of an approved write, run again in process (performPendingWrite):
+ * the same live key, its agent still active, acting for the same person. A
+ * company agent acting for someone still needs agents.act_for on the key and
+ * the agent, and that person still active; its reach is theirs and its own
+ * together, as with a token. Throws the same 401 and 403 a request would.
+ */
+async function resolveReplayKey(replay: { keyId: string; principalId: string | null }): Promise<ResolvedApiKey> {
+  const supabase = getServiceClient();
+  const { keyRow, keyError } = await findLiveKey(supabase, 'id', replay.keyId);
+  if (keyError || !keyRow) throw unauthorized('The key this write came with was revoked', { reason: 'invalid_api_key' });
+  const access = await checkLiveKey(supabase, keyRow);
+  if (access.role !== 'agent') throw forbidden('Only an agent\'s write waits on an approval', { reason: 'not_an_agent' });
+  if (access.principal_id) return { supabase, keyRow, access, principal: { id: access.principal_id, tokenId: null, personal: true } };
+  if (!replay.principalId) return { supabase, keyRow, access, principal: null };
+  const scopes = Array.isArray(keyRow.scopes) ? keyRow.scopes : [];
+  if (!scopes.includes('agents.act_for') || !accessAllows(access, 'agents.act_for', 'api')) {
+    throw new ApiError(403, 'FORBIDDEN', 'Acting for someone needs agents.act_for on both this key and its agent', {
+      reason: 'missing_key_scope', required: ['agents.act_for'], grant_on: 'api_key_and_member_role',
+    });
   }
-  if (actFor !== null) {
-    const acting = await verifyActFor(supabase, actFor, keyRow as ApiKeyRow, access, actForLookup);
-    return { supabase, keyRow: keyRow as ApiKeyRow, access: acting.access, principal: { id: acting.principalId, tokenId: acting.tokenId, personal: !!access.principal_id } };
+  const principalAccess = await resolveMemberAccess(supabase, replay.principalId);
+  if (!principalAccess || principalAccess.status !== 'active') {
+    throw forbidden('The person this write was for is suspended', { reason: 'principal_suspended' });
   }
-  return { supabase, keyRow: keyRow as ApiKeyRow, access, principal: access.principal_id ? { id: access.principal_id, tokenId: null, personal: true } : null };
+  return { supabase, keyRow, access: intersectAccess(access, principalAccess), principal: { id: replay.principalId, tokenId: null, personal: false } };
 }
 
 /** The X-Act-For token on a request: the header, else the one the MCP server carries for its in-process calls. */
@@ -319,7 +374,12 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
       const inConnection = apiRequestContext.getStore()?.connection === true;
       const bearer = options?.acceptsConnection ? /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? null : null;
       const credential = request.headers.get('x-api-key') ?? (bearer && isConnectAccessToken(bearer) ? bearer : null);
-      const { supabase, keyRow, access, principal, connection, aiSetup } = await resolveApiKey(credential, actFor, { connect: inConnection || !!options?.acceptsConnection, clientIp: trustedClientIp(request.headers) });
+      // An approved write run again as its agent (lib/api/autonomy.ts): set only in process.
+      const replay = apiRequestContext.getStore()?.replay ?? null;
+      const { supabase, keyRow, access, principal, connection, aiSetup } = await resolveApiKey(credential, actFor, {
+        connect: inConnection || !!options?.acceptsConnection, clientIp: trustedClientIp(request.headers),
+        replay: replay ? { keyId: replay.keyId, principalId: replay.principalId } : null,
+      });
       service = supabase;
 
       // An AI setup session (lib/ai-setup.ts) reaches the setup routes only.
@@ -656,6 +716,35 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         });
         if (claimed.state === 'replay') return applyRateLimitHeaders(claimed.response, rateInfo);
         if (claimed.state === 'claimed') idempotency = claimed.claim;
+      }
+
+      // An agent's write its autonomy level asks for (lib/api/autonomy.ts)
+      // waits on a person's approval: 202 awaiting_approval, nothing done.
+      // Last, so only a request that would otherwise run asks; a retry with
+      // the same Idempotency-Key gets the same 202. People's keys never come
+      // here, nor what a paused agent may still do.
+      if (isWrite && gate.agent && !pauseExempt(request.nextUrl.pathname, method)) {
+        const pending = await autonomyGate(supabase, {
+          agentId: keyRow.team_member_id,
+          keyId: keyRow.id,
+          principalId: principal?.id ?? null,
+          delegationTokenId: principal?.tokenId ?? null,
+          method,
+          pathname: request.nextUrl.pathname,
+          search: request.nextUrl.search,
+          bodyText: () => (parsesBody || idempotencyKey ? Promise.resolve(text) : readBodyText(request.clone(), bodyLimit)),
+          permissions: configuredPermissions,
+          via: apiRequestContext.getStore()?.via ?? 'rest',
+          replay,
+        });
+        if (pending) {
+          const response = pendingResponse(pending);
+          if (idempotency) {
+            await finishIdempotencyKey(supabase, idempotency, response);
+            idempotency = null;
+          }
+          return applyRateLimitHeaders(response, rateInfo);
+        }
       }
 
       afterResponse('last_used_at update', async () => {

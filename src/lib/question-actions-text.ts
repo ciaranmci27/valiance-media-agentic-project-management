@@ -29,6 +29,16 @@ function effect(action: ActionForWords, projectName: string | null, personName?:
     const who = personName ?? 'this person';
     return { does: `gives ${who} their own assistant`, do: `give ${who} their own assistant` };
   }
+  // An agent's held write: its name and what it does come from the app (lib/api/write-risk.ts), never the agent.
+  if (action.type === 'agent.write') {
+    const agent = typeof action.details.agent_name === 'string' && action.details.agent_name.trim() ? action.details.agent_name.trim() : 'the agent';
+    const does = typeof action.details.does === 'string' && action.details.does.trim() ? action.details.does.trim() : 'make this change';
+    return { does: `lets ${agent} ${does}`, do: `let ${agent} ${does}` };
+  }
+  if (action.type === 'agent.autonomy') {
+    const agent = typeof action.details.agent_name === 'string' && action.details.agent_name.trim() ? action.details.agent_name.trim() : 'the agent';
+    return { does: `lets ${agent} work fully on its own`, do: `let ${agent} work fully on its own` };
+  }
   const place = projectName ?? 'a project you cannot open';
   if (action.type === 'project.update') {
     if (action.details.time_tracking_enabled === true) return { does: `turns time tracking on for ${place}`, do: `turn time tracking on for ${place}` };
@@ -53,6 +63,10 @@ function whyNot(reason: string | undefined, projectName: string | null): string 
   if (reason === 'owner only') return 'only an Owner can';
   if (reason === 'agents off') return 'AI agents are off';
   if (reason === 'needs assistants.provision') return 'your key cannot give people assistants';
+  if (reason === 'not a manager') return 'you do not manage this agent';
+  if (reason === 'needs agents.autonomy') return 'you cannot let agents work fully on their own';
+  if (reason === 'people only') return 'only a person can';
+  if (reason?.startsWith('needs ')) return 'you do not have the permission this change needs';
   return 'you are not allowed to';
 }
 

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
+import { isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { actionCannotSentence, actionSentence, showsSentence } from '@/lib/question-actions-text';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { activeGroupMembers } from './groups';
@@ -30,6 +30,16 @@ import { ApiError, forbidden } from './errors';
  *   agents module on (and assistants.provision on a key). Only the app asks
  *   for it, when a person asks for an assistant (POST /api/v1/me/assistant/request);
  *   approving it closes that person's other open asks.
+ * - agent.write: details { pending_write_id, agent_id, agent_name, risk_class,
+ *   does, method, path, permissions, via, preview? }; an agent's write its
+ *   autonomy level held (lib/api/autonomy.ts). Approving runs it once, as
+ *   the agent. Only someone who manages the agent counts (an Owner, its
+ *   managers, an assistant's own person); for money, deleting and access
+ *   (class 4 and 5) they must hold the route's permission too. Only the app
+ *   asks for it.
+ * - agent.autonomy: details { agent_id, agent_name }; makes the agent Fully
+ *   autonomous. Needs agents.autonomy (on a key too). Only the app asks for
+ *   it, when someone requests full autonomy for an agent they manage.
  * The app's existing approvals that act on decision (template_run, a
  * template draft; agent.use, ask-first) keep their own paths.
  */
@@ -37,7 +47,10 @@ import { ApiError, forbidden } from './errors';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field
 type Row = Record<string, any>;
 
-export const PERFORMABLE_ACTION_TYPES = ['project.update', 'assistant.create'] as const;
+export const PERFORMABLE_ACTION_TYPES = ['project.update', 'assistant.create', 'agent.write', 'agent.autonomy'] as const;
+
+/** The action types only the app asks for: refused in a request's body (422 reserved_action_type). */
+export const APP_OWNED_ACTION_TYPES: readonly string[] = ['agent.use', 'assistant.create', 'agent.write', 'agent.autonomy'];
 export type PerformableActionType = (typeof PERFORMABLE_ACTION_TYPES)[number];
 
 /** project.update's safe fields: what an answer may change on a project. */
@@ -50,6 +63,28 @@ const projectUpdateDetails = z.object({
 
 const assistantCreateDetails = z.object({
   person_id: z.uuid('action.details.person_id must be a team member id'),
+}).strict();
+
+const agentWriteDetails = z.object({
+  pending_write_id: z.uuid(),
+  agent_id: z.uuid(),
+  agent_name: z.string().max(200),
+  risk_class: z.number().int().min(1).max(5),
+  does: z.string().max(300),
+  method: z.string().max(10),
+  path: z.string().max(2000),
+  permissions: z.array(z.string().max(80)).max(20),
+  via: z.enum(['rest', 'mcp']),
+  preview: z.string().max(400).optional(),
+  /** What it changes, named for the approver (lib/api/autonomy.ts writeTarget). */
+  target: z.object({
+    type: z.string().max(80), id: z.string().max(80), title: z.string().max(200).nullable(), project: z.string().max(300).nullable(),
+  }).strict().optional(),
+}).strict();
+
+const agentAutonomyDetails = z.object({
+  agent_id: z.uuid(),
+  agent_name: z.string().max(200),
 }).strict();
 
 export const isPerformableType = (type: unknown): type is PerformableActionType =>
@@ -100,6 +135,22 @@ export async function validatePerforms(db: SupabaseClient, input: { type: string
   if (!isPerformableType(input.type)) {
     throw invalid(`action.type ${input.type} is not one the app performs: ${PERFORMABLE_ACTION_TYPES.join(', ')}`, { reason: 'action_not_performable', types: PERFORMABLE_ACTION_TYPES });
   }
+  if (input.type === 'agent.write') {
+    const parsed = agentWriteDetails.safeParse(input.details ?? {});
+    if (!parsed.success) throw invalid('agent.write is the app\'s own', { reason: 'invalid_action_details' });
+    const { data, error } = await db.from('agent_pending_writes').select('id, status').eq('id', parsed.data.pending_write_id).maybeSingle();
+    if (error) throw error;
+    if (!data || (data as Row).status !== 'pending') throw invalid('That change is no longer waiting', { reason: 'pending_write_gone' });
+    return { type: input.type, details: parsed.data, on_choice: onChoice, ...(input.summary ? { summary: input.summary } : {}) };
+  }
+  if (input.type === 'agent.autonomy') {
+    const parsed = agentAutonomyDetails.safeParse(input.details ?? {});
+    if (!parsed.success) throw invalid('agent.autonomy takes details { agent_id, agent_name }', { reason: 'invalid_action_details' });
+    const { data, error } = await db.from('team_members').select('id, role').eq('id', parsed.data.agent_id).maybeSingle();
+    if (error) throw error;
+    if (!data || (data as Row).role !== 'agent') throw invalid('action.details.agent_id must be an agent', { reason: 'not_an_agent' });
+    return { type: input.type, details: parsed.data, on_choice: onChoice, ...(input.summary ? { summary: input.summary } : {}) };
+  }
   if (input.type === 'assistant.create') {
     const person = assistantCreateDetails.safeParse(input.details ?? {});
     if (!person.success) throw invalid('assistant.create takes details { person_id }', { reason: 'invalid_action_details', fields: ['person_id'] });
@@ -125,6 +176,23 @@ export async function validatePerforms(db: SupabaseClient, input: { type: string
 
 /** Whether a member, by their access on a channel (and a key's scopes on the API), may do it; why not when not. */
 export function mayPerform(performs: Performs, access: AccessContext, channel: 'app' | 'api', scopes?: string[]): { allowed: boolean; reason?: string } {
+  if (performs.type === 'agent.autonomy') {
+    if (access.role === 'agent' || access.status !== 'active') return { allowed: false, reason: 'people only' };
+    if (!isModuleEnabled(access, 'agents')) return { allowed: false, reason: 'agents off' };
+    const holds = accessAllows(access, 'agents.autonomy', channel) && (channel === 'app' || (scopes ?? []).includes('agents.autonomy'));
+    return holds ? { allowed: true } : { allowed: false, reason: 'needs agents.autonomy' };
+  }
+  if (performs.type === 'agent.write') {
+    if (access.status !== 'active') return { allowed: false, reason: 'not active' };
+    if (!isModuleEnabled(access, 'agents')) return { allowed: false, reason: 'agents off' };
+    // Money, deleting and access: the approver must be able to do it themselves (any one of the route's permissions).
+    if (Number(performs.details.risk_class) >= 4) {
+      const needed = Array.isArray(performs.details.permissions) ? performs.details.permissions as PermissionKey[] : [];
+      const holds = needed.length === 0 || needed.some((permission) => accessAllows(access, permission, channel) && (channel === 'app' || (scopes ?? []).includes(permission)));
+      if (!holds) return { allowed: false, reason: `needs ${needed.join(' or ')}` };
+    }
+    return { allowed: true };
+  }
   if (performs.type === 'assistant.create') {
     if (access.role !== 'owner' || access.status !== 'active') return { allowed: false, reason: 'owner only' };
     if (!isModuleEnabled(access, 'agents')) return { allowed: false, reason: 'agents off' };
@@ -246,6 +314,8 @@ export function cannotPerform(performs: Performs, reason: string | undefined): A
 
 function describe(performs: Performs): string {
   if (performs.type === 'assistant.create') return 'give them their own assistant';
+  if (performs.type === 'agent.write') return `let ${String(performs.details.agent_name ?? 'the agent')} ${String(performs.details.does ?? 'make this change')}`;
+  if (performs.type === 'agent.autonomy') return `let ${String(performs.details.agent_name ?? 'the agent')} work fully on its own`;
   return performs.details.time_tracking_enabled === true ? 'turn time tracking on for the project'
     : performs.details.time_tracking_enabled === false ? 'turn time tracking off for the project' : 'change the project';
 }
@@ -259,8 +329,30 @@ export interface ActionPerformer {
   questionId: string;
 }
 
+/**
+ * The checks that need the database, before an answer that acts is recorded:
+ * an agent's held write counts only from someone who manages it (an Owner,
+ * its managers, an assistant's own person). Throws 403 cannot_perform_action.
+ */
+export async function assertMayPerformNow(db: SupabaseClient, performs: Performs, memberId: string, access: AccessContext): Promise<void> {
+  if (performs.type !== 'agent.write') return;
+  const { writeApproverRefusal } = await import('./autonomy');
+  const why = await writeApproverRefusal(db, String(performs.details.agent_id ?? ''), memberId, access);
+  if (why) throw cannotPerform(performs, why);
+}
+
 /** Does it, as the answerer (their access was checked before the answer was recorded). Answers what changed. */
 export async function performAction(db: SupabaseClient, performs: Performs, performer?: ActionPerformer): Promise<Record<string, unknown>> {
+  if (performs.type === 'agent.write') {
+    // Loaded on demand: autonomy builds on the agent and question modules.
+    const { performPendingWrite } = await import('./autonomy');
+    return { ...await performPendingWrite(db, String(performs.details.pending_write_id), performs.details.via === 'mcp' ? 'mcp' : 'rest') };
+  }
+  if (performs.type === 'agent.autonomy') {
+    if (!performer) throw new ApiError(500, 'INTERNAL_ERROR', 'Who approved this is unknown, so nothing changed.');
+    const { approveAutonomyRequest } = await import('./autonomy');
+    return approveAutonomyRequest(db, performer, String(performs.details.agent_id));
+  }
   if (performs.type === 'assistant.create') {
     if (!performer) throw new ApiError(500, 'INTERNAL_ERROR', 'Who approved this is unknown, so nothing was made.');
     // Loaded on demand: the assistant modules build on the agent ones, which build on this one.

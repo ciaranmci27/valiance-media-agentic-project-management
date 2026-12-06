@@ -6,13 +6,18 @@
  * Needs you list and count (the hub, an agent's own list, the badges) and
  * comes back with it. A budget used up this month is one row for whoever
  * manages AI budgets (gone once extended, snoozable, ranked with decisions).
- * Pure logic; nothing touches a database.
+ * A write an agent was held on (its autonomy level asked first) is an
+ * ordinary approval row, worded as what it wants to do, and the level helpers
+ * say the same words everywhere. Pure logic; nothing touches a database.
  *
  *   npm run -s test:needs-you
  */
 import { computeNeedsYou } from '@/lib/autonomy';
 import { buildAgentNeedsYou, needsForAgent } from '@/lib/agents-tab';
-import type { QuestionView } from '@/lib/questions';
+import {
+  agentWriteRow, askedLine, autonomyChangedLine, autonomyRefusal, autonomyChoices, autonomyPill, isAutonomyLevel, mayChangeAutonomy, riskLabel,
+} from '@/lib/autonomy-levels';
+import { decisionLine, performedFailure, type QuestionView } from '@/lib/questions';
 import { aiBudgetMonth, type AiBudgetUsage } from '@/lib/ai-budgets';
 import { needsYouWithoutSnoozed, budgetSnoozeKey } from '@/lib/notifications';
 import { budgetHubItems, hubOrder, needsSummary } from '@/lib/ai-home';
@@ -162,6 +167,68 @@ check('while tasks and projects load, no question is hidden', loading.length ===
   check('stuck work first, then the budget, then ideas', ordered.map((i) => i.kind).join(',') === 'blocked,budget,suggestion', ordered.map((i) => i.kind));
   check('the strip names it', needsSummary(hub) === '1 budget used up', needsSummary(hub));
 }
+
+// --- A write an agent was held on: an approval row in people's words -------------------
+const heldWrite = question('held-write', {
+  kind: 'approval', asked_by_name: 'Aria', choices: ['approve', 'reject'], allow_other: false,
+  action: { type: 'agent.write', summary: "email Acme Site's client", details: { pending_write_id: 'pw-1', agent_id: AGENT, risk_class: 3, preview: 'Hi Dana,\n  the  launch is set.' } },
+});
+const heldItems = computeNeedsYou({ tasks: [], suggestions: [], projects: [], teamMemberId: ME, includeSuggestions: false, oversight: false, questions: [heldWrite] });
+check('a held write asked to you is one Needs you question row', heldItems.length === 1 && heldItems[0].kind === 'question' && heldItems[0].openQuestion?.id === 'held-write', heldItems.map(i => i.kind));
+const heldOther = computeNeedsYou({ tasks: [], suggestions: [], projects: [], teamMemberId: MATE, includeSuggestions: false, oversight: true, questions: [heldWrite] });
+check('a held write asked to someone else is not yours', heldOther.length === 0, heldOther.map(i => i.kind));
+const row = agentWriteRow(heldWrite);
+check('the row reads as what the agent wants to do', row?.headline === "Aria wants to email Acme Site's client", row);
+check('its meta line has the preview on one line and the risk', row?.preview === 'Hi Dana, the launch is set.' && row?.risk === 'Risky: outward', row);
+check('the screen may name the agent itself', agentWriteRow(heldWrite, 'Nova')?.headline === "Nova wants to email Acme Site's client");
+check('a summary ending in a full stop reads once', agentWriteRow(question('dot', { kind: 'approval', action: { type: 'agent.write', summary: 'pay the March invoice.', details: {} } }), 'Aria')?.headline === 'Aria wants to pay the March invoice');
+check('any other approval keeps its own words', agentWriteRow(question('merge', { kind: 'approval', action: { type: 'merge', summary: 'Merge it', details: {} } })) === null);
+check('risk words by class', riskLabel(2) === 'Internal change' && riskLabel(3) === 'Risky: outward' && riskLabel(4) === 'Risky: money' && riskLabel(5) === 'Risky: delete or access' && riskLabel(1) === null && riskLabel('4') === 'Risky: money' && riskLabel(null) === null);
+const longPreview = agentWriteRow(question('long', { kind: 'approval', action: { type: 'agent.write', summary: 'post', details: { preview: 'x'.repeat(400) } } }))?.preview ?? '';
+check('a long preview is cut to fit the meta line', longPreview.length === 140 && longPreview.endsWith('…'), longPreview.length);
+
+// --- Autonomy levels: the words and choices every screen shares ---------------------------
+const labels = (choices: ReturnType<typeof autonomyChoices>) => choices.map(c => c.label);
+check('without the permission only the first two levels are offered',
+  JSON.stringify(labels(autonomyChoices({ level: 'ask_risky', may_set: ['ask_all', 'ask_risky'] }))) === JSON.stringify(['Ask me first', 'Ask for risky things']));
+check('with it, all three in order',
+  JSON.stringify(labels(autonomyChoices({ level: 'ask_all', may_set: ['autonomous', 'ask_all', 'ask_risky'] }))) === JSON.stringify(['Ask me first', 'Ask for risky things', 'Fully autonomous']));
+check('a level someone else set still shows as chosen',
+  labels(autonomyChoices({ level: 'autonomous', may_set: ['ask_all', 'ask_risky'] })).includes('Fully autonomous'));
+check('each choice carries its one-line description',
+  autonomyChoices({ level: 'ask_risky', may_set: ['ask_risky'] })[0].detail === 'Asks before emailing clients, posting outside, money, deleting or access.');
+check('nobody who may set nothing can change it', !mayChangeAutonomy({ level: 'ask_risky', may_set: [] }) && !mayChangeAutonomy({ level: 'ask_risky', may_set: ['ask_risky'] }) && mayChangeAutonomy({ level: 'autonomous', may_set: ['ask_all', 'ask_risky'] }));
+check('the undo line', autonomyChangedLine('Aria', 'ask_risky') === 'Aria now asks for risky things');
+check('the Overview pill: only off the default',
+  autonomyPill('autonomous')?.label === 'Fully autonomous' && autonomyPill('autonomous')?.tone === 'info'
+  && autonomyPill('ask_all')?.label === 'Asks first' && autonomyPill('ask_all')?.tone === 'neutral'
+  && autonomyPill('ask_risky') === null && autonomyPill(null) === null);
+check('the stored ids, never ask_first', isAutonomyLevel('ask_all') && isAutonomyLevel('autonomous') && !isAutonomyLevel('ask_first'));
+
+// --- Approved, but it could not be done: never reads as a success ------------------------
+const decidedWrite = {
+  decision: 'approved' as const, decided_by_name: 'Mia', decided_via: 'app' as const, answer_text: null,
+  action: { type: 'agent.write', summary: 'email the client', details: {} },
+  performed: { type: 'agent.write', status: 'failed' as const, by: ME, at: '2026-12-05T00:00:00Z', result: { outcome: 'failed', status: 403, error: { code: 'FORBIDDEN', message: 'The agent is paused.', reason: 'paused' } } },
+};
+check('a failed approved write says so, with the reason', decisionLine({ ...decidedWrite, decided_by_name: null, decided_via: null }, false) === "Approved, but it couldn't be done: The agent is paused", decisionLine({ ...decidedWrite, decided_by_name: null, decided_via: null }, false));
+check('and names who approved it', decisionLine(decidedWrite, true) === "You approved, but it couldn't be done: The agent is paused", decisionLine(decidedWrite, true));
+check('a failure with no message still says it failed', performedFailure({ performed: { ...decidedWrite.performed, result: {} } }) === 'it was refused');
+check('a done write reads as approved', decisionLine({ ...decidedWrite, performed: { ...decidedWrite.performed, status: 'done' } }, true) === 'You approved');
+check('a held write is declined, the word on its button', decisionLine({ ...decidedWrite, decision: 'rejected', performed: null }, true) === 'You declined'
+  && decisionLine({ ...decidedWrite, decision: 'rejected', performed: null, action: { type: 'merge', summary: 'Merge it', details: {} } }, true) === 'You rejected');
+
+// --- Request full autonomy, and what a held write changes ---------------------------------
+check('who was asked, in a sentence', askedLine([{ name: 'Dana' }, { name: 'Sam' }]) === 'Dana and Sam have been asked.'
+  && askedLine([{ name: 'Dana' }]) === 'Dana has been asked.'
+  && askedLine([{ name: 'Dana' }, { name: 'Sam' }, { name: 'Lee' }]) === 'Dana, Sam and Lee have been asked.'
+  && askedLine([{ name: '' }]) === 'The people who can allow it have been asked.');
+check('the request refusals in plain words', autonomyRefusal('already_autonomous', 'Aria') === 'Aria already works fully on its own.'
+  && /yourself/.test(autonomyRefusal('can_set_yourself') ?? '') && /Roles & permissions/.test(autonomyRefusal('no_approver') ?? '')
+  && autonomyRefusal('something_else') === null);
+const targeted = agentWriteRow(question('target', { kind: 'approval', asked_by_name: null, action: { type: 'agent.write', summary: 'delete task "Homepage" in Acme Site', details: {
+  agent_name: 'Aria', risk_class: 5, target: { type: 'task', id: 't1', title: 'Homepage', project: 'Acme Site' }, preview: 'x'.repeat(200) } } }));
+check('Open names the record it changes and keeps the whole preview', targeted?.target === 'task "Homepage" in Acme Site' && targeted?.fullPreview?.length === 200 && targeted?.headline.startsWith('Aria wants to'), targeted);
 
 if (failures.length) {
   console.error(`needs-you: ${failures.length} failed, ${passed} passed`);

@@ -2884,6 +2884,16 @@ export const IDEMPOTENCY_DOC = {
 } as const;
 
 /**
+ * What an agent's write answers when its autonomy level asks first
+ * (lib/api/autonomy.ts), documented once for every write route and tool.
+ */
+export const AWAITING_APPROVAL_DOC = {
+  status: '202',
+  code: 'awaiting_approval (data.status)',
+  meaning: "An agent's write its autonomy level asks for (Ask me first: every change; Ask for risky things, the default: emailing clients, the client portal, chat channels, money, deleting, access and keys; Fully autonomous: money, deleting and access, and outward changes for 60 minutes after reading outside content). Nothing was done: data is { status: 'awaiting_approval', reason: 'autonomy', approval_id, pending_write_id, agent_id, risk_class, level, asked_to, asked_to_name, asked_to_group, expires_at, message }. Do not retry: tell the person it is waiting and act on question.answered (or GET /api/v1/questions/{approval_id}: performed { status done or failed, result }). On approve the app makes the change once, as the agent. The same write again gets the same approval; a declined one is 403 write_declined for 24 hours; a body over 256 KB is 413 approval_body_too_large. GET /api/v1/agents/me/status says autonomy { level, asks_for, outside_content_until }, and each MCP tool carries its risk class. People's keys never wait.",
+} as const;
+
+/**
  * X-Act-For, for a shared agent that acts for the person who asked it: how
  * withApi and the MCP server treat the header, shown beside authentication.
  */

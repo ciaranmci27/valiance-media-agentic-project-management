@@ -67,6 +67,14 @@ export interface AgentStatus {
    * Filled by the status route; empty when nothing would.
    */
   blockers?: import('./readiness').WorkBlocker[];
+  /**
+   * For an agent: how much it asks before it changes things (its autonomy
+   * level), the risk classes it asks for now (2 internal, 3 outward, 4 money,
+   * 5 deleting, access and keys) and until when outside content it read makes
+   * it ask before outward changes too. A write it asks for answers 202
+   * awaiting_approval. Filled by the status route.
+   */
+  autonomy?: { level: import('./write-risk').AutonomyLevel; asks_for: import('./write-risk').RiskClass[]; outside_content_until: string | null };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field

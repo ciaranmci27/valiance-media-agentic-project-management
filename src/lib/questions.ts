@@ -296,7 +296,8 @@ export interface QuestionView {
     you_cannot?: string;
   }[];
   /** What the answer did, once it did it. */
-  performed?: { type: string; status: 'done'; by: string; at: string; result: Record<string, unknown> } | null;
+  /** status failed: an agent's held write was approved but refused when run (result.error says why). */
+  performed?: { type: string; status: 'done' | 'failed'; by: string; at: string; result: Record<string, unknown> } | null;
   /**
    * Set when an agent's question went to its orchestrator first: whom the
    * agent asked (a member, or a group). The orchestrator answers, or brings
@@ -332,16 +333,33 @@ const DECIDED_VIA_WORDS: Record<DecidedVia, string> = {
  * reads "You approved", with how only when it was not the app.
  */
 export function decisionLine(
-  approval: Pick<QuestionView, 'decision' | 'decided_by_name' | 'decided_via' | 'answer_text'>,
+  approval: Pick<QuestionView, 'decision' | 'decided_by_name' | 'decided_via' | 'answer_text'> & Partial<Pick<QuestionView, 'performed' | 'action'>>,
   yours: boolean,
 ): string {
-  const decided = approval.decision === 'approved' ? 'approved' : 'rejected';
+  // A held agent write is declined, not rejected: the same word as its button.
+  const no = approval.action?.type === 'agent.write' ? 'declined' : 'rejected';
+  const decided = approval.decision === 'approved' ? 'approved' : no;
   const via = approval.decided_via ? DECIDED_VIA_WORDS[approval.decided_via] ?? '' : '';
   const how = via && !(yours && approval.decided_via === 'app') ? ` ${via}` : '';
   const who = yours
     ? `You ${decided}`
     : `${decided.charAt(0).toUpperCase()}${decided.slice(1)}${approval.decided_by_name ? ` by ${approval.decided_by_name}` : ''}`;
+  const failure = approval.decision === 'approved' ? performedFailure(approval) : null;
+  if (failure) return `${who}${how}, but it couldn't be done: ${failure}`;
   return `${who}${how}${approval.answer_text ? `: ${approval.answer_text}` : ''}`;
+}
+
+/**
+ * Why an approved action could not be done, when the app tried and the
+ * change was refused (performed.status failed: a held agent write the server
+ * turned down, a revoked key, a spent budget). Null when it was done or not tried.
+ */
+export function performedFailure(question: Partial<Pick<QuestionView, 'performed'>>): string | null {
+  const performed = question.performed;
+  if (!performed || performed.status !== 'failed') return null;
+  const error = (performed.result as { error?: { message?: unknown } } | null)?.error;
+  const message = typeof error?.message === 'string' ? error.message.trim().replace(/\.+$/, '') : '';
+  return message || 'it was refused';
 }
 
 /** The answer in one plain line: "Yes", "Yes: ship Friday", or the text. */

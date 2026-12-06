@@ -15,7 +15,7 @@ import { assertAgentMayAsk } from './approver-reach';
 import { activeGroupMembers, groupNames, groupsMigrationPending, liveGroup, missingGroupsSchema } from './groups';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
 import {
-  askedMayPerform, assertActionShownInChat, cannotPerform, isPerformableType, mayPerform, performAction, proposedActions, validatePerforms, type Performs,
+  askedMayPerform, assertActionShownInChat, assertMayPerformNow, cannotPerform, isPerformableType, mayPerform, performAction, proposedActions, validatePerforms, type Performs,
 } from './question-actions';
 import { postgrestList, trashedProjectIds } from '@/lib/supabase/trash';
 import { readPage } from './pagination';
@@ -127,6 +127,20 @@ const invalid = (message: string, details?: Record<string, unknown>) => new ApiE
 const AGENT_USE_ACTION = 'agent.use';
 /** Giving a person their assistant, asked only by the app (lib/api/assistant-setup.ts). */
 const ASSISTANT_CREATE_ACTION = 'assistant.create';
+/** An agent's held write and a request for full autonomy, asked only by the app (lib/api/autonomy.ts). */
+const AGENT_WRITE_ACTION = 'agent.write';
+const AGENT_AUTONOMY_ACTION = 'agent.autonomy';
+
+/** The 422 for an action type only the app asks for, or null. */
+function reservedAction(type: string | undefined): ApiError | null {
+  if (type === AGENT_WRITE_ACTION) {
+    return invalid(`action.type ${AGENT_WRITE_ACTION} is the app's own: make the change, and the app asks first when your autonomy level needs it.`, { reason: 'reserved_action_type' });
+  }
+  if (type === AGENT_AUTONOMY_ACTION) {
+    return invalid(`action.type ${AGENT_AUTONOMY_ACTION} is the app's own: a person who manages the agent requests it with POST /api/v1/agents/{id}/autonomy/request.`, { reason: 'reserved_action_type' });
+  }
+  return null;
+}
 
 /** A database that does not have the questions table yet (new code before its migration). */
 export const missingQuestionsTable = (error: { code?: string; message?: string } | null) =>
@@ -689,6 +703,8 @@ export async function requestApproval(ctx: QuestionsContext, input: RequestAppro
   if (action.type === ASSISTANT_CREATE_ACTION) {
     throw invalid(`action.type ${ASSISTANT_CREATE_ACTION} is the app's own: a person asks for their assistant with POST /api/v1/me/assistant/request.`, { reason: 'reserved_action_type' });
   }
+  const reserved = reservedAction(action.type);
+  if (reserved) throw reserved;
   return requestAppApproval(ctx, input);
 }
 
@@ -773,6 +789,8 @@ async function performsOf(ctx: QuestionsContext, input: AskQuestionInput, kind: 
   if (input.action.type === ASSISTANT_CREATE_ACTION) {
     throw invalid(`action.type ${ASSISTANT_CREATE_ACTION} is the app's own: a person asks for their assistant with POST /api/v1/me/assistant/request.`, { reason: 'reserved_action_type' });
   }
+  const reserved = reservedAction(input.action.type);
+  if (reserved) throw reserved;
   const choices = input.choices ?? [];
   if (choices.length === 0) throw invalid('A question that performs an action needs choices: one of them does it (action.on_choice).', { reason: 'action_needs_choices' });
   const onChoice = input.action.on_choice ?? choices[0];
@@ -1065,6 +1083,8 @@ export async function answerQuestion(ctx: QuestionsContext, id: string, input: A
   if (performs) {
     const verdict = mayPerform(performs, ctx.access, ctx.channel, ctx.scopes);
     if (!verdict.allowed) throw cannotPerform(performs, verdict.reason);
+    // An agent's held write counts only from someone who manages the agent.
+    await assertMayPerformNow(ctx.db, performs, decider?.by ?? ctx.memberId, ctx.access);
     // Answering for a person in chat: they must have been shown what it does first.
     if (ctx.access.role === 'agent' && ctx.access.principal_id) {
       await assertActionShownInChat(ctx.db, { row: row as unknown as Record<string, unknown>, performs, agentId: ctx.memberId, personId: ctx.access.principal_id });
@@ -1128,7 +1148,9 @@ export async function answerQuestion(ctx: QuestionsContext, id: string, input: A
       await reopen();
       throw error;
     }
-    const performed = { type: performs.type, status: 'done' as const, by: answered.answered_by, at: new Date().toISOString(), result };
+    // An agent's held write that was refused when run: approved, but not done (it stays answered).
+    const failed = performs.type === AGENT_WRITE_ACTION && result.outcome === 'failed';
+    const performed = { type: performs.type, status: failed ? 'failed' as const : 'done' as const, by: answered.answered_by, at: new Date().toISOString(), result };
     const { data: after, error: performedError } = await ctx.db.from('questions').update({ performed }).eq('id', id).select(SELECT).single();
     if (performedError) throw performedError;
     stored = after as QuestionRow;

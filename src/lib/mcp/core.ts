@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PermissionKey } from '@/lib/access-control';
 import type { ModuleId } from '@/lib/modules/registry';
 import type { AgentProfile } from './profiles';
+import { RISK_CLASS_WORDS, riskOf, type RiskClass } from '@/lib/api/write-risk';
 
 /**
  * The PM MCP server's building blocks, free of server code so the docs page
@@ -84,6 +85,13 @@ export interface PmTool {
   /** The v1 routes the tool calls, for the drift check and the docs. */
   routes: Array<{ method: HttpMethod; path: string }>;
   write: boolean;
+  /**
+   * How risky its write is (lib/api/write-risk.ts, the highest of its
+   * routes): 1 read and talk, 2 internal, 3 outward, 4 money, 5 deleting,
+   * access and keys. An agent whose autonomy level asks for that class gets
+   * 202 awaiting_approval instead of the change. Left out, read from routes.
+   */
+  risk?: RiskClass;
   destructive?: boolean;
   idempotent?: boolean;
   /** Profiles that see this tool. Every profile sees the generic set today. */
@@ -166,6 +174,7 @@ export function routeTool<I extends z.ZodObject>(config: {
     requires: config.requires,
     routes: [{ method: config.method, path: config.path }],
     write,
+    risk: riskOf(config.method, config.path).class,
     destructive: config.destructive ?? (config.method === 'DELETE' || config.method === 'PATCH' || config.method === 'PUT'),
     idempotent: config.idempotent ?? (config.method !== 'POST'),
     profiles: config.profiles,
@@ -207,12 +216,23 @@ export interface McpToolDefinition {
   };
 }
 
+/** A tool's risk class: its own, else the highest of the routes it calls. */
+export function toolRisk(tool: Pick<PmTool, 'risk' | 'routes'>): RiskClass {
+  if (tool.risk) return tool.risk;
+  return tool.routes.reduce<RiskClass>((top, route) => Math.max(top, riskOf(route.method, route.path).class) as RiskClass, 1);
+}
+
+/** The note every changing tool carries: it may wait on a person, by the caller's autonomy level. */
+export function riskNote(risk: RiskClass): string {
+  return risk >= 2 ? ` Risk ${risk} (${RISK_CLASS_WORDS[risk]}): an agent whose autonomy level asks for this gets 202 awaiting_approval and nothing is done until a person approves.` : '';
+}
+
 export function toolDefinition(tool: PmTool): McpToolDefinition {
   const json = z.toJSONSchema(tool.input, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
   delete json.$schema;
   return {
     name: tool.name,
-    description: `${tool.lead} ${tool.detail}`,
+    description: `${tool.lead} ${tool.detail}${tool.write ? riskNote(toolRisk(tool)) : ''}`,
     inputSchema: { ...json, type: 'object', additionalProperties: false },
     annotations: {
       readOnlyHint: !tool.write,

@@ -2,6 +2,7 @@ import type { AgentDetail, ProjectAgentAssignment, SettingsField } from '@/lib/a
 import { DEFAULT_AGENT_RULES } from '@/lib/agent-rules';
 import { demoAgentActivity, demoProjects, demoTeam } from '@/lib/demo-data';
 import type { AgentActivity } from '@/lib/types';
+import { AUTONOMY_LEVELS, DEFAULT_AUTONOMY_LEVEL, type AutonomyView } from '@/lib/autonomy-levels';
 
 /**
  * An agent's profile in demo mode, from the demo team and projects: who it
@@ -154,6 +155,22 @@ export function demoAgentDetail(agentId: string): AgentDetail | null {
 }
 
 /** States demo data does not reach, for a development server's ?sample=. */
+/**
+ * How much each demo agent asks: Atlas works fully on its own (the Overview
+ * shows the pill), the rest keep the default. The demo's Owner may set any level.
+ */
+export function demoAgentAutonomy(agentId: string): AutonomyView {
+  const autonomous = agentId === ATLAS;
+  return {
+    level: autonomous ? 'autonomous' : DEFAULT_AUTONOMY_LEVEL,
+    set_by: autonomous ? { id: SARAH, name: member(SARAH)?.name ?? 'An Owner' } : null,
+    set_at: autonomous ? iso(6) : null,
+    may_set: [...AUTONOMY_LEVELS],
+    can_request: false,
+    open_request: null,
+  };
+}
+
 export const AGENT_SAMPLES = ['paused', 'suspended', 'over-budget', 'workspace-paused', 'personal', 'pool'] as const;
 export type AgentSample = (typeof AGENT_SAMPLES)[number];
 

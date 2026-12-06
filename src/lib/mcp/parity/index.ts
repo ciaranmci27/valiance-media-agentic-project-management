@@ -14,6 +14,7 @@ import { SETTINGS_TOOLS } from './settings';
 import { APP_CHAT_TOOLS } from './app-chat';
 import { IMPORT_TOOLS } from './import';
 import { BUDGETS_TOOLS } from './budgets';
+import { AUTONOMY_TOOLS } from './autonomy';
 
 /**
  * The tools that close the API and MCP parity gaps (2026-11-27), one file per
@@ -38,4 +39,5 @@ export const PARITY_TOOLS: PmTool[] = [
   ...APP_CHAT_TOOLS,
   ...IMPORT_TOOLS,
   ...BUDGETS_TOOLS,
+  ...AUTONOMY_TOOLS,
 ];

@@ -15,6 +15,7 @@ import { SETTINGS_ROUTE_MODULES } from './settings.routes';
 import { APP_CHAT_ROUTE_MODULES } from './app-chat.routes';
 import { IMPORT_ROUTE_MODULES } from './import.routes';
 import { BUDGETS_ROUTE_MODULES } from './budgets.routes';
+import { AUTONOMY_ROUTE_MODULES } from './autonomy.routes';
 import * as agentPowers from '@/app/api/v1/agents/[id]/powers/route';
 import * as revokeUnused from '@/app/api/v1/api-keys/revoke-unused/route';
 import * as personalForPerson from '@/app/api/v1/assistants/for-person/route';
@@ -41,6 +42,7 @@ export const PARITY_ROUTE_MODULES: Record<string, RouteModule> = {
   ...APP_CHAT_ROUTE_MODULES,
   ...IMPORT_ROUTE_MODULES,
   ...BUDGETS_ROUTE_MODULES,
+  ...AUTONOMY_ROUTE_MODULES,
   // An agent's Access tab and Hire > Personal assistant
   '/api/v1/agents/{id}/powers': agentPowers,
   '/api/v1/api-keys/revoke-unused': revokeUnused,

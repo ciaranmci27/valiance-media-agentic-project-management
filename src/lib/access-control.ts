@@ -73,6 +73,7 @@ export const PERMISSIONS = [
   'agents.manage',
   'agents.hire',
   'agents.budgets',
+  'agents.autonomy',
   'agents.act_for',
   'chat.notify',
   'project_context.read',
@@ -133,6 +134,10 @@ export const API_ENDPOINT_PERMISSIONS = [
   // Monthly AI budgets (/api/v1/ai-budgets): Owners by role, Admins by default (20261206700000_ai_budgets.sql),
   // grantable. People only: an agent's key is refused (403 people_only), so an agent never raises its own cap.
   'agents.budgets',
+  // Choosing Fully autonomous for an agent (PUT /api/v1/agents/{id}/autonomy) and approving a
+  // request for it: Owners by role, Admins by default, grantable. People only: an agent's key
+  // is refused (403 people_only), so an agent never raises its own autonomy.
+  'agents.autonomy',
   // Team pay (Finances > Payroll): pay rates and adjustments, and payouts. People only: an
   // agent's key is refused (403 people_only). No role holds either on the API by default.
   'compensation.manage', 'payouts.manage',
@@ -475,6 +480,7 @@ export const PERMISSION_GROUPS: Array<{
       { key: 'agents.manage', label: 'Manage agents', description: 'Set up AI agents, their rules and the projects they work on.' },
       { key: 'agents.hire', label: 'Hire agents', description: 'Hire a new AI agent onto the team (also needs Manage team). Owners by default.' },
       { key: 'agents.budgets', label: 'Manage AI budgets', description: 'Set monthly AI budgets and extend them when they run out.' },
+      { key: 'agents.autonomy', label: 'Let agents work fully on their own', description: 'Let agents work fully on their own: choose Fully autonomous for any agent. Money, deleting and access changes still ask.' },
       { key: 'agents.act_for', label: 'Act for a person', description: 'Let an AI agent work on behalf of the person who asked it, limited to what both of them may do.' },
       { key: 'chat.notify', label: 'Message people unasked', description: 'Let a company AI agent message a person in chat who did not ask it, such as an alert or a report. Without it, it only answers people who write to it.' },
       { key: 'project_context.read', label: 'View project context', description: 'Read the saved notes and context on projects they can open.' },

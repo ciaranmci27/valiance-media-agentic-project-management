@@ -17,7 +17,8 @@ import { ExtendBudget } from '@/components/ai/budgets/ExtendBudget';
 import { useNeedsYou } from '@/lib/use-needs-you';
 import { useNeedsYouActions } from '@/lib/needs-you-actions';
 import { suggestionsInReach } from '@/lib/suggestion-reach';
-import { answerLine, decisionLine } from '@/lib/questions';
+import { answerLine, decisionLine, performedFailure } from '@/lib/questions';
+import { agentWriteRow } from '@/lib/autonomy-levels';
 import { getReviewProfile } from '@/lib/autonomy';
 import type { AgentNeedsYou } from '@/lib/agents-tab';
 import { windowOf, showMoreLabel } from '@/lib/agents-ui';
@@ -339,7 +340,7 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
         const question = row.payload.question;
         const agent = memberById.get(question.asked_by);
         return (
-          <QuestionCard question={question} variant="hub" dense={dense} place onOpenTask={onOpenTask} menu={snoozeMenu(row)}
+          <QuestionCard question={question} variant="hub" dense={dense} place onOpenTask={onOpenTask} menu={snoozeMenu(row)} menuActions={snoozeActions(row)}
             lead={agent ? <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar || null} size="sm" /> : undefined} />
         );
       }
@@ -656,11 +657,11 @@ function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => void }) {
         id: `q:${q.id}`,
         agentId: q.asked_by,
         at: q.answered_at,
-        title: approval ? q.action?.summary ?? q.question : q.question,
+        title: agentWriteRow(q, memberById.get(q.asked_by)?.name)?.headline ?? (approval ? q.action?.summary ?? q.question : q.question),
         line: approval
           ? decisionLine({ ...q, decided_by_name: q.decided_by_name ?? nameOf(q.decided_by, q.answered_by_name) }, yours)
           : `${yours ? 'You answered' : `Answered by ${nameOf(q.answered_by, q.answered_by_name)}`}: ${answerLine(q)}`,
-        yes: approval ? q.decision === 'approved' : true,
+        yes: approval ? q.decision === 'approved' && !performedFailure(q) : true,
         projectId: q.project_id,
         taskId: q.task_id,
       });

@@ -97,6 +97,7 @@ Notifications and events
 
 Answers
 - Success: { ok: true, data, meta? }. Lists carry meta: page, limit, total, total_pages.
+- Waiting on a person: a change your autonomy level asks for (each tool says its risk class; get_my_status has autonomy.asks_for) answers ok with data.status awaiting_approval and an approval_id, and nothing is done yet. Tell the person it is waiting, do not retry, and act on question.answered (or get the question): on approve the app makes the change for you and the question's performed says done or failed; declined means drop it (the same change is refused for 24 hours).
 - Refusal you can fix: { ok: false, status, error: { code, message, reason?, hint?, issues? } }. Fix the call; do not repeat it unchanged.
 - Results over about 40,000 characters are refused with reason result_too_large. Filter or page with a smaller limit.
 - Create tools (create_task, add_task_comment, ask_human, add_reminder, add_task_file, start_run and the other add_ and create_ tools) take an idempotency_key: send a fresh one (a UUID) per thing you mean to create, and the same one when you retry it. A retry within 24 hours returns the first answer instead of a duplicate; the same key with different arguments is refused (422), and one still running answers 409 (retry shortly). Without a key, writes are not deduplicated (except reviews, some events, and create_task with a dedupe_key): read before retrying a write that timed out.

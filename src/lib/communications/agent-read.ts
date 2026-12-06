@@ -8,6 +8,8 @@ import { isGoneError, type AccessibleMessage } from './agent-access';
 import { comms } from '@/lib/communications/db';
 import { liveTaskIds } from '@/lib/api/task-guards';
 import { accessAllowsProject } from '@/lib/api/access';
+import { afterResponse } from '@/lib/api/after-response';
+import { markOutsideContent } from '@/lib/api/autonomy';
 import type { AccessContext } from '@/lib/access-control';
 import { actingForOf } from './inbox-visibility';
 import { inboxHandling, isMissingSchema } from './inbox-handlers';
@@ -492,6 +494,9 @@ function addressingFor(person: Set<string> | null, recipients: Row[], currentId:
  * maxChars: the read's budget (READ_BUDGET, max_chars); the default when left out.
  */
 export async function messageDetail(supabase: SupabaseClient, message: AccessibleMessage, access?: AccessContext | null, memberId?: string | null, options: { maxChars?: number } = {}): Promise<Row> {
+  // An agent read an email body: outside content. For 60 minutes a fully
+  // autonomous agent asks before outward changes (lib/api/autonomy.ts).
+  if (access?.role === 'agent' && memberId) afterResponse('outside content mark', () => markOutsideContent(supabase, memberId));
   return narrowDetailToReach(await fullMessageDetail(supabase, message, memberId ?? null, options.maxChars ?? READ_BUDGET.default), access);
 }
 

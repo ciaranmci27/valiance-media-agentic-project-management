@@ -9,6 +9,20 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.96 (2026-12-05)
+
+### Added
+- **How much an agent asks.** Each agent and assistant has a level on its Rules tab (and Your assistant): Ask me first, Ask for risky things (the default) or Fully autonomous. Risky means emailing clients, posting to the portal or chat channels, money, deleting and access. Money, deleting and access always ask, even when Fully autonomous. After an agent reads outside content (client email, a chat from someone outside the team) it asks before outward writes for the next hour, whatever its level.
+- **Approve held writes in Needs you.** A held write names what it changes and where (for example: Atlas wants to delete task "Homepage" in Acme Site), shows a preview, and runs once, as the agent, when approved. If it can no longer be done, the approval says so.
+- **Fully autonomous is a permission**, `agents.autonomy` ("Let agents work fully on their own"), held by Owners and by Admins by default. Everyone else can choose "Request full autonomy" and the people who can grant it are asked.
+- API and MCP: `GET`/`PUT /api/v1/agents/{id}/autonomy`, `POST /api/v1/agents/{id}/autonomy/request`, `POST /api/v1/agents/{id}/autonomy/hint/dismiss` and their MCP tools.
+
+### Database
+- 20261207000000_agent_autonomy.sql
+
+### Breaking
+- Agents' class 3 to 5 writes (emailing clients, the portal, chat channels, money, deleting, access) now answer `202` with `status: "awaiting_approval"`, `reason: "autonomy"` and an `approval_id` until a person approves, unless the agent is set Fully autonomous (money, deleting and access always ask). Agent runtimes should treat a 202 as waiting, not retry it, and act on `question.answered`.
+
 ## 2.0.95 (2026-12-05)
 
 ### Added

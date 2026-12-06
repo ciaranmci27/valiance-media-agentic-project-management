@@ -8,6 +8,7 @@ import {
   AGENT_RULE_LABELS, CLOSE_POLICY_OPTIONS, CREATE_POLICY_OPTIONS, ESCALATE_DEFAULT_LABEL, type AgentRulesDraft,
 } from '@/lib/agent-rules';
 import { groupTargetLabel } from '@/lib/groups';
+import { AUTONOMY_FIELD_LABEL, AUTONOMY_WORDS, autonomyChoices, type AutonomyLevel } from '@/lib/autonomy-levels';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { Select } from '@/components/ui/inputs/Select';
 import { Toggle } from '@/components/ui/inputs/Toggle';
@@ -110,9 +111,10 @@ const GROUP_PREFIX = 'group:';
 /**
  * The four rules as plain switches and choices, in the order the Team page
  * asks them. It escalates to a person or a group, never both: picking one
- * clears the other.
+ * clears the other. With `autonomy`, a first row says how much it asks
+ * before it acts (the levels the viewer may choose, plus the current one).
  */
-export function RulesFields({ value, onChange, people, groups = [], disabled, escalateDefaultLabel, escalation: fixedEscalation, taskRules = true }: {
+export function RulesFields({ value, onChange, people, groups = [], disabled, escalateDefaultLabel, escalation: fixedEscalation, taskRules = true, autonomy }: {
   value: AgentRulesDraft;
   onChange: (rules: AgentRulesDraft) => void;
   /** Who it may escalate to: people on the team. */
@@ -126,6 +128,8 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
   escalation?: ReactNode;
   /** False for an agent with no task queue (it works in another system): only who it asks shows. */
   taskRules?: boolean;
+  /** How much it asks: the chosen level, the levels this viewer may set, and whether they may change it. */
+  autonomy?: { value: AutonomyLevel; /** The level saved now: offered even when this viewer could not choose it. */ saved: AutonomyLevel; maySet: readonly AutonomyLevel[]; onChange: (level: AutonomyLevel) => void; disabled?: boolean; /** On the row's right: Request full autonomy, or that it was asked. */ request?: ReactNode };
 }) {
   const escalation = value.agent_escalate_to_group ? `${GROUP_PREFIX}${value.agent_escalate_to_group}` : value.agent_escalate_to ?? '';
   const choose = (v: string) => onChange(v.startsWith(GROUP_PREFIX)
@@ -138,6 +142,21 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
   ];
   return (
     <div className="divide-y divide-white/[0.06] rounded-xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">
+      {autonomy && (
+        <div className="flex flex-wrap items-start gap-3 px-4 py-3.5">
+          <div className="min-w-[14rem] flex-1">
+          <Select
+            label={AUTONOMY_FIELD_LABEL}
+            value={autonomy.value}
+            onChange={(level) => autonomy.onChange(level as AutonomyLevel)}
+            options={autonomyChoices({ level: autonomy.saved, may_set: [...autonomy.maySet, autonomy.value] })}
+            disabled={autonomy.disabled}
+            description={AUTONOMY_WORDS[autonomy.value].description}
+          />
+          </div>
+          {autonomy.request && <div className="sm:pt-6">{autonomy.request}</div>}
+        </div>
+      )}
       {taskRules && (<>
       <div className="px-4 py-3.5">
         <Toggle

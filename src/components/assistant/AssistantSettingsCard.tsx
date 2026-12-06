@@ -13,6 +13,15 @@ import {
   type AssistantSwitch, type AssistantTone, type MyAssistantView,
 } from '@/lib/assistant';
 import { saveMyAssistant } from './assistant-api';
+import { Select } from '@/components/ui/inputs/Select';
+import { UndoLine } from '@/components/ui/UndoLine';
+import { useRead } from '@/lib/query-cache';
+import { agentAutonomyRead } from '@/lib/reads';
+import {
+  AUTONOMY_FIELD_LABEL, AUTONOMY_WORDS, autonomyChangedLine, autonomyChoices, mayChangeAutonomy, type AutonomyLevel,
+} from '@/lib/autonomy-levels';
+import { saveAgentAutonomy } from '@/components/agent/autonomy-api';
+import { AutonomyRequest } from '@/components/agent/AutonomyRequest';
 
 type Assistant = NonNullable<MyAssistantView['assistant']>;
 
@@ -24,7 +33,8 @@ const TONE_BG = ['', 'bg-avatar-1', 'bg-avatar-2', 'bg-avatar-3', 'bg-avatar-4',
  * it is paused, what they send it in chat waits and reaches it when they
  * resume (the newest 20, oldest first). Each
  * switch and the tone apply at once (rolled back with a message if the save
- * fails); the name and note save on their own button or Enter.
+ * fails); the name and note save on their own button or Enter. How much
+ * it asks saves at once too, leaving "Sage now asks for risky things. Undo".
  */
 export function AssistantSettingsCard({ assistant, isDemo }: { assistant: Assistant; isDemo: boolean }) {
   const [name, setName] = useState(assistant.name);
@@ -59,6 +69,30 @@ export function AssistantSettingsCard({ assistant, isDemo }: { assistant: Assist
   const setAvatar = (avatar_tone: number) => save('avatar', { avatar_tone }, (view) => (view.assistant
     ? { ...view, assistant: { ...view.assistant, avatar_tone } }
     : view));
+
+  // How much it asks: absent while the server has no levels.
+  const autonomy = useRead(agentAutonomyRead(assistant.id, isDemo)).data ?? null;
+  const [levelUndo, setLevelUndo] = useState<{ from: AutonomyLevel; to: AutonomyLevel } | null>(null);
+  // Shown at once while it saves and until the read catches up; dropped if the save fails.
+  const [optimistic, setOptimistic] = useState<AutonomyLevel | null>(null);
+  if (optimistic && autonomy?.level === optimistic && busy !== 'level') setOptimistic(null);
+  const level = optimistic ?? autonomy?.level ?? null;
+  const setLevel = async (to: AutonomyLevel, undoing = false) => {
+    if (!autonomy || !level || to === level) return;
+    const from = level;
+    setBusy('level');
+    setOptimistic(to);
+    setLevelUndo(undoing ? null : { from, to });
+    try {
+      await saveAgentAutonomy(assistant.id, to);
+    } catch (error) {
+      setOptimistic(null);
+      setLevelUndo(null);
+      toast('error', error instanceof Error ? error.message : 'Could not save. Try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const nameChanged = name.trim() !== assistant.name && name.trim().length > 0;
   const noteChanged = note.trim() !== (assistant.preferences.personality ?? '');
@@ -154,6 +188,29 @@ export function AssistantSettingsCard({ assistant, isDemo }: { assistant: Assist
             </div>
           )}
         </div>
+
+        {autonomy && level && (
+          <div className="space-y-2 border-t border-white/[0.06] pt-4">
+            <div className="flex flex-wrap items-start gap-3">
+            <div className="min-w-[14rem] flex-1">
+            <Select
+              label={AUTONOMY_FIELD_LABEL}
+              value={level}
+              onChange={(level) => void setLevel(level as AutonomyLevel)}
+              options={autonomyChoices({ level: autonomy.level, may_set: [...autonomy.may_set, level] })}
+              disabled={isDemo || busy === 'level' || !mayChangeAutonomy(autonomy)}
+              description={AUTONOMY_WORDS[level].description}
+            />
+            </div>
+            <div className="sm:pt-6"><AutonomyRequest agentId={assistant.id} view={autonomy} isDemo={isDemo} /></div>
+            </div>
+            {levelUndo && levelUndo.to === level && (
+              <UndoLine onUndo={() => void setLevel(levelUndo.from, true)} busy={busy === 'level'}>
+                {`${autonomyChangedLine(assistant.name, levelUndo.to)}.`}
+              </UndoLine>
+            )}
+          </div>
+        )}
 
         <div className="space-y-3 border-t border-white/[0.06] pt-4">
           <h3 className="text-xs font-medium text-zinc-400">What it does for you</h3>

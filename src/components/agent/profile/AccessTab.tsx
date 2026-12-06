@@ -320,7 +320,7 @@ function WorksForCard({ access }: { access: AgentAccessView }) {
           checked={access.ask_first}
           onChange={(ask) => void save({ ask_first: ask })}
           disabled={!access.can_manage || busy}
-          label="Ask first"
+          label="Managers approve work from others"
           description={`Before ${access.name} takes work from someone who does not manage it, its managers approve once.`}
           size="sm"
         />

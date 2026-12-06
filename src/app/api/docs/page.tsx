@@ -20,7 +20,7 @@ import {
   } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { headers } from 'next/headers';
-import { ACT_FOR_DOC, CONNECT_AI_DOC, endpoints, getEndpointScopes, groupModule, groups, IDEMPOTENCY_DOC, METHOD_COLORS, REOFFER_DOC } from './docs-data';
+import { ACT_FOR_DOC, AWAITING_APPROVAL_DOC, CONNECT_AI_DOC, endpoints, getEndpointScopes, groupModule, groups, IDEMPOTENCY_DOC, METHOD_COLORS, REOFFER_DOC } from './docs-data';
 import { MODULES, moduleOfPermission } from '@/lib/modules/registry';
 import { DocsTocNav, type TocSection } from './DocsTocNav';
 import { AGENT_PROFILES } from '@/lib/mcp/profiles';
@@ -348,6 +348,7 @@ export default async function ApiDocsPage() {
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
                       {[
+                        [AWAITING_APPROVAL_DOC.status, AWAITING_APPROVAL_DOC.code, AWAITING_APPROVAL_DOC.meaning],
                         ['401', 'UNAUTHORIZED', 'Missing, invalid, disabled, or expired API key. See error.details.reason.'],
                         ['403', 'FORBIDDEN', 'Authenticated but not allowed. error.details says what to grant and where.'],
                         ['400', 'BAD_REQUEST', 'Malformed request, e.g. the body is not valid JSON.'],

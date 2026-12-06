@@ -8,6 +8,9 @@ import { hostedAgent, isHostKey } from '@/lib/api/host-keys';
 import { requireCaller } from './messages';
 import { chatClaim, type ChatClaimAction, type ChatClaimInput, type ChatClaimSubject } from './claims';
 import { signalWorkingAfterLease } from './working';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { afterResponse } from '@/lib/api/after-response';
+import { markOutsideContent } from '@/lib/api/autonomy';
 
 /**
  * The agent a chat lease or typing call acts for: an agent's own key acts
@@ -36,6 +39,23 @@ export async function chatLeaseAgent(
  * chatClaimSchema and the permissions notifications.manage_own or agents.host.
  * Claim and extend also show the person the agent is working (lib/chat/working.ts).
  */
+/** Whether a claimed message, or any message in a claimed conversation, came from someone who is not a member. */
+async function fromStranger(db: SupabaseClient, subject: ChatClaimSubject, id: string): Promise<boolean> {
+  if (subject === 'message') {
+    const { data } = await db.from('chat_messages').select('direction, member_id').eq('id', id).maybeSingle();
+    const row = data as { direction?: string; member_id?: string | null } | null;
+    return !!row && row.direction === 'inbound' && !row.member_id;
+  }
+  const { data: conversation } = await db.from('chat_conversations').select('connection_id, conversation_id, thread_key').eq('id', id).maybeSingle();
+  const thread = conversation as { connection_id: string; conversation_id: string; thread_key: string } | null;
+  if (!thread) return false;
+  let query = db.from('chat_messages').select('id').eq('connection_id', thread.connection_id).eq('conversation_id', thread.conversation_id)
+    .eq('direction', 'inbound').is('member_id', null);
+  if (thread.thread_key) query = query.eq('thread_id', thread.thread_key);
+  const { data } = await query.limit(1);
+  return (data ?? []).length > 0;
+}
+
 export function chatClaimHandler(subject: ChatClaimSubject, action: ChatClaimAction) {
   const base = subject === 'message' ? 'messages' : 'conversations';
   return async (ctx: ApiContext<ChatClaimInput, { id: string }>) => {
@@ -48,6 +68,8 @@ export function chatClaimHandler(subject: ChatClaimSubject, action: ChatClaimAct
     const result = await chatClaim(supabase, agentId, subject, params.id, action, input);
     // The person sees the agent working (typing, or Slack's reaction), best effort, after the answer.
     signalWorkingAfterLease(supabase, agentId, subject, params.id, action);
+    // Claiming a chat from someone who is not a member: the agent is about to read outside content.
+    if (action === 'claim') afterResponse('outside content mark', async () => { if (await fromStranger(supabase, subject, params.id)) await markOutsideContent(supabase, agentId); });
     // Extending is a heartbeat: not written to the audit log, as for tasks.
     if (action !== 'extend') {
       logAudit(supabase, {
