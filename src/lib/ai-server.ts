@@ -1,5 +1,5 @@
 import { ASSISTANTS_DOCS_URL } from '@/lib/assistant';
-import { formatAgo, formatDateTime, formatDay, formatTime } from '@/lib/time-format';
+import { formatAgo, formatDateTime, formatDay, formatElapsed, formatTime } from '@/lib/time-format';
 
 /**
  * The AI server (the agent runtime): what it is, the key it runs on, the two
@@ -92,7 +92,7 @@ export function runtimeComposeFile(input: { image: string; version: string }): s
  * placeholder the person fills on their server, or, when they typed it into
  * this browser, filled here and never stored or sent.
  */
-export function runtimeEnvFile(input: { pmUrl: string; key: string; provider: RuntimeProvider; providerKey?: string; timeZone?: string }): string {
+export function runtimeEnvFile(input: { pmUrl: string; key: string; provider: RuntimeProvider; providerKey?: string; timeZone?: string; backupPassphrase?: string }): string {
   const provider = RUNTIME_PROVIDERS[input.provider];
   const lines = [
     '# The app this runtime works for.',
@@ -107,6 +107,8 @@ export function runtimeEnvFile(input: { pmUrl: string; key: string; provider: Ru
     lines.push(`# Your ${provider.title}. It stays on this server.`, `${provider.envKey}=${value}`);
   }
   lines.push(
+    '# Opens the server\'s encrypted daily backups. Keep a copy in your password manager. Empty: backups are off.',
+    `BACKUP_PASSPHRASE=${input.backupPassphrase?.trim() ?? ''}`,
     '# Optional: a model name; left empty, the provider\'s default.',
     'MODEL=',
     'REASONING_EFFORT=medium',
@@ -117,6 +119,21 @@ export function runtimeEnvFile(input: { pmUrl: string; key: string; provider: Ru
     '',
   );
   return lines.join('\n');
+}
+
+/** What the setup wizard says beside the .env file about the backup passphrase. */
+export const BACKUP_PASSPHRASE_NOTE = 'Keep a copy of BACKUP_PASSPHRASE in your password manager. Without it a backup cannot be opened.';
+
+/**
+ * A backup passphrase, made in the browser (24 random bytes, base64url: 32
+ * characters). It goes into the .env file the wizard writes and is never
+ * sent to the app: the app stores backups it cannot open.
+ */
+export function makeBackupPassphrase(random: (bytes: Uint8Array) => Uint8Array = (bytes) => globalThis.crypto.getRandomValues(bytes)): string {
+  const bytes = random(new Uint8Array(24));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 /** The commands to run on the server, in order. */
@@ -146,6 +163,19 @@ export interface AiServerHeartbeat {
    * beat); null otherwise.
    */
   down_since?: string | null;
+  /** Whether the runtime says its backups are on (BACKUP_PASSPHRASE set); null when it does not say. */
+  backups_enabled?: boolean | null;
+}
+
+/** The AI server's backups as the card reads them (backupState). */
+export interface AiServerBackup {
+  /** ok: a backup in the last 36 hours; late: none for longer; none: none yet; off: no passphrase on the server; unknown: the runtime does not say. */
+  state: BackupState;
+  /** When the newest ready backup finished; null when there is none. */
+  last_at: string | null;
+  size_bytes: number | null;
+  /** How many backups are kept (at most 7 daily and 4 weekly). */
+  kept: number;
 }
 
 /** GET /api/workspace/ai-server and GET /api/v1/ai-server/status. */
@@ -169,6 +199,45 @@ export interface AiServerView {
   agents: { total: number; assistants: number; company: number; needs_key: number };
   /** Agents holding a live key an AI server key collected. */
   collected: number;
+  /** The newest encrypted backup of the AI server's state, and how many are kept. */
+  backup: AiServerBackup;
+}
+
+// ── Backups ──────────────────────────────────────────────────────────────
+
+/** A backup is late when the newest one is older than this. */
+export const BACKUP_LATE_HOURS = 36;
+
+export type BackupState = 'ok' | 'late' | 'none' | 'off' | 'unknown';
+
+/**
+ * The backup state from the newest ready backup (lastAt) and whether the
+ * runtime says backups are on (enabled; null when it does not say). With no
+ * backup yet, it is late only once backups have been on (onSince, the AI
+ * server key's start) for more than BACKUP_LATE_HOURS.
+ */
+export function backupState(lastAt: string | null, enabled: boolean | null | undefined, now: Date = new Date(), onSince: string | null = null): BackupState {
+  if (enabled === false) return 'off';
+  const late = (since: string) => now.getTime() - new Date(since).getTime() > BACKUP_LATE_HOURS * 3600_000;
+  if (lastAt) return late(lastAt) ? 'late' : 'ok';
+  if (enabled !== true) return 'unknown';
+  return onSince && late(onSince) ? 'late' : 'none';
+}
+
+/** The second sentence of the AI server card's Runtime line, or null. */
+export function backupLine(backup: AiServerBackup | null | undefined, now: Date = new Date()): string | null {
+  if (!backup) return null;
+  if (backup.state === 'ok' && backup.last_at) return `Last backup ${formatAgo(backup.last_at, { now, midSentence: true })}.`;
+  if (backup.state === 'off') return 'Backups are off. Add BACKUP_PASSPHRASE to your server\'s .env to turn them on.';
+  if (backup.state === 'none') return 'The first backup runs within the hour.';
+  return null;
+}
+
+/** The AI server card's warning when backups are late: "No backup for 2 days. Check the server's logs: docker compose logs runtime." */
+export function backupAlert(backup: AiServerBackup | null | undefined, now: Date = new Date()): string | null {
+  if (backup?.state !== 'late') return null;
+  const lead = backup.last_at ? `No backup for ${formatElapsed(now.getTime() - new Date(backup.last_at).getTime())}.` : 'No backup yet.';
+  return `${lead} Check the server's logs: docker compose logs runtime.`;
 }
 
 /** A heartbeat older than this reads as the runtime not reaching the app. */

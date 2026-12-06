@@ -15,6 +15,7 @@ import { insertAuditRows, logAudit } from './audit';
 import { ApiError, forbidden, notFound } from './errors';
 import { revokeKeyTree } from './key-revoke';
 import { rotateApiKey, ROTATION_OVERLAP_MAX_HOURS } from './key-rotate';
+import { readBackupSummary } from './ai-server-backups';
 import { readAssistantSettings } from './assistant';
 import { claimAssistantKey } from './personal-agents';
 import { readAll } from './read-all';
@@ -41,9 +42,9 @@ type Row = Record<string, any>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const missingRuntimeSchema = (error: { code?: string; message?: string } | null | undefined) =>
+export const missingRuntimeSchema = (error: { code?: string; message?: string } | null | undefined) =>
   !!error && (['42P01', '42703', 'PGRST204', 'PGRST205'].includes(error.code ?? '')
-    || /ai_server|runtime_hosted|runtime_key_scopes|host_all_runtime_agents|ai_server_heartbeats/.test(error.message ?? ''));
+    || /ai_server|runtime_hosted|runtime_key_scopes|host_all_runtime_agents|ai_server_heartbeats|ai_server_backups|backups_enabled/.test(error.message ?? ''));
 
 export const aiServerPending = () => new ApiError(503, 'SERVICE_UNAVAILABLE', 'The AI server works once the database update 20261205100000_ai_server_runtime.sql is applied', {
   reason: 'migration_pending',
@@ -73,7 +74,7 @@ export async function isAiServerKey(db: SupabaseClient, keyId: string): Promise<
 /** Whether a route asks for one of the permissions an AI server key passes. */
 export const aiServerRoute = (required: readonly string[]) => required.some((p) => (AI_SERVER_ROUTE_PERMISSIONS as readonly string[]).includes(p));
 
-async function requireAiServerKey(db: SupabaseClient, keyId: string): Promise<void> {
+export async function requireAiServerKey(db: SupabaseClient, keyId: string): Promise<void> {
   if (!(await isAiServerKey(db, keyId))) {
     throw forbidden('Only the AI server key does this', {
       reason: 'ai_server_key_only',
@@ -384,6 +385,8 @@ export const aiServerHeartbeatSchema = z.object({
   errors: z.array(z.string().max(300)).max(20).optional(),
   /** This runtime's own id, the same on every beat: one live runtime per key. */
   instance_id: z.string().trim().min(1).max(100).optional(),
+  /** Whether its backups are on (BACKUP_PASSPHRASE set). Sent once GET /api/v1/ai-server/backups has answered. */
+  backups: z.object({ enabled: z.boolean() }).strict().optional(),
 }).strict();
 export type AiServerHeartbeatInput = z.infer<typeof aiServerHeartbeatSchema>;
 
@@ -397,6 +400,7 @@ const presentHeartbeat = (row: Row): AiServerHeartbeat => ({
   errors: Array.isArray(row.errors) ? (row.errors as unknown[]).map(String) : [],
   reported_at: row.reported_at,
   instance_id: row.instance_id ?? null,
+  backups_enabled: typeof row.backups_enabled === 'boolean' ? row.backups_enabled : null,
   rival: row.rival_instance_id && row.rival_seen_at && Date.now() - new Date(row.rival_seen_at).getTime() <= HEARTBEAT_STALE_SECONDS * 1000
     ? { instance_id: row.rival_instance_id, seen_at: row.rival_seen_at } : null,
 });
@@ -447,7 +451,7 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
     throw alreadyConnected(row);
   }
   const takesOver = !!instance && row?.instance_id !== instance;
-  const { data, error } = await service.from('ai_server_heartbeats').upsert({
+  const beat: Row = {
     api_key_id: caller.apiKeyId,
     instance_id: instance ?? row?.instance_id ?? null,
     accepted_at: takesOver ? now : row?.accepted_at ?? null,
@@ -460,7 +464,17 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
     chat_workers: input.chat_workers,
     errors: input.errors ?? [],
     reported_at: now,
-  }, { onConflict: 'api_key_id' }).select().single();
+    // null when the runtime does not say (an older runtime).
+    backups_enabled: input.backups?.enabled ?? null,
+  };
+  const write = (values: Row) => service.from('ai_server_heartbeats').upsert(values, { onConflict: 'api_key_id' }).select().single();
+  let { data, error } = await write(beat);
+  if (error && missingRuntimeSchema(error) && /backups_enabled/.test(error.message ?? '')) {
+    // Before 20261206900000 the column is missing: the beat is kept without it.
+    const older = { ...beat };
+    delete older.backups_enabled;
+    ({ data, error } = await write(older));
+  }
   if (error) fail(error);
   return presentHeartbeat(data as Row);
 }
@@ -491,6 +505,7 @@ export async function moveAiServerRuntime(service: SupabaseClient, access: Acces
 
 const EMPTY_VIEW = (assistantsOn: boolean): AiServerView => ({
   app_version: currentVersion(), assistants_on: assistantsOn, keys: [], heartbeat: null, agents: { total: 0, assistants: 0, company: 0, needs_key: 0 }, collected: 0,
+  backup: { state: 'unknown', last_at: null, size_bytes: null, kept: 0 },
 });
 
 /**
@@ -527,6 +542,9 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
   const beatBy = new Map(((beats ?? []) as Row[]).map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), down_since: downBy.get(row.api_key_id) ?? null }]));
   const latest = [...beatBy.values()].sort((a, b) => b.reported_at.localeCompare(a.reported_at))[0] ?? null;
   const running = agents.filter((agent) => !agent.retired);
+  // Backups belong to the workspace; whether they are on is what the newest beat says. With none yet, late once the key it beats on is older than 36 hours.
+  const latestKey = latest ? keys.find((key) => beatBy.get(key.id) === latest) : undefined;
+  const backup = await readBackupSummary(service, latest?.backups_enabled ?? null, latestKey?.created_at ?? null);
   return {
     app_version: currentVersion(),
     assistants_on: assistantsOn,
@@ -542,5 +560,6 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
       needs_key: running.filter((agent) => agent.needs_key).length,
     },
     collected: new Set(collected.filter(liveKey).map((row) => row.team_member_id as string)).size,
+    backup,
   };
 }

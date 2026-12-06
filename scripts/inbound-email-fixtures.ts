@@ -252,6 +252,13 @@ export class FakeStorage {
       send(200, removed.map((name) => ({ name })));
       return true;
     }
+    if ((match = /^object\/info\/([^/]+)\/(.+)$/.exec(path)) && request.method === 'GET') {
+      // info(): the stored object's size.
+      const object = this.objects.get(`${match[1]}/${match[2]}`);
+      if (!object) { send(400, { statusCode: '404', error: 'not_found', message: 'Object not found' }); return true; }
+      send(200, { id: match[2], name: match[2], bucket_id: match[1], size: object.bytes.length, content_type: object.contentType, metadata: { size: object.bytes.length } });
+      return true;
+    }
     if ((match = /^object\/([^/]+)\/(.+)$/.exec(path))) {
       const key = `${match[1]}/${match[2]}`;
       if (request.method === 'POST' || request.method === 'PUT') {

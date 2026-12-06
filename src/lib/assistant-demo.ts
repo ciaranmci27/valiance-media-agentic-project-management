@@ -2,6 +2,7 @@ import {
   DEFAULT_PREFERENCES,
   type AssistantActivity, type AssistantServiceView, type AssistantSetupView, type AssistantStatusRow, type MyAssistantView,
 } from '@/lib/assistant';
+import type { AiServerView } from '@/lib/ai-server';
 import type { ChatConnectionView } from '@/lib/chat/types';
 
 /**
@@ -32,6 +33,24 @@ export const DEMO_ASSISTANT_SERVICE: AssistantServiceView = {
   first_collected_at: daysAgo(21),
   collected: 3,
 };
+
+/** The AI server card in the demo: running, with its last backup 3 hours ago (made when read, so it stays 3 hours). */
+export function demoAiServerView(): AiServerView {
+  const heartbeat = {
+    version: '2.0.97', provider: 'codex', provider_ready: true, feed_connected: true, agents_hosted: 5, chat_workers: 3, errors: [],
+    reported_at: minutesAgo(0.5), instance_id: 'runtime-demo', rival: null, down_since: null, backups_enabled: true,
+  };
+  return {
+    app_version: '2.0.97',
+    assistants_on: true,
+    keys: [{ id: 'a5a5a5a5-1002-4000-8000-000000000002', name: 'AI server key', prefix: 'pk_live_3d9e7b', created_at: daysAgo(21), last_used_at: minutesAgo(1),
+      expires_at: null, paused_at: null, heartbeat }],
+    heartbeat,
+    agents: { total: 5, assistants: 3, company: 2, needs_key: 0 },
+    collected: 5,
+    backup: { state: 'ok', last_at: minutesAgo(180), size_bytes: 18_400_000, kept: 11 },
+  };
+}
 
 export const DEMO_ASSISTANT_SETUPS: AssistantSetupView[] = [
   { id: 'a5a5a5a5-2001-4000-8000-000000000001', match_role: 'member', match_group_id: null, match_group_name: null, template_key: 'personal-assistant', template_label: 'Personal assistant', enabled: true, created_at: daysAgo(21), skipped_reason: null },

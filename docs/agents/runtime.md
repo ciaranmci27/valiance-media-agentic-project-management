@@ -118,7 +118,7 @@ A company chat request from a person needs a pass to act for them (`act_for_requ
 }
 ```
 
-`errors` is optional: up to 20 short strings. The AI server card in the app turns green from these beats. Each agent's own status stays on its own beat: `POST /api/v1/agents/heartbeat` with that agent's key ([Heartbeat](work-loop.md#heartbeat)).
+`errors` is optional: up to 20 short strings. `backups` (optional, additive) is `{ "enabled": true }` when the runtime has a backup passphrase: see [Backups](#backups). The AI server card in the app turns green from these beats. Each agent's own status stays on its own beat: `POST /api/v1/agents/heartbeat` with that agent's key ([Heartbeat](work-loop.md#heartbeat)).
 
 ### One runtime per key
 
@@ -134,6 +134,29 @@ The app watches the heartbeat every 2 minutes (`pm.ai_server_watch`, pg_cron `pm
 - `GET /api/v1/ai-server/status` (MCP `get_ai_server_status`) gives the key's heartbeat a `down_since`: its last beat. It is null again as soon as a beat arrives.
 
 A beat in the last 3 minutes means it is back: one more notice, "Your AI server is back", only if the first one went out. Each outage is told once. Only the AI server key heard from most recently is watched, so a key left behind when you moved to a new one is never down. Nothing is told for a key that never sent a heartbeat, a revoked or paused key, an outage first seen more than a day after its last beat, or while AI agents is switched off.
+
+### Backups
+
+The runtime backs up its state once a day, encrypted on the server with `BACKUP_PASSPHRASE`, and stores it in the app (the private bucket `pm-ai-server-backups`). The app never sees the passphrase or what is inside: only the runtime can open a backup. Without the passphrase, a backup cannot be opened by anyone, so keep a copy in a password manager.
+
+Routes, all with the AI server key (`agents.host`; any other key gets `403 ai_server_key_only`). They have no MCP tool: they move an encrypted file for the runtime alone, like the heartbeat and key collect.
+
+| Route | What it does |
+|---|---|
+| `POST /api/v1/ai-server/backups` | Start one. Body `{ "size_bytes": 1234567, "format": 1, "runtime_version": "2.0.97" }`. Answers `201 { backup_id, upload_url, token, expires_at, max_bytes }`. |
+| `PUT <upload_url>` | Upload the encrypted file, exactly `size_bytes` long, within 2 hours. |
+| `POST /api/v1/ai-server/backups/{id}/complete` | Done. Answers the backup `{ id, created_at, completed_at, size_bytes, format, runtime_version, status: "ready" }`. |
+| `GET /api/v1/ai-server/backups` | The ready backups, newest first: `[{ id, created_at, size_bytes, format, runtime_version }]`. |
+| `GET /api/v1/ai-server/backups/{id}/download` | `{ url, expires_at }`: a link to the encrypted file, valid for 5 minutes. |
+
+- **Who may write.** Start and complete need `X-Runtime-Instance` (`409 instance_required` without it), and it must name the runtime accepted on the key (`409 runtime_already_connected`). Listing and downloading need no instance: a fresh server restores before it runs.
+- **Limits.** 50 MB a backup (`413 backup_too_large` with `max_bytes`). Over the cap, the runtime keeps the slots, memories, skills and answers and leaves out the oldest chat history (sessions, then chat databases) until it fits; the manifest counts what was left out. Still over without chat history, it is not uploaded, the AI server card shows why, and it tries again after `BACKUP_HOURS`. At most 3 uploads started in the last 6 hours and not completed (`429 too_many_uploads`).
+- **Complete checks the file.** It must be in storage with exactly `size_bytes`, else `422 upload_missing` or `422 size_mismatch`, and the upload is dropped: start a new one.
+- **What is kept.** The newest backup of each of the 7 most recent days (UTC) that have one, and the newest of each of the 4 most recent ISO weeks, so at most 11. The rest, and uploads not completed within 6 hours, are deleted after each completed backup. Backups belong to the workspace: replacing the AI server key keeps them.
+- **The heartbeat says whether backups are on.** Add `"backups": { "enabled": true }` (false with no passphrase) once `GET /api/v1/ai-server/backups` has answered `200`. An older app answers that route `404` and refuses unknown heartbeat fields; before the database update it answers `503 migration_pending`.
+- **What people see.** The AI server card says "Last backup 3 h ago.", warns when the newest backup is more than 36 hours old (or, with backups on, none has been made 36 hours after the key was made), and says "Backups are off" when the heartbeat says no passphrase is set. `GET /api/v1/ai-server/status` (MCP `get_ai_server_status`) gives `backup: { state, last_at, size_bytes, kept }` with state `ok`, `late`, `none`, `off` or `unknown`.
+
+The standard runtime's side (what goes in a backup, the file format, and `runtime backup`, `runtime backups` and `runtime restore`) is in its README.
 
 ### 9. Pause and retire
 
@@ -182,6 +205,7 @@ MODEL_PROVIDER=codex
 REASONING_EFFORT=medium
 CHAT_WORKERS=3
 CONTEXT_REFRESH_MINUTES=15
+BACKUP_PASSPHRASE=a-long-random-passphrase
 TZ=UTC
 ```
 
@@ -196,6 +220,7 @@ TZ=UTC
 | `REASONING_EFFORT` | No | Default `medium` |
 | `CHAT_WORKERS` | No | Chat messages worked on at once. Default 3 |
 | `CONTEXT_REFRESH_MINUTES` | No | How often each context pack is reloaded. Default 15 |
+| `BACKUP_PASSPHRASE` | No | Turns on daily encrypted [backups](#backups); at least 16 characters. The setup wizard makes one in your browser. Keep a copy in your password manager: without it a backup cannot be opened |
 | `TZ` | No | The server's time zone |
 | `LOG_LEVEL` | No | How much it logs |
 

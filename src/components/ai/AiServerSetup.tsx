@@ -10,7 +10,7 @@ import { TextInput } from '@/components/ui/inputs/TextInput';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
 import {
-  agentRuntimeImage, AI_SERVER_DOCS_URL, AI_SERVER_KEY_CAN, AI_SERVER_KEY_CANNOT, aiServerDownLine, aiServerDownSince, aiServerWorking, liveChecks, pmUrlFrom, RUNTIME_PROVIDERS,
+  agentRuntimeImage, AI_SERVER_DOCS_URL, BACKUP_PASSPHRASE_NOTE, makeBackupPassphrase, AI_SERVER_KEY_CAN, AI_SERVER_KEY_CANNOT, aiServerDownLine, aiServerDownSince, aiServerWorking, liveChecks, pmUrlFrom, RUNTIME_PROVIDERS,
   runtimeCommands, runtimeComposeFile, runtimeEnvFile, type AiServerView, type LiveCheck, type RuntimeProvider,
 } from '@/lib/ai-server';
 import { invalidateTables } from '@/lib/query-cache';
@@ -44,7 +44,7 @@ function saveFile(name: string, text: string) {
  * server card (Owners): choose the standard runtime or your own, make the
  * AI server key (shown once), choose the AI provider, download compose.yml
  * and .env made here in the browser (the key and this app's address filled
- * in; a model API key never leaves the browser), then a live check driven by
+ * in; a model API key and the backup passphrase never leave the browser), then a live check driven by
  * the runtime's heartbeat. "I have my own" skips the provider and files and
  * links the contract.
  */
@@ -67,6 +67,8 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
   const [making, setMaking] = useState(false);
   const [provider, setProvider] = useState<RuntimeProvider>('codex');
   const [providerKey, setProviderKey] = useState('');
+  // Made here and only ever put in the .env file: the app never receives it, so it can never open a backup.
+  const [backupPassphrase] = useState(() => makeBackupPassphrase());
   const step = steps[Math.min(index, steps.length - 1)].key;
   const hasKey = !!secret || (view?.keys.length ?? 0) > 0;
 
@@ -98,8 +100,13 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const timeZone = typeof Intl === 'undefined' ? 'UTC' : Intl.DateTimeFormat().resolvedOptions().timeZone;
   const compose = useMemo(() => runtimeComposeFile({ image: agentRuntimeImage(), version: view?.app_version ?? 'latest' }), [view?.app_version]);
-  const env = useMemo(() => runtimeEnvFile({ pmUrl: pmUrlFrom(origin), key: secret ?? KEY_PLACEHOLDER, provider, providerKey, timeZone }),
-    [origin, secret, provider, providerKey, timeZone]);
+  const env = useMemo(() => runtimeEnvFile({ pmUrl: pmUrlFrom(origin), key: secret ?? KEY_PLACEHOLDER, provider, providerKey, timeZone, backupPassphrase }),
+    [origin, secret, provider, providerKey, timeZone, backupPassphrase]);
+  const envNote = [
+    secret ? null : 'Paste your AI server key where it says so.',
+    BACKUP_PASSPHRASE_NOTE,
+    (view?.keys.length ?? 0) > 0 ? 'If your server already has one, keep that one.' : null,
+  ].filter(Boolean).join(' ');
   const checks = liveChecks(view, kind === 'standard' ? provider : null);
   const working = aiServerWorking(checks);
 
@@ -195,7 +202,7 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
           description="Any computer with Docker that stays on. Make a folder, save both files in it, then run the commands there.">
           <div className="grid gap-4 lg:grid-cols-2">
             <FileBlock name="compose.yml" text={compose} />
-            <FileBlock name=".env" text={env} note={secret ? undefined : 'Paste your AI server key where it says so.'} />
+            <FileBlock name=".env" text={env} note={envNote} />
           </div>
           <div className="mt-5 rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06]">
             <p className="text-sm font-medium text-white">Then run</p>

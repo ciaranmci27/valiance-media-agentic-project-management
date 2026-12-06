@@ -63,7 +63,7 @@ import type { AiBudgetUsage } from '@/lib/ai-budgets';
 import type { AiBudgetList, MyAiBudget } from '@/lib/api/ai-budgets';
 import { DEMO_AI_BUDGETS, DEMO_AI_BUDGET_USAGE, DEMO_MY_AI_BUDGET } from '@/lib/ai-budgets-demo';
 import {
-  DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_ASSISTANT_SETUPS, DEMO_ASSISTANT_STATUS, DEMO_CHAT_CONNECTIONS, DEMO_MY_ASSISTANT, DEMO_MY_ASSISTANT_ACTIVITY,
+  demoAiServerView, DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_ASSISTANT_SETUPS, DEMO_ASSISTANT_STATUS, DEMO_CHAT_CONNECTIONS, DEMO_MY_ASSISTANT, DEMO_MY_ASSISTANT_ACTIVITY,
 } from '@/lib/assistant-demo';
 import type { ChatConnectionView } from '@/lib/chat/types';
 import type { AppChatSettingsView, AppChatSummary, AppChatThread, AppChatThreadSince } from '@/lib/chat/app-chat';
@@ -1684,6 +1684,11 @@ export const aiServerRead: Read<AiServerView> = {
   ttlMs: 30_000,
   load: () => workspaceApi<AiServerView>('/api/workspace/ai-server'),
 };
+
+/** The AI server card's read, with a sample running server (last backup 3 hours ago) in the demo workspace. */
+export const aiServerReadFor = (isDemo: boolean): Read<AiServerView> => (isDemo
+  ? { key: 'ai-server:demo', tables: ['api_keys'], load: async () => demoAiServerView() }
+  : aiServerRead);
 
 /** The kill switch for every agent: whether every agent is paused, since when and by whom. */
 export const agentsPauseRead: Read<AgentsPauseState> = {

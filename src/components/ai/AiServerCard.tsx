@@ -27,8 +27,8 @@ import { formatAgo, formatDay } from '@/lib/time-format';
 import type { ApiKey } from '@/lib/types';
 import { AgentServerDialog } from './AgentServerDialog';
 import { aiServerHealth, AiServerSetup } from './AiServerSetup';
-import { aiServerRead } from '@/lib/reads';
-import { AI_SERVER_DOCS_URL } from '@/lib/ai-server';
+import { aiServerReadFor } from '@/lib/reads';
+import { AI_SERVER_DOCS_URL, aiServerDownSince, backupAlert, backupLine } from '@/lib/ai-server';
 import { HostAgentsModal } from './HostAgentsModal';
 
 /**
@@ -56,7 +56,7 @@ export function AiServerCard() {
   const assistantsOn = isModuleEnabled(access, 'agents') && assistantSettings?.enabled === true;
   const [shown, setShown] = useState(SHOW_MORE_STEP);
   // The AI server key and the runtime's heartbeat (the setup wizard and the health line).
-  const server = useRead(isDemoMode ? null : aiServerRead);
+  const server = useRead(aiServerReadFor(isDemoMode));
   const [wizard, setWizard] = useState<{ startAt: number; secret?: string } | null>(null);
   const [replacing, setReplacing] = useState(false);
   const [serverBusy, setServerBusy] = useState(false);
@@ -100,6 +100,10 @@ export function AiServerCard() {
   useEffect(() => { if (firstRun && !isDemoMode) setWizard((open) => open ?? { startAt: 0 }); }, [firstRun, isDemoMode]);
   const showWizard = !isDemoMode && (wizard !== null || firstRun);
   const health = aiServerHealth(server.data ?? null);
+  // Backups: a second sentence on the Runtime line, and the amber warning when late (not while it is down: that says enough).
+  const backupWords = backupLine(server.data?.backup);
+  const backupLate = aiServerDownSince(server.data) ? null : backupAlert(server.data?.backup);
+  const docsUrl = server.data?.backup.state === 'off' ? `${AI_SERVER_DOCS_URL}#backups` : AI_SERVER_DOCS_URL;
 
   // Fixed when the dialog opens, so its title and key name stay put once the new key lists.
   const [settingUp, setSettingUp] = useState<{ title: string; keyName: string } | null>(null);
@@ -185,36 +189,40 @@ export function AiServerCard() {
         bodyClassName="pb-1"
       >
         <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
-          {!isDemoMode && (
-            <div className="px-4 py-4 lg:px-5">
-              {showWizard ? (
-                <AiServerSetup key={wizard?.secret ?? 'setup'} view={server.data ?? null} reload={server.reload} startAt={wizard?.startAt ?? 0} initialSecret={wizard?.secret} onHostKey={setUp}
-                  onDone={() => { setWizard(null); server.reload(); }} />
-              ) : server.data ? (
-                <AiServerLine headingId="ai-server-runtime" title="Runtime" status={health.status} line={health.line}
-                  action={<>
-                    <a href={AI_SERVER_DOCS_URL} target="_blank" rel="noreferrer" className="rounded text-xs font-medium text-zinc-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">How it works</a>
-                    <Button size="sm" variant="secondary" onClick={() => setWizard({ startAt: health.status === 'connected' ? 0 : 4 })}>{health.status === 'connected' ? 'Set up again' : 'Check'}</Button>
-                    {serverKey && <RowActionsMenu label="More for the AI server" actions={[{ label: 'Replace key', icon: <KeyRound size={14} aria-hidden="true" />, onClick: () => setReplacing(true) }]} />}
-                  </>} />
-              ) : server.failed ? (
-                <AiServerLine headingId="ai-server-runtime" title="Runtime" status={null} line={<span role="alert">Could not check the AI server.</span>}
-                  action={<Button variant="secondary" size="sm" onClick={server.reload}>Try again</Button>} />
-              ) : (
-                <span className="block h-3 w-48 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" aria-hidden="true" />
-              )}
-              {!showWizard && rival && (
-                <div role="alert" className="mt-3 flex flex-col gap-3 rounded-lg bg-amber-500/[0.10] px-4 py-3 text-sm text-zinc-100 sm:flex-row sm:items-start">
-                  <AlertTriangle size={15} className="mt-0.5 flex-shrink-0 text-amber-300" aria-hidden="true" />
-                  <p className="min-w-0 flex-1">
-                    Another server is using this key. It was turned away {formatAgo(rival.seen_at, { midSentence: true })} because a server is already running on it.
-                    {' '}If you moved to a new server, move the key to it; otherwise stop the other one.
-                  </p>
-                  <Button size="sm" variant="secondary" className="self-start" disabled={serverBusy} onClick={() => void moveRuntime()}>Move to this server</Button>
-                </div>
-              )}
-            </div>
-          )}
+          <div className="px-4 py-4 lg:px-5">
+            {showWizard ? (
+              <AiServerSetup key={wizard?.secret ?? 'setup'} view={server.data ?? null} reload={server.reload} startAt={wizard?.startAt ?? 0} initialSecret={wizard?.secret} onHostKey={setUp}
+                onDone={() => { setWizard(null); server.reload(); }} />
+            ) : server.data ? (
+              <AiServerLine headingId="ai-server-runtime" title="Runtime" status={health.status} line={backupWords ? `${health.line} ${backupWords}` : health.line}
+                action={isDemoMode ? undefined : <>
+                  <a href={docsUrl} target="_blank" rel="noreferrer" className="rounded text-xs font-medium text-zinc-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">How it works</a>
+                  <Button size="sm" variant="secondary" onClick={() => setWizard({ startAt: health.status === 'connected' ? 0 : 4 })}>{health.status === 'connected' ? 'Set up again' : 'Check'}</Button>
+                  {serverKey && <RowActionsMenu label="More for the AI server" actions={[{ label: 'Replace key', icon: <KeyRound size={14} aria-hidden="true" />, onClick: () => setReplacing(true) }]} />}
+                </>} />
+            ) : server.failed ? (
+              <AiServerLine headingId="ai-server-runtime" title="Runtime" status={null} line={<span role="alert">Could not check the AI server.</span>}
+                action={<Button variant="secondary" size="sm" onClick={server.reload}>Try again</Button>} />
+            ) : (
+              <span className="block h-3 w-48 animate-pulse rounded bg-white/[0.05] motion-reduce:animate-none" aria-hidden="true" />
+            )}
+            {!showWizard && backupLate && (
+              <div role="alert" className="mt-3 flex items-start gap-3 rounded-lg bg-amber-500/[0.10] px-4 py-3 text-sm text-zinc-100">
+                <AlertTriangle size={15} className="mt-0.5 flex-shrink-0 text-amber-300" aria-hidden="true" />
+                <p className="min-w-0 flex-1">{backupLate}</p>
+              </div>
+            )}
+            {!showWizard && rival && (
+              <div role="alert" className="mt-3 flex flex-col gap-3 rounded-lg bg-amber-500/[0.10] px-4 py-3 text-sm text-zinc-100 sm:flex-row sm:items-start">
+                <AlertTriangle size={15} className="mt-0.5 flex-shrink-0 text-amber-300" aria-hidden="true" />
+                <p className="min-w-0 flex-1">
+                  Another server is using this key. It was turned away {formatAgo(rival.seen_at, { midSentence: true })} because a server is already running on it.
+                  {' '}If you moved to a new server, move the key to it; otherwise stop the other one.
+                </p>
+                <Button size="sm" variant="secondary" className="self-start" disabled={serverBusy} onClick={() => void moveRuntime()}>Move to this server</Button>
+              </div>
+            )}
+          </div>
           <div>{companyAgents}</div>
           <div id={ASSISTANT_SERVICE_ANCHOR} className="scroll-mt-6 px-4 py-3 lg:px-5">
             <AssistantsConnection assistantsOn={assistantsOn} />

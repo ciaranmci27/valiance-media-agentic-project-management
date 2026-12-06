@@ -209,7 +209,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'api/workspace/ai-setup',
       // An Owner's own agent profiles and templates, and their export and import.
       'api/v1/agent-profiles', 'api/v1/agent-registries', 'api/workspace/agent-profiles',
-      // The AI server that hosts agents: its status, heartbeat, hosted agents and their keys (v1 for the server, workspace for the Owner).
+      // The AI server that hosts agents: its status, heartbeat, hosted agents and their keys, and its encrypted backups (v1 for the server, workspace for the Owner).
       'api/v1/ai-server', 'api/workspace/ai-server',
       // Chat with agents in the app, and the sweep that marks messages no agent answered.
       'api/workspace/app-chat', 'api/internal/chat',

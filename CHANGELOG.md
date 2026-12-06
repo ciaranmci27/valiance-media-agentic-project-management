@@ -9,6 +9,18 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.97 (2026-12-05)
+
+### Added
+- **Daily AI server backups.** With `BACKUP_PASSPHRASE` set in the AI server's `.env` (setup now writes one), the runtime makes an encrypted backup once a day of the custom slots, memories, skills, chat history and undelivered answers, and stores it in the app's own private storage. The app never sees the passphrase or what is inside. It keeps 7 daily and 4 weekly backups. Keys, logins and `.env` are never in a backup.
+- **Restore** with `runtime restore latest` (or a backup id, or `--file`) on a stopped runtime. The current copies are kept in `/data/pre-restore-*`.
+- **The AI server card says when the last backup ran** or that backups are off, and warns when the last one is over 36 hours old.
+- Over 50 MB, a backup leaves out the oldest chat history until it fits; slots, memories, skills and answers always go in.
+- API: `GET`/`POST /api/v1/ai-server/backups`, `POST /api/v1/ai-server/backups/{id}/complete` and `GET /api/v1/ai-server/backups/{id}/download`, for the AI server key only.
+
+### Changed
+- The runtime treats a used-up AI budget (`402`) as a skip and holds that agent for 15 minutes instead of retrying, and does not retry a write answered `202 awaiting_approval`.
+
 ## 2.0.96 (2026-12-05)
 
 ### Added

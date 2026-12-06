@@ -16,6 +16,8 @@ export const PM_CUSTOM_SCHEMA = 'pm_custom';
 export const PM_DB = { schema: PM_SCHEMA } as const;
 
 export const BUCKETS = {
+  /** The AI server's encrypted backups (20261206900000): server only, no pre-2.0 name. */
+  aiServerBackups: 'pm-ai-server-backups',
   avatars: 'pm-avatars',
   brand: 'pm-brand',
   /** In-app chat files (20261205500000): new in 2.x, so it has no pre-2.0 name. */
@@ -29,7 +31,7 @@ export const BUCKETS = {
 export type BucketId = typeof BUCKETS[keyof typeof BUCKETS];
 
 /** The name each bucket had before 2.0 (read-only fallback until 2.1). */
-export const LEGACY_BUCKET: Record<Exclude<BucketId, typeof BUCKETS.chatFiles>, string> = {
+export const LEGACY_BUCKET: Record<Exclude<BucketId, typeof BUCKETS.chatFiles | typeof BUCKETS.aiServerBackups>, string> = {
   'pm-avatars': 'avatars',
   'pm-brand': 'brand',
   'pm-entity-files': 'entity-files',
