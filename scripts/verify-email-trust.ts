@@ -207,8 +207,23 @@ const ses = (value: string): HeaderLine => ({ name: 'authentication-results', va
   }
   const dmarcNoneFail = standingFor({ from: 'dana@acme.com', auth: { spf: 'pass', dkim: 'gray', dmarc: 'fail' } }, { mapped: true, history: { ...NO_HISTORY, repliedBefore: true } });
   check('a DMARC fail (p=none) never inherits history', dmarcNoneFail.standing === 'unverified', dmarcNoneFail);
+  // A person's word outranks the check's failure for that address (owner decision 2026-12-07); the failure stays for Details.
   const confirmedFail = standingFor({ ...gray, auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail' } }, { confirmed: true });
-  check('a confirmed address never quiets a failed signature', confirmedFail.standing === 'suspicious', confirmedFail);
+  check('a confirmed address outranks a failed signature: known, the failure kept among its signals',
+    confirmedFail.standing === 'known' && codes(confirmedFail)[0] === 'confirmed_by_person' && codes(confirmedFail).includes('dkim_failed'), confirmedFail);
+  const confirmedReject = standingFor({
+    from: 'billing@birchpartners.com', auth: { spf: 'softfail', dkim: 'gray', dmarc: 'fail' },
+    headers: [ses('spf=softfail smtp.mailfrom=mailer.example; dkim=none; dmarc=fail (p=REJECT sp=REJECT pct=100) header.from=birchpartners.com')],
+  }, { confirmed: true });
+  check('a confirmed address outranks a failed DMARC check on a p=reject domain', confirmedReject.standing === 'known' && codes(confirmedReject).includes('dmarc_failed'), confirmedReject);
+  const confirmedRedirect = standingFor({
+    from: 'billing@birchpartners.com', replyTo: ['billing@birch-payments.net'], auth: { spf: 'softfail', dkim: 'gray', dmarc: 'fail' },
+    headers: [ses('spf=softfail smtp.mailfrom=mailer.example; dkim=none; dmarc=fail (p=REJECT sp=REJECT pct=100) header.from=birchpartners.com')],
+  }, { confirmed: true });
+  check('a confirmed address that fails its check and sends replies elsewhere stays suspicious',
+    confirmedRedirect.standing === 'suspicious' && codes(confirmedRedirect).includes('reply_to_elsewhere'), confirmedRedirect);
+  const confirmedOwn = standingFor({ from: 'sam@valiancemedia.com', auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail' } }, { confirmed: true });
+  check('a confirmation never makes our own domain without proof known', confirmedOwn.standing === 'suspicious' && codes(confirmedOwn).includes('own_domain_unproven'), confirmedOwn);
 }
 
 // ---- 3. Older email, read lazily ------------------------------------------
@@ -372,11 +387,18 @@ async function databaseChecks() {
       const after = (await db.query<{ auth: Record<string, unknown> }>('SELECT auth FROM pm.messages WHERE id=$1', [gray])).rows[0].auth;
       check('db: "This is really them" makes the email known, saying who', real.standing === 'known' && after.standing === 'known'
         && /Sam Rivera confirmed/.test(JSON.stringify(after.signals)), { real, after });
+      check('db: "This is really them" makes the email trusted too, so trust and standing agree', after.trust === 'trusted', after);
       const later = await history('dana.lee@gmail.com');
       check('db: later email from the address reads as confirmed', later.confirmed, later);
+      // Dana's next email from the confirmed address fails its signature check (a broken DKIM key): known, not red.
+      const signedBadly = prepareEmail(email({ from: 'dana.lee@gmail.com', name: 'Dana Lee', auth: { spf: 'fail', dkim: 'fail', dmarc: 'fail' } }), { trustedAuthservIds: [], ownDomains: OWN });
+      const nextOne = await senderStandingFor(supabase, { messageId: randomUUID(), receivedAt: '2026-12-05T10:00:00Z', prepared: signedBadly, headers: [], ownDomains: OWN, verifiedTeammate: false, mapped: false, machine: false });
+      check('db: a confirmed address\'s later email with a failed signature reads known, the failure kept',
+        nextOne.standing === 'known' && nextOne.signals.some((signal) => signal.code === 'dkim_failed'), nextOne);
       await undoSenderCheck(ctx, thread, gray);
       const undone = (await db.query<{ auth: Record<string, unknown> }>('SELECT auth FROM pm.messages WHERE id=$1', [gray])).rows[0].auth;
       check('db: Undo puts the standing back', undone.standing === 'unverified' && !undone.sender_check, undone);
+      check('db: Undo puts the trust back', undone.trust === 'untrusted', undone);
       await setSenderCheck(ctx, thread, gray, 'fake');
       const reported = (await db.query<{ auth: Record<string, unknown> }>('SELECT auth FROM pm.messages WHERE id=$1', [gray])).rows[0].auth;
       check('db: "Report as fake" makes it suspicious', reported.standing === 'suspicious' && (reported.signals as { code: string }[])[0].code === 'reported_fake', reported);
@@ -392,6 +414,12 @@ async function databaseChecks() {
       await setSenderCheck(ctx, thread, third, 'fake');
       const confirmedAfterFake = await history('dana.lee@gmail.com');
       check('db: the newest word wins: reported after confirming is not confirmed', !confirmedAfterFake.confirmed, confirmedAfterFake);
+      const afterReport = await senderStandingFor(supabase, { messageId: randomUUID(), receivedAt: '2026-12-05T11:00:00Z', prepared: signedBadly, headers: [], ownDomains: OWN, verifiedTeammate: false, mapped: false, machine: false });
+      check('db: "Report as fake" still wins: the next email with a failed signature is suspicious', afterReport.standing === 'suspicious', afterReport);
+      // A report on an email a person had confirmed puts the check's own trust back.
+      await setSenderCheck(ctx, thread, second, 'fake');
+      const reportedConfirmed = (await db.query<{ auth: Record<string, unknown> }>('SELECT auth FROM pm.messages WHERE id=$1', [second])).rows[0].auth;
+      check('db: reporting a confirmed email as fake makes it suspicious with the check\'s own trust', reportedConfirmed.standing === 'suspicious' && reportedConfirmed.trust === 'untrusted', reportedConfirmed);
     } catch (error) {
       check('db: sender checks ran', false, (error as Error).message);
     }

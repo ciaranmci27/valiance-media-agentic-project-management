@@ -1852,6 +1852,13 @@ const GROUP_ICON: Record<CardGroup, (size: number, className?: string) => ReactN
 
 const itemGroup = (item: InboxPlanItem): CardGroup => planItemKind(item.type).group;
 
+/** A group's pieces right under their parent when it shows too; everything else keeps its order. */
+function piecesUnderParents(items: InboxPlanItem[]): InboxPlanItem[] {
+  const ids = new Set(items.map((item) => item.id));
+  const underParent = (item: InboxPlanItem) => !!item.parent_item_id && ids.has(item.parent_item_id);
+  return items.flatMap((item) => (underParent(item) ? [] : [item, ...items.filter((piece) => piece.parent_item_id === item.id)]));
+}
+
 /** A row's title under its group: the task or reminder itself, without the "Link " or "New task: " the group already says. */
 function rowTitle(item: InboxPlanItem): string {
   return item.title || item.label.replace(/^(Link|New task:|Reminder:|Comment on)\s+/, '');
@@ -1957,7 +1964,7 @@ function AgentCard({ cardKey, scope, triage, agentName, items, tasks, reminders,
   // rejected, one that expired unanswered, or one still applying is not the agent's work to show.
   const shown = items.filter((item) => item.type !== 'ask' && item.type !== 'reply_owed'
     && ['pending', 'accepting', 'done', 'accepted', 'failed', 'undone', 'dismissed', 'expired'].includes(item.state));
-  const waitingItems = shown.filter((item) => item.state === 'pending' || item.state === 'accepting');
+  const waitingItems = piecesUnderParents(shown.filter((item) => item.state === 'pending' || item.state === 'accepting'));
   const rows: CardRow[] = [];
   const settled: CardRow[] = [];
   for (const item of shown) {
@@ -2467,6 +2474,8 @@ function PlanItemRow({ item }: { item: InboxPlanItem }) {
     item.type === 'add_reminder' && item.remind_on ? `On ${shortDate(item.remind_on)}` : null,
     item.type === 'create_task' && item.due_date ? `Due ${shortDate(item.due_date)}` : null,
     item.state === 'accepted' ? 'You approved' : null,
+    item.parent_title ? `Subtask of ${item.parent_title}` : null,
+    item.suggested_assignee ? `For: ${item.suggested_assignee.name}` : null,
     projectLabels ? item.project_name : null,
   ].filter(Boolean).join(' · ');
   // The same words as an older email's rows: what undoing it does to this kind of thing.

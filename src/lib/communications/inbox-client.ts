@@ -77,7 +77,7 @@ export interface InboxItemsPatched {
   threadId: string | null;
   items: PlanItemPatch[];
 }
-export type PlanItemEdits = { project_id?: string; task_id?: string; title?: string; due_date?: string | null };
+export type PlanItemEdits = { project_id?: string; task_id?: string; title?: string; due_date?: string | null; parent_item?: null; parent_task_id?: string | null; suggested_assignee_id?: string | null };
 
 /** What an action looks like on the card before the server answers. */
 export function optimisticPlanItem(item: InboxPlanItem, action: PlanItemAction, edits: PlanItemEdits = {}): PlanItemPatch {
@@ -114,10 +114,16 @@ const itemOf = (data: unknown): PlanItemPatch | null => {
   const item = (data as { item?: PlanItemPatch } | null)?.item;
   return item && typeof item === 'object' && typeof item.id === 'string' ? item : null;
 };
+/** What the answer settled beside the item: a group's pieces (children) and its parent, as the thread shows them. */
+const alongsideOf = (data: unknown): PlanItemPatch[] => {
+  const answer = data as { children?: unknown[]; parent?: unknown } | null;
+  return [...(Array.isArray(answer?.children) ? answer.children : []), ...(answer?.parent ? [answer.parent] : [])]
+    .map(itemOf).filter((item): item is PlanItemPatch => !!item);
+};
 
 registerOutboxKind(INBOX_PLAN_KIND, {
   itemDone: (entry, result) => {
-    patchPlanItems(entry.scope ?? null, [itemOf(result) ?? patchOf(entry, result.id)]);
+    patchPlanItems(entry.scope ?? null, [itemOf(result) ?? patchOf(entry, result.id), ...alongsideOf(result)]);
   },
   done: (entry, data) => {
     if (entry.bulk) {
@@ -127,7 +133,7 @@ registerOutboxKind(INBOX_PLAN_KIND, {
     }
     const item = itemOf(data);
     // Today's routes answer without the item: keep the change on screen, then read the thread again.
-    patchPlanItems(entry.scope ?? null, entry.targets.map((id) => (item && item.id === id ? item : patchOf(entry, id))));
+    patchPlanItems(entry.scope ?? null, [...entry.targets.map((id) => (item && item.id === id ? item : patchOf(entry, id))), ...alongsideOf(data)]);
     announceInboxChange(item && entry.scope ? { threadId: entry.scope } : null);
   },
   handled: () => announceInboxChange(),

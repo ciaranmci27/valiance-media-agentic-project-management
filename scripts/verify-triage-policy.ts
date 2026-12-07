@@ -191,6 +191,17 @@ for (const [label, message, planned, whenOn] of cases) {
     ['off: a filing question still applies (it waits on its answer)', off(client), item({ type: 'ask', intent: 'new_work', projectSource: null }), 'apply', /./],
     ['off: noise is still refused', off(client), item({ intent: 'noise' }), 'reject', /Noise/],
     ['left out, the setting is off', { ...client, autoApply: undefined }, item(), 'propose', /^A suggestion/],
+    // A suggestion keeps what to check: the card hides only the plain "a suggestion" reasons.
+    ['off: an unsure task waits and keeps why to check it', off(client), item({ confidence: 'unsure' }), 'propose', /^The agent is not sure/],
+    ['off: a task aimed at a teammate waits and says so', off(client), item({ addressee: 'teammate' }), 'propose', /aimed at someone other than you/],
+    ['off: a reminder with no date waits and says to check when', off(client), item({ type: 'add_reminder', intent: 'waiting_on', undated: true }), 'propose', /^No date/],
+    ['a meeting\'s unsure task keeps why to check it', off({ ...client, speaker: 'owner', addressedToAgent: false, delivery: null, meeting: true }),
+      item({ confidence: 'unsure' }), 'propose', /^The agent is not sure/],
+    ['a meeting\'s reminder with no date says to check when', off({ ...client, speaker: 'owner', addressedToAgent: false, delivery: null, meeting: true }),
+      item({ type: 'add_reminder', intent: 'waiting_on', undated: true }), 'propose', /^No date/],
+    ['meeting notes by email: an unsure task keeps why to check it', gemini, item({ confidence: 'unsure' }), 'propose', /^The agent is not sure/],
+    ['a meeting\'s plain task keeps the plain reason the card hides', off({ ...client, speaker: 'owner', addressedToAgent: false, delivery: null, meeting: true }),
+      item(), 'propose', /meeting suggests/],
     ['on: an applied item says it can be undone', client, item(), 'apply', /undo/],
     ['on: an unsure item applies and keeps why to check it', client, item({ confidence: 'unsure' }), 'apply', /not sure/],
   ];

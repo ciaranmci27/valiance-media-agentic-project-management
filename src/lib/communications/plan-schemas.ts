@@ -30,12 +30,20 @@ export const planItemSchema = z.discriminatedUnion('type', [
     project_id: id,
     /** A new piece of an open task: created as its subtask (same project, one level deep). */
     parent_task_id: id.optional(),
+    /**
+     * A new piece of another create_task in this plan: that item's 0-based
+     * index. It is created under that task, once that one exists (same
+     * project, one level deep; never with parent_task_id).
+     */
+    parent_item: z.number().int().min(0).optional(),
     title: text(500),
     description: z.string().max(20000).optional(),
     due_date: day.nullable().optional(),
     priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
-    /** Who should do it; assignment itself is always a person's call. */
+    /** Who should do it: a person adding it gives it to them; applied on its own, the inbox's defaults hold. */
     suggested_assignee_id: id.optional(),
+    /** The new task's tags, as POST /tasks takes them (an idea is ["idea"]). */
+    tags: z.array(text(50)).max(5).optional(),
     /** This message's attachments to put on the new task. */
     attachment_ids: z.array(id).max(20).optional(),
   }).strict(),

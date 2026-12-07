@@ -26,7 +26,10 @@ import type { SenderSignal, StandingAnswer } from '../sender-standing';
  *   Cyrillic a for Latin a).
  * An address a person confirmed ("This is really them") drops the three
  * identity signals (name, reply-to, lookalike: the person vouched for the
- * address), never the signature ones.
+ * address). It also outranks a failed signature or DMARC check: such an
+ * email reads known, with the failure kept among its signals for Details.
+ * Our own domain without proof stays suspicious, and a report as fake since
+ * means it is not confirmed at all (standing-facts.ts).
  *
  * Without a warning: verified when the check passed or the sender is a
  * verified teammate; known when a person confirmed the address, or it is a
@@ -64,6 +67,9 @@ export interface StandingFacts {
   /** Automated or bulk mail: Reply-To elsewhere is normal there. */
   machine: boolean;
 }
+
+/** The check's own warnings: a person's confirmation of the address outranks them. */
+const SIGNATURE_WARNINGS: readonly string[] = ['dkim_failed', 'dmarc_failed'];
 
 /** Verified emails from the address before, for known without a reply. */
 export const KNOWN_AFTER_VERIFIED = 3;
@@ -210,7 +216,9 @@ export function evaluateStanding(facts: StandingFacts): StandingAnswer {
       && person.addresses.length > 0 && !person.addresses.map((a) => a.toLowerCase()).includes(facts.fromAddress!));
     if (match) warnings.push({ code: 'name_on_new_address', text: `The name matches ${match.name} but the address is new.` });
   }
-  if (!facts.confirmed && !facts.machine && fromOrg && !SERVICE_DOMAINS.has(fromOrg)) {
+  // A confirmed address whose signature failed may be forged: replies sent elsewhere still count then.
+  const signatureFailed = warnings.some((warning) => SIGNATURE_WARNINGS.includes(warning.code));
+  if ((!facts.confirmed || signatureFailed) && !facts.machine && fromOrg && !SERVICE_DOMAINS.has(fromOrg)) {
     const elsewhere = facts.replyTo.map((address) => organizationalDomain(domainOf(address)))
       .find((org) => org && org !== fromOrg && !ownOrgs.has(org) && !knownOrgs.has(org) && !SERVICE_DOMAINS.has(org));
     if (elsewhere) warnings.push({ code: 'reply_to_elsewhere', text: `Replies would go to ${elsewhere}, not ${fromOrg}.` });
@@ -220,6 +228,10 @@ export function evaluateStanding(facts: StandingFacts): StandingAnswer {
     if (imitated) warnings.push({ code: 'lookalike_domain', text: `${fromOrg} looks like ${imitated}, a domain you work with, but it is a different one.` });
   }
 
+  // A person's word on the address outranks a failed signature or DMARC check: known, the failure kept for Details.
+  if (warnings.length && facts.confirmed && warnings.every((warning) => SIGNATURE_WARNINGS.includes(warning.code))) {
+    return { standing: 'known', signals: [{ code: 'confirmed_by_person', text: 'Someone on your team confirmed this address is really them.' }, ...warnings, ...notes] };
+  }
   if (warnings.length) return { standing: 'suspicious', signals: [...warnings, ...notes] };
   if (passed || facts.verifiedTeammate) {
     return { standing: 'verified', signals: [{ code: 'verified', text: `${fromOrg ?? 'The sender\'s domain'} vouched for this email.` }] };

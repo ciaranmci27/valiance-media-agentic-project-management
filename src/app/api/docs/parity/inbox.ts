@@ -111,7 +111,7 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'POST', path: '/api/v1/inbox/threads/:threadId/confirm-sender', group: GROUP, scopes: PERSON,
-    description: `"This is really them": the email and the address's other unconfirmed emails in the conversation become known (auth.standing), not unverified or suspicious, with sender_check recording who said so; later email from the address reads as known until someone reports one as fake. Meetings have no sender to check (409). Answers { message_ids, standing, verdict }, which POST .../sender-check/undo takes back.${PERSON_NOTE} MCP: confirm_email_sender.`,
+    description: `"This is really them": the email and the address's other unconfirmed emails in the conversation become known (auth.standing), not unverified or suspicious, and trusted (auth.trust), with sender_check recording who said so; later email from the address reads as known until someone reports one as fake, even when its signature or DMARC check fails (the failure stays among auth.signals). Meetings have no sender to check (409). Answers { message_ids, standing, verdict }, which POST .../sender-check/undo takes back.${PERSON_NOTE} MCP: confirm_email_sender.`,
     params: [threadParam],
     body: [{ name: 'message_id', type: 'uuid', required: false, description: 'One email of the conversation; the newest when left out' }],
   },
@@ -123,7 +123,7 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'POST', path: '/api/v1/inbox/threads/:threadId/sender-check/undo', group: GROUP, scopes: PERSON,
-    description: `Undo "This is really them" or "Report as fake": the emails it changed go back to the standing they had before. Answers { message_ids, standing, verdict: null }.${PERSON_NOTE} MCP: undo_email_sender_check.`,
+    description: `Undo "This is really them" or "Report as fake": the emails it changed go back to the standing and trust they had before. Answers { message_ids, standing, verdict: null }.${PERSON_NOTE} MCP: undo_email_sender_check.`,
     params: [threadParam],
     body: [{ name: 'message_id', type: 'uuid', required: false, description: 'One email of the conversation; the newest when left out' }],
   },
@@ -187,18 +187,23 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
   // The agent's plans
   {
     method: 'POST', path: '/api/v1/inbox/plan-items/:id/accept', group: GROUP, scopes: PERSON,
-    description: `Accept the agent's proposal, applied as the person's, optionally changing its project, task, title or date. 409 when it no longer waits.${PERSON_NOTE} MCP: accept_plan_item.`,
+    description: `Accept the agent's proposal, applied as the person's, optionally changing it as listed below. A new task the agent suggested for someone (suggested_assignee_id) goes to them when they can open the project and the person may assign others; otherwise to the inbox's default assignees. Groups (create_task items with parent_item): accepting a parent also accepts its waiting pieces, each as a subtask of the new task and in its project, and answers children: [{ id, state, task_id, error? }] (one that cannot be added keeps waiting, with error). Accepting a piece whose parent still waits accepts the parent first and answers parent: { id, state, task_id }; a piece whose parent was added goes under its task; one whose parent was skipped or undone is a top-level task. A piece moved to another project than its parent's is 422 project_does_not_match_parent_item: ungroup it (parent_item null) first. 409 when it no longer waits.${PERSON_NOTE} MCP: accept_plan_item.`,
     params: [itemParam],
     body: [
-      { name: 'project_id', type: 'uuid', required: false, description: 'Another project' },
+      { name: 'project_id', type: 'uuid', required: false, description: 'Another project. A group\'s parent takes its waiting pieces with it' },
       { name: 'task_id', type: 'uuid', required: false, description: 'Another task' },
       { name: 'title', type: 'string', required: false, description: 'Up to 500 characters' },
       { name: 'due_date', type: 'string', required: false, description: 'YYYY-MM-DD, or null' },
+      { name: 'parent_item', type: 'null', required: false, description: 'A new task only. null ungroups it: a top-level task in its project' },
+      { name: 'parent_task_id', type: 'uuid|null', required: false, description: 'A new task only. Under this open, top-level task of the same project (422 as on the plan otherwise); null: a top-level task' },
+      { name: 'suggested_assignee_id', type: 'uuid|null', required: false, description: 'A new task only. Who it goes to (an active member, 422 suggested_assignee_not_found otherwise); null: the inbox\'s default assignees' },
+      { name: 'remind_on', type: 'string|null', required: false, description: 'A reminder only. YYYY-MM-DD, or null (no day, and no time)' },
+      { name: 'remind_at', type: 'string|null', required: false, description: 'A reminder only. HH:MM (24-hour), or null' },
     ],
   },
   {
     method: 'POST', path: '/api/v1/inbox/plan-items/:id/dismiss', group: GROUP, scopes: PERSON,
-    description: `Turn down the agent's proposal. Answers { dismissed: true }.${PERSON_NOTE} MCP: dismiss_plan_item.`,
+    description: `Turn down the agent's proposal. A group's parent takes its waiting pieces with it, and restore brings them back together. Answers { dismissed: true }, with children: [{ id, state, task_id }] for a group's parent.${PERSON_NOTE} MCP: dismiss_plan_item.`,
     params: [itemParam],
   },
   {
@@ -208,7 +213,7 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'POST', path: '/api/v1/inbox/plan-items/:id/restore', group: GROUP, scopes: PERSON,
-    description: `Take back an undo (the item's work comes back) or a skip (the suggestion waits again).${PERSON_NOTE} MCP: restore_plan_item.`,
+    description: `Take back an undo (the item's work comes back) or a skip (the suggestion waits again; a group's parent brings back the pieces skipped with it, listed in children).${PERSON_NOTE} MCP: restore_plan_item.`,
     params: [itemParam],
   },
   {

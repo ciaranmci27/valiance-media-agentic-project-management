@@ -585,15 +585,17 @@ async function main() {
       ],
     });
     const splitItems = (splitPlan.body.data?.items ?? []) as Row[];
-    check('duplicates: tasks that repeat an open one wait for a person, naming it',
-      splitItems[0]?.decision === 'propose' && splitItems[0]?.state === 'pending' && splitItems[0]?.decision_reason === "Looks like 'Investigate Amazon and Walmart.com margin differences', already open."
-        && splitItems[1]?.decision === 'propose', splitItems.map((i) => [i.decision, i.state, i.decision_reason]));
+    // The combined task's repeat still waits from the first plan, so the split is not suggested again.
+    check('duplicates: tasks that repeat a waiting suggestion are skipped, naming it',
+      splitItems.slice(0, 2).every((i) => i.decision === 'reject' && i.state === 'skipped'
+        && i.decision_reason === "Already suggested: 'Investigate Amazon and Walmart margin differences'."), splitItems.map((i) => [i.decision, i.state, i.decision_reason]));
     check('duplicates: related but different work still applies', splitItems[2]?.decision === 'apply' && splitItems[2]?.state === 'done', splitItems[2]);
     const digest = await message(db, { conversation: margins.conversation });
-    const digestPlan = await plan(digest.message, { summary: 'Daily digest', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Investigate Amazon margins differences again' }] });
-    // Every word of the split's waiting proposal is in it; too few are shared with the open combined task.
-    check('duplicates: a task this conversation already proposes waits too',
-      ((digestPlan.body.data?.items ?? []) as Row[])[0]?.decision_reason === "Looks like 'Investigate Amazon margin differences', already proposed.", digestPlan.body.data?.items);
+    const digestPlan = await plan(digest.message, { summary: 'Daily digest', items: [{ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Investigate Amazon and Walmart margin differences again' }] });
+    // It also looks like the open combined task, but a suggestion already waiting is the one a person will see.
+    check('duplicates: a task this conversation already proposes is not suggested twice',
+      ((digestPlan.body.data?.items ?? []) as Row[])[0]?.decision === 'reject'
+        && ((digestPlan.body.data?.items ?? []) as Row[])[0]?.decision_reason === "Already suggested: 'Investigate Amazon and Walmart margin differences'.", digestPlan.body.data?.items);
 
     // Hourly alerts: the same comment from the same agent on the same task within a day is skipped.
     const alertTask = id(50);
@@ -780,6 +782,208 @@ async function main() {
     const [stored] = await q('SELECT count(*)::int AS n FROM pm.api_idempotency_keys WHERE path = $1', [headerPath]);
     check('send back: a stored Idempotency-Key answer for the plan is dropped', stored.n === 0, stored);
 
+    // ---- Groups, tags, who it is for, and repeats ---------------------------------------
+    // A kickoff meeting splits the spring launch into a parent task and three pieces. With Apply
+    // automatically off everything waits; Add on the parent makes all four, the pieces under it.
+    {
+      await q('UPDATE pm.inboxes SET auto_apply = false WHERE id = $1', [ids.inbox]);
+      const groupItems = (body: Body) => (body.data?.items ?? []) as Row[];
+      const kickoff = await message(db, { subject: 'Meeting transcript: Spring launch kickoff (Dec 7)' });
+      await q("UPDATE pm.messages SET channel = 'meeting' WHERE id = $1", [kickoff.message]);
+      const launch = await plan(kickoff.message, {
+        summary: 'Kickoff: the spring launch, in three pieces.',
+        items: [
+          { type: 'create_task', intent: 'commitment', project_id: ids.acme, title: 'Run the spring launch', tags: ['launch', ' spring '], suggested_assignee_id: ids.tom },
+          { type: 'create_task', intent: 'commitment', project_id: ids.acme, parent_item: 0, title: 'Write the launch email copy' },
+          { type: 'create_task', intent: 'commitment', project_id: ids.acme, parent_item: 0, title: 'Book the product photo shoot', confidence: 'unsure' },
+          { type: 'create_task', intent: 'commitment', project_id: ids.acme, parent_item: 0, title: 'Set up the launch landing page' },
+        ],
+      });
+      const launchItems = groupItems(launch.body);
+      check('groups: a meeting\'s parent and its three pieces all wait as suggestions',
+        launch.status === 201 && launchItems.length === 4 && launchItems.every((i) => i.decision === 'propose' && i.state === 'pending'), [launch.status, launch.body.error, launchItems.map((i) => [i.decision, i.state])]);
+      check('groups: an unsure piece from a meeting keeps why to check it', /not sure/.test(String(launchItems[2]?.decision_reason)), launchItems[2]?.decision_reason);
+      const [launchTriage] = await q('SELECT question_for_human FROM pm.triage WHERE message_id = $1', [kickoff.message]);
+      const [launchStatus] = await q('SELECT status FROM pm.messages WHERE id = $1', [kickoff.message]);
+      check('groups: suggestions alone ask no question, and the meeting still waits on a person', launchTriage?.question_for_human === null && launchStatus.status === 'needs_human', [launchTriage, launchStatus]);
+      const { waitingQuestions } = await import('../src/lib/communications/agent-read');
+      const listed = (await waitingQuestions(service, [ids.inbox])).find((row) => row.message_id === kickoff.message);
+      check('groups: the questions list still shows the waiting suggestions, counted from the plan items', listed?.suggestions_waiting === 4 && listed.question === '4 suggestions to add', listed);
+      const shownGroup = (await inboxService.threadDetail(ownerCtx, kickoff.conversation)).messages.find((m) => m.id === kickoff.message)?.plan?.items ?? [];
+      check('groups: the card shows each piece under its parent, and who the parent is for',
+        shownGroup.filter((i) => i.parent_item_id === launchItems[0].id && i.parent_title === 'Run the spring launch').length === 3
+          && shownGroup.find((i) => i.id === launchItems[0].id)?.suggested_assignee?.name === 'Tom', shownGroup.map((i) => [i.title, i.parent_title, i.suggested_assignee]));
+      const added = await inboxPlans.acceptPlanItemView(ownerCtx, launchItems[0].id as string);
+      const parentTask = added.created?.id;
+      const launchTasks = await q<{ id: string; title: string; parent_task_id: string | null; tags: string[] }>(
+        "SELECT id, title, parent_task_id, tags FROM pm.tasks WHERE title IN ('Run the spring launch', 'Write the launch email copy', 'Book the product photo shoot', 'Set up the launch landing page') AND deleted_at IS NULL");
+      check('groups: Add on the parent makes four tasks, the three pieces as its subtasks',
+        !!parentTask && launchTasks.length === 4 && launchTasks.filter((t) => t.parent_task_id === parentTask).length === 3
+          && (added.children ?? []).length === 3 && (added.children ?? []).every((c) => c.item.state === 'accepted'), [parentTask, launchTasks, added.children?.map((c) => c.item.state)]);
+      const spring = launchTasks.find((t) => t.id === parentTask);
+      check('groups: the parent carries its tags, trimmed', JSON.stringify(spring?.tags) === JSON.stringify(['launch', 'spring']), spring);
+      const springPeople = await q<{ member_id: string }>('SELECT member_id FROM pm.task_assignees WHERE task_id = $1', [parentTask]);
+      check('who it is for: a person\'s Add gives the task to the member the agent suggested', springPeople.length === 1 && springPeople[0].member_id === ids.tom, springPeople);
+      const { syncWaitingNotification } = plans;
+      await syncWaitingNotification(service, { id: kickoff.message, thread_id: kickoff.conversation, inbox_id: ids.inbox, subject: 'Meeting transcript: Spring launch kickoff (Dec 7)' }, 'Planner');
+      const [groupBell] = await q("SELECT is_read FROM pm.team_member_notifications WHERE entity_type = 'question' AND entity_id = $1", [kickoff.message]);
+      check('groups: with the whole group added nothing waits, so the bell is read', groupBell?.is_read === true, groupBell);
+
+      // Adding a piece first adds its parent, then the piece under it; the other piece keeps waiting.
+      const pricingMsg = await message(db, { subject: 'Pricing page' });
+      const pricing = groupItems((await plan(pricingMsg.message, {
+        summary: 'Dana wants the pricing page refreshed.',
+        items: [
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Refresh the pricing page' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Update the plan comparison table' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Rewrite the pricing FAQ' },
+        ],
+      })).body);
+      const tableFirst = await inboxPlans.acceptPlanItemView(ownerCtx, pricing[1].id as string);
+      const [pricingParent] = await q<{ id: string }>("SELECT id FROM pm.tasks WHERE title = 'Refresh the pricing page' AND deleted_at IS NULL");
+      const [tableTask] = await q<{ parent_task_id: string | null }>("SELECT parent_task_id FROM pm.tasks WHERE title = 'Update the plan comparison table' AND deleted_at IS NULL");
+      const [faqWaits] = await q('SELECT state FROM pm.plan_items WHERE id = $1', [pricing[2].id]);
+      check('groups: Add on a piece adds its parent first, then the piece under it; its sibling still waits',
+        tableFirst.parent?.item.state === 'accepted' && !!pricingParent && tableTask?.parent_task_id === pricingParent.id && faqWaits.state === 'pending',
+        [tableFirst.parent?.item.state, pricingParent, tableTask, faqWaits]);
+      await inboxPlans.acceptPlanItem(ownerCtx, pricing[2].id as string);
+      const [faqTask] = await q<{ parent_task_id: string | null }>("SELECT parent_task_id FROM pm.tasks WHERE title = 'Rewrite the pricing FAQ' AND deleted_at IS NULL");
+      check('groups: a piece added after its parent goes under the parent\'s task', faqTask?.parent_task_id === pricingParent?.id, faqTask);
+
+      // A piece whose parent's task is done by now is added as a top-level task, not under it.
+      const photoMsg = await message(db, { subject: 'Photo refresh' });
+      const photo = groupItems((await plan(photoMsg.message, {
+        summary: 'New product photos for the shop.',
+        items: [
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Refresh the product photos' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Reshoot the hero image' },
+        ],
+      })).body);
+      await inboxPlans.dismissPlanItem(ownerCtx, photo[1].id as string);
+      const photoParent = await inboxPlans.acceptPlanItem(ownerCtx, photo[0].id as string);
+      await q("UPDATE pm.tasks SET status = 'done' WHERE id = $1", [photoParent.task_id]);
+      await inboxPlans.restorePlanItem(ownerCtx, photo[1].id as string);
+      await inboxPlans.acceptPlanItem(ownerCtx, photo[1].id as string);
+      const [hero] = await q<{ parent_task_id: string | null }>("SELECT parent_task_id FROM pm.tasks WHERE title = 'Reshoot the hero image' AND deleted_at IS NULL");
+      check('groups: a piece whose parent task is done by now is added as a top-level task', !!hero && hero.parent_task_id === null, hero);
+
+      // Add all with a piece's own edits: the parent leaves it for them, and it still goes under the parent.
+      const signMsg = await message(db, { subject: 'Shop signage' });
+      const sign = groupItems((await plan(signMsg.message, {
+        summary: 'New signage for the shop.',
+        items: [
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Order new shop signage' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Measure the window' },
+        ],
+      })).body);
+      const bulk = await inboxPlans.bulkPlanItems(ownerCtx, { action: 'accept', ids: [sign[0].id as string, sign[1].id as string], edits: { [sign[1].id as string]: { title: 'Measure the front window' } } });
+      const [signParent] = await q<{ id: string }>("SELECT id FROM pm.tasks WHERE title = 'Order new shop signage' AND deleted_at IS NULL");
+      const [windowTask] = await q<{ parent_task_id: string | null }>("SELECT parent_task_id FROM pm.tasks WHERE title = 'Measure the front window' AND deleted_at IS NULL");
+      check('groups: Add all keeps a piece\'s own edits when its parent is in the same request, under the parent',
+        bulk.results.every((r) => r.ok) && !!windowTask && windowTask.parent_task_id === signParent?.id, [bulk.results, windowTask, signParent]);
+
+      // Ungroup: the piece becomes a top-level task; a piece moved away from its parent's project is refused.
+      const blogMsg = await message(db, { subject: 'Blog move', candidates: [ids.acme, ids.birch] });
+      const blog = groupItems((await plan(blogMsg.message, {
+        summary: 'The blog moves to the new site.',
+        items: [
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Move the blog to the new site' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Redirect the old blog links' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Export the blog comments' },
+        ],
+      })).body);
+      let moved = 0;
+      let movedReason = '';
+      try {
+        await inboxPlans.acceptPlanItem(ownerCtx, blog[2].id as string, { project_id: ids.birch });
+      } catch (error) {
+        moved = (error as { status?: number }).status ?? 0;
+        movedReason = (error as Error).message;
+      }
+      check('groups: a piece cannot move to another project than its parent\'s while grouped', moved === 422 && /Ungroup/.test(movedReason), [moved, movedReason]);
+      await inboxPlans.acceptPlanItem(ownerCtx, blog[1].id as string, { parent_item: null });
+      const [redirect] = await q<{ parent_task_id: string | null; project_id: string }>("SELECT parent_task_id, project_id FROM pm.tasks WHERE title = 'Redirect the old blog links' AND deleted_at IS NULL");
+      const [blogParent] = await q('SELECT state FROM pm.plan_items WHERE id = $1', [blog[0].id]);
+      const [ungrouped] = await q("SELECT payload ? 'parent_item' AS grouped FROM pm.plan_items WHERE id = $1", [blog[1].id]);
+      check('groups: Ungroup adds the piece as a top-level task in its project, recorded as ungrouped; the parent still waits',
+        redirect?.parent_task_id === null && redirect.project_id === ids.acme && blogParent.state === 'pending' && ungrouped?.grouped === false, [redirect, blogParent, ungrouped]);
+
+      // Skip the parent: its waiting pieces are skipped too, and one Restore brings them all back.
+      const skipped = await inboxPlans.dismissPlanItemView(ownerCtx, blog[0].id as string);
+      const blogStates = await q<{ id: string; state: string }>('SELECT id, state FROM pm.plan_items WHERE id = ANY($1::uuid[])', [[blog[0].id, blog[2].id]]);
+      check('groups: skipping a parent skips its waiting pieces with it',
+        blogStates.every((row) => row.state === 'dismissed') && (skipped.children ?? []).length === 1, [blogStates, skipped.children]);
+      const restored = await inboxPlans.restorePlanItemView(ownerCtx, blog[0].id as string);
+      const backStates = await q<{ state: string }>('SELECT state FROM pm.plan_items WHERE id = ANY($1::uuid[])', [[blog[0].id, blog[2].id]]);
+      check('groups: one Restore brings the parent and its pieces back', backStates.every((row) => row.state === 'pending') && (restored.children as unknown[] | undefined)?.length === 1, [backStates, restored]);
+      // A piece whose parent was skipped is added as a top-level task, as Ungroup makes it.
+      await inboxPlans.dismissPlanItem(ownerCtx, blog[0].id as string);
+      await inboxPlans.restorePlanItem(ownerCtx, blog[2].id as string);
+      await inboxPlans.acceptPlanItem(ownerCtx, blog[2].id as string);
+      const [comments] = await q<{ parent_task_id: string | null }>("SELECT parent_task_id FROM pm.tasks WHERE title = 'Export the blog comments' AND deleted_at IS NULL");
+      check('groups: a piece whose parent was skipped is added as a top-level task', !!comments && comments.parent_task_id === null, comments);
+
+      // Repeats: a suggestion already waiting is not suggested twice, and its pieces go with it;
+      // a lookalike of an open task waits, saying so.
+      const repeatMsg = await message(db, { conversation: pricingMsg.conversation, subject: 'Re: Pricing page' });
+      await q("INSERT INTO pm.plan_items (plan_id, position, conversation_id, mode, type, intent, project_id, payload, decision, decision_reason, state) SELECT plan_id, 9, conversation_id, 'live', 'create_task', 'new_work', $2, $3::jsonb, 'propose', 'x', 'pending' FROM pm.plan_items WHERE id = $1",
+        [pricing[0].id, ids.acme, JSON.stringify({ type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Add a holiday discount banner' })]);
+      const repeat = groupItems((await plan(repeatMsg.message, {
+        summary: 'Dana repeats the banner and asks for the hero again.',
+        items: [
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Add the holiday discount banner' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Pick the banner colours' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Swap the hero image' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Plan the newsletter for January' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Plan the January newsletter' },
+        ],
+      })).body);
+      check('repeats: a suggestion already waiting is skipped, naming it, so nobody sees it twice',
+        repeat[0]?.decision === 'reject' && repeat[0]?.decision_reason === "Already suggested: 'Add a holiday discount banner'.", repeat[0]);
+      check('groups: a piece of a skipped parent is skipped with it', repeat[1]?.decision === 'reject' && repeat[1]?.decision_reason === 'Its parent task was not added.', repeat[1]);
+      check('repeats: a lookalike of an open task still waits, its reason naming it',
+        repeat[2]?.decision === 'propose' && repeat[2]?.decision_reason === "Looks like 'Swap the hero image', already open.", repeat[2]);
+      check('repeats: the same suggestion twice in one plan is suggested once',
+        repeat[3]?.decision === 'propose' && repeat[4]?.decision === 'reject' && repeat[4]?.decision_reason === "Already suggested: 'Plan the newsletter for January'.", [repeat[3], repeat[4]]);
+
+      // Bad groups and an unknown member are refused before anything is written.
+      const badGroupMsg = await message(db, { candidates: [ids.acme, ids.birch] });
+      const badGroup = await plan(badGroupMsg.message, {
+        summary: 'Bad groups',
+        items: [
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'A parent' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.birch, parent_item: 0, title: 'In another project' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 1, title: 'Under a piece' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 3, title: 'Under itself' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, parent_task_id: ids.agentTask, title: 'Two parents' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'For a stranger', suggested_assignee_id: randomUUID() },
+        ],
+      });
+      const badReasons = ((badGroup.body.error?.details?.items ?? []) as Row[]).map((i) => `${i.index}:${i.reason}`);
+      check('groups: a bad parent_item or an unknown member is refused by name, nothing written',
+        badGroup.status === 422 && ['1:project_does_not_match_parent_item', '2:parent_item_has_parent', '3:parent_item_invalid', '4:parent_item_and_parent_task_id', '5:suggested_assignee_not_found']
+          .every((reason) => badReasons.includes(reason)), badGroup.body);
+
+      // Apply automatically on: a parent applies before its pieces wherever they sit, and the agent's
+      // own apply keeps the inbox's defaults, never the member it suggests.
+      await q('UPDATE pm.inboxes SET auto_apply = true WHERE id = $1', [ids.inbox]);
+      const autoGroupMsg = await message(db, { subject: 'Shop photos' });
+      const autoGroup = groupItems((await plan(autoGroupMsg.message, {
+        summary: 'New shop photos.',
+        items: [
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 1, title: 'Retouch the shop photos' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Refresh the shop photos', suggested_assignee_id: ids.tom },
+        ],
+      })).body);
+      const [retouch] = await q<{ parent_task_id: string | null }>("SELECT parent_task_id FROM pm.tasks WHERE title = 'Retouch the shop photos' AND deleted_at IS NULL");
+      check('groups: applied automatically, the parent is made first and the piece goes under it',
+        autoGroup.every((i) => i.state === 'done') && !!retouch && retouch.parent_task_id === autoGroup[1]?.task_id, [autoGroup.map((i) => [i.state, i.error]), retouch]);
+      const shopPeople = await q<{ member_id: string }>('SELECT member_id FROM pm.task_assignees WHERE task_id = $1', [autoGroup[1]?.task_id]);
+      check('who it is for: applied by the agent, the task keeps the inbox\'s default (the Owner), not the suggested member',
+        shopPeople.length === 1 && shopPeople[0].member_id === ids.owner, shopPeople);
+      await q('UPDATE pm.inboxes SET auto_apply = false WHERE id = $1', [ids.inbox]);
+    }
+
     // ---- The home project: a shared inbox's triage agent files on it --------------------------
     // Sorter reads projects by membership only (projects.read, no read_all). It handles the shared
     // Support inbox, so the home project's rule lets it open the home project (20261204000000).
@@ -805,6 +1009,34 @@ async function main() {
       const filed = await response.json() as Body;
       const item = (filed.data?.items as Row[] | undefined)?.[0];
       check('home project: a projects.read agent that handles a shared inbox files a plan on it', [200, 201].includes(response.status) && !!item && item.decision !== 'reject', { status: response.status, body: filed });
+    }
+
+    // ---- What the agent is told: the team, today, and each project's own lists ---------------
+    // A busy project with 85 fresh open tasks cannot crowd Acme's tasks out of the context, a task
+    // finished this week is listed so it is not suggested again, and today is the workspace's date.
+    {
+      await q("UPDATE pm.team_members SET timezone = 'Pacific/Kiritimati' WHERE id = $1", [ids.owner]);
+      await q(`INSERT INTO pm.tasks (project_id, title, created_by, updated_at)
+        SELECT $1, 'Birch chore ' || n, $2, now() + make_interval(mins => n) FROM generate_series(1, 85) AS n`, [ids.birch, ids.owner]);
+      await q(`INSERT INTO pm.tasks (project_id, title, created_by, status) VALUES ($1, 'Send the November report', $2, 'done')`, [ids.acme, ids.owner]);
+      const asked = await message(db, { candidates: [ids.acme, ids.birch] });
+      const told = await call(contextRoute.GET, 'GET', `/api/v1/inbox/messages/${asked.message}/context`, { id: asked.message });
+      const projects = (told.body.data?.projects ?? []) as Row[];
+      const acmeShown = projects.find((p) => p.id === ids.acme);
+      const birchShown = projects.find((p) => p.id === ids.birch);
+      check('context: each project gets its own open tasks, so a busy one cannot crowd another out',
+        ((acmeShown?.open_tasks ?? []) as Row[]).length > 0 && ((birchShown?.open_tasks ?? []) as Row[]).length === 40,
+        [((acmeShown?.open_tasks ?? []) as Row[]).length, ((birchShown?.open_tasks ?? []) as Row[]).length]);
+      check('context: what a project finished lately is listed, so it is not suggested again',
+        ((acmeShown?.recently_done ?? []) as Row[]).some((t) => t.title === 'Send the November report' && !!t.completed_at), acmeShown?.recently_done);
+      const team = (told.body.data?.team ?? []) as Row[];
+      check('context: the team lists who work can go to, by id and name, never a guest',
+        [ids.owner, ids.tom].every((member) => team.some((t) => t.id === member && typeof t.name === 'string'))
+          && !team.some((t) => t.name === 'Gail Guest'), team);
+      const kiritimati = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Kiritimati', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      check('context: today and the time zone are the workspace\'s, not the server\'s',
+        told.body.data?.timezone === 'Pacific/Kiritimati' && told.body.data?.today === kiritimati, [told.body.data?.timezone, told.body.data?.today, kiritimati]);
+      await q("UPDATE pm.team_members SET timezone = 'UTC' WHERE id = $1", [ids.owner]);
     }
 
     // ---- Nobody signed in writes plans ------------------------------------------------------

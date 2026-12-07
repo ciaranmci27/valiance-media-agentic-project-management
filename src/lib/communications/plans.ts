@@ -19,7 +19,6 @@
  */
 import { createHash } from 'node:crypto';
 import { PROPOSAL_DAYS, RESTORABLE_TYPES } from './plan-item-kinds';
-import { PROPOSALS_WAITING } from './inbox-decisions';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from '@/lib/api/access';
@@ -154,6 +153,13 @@ export async function loadTasks(db: SupabaseClient, ids: string[]): Promise<Map<
   }]));
 }
 
+/** The member is active and can open the project, on either channel, as assigning them work needs. */
+async function canTakeWork(db: SupabaseClient, memberId: string, projectId: string): Promise<boolean> {
+  const access = await resolveMemberAccess(db, memberId);
+  return !!access && access.status === 'active'
+    && (accessAllowsProject(access, projectId, 'app') || accessAllowsProject(access, projectId, 'api'));
+}
+
 /** The project an item acts on: named, or its task's. */
 function itemProject(item: PlanItemRequest, tasks: Map<string, TaskFacts>): string | null {
   switch (item.type) {
@@ -224,37 +230,70 @@ async function loadDuplicateContext(actor: PlanActor, message: PlanMessage, item
   }
   return {
     openTasks: (open.data ?? []) as DuplicateContext['openTasks'],
-    proposed: ((proposed.data ?? []) as { payload: Row }[]).map(({ payload }) => ({
+    // A waiting piece of another plan's group is compared only within that group, so it is left out here.
+    proposed: ((proposed.data ?? []) as { payload: Row }[]).filter(({ payload }) => typeof payload.parent_item !== 'number').map(({ payload }) => ({
       title: String(payload.title ?? ''), project_id: String(payload.project_id ?? ''), parent_task_id: (payload.parent_task_id as string | null) ?? null,
     })),
     lastComment,
   };
 }
 
+/** Where a new task sits: under a task in this plan (parent_item), under an open task, or at the top of its project. */
+function parentKey(row: { parent_task_id?: string | null; parent_item?: number }): string | null {
+  return typeof row.parent_item === 'number' ? `item:${row.parent_item}` : row.parent_task_id ?? null;
+}
+
 /**
- * A new task that repeats open or proposed work waits for a person instead of
- * applying; a comment that repeats the agent's latest one on the task within
- * a day is skipped. Anything the policy already proposes or rejects stays so.
+ * Repeats. A new task that repeats a suggestion already waiting (from an
+ * earlier plan of the conversation, or earlier in this one) is skipped, so
+ * nobody sees it twice. One that repeats an open task, or a task this plan
+ * makes, waits for a person with a reason naming it, whatever the policy
+ * decided. A comment that repeats the agent's latest one on the task within a
+ * day is skipped. What the policy already rejects stays so.
  */
 function duplicateDecision(item: PlanItemRequest, decided: { decision: Decision; reason: string }, context: DuplicateContext, earlier: Prepared[]): { decision: Decision; reason: string } {
-  if (decided.decision !== 'apply' && decided.decision !== 'apply_unsure') return decided;
+  if (decided.decision === 'reject') return decided;
   if (item.type === 'comment') {
+    if (decided.decision === 'propose') return decided;
     const last = context.lastComment.get(item.task_id);
     return last !== undefined && commentKey(last) === commentKey(item.text)
       ? { decision: 'reject', reason: 'Same as the comment already left on this task in the last day.' }
       : decided;
   }
   if (item.type !== 'create_task') return decided;
-  // A subtask is compared with its siblings, a task with the project's other top-level tasks.
-  const parent = item.parent_task_id ?? null;
-  const alike = (row: { project_id: string; parent_task_id: string | null }) => row.project_id === item.project_id && (row.parent_task_id ?? null) === parent;
-  const inPlan = findSameWork(item.title, earlier.flatMap((p) => (p.item.type === 'create_task' && alike({ project_id: p.item.project_id, parent_task_id: p.item.parent_task_id ?? null }) ? [{ title: p.item.title }] : [])));
+  // A piece of a group is compared with its siblings in the group, a subtask
+  // with its siblings, a task with the project's other top-level tasks.
+  const key = parentKey(item);
+  const alike = (row: { project_id: string; parent_task_id?: string | null; parent_item?: number }) => row.project_id === item.project_id && parentKey(row) === key;
+  const siblings = earlier.flatMap((p) => (p.item.type === 'create_task' && alike(p.item) ? [{ title: p.item.title, waits: p.decision === 'propose' }] : []));
+  const waiting = findSameWork(item.title, [...context.proposed.filter(alike), ...siblings.filter((s) => s.waits)]);
+  if (waiting) return { decision: 'reject', reason: `Already suggested: '${waiting.title}'.` };
+  const inPlan = findSameWork(item.title, siblings.filter((s) => !s.waits));
   if (inPlan) return { decision: 'propose', reason: `Looks like '${inPlan.title}', also in this plan.` };
   const openTask = findSameWork(item.title, context.openTasks.filter(alike));
   if (openTask) return { decision: 'propose', reason: `Looks like '${openTask.title}', already open.` };
-  const waiting = findSameWork(item.title, context.proposed.filter(alike));
-  if (waiting) return { decision: 'propose', reason: `Looks like '${waiting.title}', already proposed.` };
   return decided;
+}
+
+/** Why a piece of a group goes no further than its parent. */
+const PARENT_SKIPPED_REASON = 'Its parent task was not added.';
+const PARENT_WAITS_REASON = 'Its parent task waits for your OK, so this waits with it.';
+
+/**
+ * A group's piece is never more applied than its parent: skipped when the
+ * parent is, a suggestion when the parent is one. It may be more careful
+ * than its parent (a suggestion under an applied task).
+ */
+function groupDecisions(prepared: Prepared[]): void {
+  for (const child of prepared) {
+    if (child.item.type !== 'create_task' || typeof child.item.parent_item !== 'number') continue;
+    const parent = prepared[child.item.parent_item];
+    if (!parent || child.decision === 'reject') continue;
+    if (parent.decision === 'reject') Object.assign(child, { decision: 'reject', reason: PARENT_SKIPPED_REASON });
+    else if (parent.decision === 'propose' && child.decision !== 'propose') {
+      Object.assign(child, { decision: 'propose', reason: child.decision === 'apply_unsure' ? child.reason : PARENT_WAITS_REASON });
+    }
+  }
 }
 
 /** Checks every item and decides it. Any invalid item rejects the plan (422 with each problem). */
@@ -347,6 +386,13 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
   // "Remind me": those items are problems, so nothing is half applied.
   const switchedOff = await assistantSwitchesOff(db, actor.memberId, access);
   const duplicates = await loadDuplicateContext(actor, message, items);
+  // Who a new task is suggested for must be an active member.
+  const suggestedIds = [...new Set(items.flatMap((item) => (item.type === 'create_task' && item.suggested_assignee_id ? [item.suggested_assignee_id] : [])))];
+  const { data: memberRows, error: memberError } = suggestedIds.length
+    ? await db.from('team_members').select('id, status').in('id', suggestedIds)
+    : { data: [], error: null };
+  if (memberError) throw memberError;
+  const activeMembers = new Set(((memberRows ?? []) as { id: string; status: string | null }[]).filter((row) => (row.status ?? 'active') === 'active').map((row) => row.id));
   // A personal inbox's person instructing their agent: held to their own reach, as their Add would be.
   const speakerAccess = facts.inboxPerson && facts.senderMemberId ? await resolveMemberAccess(db, facts.senderMemberId) : null;
   const speakerReach = new Map<number, boolean>();
@@ -383,6 +429,15 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
     if (item.type === 'add_reminder' && item.task_id && item.project_id && tasks.get(item.task_id)?.project_id !== item.project_id) {
       problem('project_does_not_match_task');
     }
+    // A group's piece goes under another new task of this plan: a top-level one, in the same project.
+    if (item.type === 'create_task' && item.parent_item !== undefined) {
+      const parent = items[item.parent_item];
+      if (item.parent_task_id) problem('parent_item_and_parent_task_id');
+      else if (item.parent_item === index || !parent || parent.type !== 'create_task') problem('parent_item_invalid');
+      else if (parent.parent_item !== undefined || parent.parent_task_id) problem('parent_item_has_parent');
+      else if (parent.project_id !== item.project_id) problem('project_does_not_match_parent_item');
+    }
+    if (item.type === 'create_task' && item.suggested_assignee_id && !activeMembers.has(item.suggested_assignee_id)) problem('suggested_assignee_not_found');
     // A subtask goes under an open, top-level task of the same project.
     if (item.type === 'create_task' && item.parent_task_id) {
       const parent = tasks.get(item.parent_task_id);
@@ -432,6 +487,7 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
   if (problems.length) {
     throw unprocessable('Some items cannot be used as they are: nothing was recorded.', { reason: 'invalid_items', items: problems });
   }
+  groupDecisions(prepared);
   return prepared;
 }
 
@@ -473,8 +529,12 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
       let taskId = (prior.task_id as string | undefined) ?? null;
       if (!taskId) {
         const canAssignOthers = accessAllows(access, 'tasks.manage_all', actor.channel);
-        // An item never names who does it: the inbox's default assignees (those who can open the project), else the Owner.
-        const people = (await defaultAssigneesForProject(db, defaults, item.project_id)) ?? (owner ? [owner] : null);
+        // Who does it: a person adding it gives it to the member the agent suggested, when that member
+        // can open the project. Otherwise (and always when the agent applies it) the inbox's default
+        // assignees who can open the project, else the Owner.
+        const suggested = actor.asPerson && canAssignOthers && item.suggested_assignee_id
+          && await canTakeWork(db, item.suggested_assignee_id, item.project_id) ? [item.suggested_assignee_id] : null;
+        const people = suggested ?? (await defaultAssigneesForProject(db, defaults, item.project_id)) ?? (owner ? [owner] : null);
         const assignee = people && canAssignOthers ? people : undefined;
         const body = {
           project_id: item.project_id,
@@ -483,6 +543,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
           description: item.description ?? '',
           ...(item.due_date !== undefined ? { due_date: item.due_date } : {}),
           ...(item.priority ? { priority: item.priority } : {}),
+          ...(item.tags?.length ? { tags: item.tags } : {}),
           ...(assignee ? { assignee_ids: assignee } : {}),
           source_note: sourceNote(message),
         };
@@ -809,7 +870,19 @@ export async function restoreItem(actor: PlanActor, itemId: string): Promise<Row
       .update({ state: 'pending', resolved_by: null, resolved_at: null }).eq('id', itemId).eq('state', 'dismissed').select('id');
     if (backError) throw backError;
     if (!(back ?? []).length) throw new PlanError(409, 'CONFLICT', 'That one changed meanwhile.');
-    return { restored: true, state: 'pending' };
+    // A group's parent brings back the pieces skipped with it (the same moment, the same person).
+    if (item.type !== 'create_task' || parentItemOf(item.payload) !== null || typeof item.resolved_at !== 'string') return { restored: true, state: 'pending' };
+    const { data: skipped, error: skippedError } = await comms(db).from('plan_items').select('id, payload, resolved_by, resolved_at')
+      .eq('plan_id', item.plan_id as string).eq('type', 'create_task').eq('state', 'dismissed');
+    if (skippedError) throw skippedError;
+    const pieces = ((skipped ?? []) as Row[]).filter((row) => parentItemOf(row.payload) === item.position
+      && row.resolved_by === item.resolved_by && Date.parse(row.resolved_at as string) === Date.parse(item.resolved_at as string)).map((row) => row.id as string);
+    if (pieces.length) {
+      const { error: piecesError } = await comms(db).from('plan_items')
+        .update({ state: 'pending', resolved_by: null, resolved_at: null }).in('id', pieces).eq('state', 'dismissed');
+      if (piecesError) throw piecesError;
+    }
+    return { restored: true, state: 'pending', ...(pieces.length ? { children: pieces } : {}) };
   }
   if (item.state !== 'undone') throw new PlanError(409, 'CONFLICT', 'Only an undone or skipped item can be put back.');
   if (!RESTORABLE.has(item.type)) throw new PlanError(409, 'CONFLICT', 'That change cannot be put back from here. Make it again by hand.');
@@ -876,8 +949,9 @@ function triageOf(body: PlanRequest, items: Row[]) {
   return {
     outcome,
     status: ask || proposals ? 'needs_human' : 'handled',
-    question: question ?? (proposals ? PROPOSALS_WAITING : null),
-    triage: { outcome, urgent: body.urgent, summary: body.summary, question_for_human: question ?? (proposals ? PROPOSALS_WAITING : null), suggested_reply: null, thread_summary: body.thread_summary ?? null },
+    // Only a real question (an ask item): what else waits is read from the plan items themselves.
+    question,
+    triage: { outcome, urgent: body.urgent, summary: body.summary, question_for_human: question, suggested_reply: null, thread_summary: body.thread_summary ?? null },
   };
 }
 
@@ -976,20 +1050,54 @@ export async function syncWaitingNotification(db: SupabaseClient, message: PlanM
   }
 }
 
+/** A group's piece: the index of its parent item in the plan, or null. */
+function parentItemOf(payload: unknown): number | null {
+  const value = ((payload ?? {}) as Row).parent_item;
+  return typeof value === 'number' ? value : null;
+}
+
+/** The item as applyItem takes it: a group's piece goes under its parent's task (null: a top-level task). */
+function underParent(payload: PlanItemRequest, parentTaskId: string | null): PlanItemRequest {
+  if (payload.type !== 'create_task') return payload;
+  const { parent_item: _group, ...rest } = payload;
+  return parentTaskId ? { ...rest, parent_task_id: parentTaskId } : rest;
+}
+
+/** Why a group's piece did not apply when its parent made no task. */
+const PARENT_FAILED_ERROR = 'Its parent task was not added, so this was not either.';
+
 async function applyPending(actor: PlanActor, message: PlanMessage, planId: string): Promise<void> {
   const { data: rows, error } = await comms(actor.db).from('plan_items').select('*').eq('plan_id', planId).in('state', ['applying', 'failed']).order('position');
   if (error) throw error;
-  for (const row of (rows ?? []) as Row[]) {
+  const mark = async (row: Row, fields: Row) => {
+    const { error: updateError } = await comms(actor.db).from('plan_items').update(fields).eq('id', row.id as string);
+    if (updateError) throw updateError;
+  };
+  const apply = async (row: Row, item: PlanItemRequest) => {
     try {
-      const result = await applyItem(actor, message, row.payload as PlanItemRequest, row);
+      const result = await applyItem(actor, message, item, row);
       const taskId = (result.task_id as string | undefined) ?? (row.task_id as string | null);
-      const { error: updateError } = await comms(actor.db).from('plan_items').update({ state: 'done', result, error: null, task_id: taskId ?? null }).eq('id', row.id as string);
-      if (updateError) throw updateError;
+      await mark(row, { state: 'done', result, error: null, task_id: taskId ?? null });
     } catch (applyError) {
       const text = applyError instanceof Error ? applyError.message : (applyError as { message?: string })?.message ?? String(applyError);
-      const { error: updateError } = await comms(actor.db).from('plan_items').update({ state: 'failed', error: text.slice(0, 1000) }).eq('id', row.id as string);
-      if (updateError) throw updateError;
+      await mark(row, { state: 'failed', error: text.slice(0, 1000) });
     }
+  };
+  // Parents first, wherever they sit in the plan: a group's pieces go under the task their parent made.
+  const all = (rows ?? []) as Row[];
+  const pieces = all.filter((row) => row.type === 'create_task' && parentItemOf(row.payload) !== null);
+  for (const row of all.filter((one) => !pieces.includes(one))) await apply(row, row.payload as PlanItemRequest);
+  if (!pieces.length) return;
+  // The parents as they stand now, this run's and an earlier try's alike.
+  const { data: parentRows, error: parentError } = await comms(actor.db).from('plan_items').select('position, state, task_id, result')
+    .eq('plan_id', planId).in('position', [...new Set(pieces.map((row) => parentItemOf(row.payload)!))]);
+  if (parentError) throw parentError;
+  const parents = new Map(((parentRows ?? []) as Row[]).map((row) => [row.position as number, row]));
+  for (const row of pieces) {
+    const parent = parents.get(parentItemOf(row.payload)!);
+    const parentTask = parent && ['done', 'accepted'].includes(parent.state as string) && !((parent.result ?? {}) as Row).suggestion_id ? parent.task_id as string | null : null;
+    if (!parentTask) await mark(row, { state: 'failed', error: PARENT_FAILED_ERROR });
+    else await apply(row, underParent(row.payload as PlanItemRequest, parentTask));
   }
 }
 
@@ -1151,15 +1259,15 @@ async function finishLive(actor: PlanActor, message: PlanMessage, planId: string
 // ---------------------------------------------------------------------------
 
 export async function loadPlanItem(db: SupabaseClient, itemId: string): Promise<{ item: Row; message: PlanMessage }> {
-  // The item with its message, in one read.
+  // The item with its message, and its plan's other items (a group's pieces), in one read.
   const { data, error } = await comms(db).from('plan_items')
-    .select('*, plan:plans!inner(message_id, message:messages!inner(id, thread_id, inbox_id, subject, channel))').eq('id', itemId).maybeSingle();
+    .select('*, plan:plans!inner(message_id, message:messages!inner(id, thread_id, inbox_id, subject, channel), items:plan_items(id, position, type, state, payload))').eq('id', itemId).maybeSingle();
   if (error) throw error;
   if (!data) throw notFound('Plan item');
-  const { plan, ...row } = data as unknown as Row & { plan: { message_id: string; message: PlanMessage | PlanMessage[] } };
+  const { plan, ...row } = data as unknown as Row & { plan: { message_id: string; message: PlanMessage | PlanMessage[]; items?: Row[] } };
   const message = Array.isArray(plan.message) ? plan.message[0] : plan.message;
   if (!message) throw notFound('Plan item');
-  return { item: { ...row, plan: { message_id: plan.message_id } }, message };
+  return { item: { ...row, plan: { message_id: plan.message_id }, siblings: plan.items ?? null }, message };
 }
 
 /**
@@ -1196,7 +1304,6 @@ async function assertCanReach(actor: PlanActor, item: PlanItemRequest): Promise<
   if (reach === 'denied') throw new PlanError(403, 'FORBIDDEN', 'You cannot open what this would change');
 }
 
-/** A person accepts a proposal (optionally edited): applied as theirs. */
 /**
  * An accept that claimed an item and never finished (the server stopped mid
  * apply) leaves it 'accepting'; after this long another accept may take it
@@ -1204,33 +1311,113 @@ async function assertCanReach(actor: PlanActor, item: PlanItemRequest): Promise<
  */
 const STUCK_ACCEPT_MS = 5 * 60_000;
 
+/** One item a request settled beside the one asked for: a group's parent or piece. */
+export interface SettledAlongside {
+  row: Row;
+  result: Row;
+  /** It could not be added: it still waits, and this says why. */
+  error?: string;
+}
+
 /** What accepting or dismissing a proposal did: the item's result, its row as now stored, and its message. */
 export interface ResolvedItem {
   result: Row;
   row: Row;
   message: PlanMessage;
+  /** A group's parent accepted or skipped: what happened to each of its waiting pieces. */
+  children?: SettledAlongside[];
+  /** A group's piece accepted while its parent still waited: the parent, accepted first. */
+  parent?: SettledAlongside;
+}
+
+/** What a person may change on a proposal as they accept it (acceptPlanItemSchema, inbox-plans.ts). */
+export interface PlanItemEdits {
+  project_id?: string;
+  task_id?: string;
+  title?: string;
+  due_date?: string | null;
+  /** null: Ungroup, a top-level task in its project. */
+  parent_item?: null;
+  /** Under an open top-level task of the same project; null: a top-level task. */
+  parent_task_id?: string | null;
+  /** Who it goes to; null: the inbox's defaults. */
+  suggested_assignee_id?: string | null;
+  remind_on?: string | null;
+  remind_at?: string | null;
+}
+
+/** Edits only some kinds of suggestion take. */
+const EDITS_FOR: Partial<Record<keyof PlanItemEdits, PlanItemRequest['type']>> = {
+  parent_item: 'create_task', parent_task_id: 'create_task', suggested_assignee_id: 'create_task', remind_on: 'add_reminder', remind_at: 'add_reminder',
+};
+
+/** The proposal as the person accepts it: their edits over the agent's payload. */
+function editedPayload(payload: Row, edits: PlanItemEdits): PlanItemRequest {
+  for (const [key, type] of Object.entries(EDITS_FOR)) {
+    if ((edits as Row)[key] !== undefined && payload.type !== type) {
+      throw unprocessable('That change does not apply to this kind of suggestion.', { reason: 'edit_not_for_this_item', field: key });
+    }
+  }
+  const next: Row = { ...payload };
+  for (const [key, value] of Object.entries(edits)) if (value !== undefined && value !== null) next[key] = value;
+  // Ungroup: a top-level task in its project. Under an open task: no longer a piece of the plan's group.
+  if (edits.parent_item === null || edits.parent_task_id === null) delete next.parent_task_id;
+  if (edits.parent_item === null || typeof edits.parent_task_id === 'string') delete next.parent_item;
+  if (edits.suggested_assignee_id === null) delete next.suggested_assignee_id;
+  if (edits.due_date === null) next.due_date = null;
+  if (edits.remind_on === null) Object.assign(next, { remind_on: null, remind_at: null });
+  else if (edits.remind_at === null) next.remind_at = null;
+  return next as PlanItemRequest;
+}
+
+/** A person's edits are checked as the agent's items are (prepare): a parent task, a member to give it to. */
+async function assertEditsHold(db: SupabaseClient, payload: PlanItemRequest, edits: PlanItemEdits): Promise<void> {
+  if (payload.type !== 'create_task') return;
+  if (typeof edits.suggested_assignee_id === 'string') {
+    const { data, error } = await db.from('team_members').select('id, status').eq('id', edits.suggested_assignee_id).maybeSingle();
+    if (error) throw error;
+    if (!data || ((data as { status: string | null }).status ?? 'active') !== 'active') {
+      throw unprocessable('That person is not an active member.', { reason: 'suggested_assignee_not_found' });
+    }
+  }
+  // An open, top-level task of the same project, named now or by the agent with a project changed now.
+  if (payload.parent_task_id && (edits.parent_task_id !== undefined || edits.project_id !== undefined)) {
+    const parent = (await loadTasks(db, [payload.parent_task_id])).get(payload.parent_task_id);
+    if (!parent) throw unprocessable('That task no longer exists.', { reason: 'parent_task_not_found' });
+    if (parent.project_id !== payload.project_id) throw unprocessable('A subtask goes in its parent task\'s project.', { reason: 'project_does_not_match_parent_task' });
+    if (parent.parent_task_id) throw unprocessable('A subtask goes under a top-level task, not under another subtask.', { reason: 'parent_task_is_a_subtask' });
+    if (parent.status === 'done') throw unprocessable('That task is done, so nothing new goes under it.', { reason: 'parent_task_done' });
+  }
+}
+
+/** Only a waiting proposal (or one whose accept got stuck) can be accepted. */
+function stuckAccept(item: Row): boolean {
+  const stuckBefore = Date.now() - STUCK_ACCEPT_MS;
+  return item.state === 'accepting' && typeof item.updated_at === 'string' && Date.parse(item.updated_at) < stuckBefore;
+}
+
+function assertAcceptable(item: Row): void {
+  if ((item.state !== 'pending' && !stuckAccept(item)) || item.type === 'ask') {
+    throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be accepted', { reason: 'not_pending', state: item.state });
+  }
 }
 
 /**
- * A person accepts a proposal (optionally edited): applied as theirs.
- * `loaded` is the item and message the caller already read. The "needs you"
- * notification is the caller's to sync (syncWaitingNotification), once the
- * answer is out; acceptItem does both.
+ * Claims one waiting item, applies it as the person's (a group's piece under
+ * parentTaskId, or as a top-level task when that is null) and records it.
  */
-export async function resolveAccept(actor: PlanActor, itemId: string, edits: Partial<PlanItemRequest> = {}, loaded?: { item: Row; message: PlanMessage }): Promise<ResolvedItem> {
-  const { item, message } = loaded ?? await loadPlanItem(actor.db, itemId);
-  const stuckBefore = new Date(Date.now() - STUCK_ACCEPT_MS).toISOString();
-  const stuck = item.state === 'accepting' && typeof item.updated_at === 'string' && Date.parse(item.updated_at) < Date.parse(stuckBefore);
-  if ((item.state !== 'pending' && !stuck) || item.type === 'ask') {
-    throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be accepted', { reason: 'not_pending', state: item.state });
-  }
-  const payload = { ...(item.payload as Row), ...edits } as PlanItemRequest;
+async function acceptOne(actor: PlanActor, item: Row, message: PlanMessage, payload: PlanItemRequest, parentTaskId: string | null): Promise<{ result: Row; row: Row }> {
+  const itemId = item.id as string;
+  assertAcceptable(item);
+  const stuck = stuckAccept(item);
   if (leadsOff(actor.access, payload.type)) throw moduleOff('sales');
-  await assertCanReach(actor, payload);
+  const applied = parentItemOf(payload) !== null ? underParent(payload, parentTaskId) : payload;
+  await assertCanReach(actor, applied);
   // Claimed before it applies: of two accepts at once (two Adds, Add all twice),
   // only the one that moves it off pending applies it; the other is told so.
   // A stuck claim is taken over the same way: the takeover stamps updated_at,
   // so a second takeover at the same moment finds it fresh and stops.
+  const stuckBefore = new Date(Date.now() - STUCK_ACCEPT_MS).toISOString();
   const claim = stuck
     ? comms(actor.db).from('plan_items').update({ state: 'accepting' }).eq('id', itemId).eq('state', 'accepting').lt('updated_at', stuckBefore)
     : comms(actor.db).from('plan_items').update({ state: 'accepting' }).eq('id', itemId).eq('state', 'pending');
@@ -1239,7 +1426,7 @@ export async function resolveAccept(actor: PlanActor, itemId: string, edits: Par
   if (!(claimed ?? []).length) throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be accepted', { reason: 'not_pending', state: 'accepting' });
   let result: Row;
   try {
-    result = await applyItem({ ...actor, asPerson: true }, message, payload, item);
+    result = await applyItem({ ...actor, asPerson: true }, message, applied, item);
   } catch (applyError) {
     // It waits again, as it was, for another try. Should that fail too, the
     // person still hears why the apply failed; the claim goes stale and is
@@ -1253,25 +1440,129 @@ export async function resolveAccept(actor: PlanActor, itemId: string, edits: Par
     resolved_by: actor.memberId, resolved_at: new Date().toISOString(),
   }).eq('id', itemId).select('*').single();
   if (error) throw error;
-  return { result, row: row as Row, message };
+  return { result, row: row as Row };
 }
 
-/** A person turns a proposal down. As resolveAccept, the notification sync is the caller's. */
+/** Another item of the same plan, by its position. */
+async function planItemAt(db: SupabaseClient, planId: string, position: number): Promise<Row | null> {
+  const { data, error } = await comms(db).from('plan_items').select('*').eq('plan_id', planId).eq('position', position).maybeSingle();
+  if (error) throw error;
+  return (data as Row | null) ?? null;
+}
+
+/** A group's pieces that still wait, in plan order. */
+async function waitingPieces(db: SupabaseClient, parent: Row): Promise<Row[]> {
+  const { data, error } = await comms(db).from('plan_items').select('*').eq('plan_id', parent.plan_id as string)
+    .eq('type', 'create_task').eq('state', 'pending').order('position');
+  if (error) throw error;
+  return ((data ?? []) as Row[]).filter((row) => parentItemOf(row.payload) === parent.position);
+}
+
+/** Whether a piece of this item may still wait: false only when its plan's items, read with it, show none (most plans have no groups). */
+function mayHaveWaitingPieces(item: Row): boolean {
+  if (!Array.isArray(item.siblings)) return true;
+  return (item.siblings as Row[]).some((one) => one.type === 'create_task' && one.state === 'pending' && parentItemOf(one.payload) === item.position);
+}
+
+const NOT_IN_PARENT_PROJECT = 'A subtask stays in its parent task\'s project. Ungroup it to add it to another project.';
+
+/**
+ * A person accepts a proposal (optionally edited): applied as theirs.
+ * `loaded` is the item and message the caller already read. The "needs you"
+ * notification is the caller's to sync (syncWaitingNotification), once the
+ * answer is out; acceptItem does both.
+ *
+ * Groups (parent_item): accepting a parent also accepts its waiting pieces,
+ * each under the new task and in its project (children). Accepting a piece
+ * whose parent still waits accepts the parent first (parent); one whose
+ * parent was added goes under its task; one whose parent was skipped, or that
+ * the person ungroups, is a top-level task.
+ */
+export async function resolveAccept(actor: PlanActor, itemId: string, edits: PlanItemEdits = {}, loaded?: { item: Row; message: PlanMessage }, keepWaiting: ReadonlySet<string> = new Set()): Promise<ResolvedItem> {
+  const { item, message } = loaded ?? await loadPlanItem(actor.db, itemId);
+  assertAcceptable(item);
+  let payload = editedPayload(item.payload as Row, edits);
+  await assertEditsHold(actor.db, payload, edits);
+
+  const group = parentItemOf(payload);
+  if (payload.type === 'create_task' && group !== null) {
+    const parent = await planItemAt(actor.db, item.plan_id as string, group);
+    const parentPayload = ((parent?.payload ?? {}) as Row);
+    if (parent && (parent.state === 'pending' || parent.state === 'accepting')) {
+      if (parentPayload.project_id !== payload.project_id) throw unprocessable(NOT_IN_PARENT_PROJECT, { reason: 'project_does_not_match_parent_item' });
+      if (parent.state === 'accepting' && !stuckAccept(parent)) {
+        throw new PlanError(409, 'CONFLICT', 'Its parent task is being added right now. Try again in a moment.', { reason: 'parent_accepting' });
+      }
+      // Its parent first, as it was suggested; its other pieces keep waiting.
+      const first = await acceptOne(actor, parent, message, parentPayload as PlanItemRequest, null);
+      const parentTask = typeof first.result.task_id === 'string' && !first.result.suggestion_id ? first.result.task_id : null;
+      const piece = await acceptOne(actor, item, message, payload, parentTask);
+      return { ...piece, message, parent: first };
+    }
+    if (parent && ['done', 'accepted'].includes(parent.state as string) && parent.task_id && !((parent.result ?? {}) as Row).suggestion_id) {
+      // Under its parent's task only while that task can take a subtask: open, top-level, still there.
+      const parentTask = (await loadTasks(actor.db, [parent.task_id as string])).get(parent.task_id as string);
+      if (parentTask && parentTask.status !== 'done' && !parentTask.parent_task_id) {
+        if (parentTask.project_id !== payload.project_id) throw unprocessable(NOT_IN_PARENT_PROJECT, { reason: 'project_does_not_match_parent_item' });
+        return { ...(await acceptOne(actor, item, message, payload, parent.task_id as string)), message };
+      }
+    }
+    // Its parent was skipped, undone, never made, or its task is gone, done or a subtask itself: a top-level task, as Ungroup makes it.
+    const { parent_item: _group, ...topLevel } = payload;
+    payload = topLevel;
+  }
+
+  const accepted = await acceptOne(actor, item, message, payload, null);
+  if (payload.type !== 'create_task' || payload.parent_task_id) return { ...accepted, message };
+  if (!mayHaveWaitingPieces(item)) return { ...accepted, message };
+  // A piece the same request accepts on its own (with its own edits) is left for that.
+  const pieces = (await waitingPieces(actor.db, accepted.row)).filter((piece) => !keepWaiting.has(String(piece.id).toLowerCase()));
+  if (!pieces.length) return { ...accepted, message };
+  // A parent accepted: its waiting pieces go under the new task, in its project (a moved parent takes them along).
+  const parentTask = typeof accepted.result.task_id === 'string' && !accepted.result.suggestion_id ? accepted.result.task_id : null;
+  const children: SettledAlongside[] = [];
+  for (const piece of pieces) {
+    const piecePayload = { ...(piece.payload as Row), project_id: payload.project_id } as PlanItemRequest;
+    try {
+      if (!parentTask) throw new PlanError(409, 'CONFLICT', 'Its parent task waits for approval, so this waits too.');
+      children.push(await acceptOne(actor, piece, message, piecePayload, parentTask));
+    } catch (error) {
+      // One piece that cannot go through waits on; the others still go.
+      if (!(error instanceof ApiError)) console.error(`[plans] accept: piece ${piece.id as string} of a group failed:`, error);
+      children.push({ row: piece, result: {}, error: error instanceof ApiError ? error.message : 'It did not go through.' });
+    }
+  }
+  return { ...accepted, message, children };
+}
+
+/**
+ * A person turns a proposal down. As resolveAccept, the notification sync is
+ * the caller's. A group's parent takes its waiting pieces with it (children),
+ * all at one moment, so one Restore brings them back together.
+ */
 export async function resolveDismiss(actor: PlanActor, itemId: string, loaded?: { item: Row; message: PlanMessage }): Promise<ResolvedItem> {
   const { item, message } = loaded ?? await loadPlanItem(actor.db, itemId);
   if (item.state !== 'pending') throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: item.state });
+  const at = new Date().toISOString();
   // Only while it still waits: an Add at the same moment wins, and this one is told so.
   const { data: rows, error } = await comms(actor.db).from('plan_items')
-    .update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: new Date().toISOString() })
+    .update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: at })
     .eq('id', itemId).eq('state', 'pending').select('*');
   if (error) throw error;
   const row = ((rows ?? []) as Row[])[0];
   if (!row) throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: 'accepting' });
-  return { result: {}, row, message };
+  if (row.type !== 'create_task' || parentItemOf(row.payload) !== null || !mayHaveWaitingPieces(item)) return { result: {}, row, message };
+  const pieces = await waitingPieces(actor.db, row);
+  if (!pieces.length) return { result: {}, row, message };
+  const { data: skipped, error: pieceError } = await comms(actor.db).from('plan_items')
+    .update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: at })
+    .in('id', pieces.map((piece) => piece.id as string)).eq('state', 'pending').select('*');
+  if (pieceError) throw pieceError;
+  return { result: {}, row, message, children: ((skipped ?? []) as Row[]).map((piece) => ({ row: piece, result: {} })) };
 }
 
 /** Accepts a proposal and syncs its message's notification: resolveAccept, then syncWaitingNotification. */
-export async function acceptItem(actor: PlanActor, itemId: string, edits: Partial<PlanItemRequest> = {}, agentName = ''): Promise<Row> {
+export async function acceptItem(actor: PlanActor, itemId: string, edits: PlanItemEdits = {}, agentName = ''): Promise<Row> {
   const { result, message } = await resolveAccept(actor, itemId, edits);
   await syncWaitingNotification(actor.db, message, agentName);
   return result;

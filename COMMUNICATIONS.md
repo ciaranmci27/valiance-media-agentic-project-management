@@ -177,7 +177,8 @@ The agent-facing contract is on the API docs page (`src/app/api/docs/docs-data.t
 Two answers about every email's sender, stored together on `messages.auth`:
 
 - `trust` (trusted, untrusted, unknown): what the email check proved, as before
-  (`email/auth-results.ts`). Unchanged, for the API.
+  (`email/auth-results.ts`), or trusted once a person said "This is really
+  them" (below), so every reader of trust agrees with the person.
 - `standing` and `signals` (`sender-standing.ts`, worked out on arrival by
   `email/standing.ts` from facts `email/standing-facts.ts` gathers):
   - `verified`: today's trusted.
@@ -185,7 +186,9 @@ Two answers about every email's sender, stored together on `messages.auth`:
     sender address or a contact's email) with history: the team wrote to it,
     the email answers one a verified teammate sent, or 3 or more earlier
     emails from it were verified. Or a person said "This is really them" and
-    nobody reported it since. Never by display name alone.
+    nobody reported it since: that word outranks a failed signature or DMARC
+    check on the address's later mail (the failure stays among its signals,
+    for Details). Never by display name alone.
   - `unverified`: nothing proved either way: Microsoft 365 (onmicrosoft.com)
     or CRM signing, SPF only with no DMARC, a forward through a hop that is
     not one of our domains. Absence of proof is no evidence of a fake: the
@@ -204,8 +207,14 @@ A person who may act on the thread says "This is really them" or "Report as
 fake" (`sender-checks.ts`; app and `POST /api/v1/inbox/threads/:id/confirm-sender`,
 `report-fake`, `sender-check/undo`; MCP `confirm_email_sender`,
 `report_email_fake`, `undo_email_sender_check`; people only, audited by ids).
-A confirmation also quiets the name, Reply-To and look-alike signals for that
-address afterwards, never the signature ones.
+"This is really them" makes the email, and the address's other unconfirmed
+emails in the conversation, known and trusted. Afterwards the address's mail
+reads known even when its signature or DMARC check fails, and the name,
+Reply-To and look-alike signals stay quiet. Our own domain without proof
+stays suspicious. "Report as fake" always wins: the newest word on the address
+counts, so a report after a confirmation makes it suspicious again and puts
+the check's own trust back. Undo restores the standing and trust each email
+had before the word.
 
 Email that arrived before standings has none stored: it is read lazily from
 its check (`standingOf`: trusted is verified, a failed signature suspicious,
@@ -274,7 +283,7 @@ older triage says so beside the switch.
 | `noise` | nothing to do |
 
 **Item types:**
-- tasks: `create_task`, `update_task`, `comment`, `attach_file`. A `create_task` with `parent_task_id` makes a subtask of an open, top-level task in the same project (a new piece of work that task covers); the context lists each open task with its open subtasks under it, so subtasks never crowd the task list.
+- tasks: `create_task`, `update_task`, `comment`, `attach_file`. A `create_task` with `parent_task_id` makes a subtask of an open, top-level task in the same project (a new piece of work that task covers); the context lists each open task with its open subtasks under it, so subtasks never crowd the task list. A `create_task` with `parent_item` (the index of another `create_task` in the same plan, top-level and in the same project) is a piece of a **group**: a subtask of the task that item makes (see Groups below). `tags` go on the task as `POST /tasks` takes them (an idea is `["idea"]`). `suggested_assignee_id` (an active member, from the context's `team`) says who should do it: a person adding it gives it to them when they can open the project and the person may assign others; applied on its own, the inbox's default assignees hold.
 - reminders: `add_reminder`, `update_reminder`, `complete_reminder`
 - filing and links: `link_task`, `file_project`
 - what the Owner owes: `reply_owed`, a point on `pm.reply_points`, one per thing owed, amended rather than repeated
@@ -303,6 +312,36 @@ skips those checks. Anyone else keeps their class; a shared inbox is unchanged.
 6. A completed or archived project takes no new task. A project outside the message's scope is proposed, never refused.
 7. Facts, mappings and leads propose. A field a person set is proposed; one the agent set may change. Assignment, readiness and status wait for a person, except a teammate putting their own task in review.
 8. Low confidence, work aimed at someone other than the Owner or the company, and a reminder with no date are allowed, with a reason saying what to check.
+
+**Reasons.** A suggestion keeps the reason that says what to check: with
+Apply automatically off, an item the rules call unsure (low confidence, aimed
+at someone else, a reminder with no date) keeps that reason instead of the
+plain "a suggestion", and so does an unsure or undated item from a meeting.
+
+**Repeats.** A new task naming the same work as a suggestion still waiting
+(from an earlier plan of the conversation, or earlier in this plan) is
+rejected ("Already suggested: '<title>'."), so nobody sees it twice. One naming
+the same work as an open task, or a task this plan makes, waits with a reason
+naming it ("Looks like '<title>', already open."). A subtask compares with its
+siblings, a group's piece with the other pieces of its group.
+
+**Groups.** A piece is never more applied than its parent: skipped when the
+parent is ("Its parent task was not added."), a suggestion when the parent is
+one; it may be more careful than its parent. Applying, parents go first
+whatever their positions, and a piece whose parent made no task fails, saying
+so. Adding a parent adds its waiting pieces under the new task, in its project
+(a parent moved to another project takes them along). Adding a piece whose
+parent still waits adds the parent first; a piece whose parent was added goes
+under its task; one whose parent was skipped or undone, or that a person
+ungroups (`parent_item: null` on accept), is a top-level task. A piece moved
+to another project than its parent's must be ungrouped first. Skipping a parent
+skips its waiting pieces too, and one Restore brings them all back.
+
+**The triage row** carries a question for a person (`question_for_human`)
+only when the plan asks one (an `ask` item). Suggestions waiting are read from
+the plan items themselves: the message stays `needs_human`, the bell says how
+many wait, and `GET /api/v1/inbox/questions` lists the message with
+`suggestions_waiting`.
 
 Meeting notes suggest, however they arrive. A meeting is checked right after rule 1: links, filing and context are allowed (applied only with Apply automatically on), the rest proposes. An email sorted `meeting_notes` is sorted by its From address alone, which anyone can fake, so it comes after the Owner's instruction and the trust checks of rule 3: links and filing are allowed, the rest proposes.
 

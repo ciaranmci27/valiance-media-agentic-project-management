@@ -2,8 +2,10 @@
  * What a triage agent reads before planning a message, in one call: the
  * message as the agent API shows it, who is speaking and how it reached us,
  * what earlier plans on the conversation did, what is still owed or asked,
- * and each project in scope with its open tasks and recent plan items (from
- * any conversation, so a request sent twice becomes one task).
+ * each project in scope with its open tasks, what was finished there lately
+ * and its recent plan items (from any conversation, so a request sent twice
+ * becomes one task, and finished work is not suggested again), who can be
+ * given work (team), and today's date in the workspace's time zone.
  *
  * In shadow mode the bundle leaves out what this message itself already
  * caused (the old triage ran first): its task links and the tasks they
@@ -23,6 +25,8 @@ import type { AccessibleMessage } from './agent-access';
 import type { AccessContext } from '@/lib/access-control';
 import { accessAllowsProject } from '@/lib/api/access';
 import { actingForOf, isMissingColumn } from './inbox-visibility';
+import { workspaceZone } from '@/lib/api/schedules';
+import { dateInZone } from '@/lib/schedules';
 
 type Row = Record<string, unknown>;
 
@@ -33,6 +37,9 @@ const URGENT_TOPICS = ['account_risk', 'security'];
 const OPEN_TASKS_PER_PROJECT = 40;
 const SUBTASKS_PER_TASK = 15;
 const RECENT_DAYS = 14;
+const RECENTLY_DONE_PER_PROJECT = 10;
+/** The team list stays small: the people and agents work can go to, not everyone who ever joined. */
+const TEAM_LIMIT = 100;
 
 async function rows<T = Row>(query: PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
   const { data, error } = await query;
@@ -102,17 +109,29 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
     ...((detail.projects ?? []) as { id: string }[]).map((p) => p.id),
   ])].filter((id) => !ownFiled.has(id) || (scope.projects ?? []).some((p) => p.project_id === id))
     .filter((id) => !narrow || accessAllowsProject(access!, id, 'api'));
-  const [projectRows, taskRows, recentItems] = projectIds.length ? await Promise.all([
-    rows<Row>(supabase.from('projects').select('id, name, status, archived_at').in('id', projectIds).is('deleted_at', null)),
+  const recentSince = new Date(Date.now() - RECENT_DAYS * 86_400_000).toISOString();
+  // Each project's own reads, side by side, so one busy project cannot crowd the others out.
+  const perProject = <T>(read: (projectId: string) => PromiseLike<{ data: unknown; error: unknown }>) =>
+    Promise.all(projectIds.map((projectId) => rows<T>(read(projectId)))).then((lists) => lists.flat());
+  const [projectRows, taskRows, doneRows, recentItems, team, zone] = await Promise.all([
+    projectIds.length ? rows<Row>(supabase.from('projects').select('id, name, status, archived_at').in('id', projectIds).is('deleted_at', null)) : [],
     // Top-level tasks only: subtasks come under their parent, below, so a
     // task split into many cannot crowd the others out.
-    rows<Row>(supabase.from('tasks').select('id, project_id, title, status, due_date, priority, updated_at, created_by')
-      .in('project_id', projectIds).is('deleted_at', null).is('parent_task_id', null).neq('status', 'done')
-      .order('updated_at', { ascending: false }).limit(OPEN_TASKS_PER_PROJECT * projectIds.length)),
-    rows<Row>(comms(supabase).from('plan_items').select('id, type, intent, project_id, task_id, state, payload, conversation_id, created_at')
+    perProject<Row>((projectId) => supabase.from('tasks').select('id, project_id, title, status, due_date, priority, updated_at, created_by')
+      .eq('project_id', projectId).is('deleted_at', null).is('parent_task_id', null).neq('status', 'done')
+      .order('updated_at', { ascending: false }).limit(OPEN_TASKS_PER_PROJECT)),
+    // What was finished lately, so the agent does not suggest it again.
+    perProject<Row>((projectId) => supabase.from('tasks').select('id, project_id, title, completed_at')
+      .eq('project_id', projectId).is('deleted_at', null).eq('status', 'done').gte('completed_at', recentSince)
+      .order('completed_at', { ascending: false }).limit(RECENTLY_DONE_PER_PROJECT)),
+    projectIds.length ? rows<Row>(comms(supabase).from('plan_items').select('id, type, intent, project_id, task_id, state, payload, conversation_id, created_at')
       .in('project_id', projectIds).eq('mode', 'live').in('state', ['done', 'accepted', 'pending'])
-      .gte('created_at', new Date(Date.now() - RECENT_DAYS * 86_400_000).toISOString()).order('created_at', { ascending: false }).limit(100)),
-  ]) : [[], [], []];
+      .gte('created_at', recentSince).order('created_at', { ascending: false }).limit(100)) : [],
+    // Who work can go to (suggested_assignee_id): active people and agents, never a guest.
+    rows<{ id: string; name: string }>(supabase.from('team_members').select('id, name').eq('status', 'active').neq('role', 'guest')
+      .order('name').limit(TEAM_LIMIT)),
+    workspaceZone(supabase),
+  ]);
   // Each open task's open subtasks, in order.
   const parentIds = taskRows.filter((t) => !ownCreated.has(t.id as string)).map((t) => t.id as string);
   const subtaskRows = parentIds.length
@@ -162,6 +181,9 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
 
   return {
     message: current,
+    // Today in the workspace's time zone, for due dates and reminders the message words loosely ("Friday").
+    today: dateInZone(new Date(), zone),
+    timezone: zone,
     // Who is speaking and how it reached us, as the app worked it out.
     speaker: facts.speaker,
     trust: facts.trust,
@@ -188,6 +210,8 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
       open_question: planItems.find((i) => i.type === 'ask' && i.state === 'pending') ? brief(planItems.find((i) => i.type === 'ask' && i.state === 'pending')!) : null,
       reminders: reminders.filter((r) => mode === 'live' || r.source_message_id !== message.id),
     },
+    // Who a new task can be suggested for (suggested_assignee_id): a person adding it gives it to them.
+    team: team.map((member) => ({ id: member.id, name: member.name })),
     projects: projectRows.map((project) => ({
       id: project.id,
       name: project.name,
@@ -199,6 +223,8 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
           subtasks: subtaskRows.filter((s) => s.parent_task_id === t.id && !ownCreated.has(s.id as string)).slice(0, SUBTASKS_PER_TASK)
             .map((s) => ({ id: s.id, title: s.title, status: s.status, due_date: s.due_date })),
         })),
+      // Finished in the last RECENT_DAYS, newest first: not to be suggested again.
+      recently_done: doneRows.filter((t) => t.project_id === project.id).map((t) => ({ id: t.id, title: t.title, completed_at: t.completed_at })),
       // What triage did on it lately, from any conversation and channel.
       recent: recentItems.filter((i) => i.project_id === project.id && (mode === 'live' || i.conversation_id !== conversationId || !ownCreated.has(i.task_id as string)))
         .slice(0, 20).map((i) => ({ ...brief(i), conversation_id: i.conversation_id, created_at: i.created_at })),

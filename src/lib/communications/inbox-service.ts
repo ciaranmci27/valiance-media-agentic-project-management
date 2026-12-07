@@ -912,6 +912,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
       ...answerRows.map((row) => row.answered_by),
       ...messages.map((row) => senderCheckOf(row.auth)?.by),
       meetingRow?.dismissed_by,
+      ...plans.memberIds,
     ]),
     thread.project_address_id
       ? one<{ routing_address: string; public_address: string | null }>(comms(service).from('endpoints')
@@ -1059,7 +1060,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
       }, {
         task: (taskId) => tasks.some((t) => t.id === taskId && t.status === 'done'),
         reminder: (reminderId) => reminderRows.some((r) => r.id === reminderId && r.status === 'done'),
-      }),
+      }, (memberId) => people.get(memberId) ?? null),
       reply_points: plans.points.filter((point) => point.message_id === id).map((point): InboxReplyPoint => ({
         id: point.id, who: point.who, what: point.what, kind: point.kind, by_when: point.by_when, urgent: point.urgent,
         to_agent: point.to_agent, note: point.note, state: point.state,
@@ -1459,9 +1460,29 @@ function planItemLabel(item: Row, project: (id: string) => string | null, task: 
 /** The columns of a plan item a person sees (the thread, and the answer to acting on one). */
 export const PLAN_ITEM_VIEW_COLUMNS = 'id, plan_id, position, type, intent, decision, decision_reason, state, payload, evidence, project_id, task_id, error, result';
 
+/** What a plan item's card needs beyond its own row: the other items of its plan, and member names. */
+interface PlanItemLookups {
+  /** The item at this position of the plan, when read. */
+  sibling: (planId: string, position: number) => Row | undefined;
+  member: (id: string) => string | null;
+}
+
+/** A group's piece: its parent item's id and title. A new task the agent suggests for someone: who. */
+function groupAndAssignee(item: Row, lookups: PlanItemLookups): Pick<InboxPlanItem, 'parent_item_id' | 'parent_title' | 'suggested_assignee'> {
+  if (item.type !== 'create_task') return {};
+  const payload = (item.payload ?? {}) as Row;
+  const parent = typeof payload.parent_item === 'number' ? lookups.sibling(item.plan_id as string, payload.parent_item) : undefined;
+  const assignee = typeof payload.suggested_assignee_id === 'string' ? payload.suggested_assignee_id : null;
+  const name = assignee ? lookups.member(assignee) : null;
+  return {
+    ...(parent ? { parent_item_id: parent.id as string, parent_title: String(((parent.payload ?? {}) as Row).title ?? '') || null } : {}),
+    ...(assignee && name ? { suggested_assignee: { id: assignee, name } } : {}),
+  };
+}
+
 /** One plan item as the thread shows it. */
 function presentPlanItem(item: Row, project: (id: string) => string | null, task: (id: string) => string | null,
-  done: { task: (id: string) => boolean; reminder: (id: string) => boolean }): InboxPlanItem {
+  done: { task: (id: string) => boolean; reminder: (id: string) => boolean }, lookups: PlanItemLookups): InboxPlanItem {
   return {
     id: item.id as string,
     type: item.type as string,
@@ -1488,7 +1509,16 @@ function presentPlanItem(item: Row, project: (id: string) => string | null, task
         ? !!item.task_id && done.task(item.task_id as string)
         : typeof ((item.result ?? {}) as Row).reminder_id === 'string' && done.reminder(((item.result ?? {}) as Row).reminder_id as string),
     } : {}),
+    ...groupAndAssignee(item, lookups),
   };
+}
+
+/** Who the agent suggests the plan items' new tasks for. */
+function suggestedAssignees(items: Row[]): string[] {
+  return items.flatMap((item) => {
+    const id = ((item.payload ?? {}) as Row).suggested_assignee_id;
+    return item.type === 'create_task' && typeof id === 'string' ? [id] : [];
+  });
 }
 
 /**
@@ -1510,13 +1540,30 @@ export async function presentPlanItems(ctx: InboxContext, rows: Row[], options: 
       .select('id, title, status, project_id').in('id', taskIds).is('deleted_at', null)) : Promise.resolve([]),
     reminderIds.length ? many<{ id: string; status: string }>(ctx.service.from('reminders').select('id, status').in('id', reminderIds).is('deleted_at', null)) : Promise.resolve([]),
   ]);
-  const names = await projectNames(ctx, rows.map((item) => item.project_id as string | null));
+  // A group's pieces name their parent item: read the parents not among the rows.
+  const wanted = rows.flatMap((item) => {
+    const parent = ((item.payload ?? {}) as Row).parent_item;
+    return item.type === 'create_task' && typeof parent === 'number' && typeof item.plan_id === 'string'
+      && !rows.some((row) => row.plan_id === item.plan_id && row.position === parent) ? [{ plan: item.plan_id, position: parent }] : [];
+  });
+  const [names, people, parents] = await Promise.all([
+    projectNames(ctx, rows.map((item) => item.project_id as string | null)),
+    memberNames(ctx.service, suggestedAssignees(rows)),
+    wanted.length
+      ? many<Row>(comms(ctx.service).from('plan_items').select('id, plan_id, position, payload')
+        .in('plan_id', [...new Set(wanted.map((w) => w.plan))]).in('position', [...new Set(wanted.map((w) => w.position))]))
+      : Promise.resolve([] as Row[]),
+  ]);
+  const known = [...rows, ...parents];
   return rows.map((item) => presentPlanItem(item, (projectId) => projectLabel(ctx, names, projectId), (taskId) => {
     const found = tasks.find((t) => t.id === taskId);
     return found && inboxReaches(ctx, found.project_id) ? found.title : null;
   }, {
     task: (taskId) => tasks.some((t) => t.id === taskId && t.status === 'done'),
     reminder: (reminderId) => reminders.some((r) => r.id === reminderId && r.status === 'done'),
+  }, {
+    sibling: (planId, position) => known.find((row) => row.plan_id === planId && row.position === position),
+    member: (id) => people.get(id) ?? null,
   }));
 }
 
@@ -1549,15 +1596,17 @@ async function threadPlans(ctx: InboxContext, threadId: string, messageIds: stri
     taskIds: items.flatMap((item) => [item.task_id, ((item.payload ?? {}) as Row).parent_task_id] as (string | null | undefined)[])
       .filter((id): id is string => typeof id === 'string' && !!id),
     projectIds: items.map((item) => item.project_id as string | null).filter((id): id is string => !!id),
+    memberIds: suggestedAssignees(items),
     points,
     forMessage(messageId: string, project: (id: string) => string | null, task: (id: string) => string | null,
-      done: { task: (id: string) => boolean; reminder: (id: string) => boolean }): InboxPlan | null {
+      done: { task: (id: string) => boolean; reminder: (id: string) => boolean }, member: (id: string) => string | null): InboxPlan | null {
+      const lookups: PlanItemLookups = { sibling: (planId, position) => items.find((item) => item.plan_id === planId && item.position === position), member };
       const present = (one: (typeof plans)[number]): InboxPlan => ({
         id: one.id,
         status: one.status,
         created_at: one.created_at,
         summary: one.summary,
-        items: items.filter((item) => item.plan_id === one.id && item.type !== 'ask').map((item) => presentPlanItem(item, project, task, done)),
+        items: items.filter((item) => item.plan_id === one.id && item.type !== 'ask').map((item) => presentPlanItem(item, project, task, done, lookups)),
       });
       const plan = newest.get(messageId);
       if (!plan) return null;

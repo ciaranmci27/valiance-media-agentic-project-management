@@ -15,6 +15,7 @@ import { actingForOf } from './inbox-visibility';
 import { inboxHandling, isMissingSchema } from './inbox-handlers';
 import { readPage } from '@/lib/api/pagination';
 import { senderCheckOf, standingOf } from './sender-standing';
+import { PROPOSALS_WAITING } from './inbox-decisions';
 
 /**
  * What the agent API returns. Reads are plain queries joined here (no
@@ -324,11 +325,6 @@ function sortingOf(row: Row) {
 }
 
 /**
- * Questions waiting on a person: emails still at needs_human whose newest
- * triage asks one, oldest first. An answered question sends its email back
- * to New, so it leaves this list; so does marking the thread handled.
- */
-/**
  * The emails linked to one task, oldest link first, from the given inboxes
  * only: each with its sender, subject and how it is linked. link_count
  * covers every link, readable or not, so a caller can say some are hidden.
@@ -366,6 +362,12 @@ export async function taskEmails(supabase: SupabaseClient, inboxIds: string[], t
   return { link_count: links.length, emails };
 }
 
+/**
+ * Questions waiting on a person: emails still at needs_human whose newest
+ * triage asks one, or whose plan has suggestions waiting ("2 suggestions to
+ * add"), oldest first. An answered question sends its email back to New, so
+ * it leaves this list; so does marking the thread handled.
+ */
 export async function waitingQuestions(supabase: SupabaseClient, inboxIds: string[], limit = 50): Promise<Row[]> {
   if (inboxIds.length === 0) return [];
   const messages = await rows<Row>(comms(supabase).from('messages').select('id, thread_id, subject, received_at')
@@ -373,20 +375,40 @@ export async function waitingQuestions(supabase: SupabaseClient, inboxIds: strin
   if (messages.length === 0) return [];
   const ids = messages.map((message) => message.id as string);
   const conversationIds = [...new Set(messages.map((message) => message.thread_id as string))];
-  const [triage, senders, threads, filed] = await Promise.all([
+  const [triage, senders, threads, filed, plans] = await Promise.all([
     latestTriageByMessage(supabase, ids),
     rows<Row>(comms(supabase).from('participants').select('message_id, address, name').in('message_id', ids).eq('kind', 'from')),
     rows<Row>(comms(supabase).from('conversations').select('id, project_id').in('id', conversationIds)),
     conversationProjects(supabase, conversationIds),
+    rows<{ id: string; message_id: string }>(comms(supabase).from('plans').select('id, message_id').in('message_id', ids).eq('mode', 'live')),
   ]);
+  // Suggestions waiting on a person, read from the plan items themselves (a plan's triage only carries a real question).
+  const waitingItems = plans.length
+    ? await rows<{ plan_id: string }>(comms(supabase).from('plan_items').select('plan_id').in('plan_id', plans.map((plan) => plan.id))
+      .in('state', ['pending', 'accepting']).neq('type', 'ask'))
+    : [];
+  const messageOfPlan = new Map(plans.map((plan) => [plan.id, plan.message_id]));
+  const suggestions = new Map<string, number>();
+  for (const item of waitingItems) {
+    const messageId = messageOfPlan.get(item.plan_id);
+    if (messageId) suggestions.set(messageId, (suggestions.get(messageId) ?? 0) + 1);
+  }
   const projectOf = new Map(threads.map((thread) => [thread.id as string, (thread.project_id as string | null) ?? null]));
   const names = await projectNames(supabase, [...projectOf.values()].filter((id): id is string => !!id));
+  // A real question, or else how many suggestions wait (older plans stored PROPOSALS_WAITING as their question).
+  const questionOf = (message: Row, asked: Row | undefined): string | null => {
+    const text = (asked?.question_for_human as string | null | undefined) ?? null;
+    if (text && text !== PROPOSALS_WAITING) return text;
+    const waiting = suggestions.get(message.id as string) ?? 0;
+    return waiting ? `${waiting} suggestion${waiting === 1 ? '' : 's'} to add` : null;
+  };
   return messages
     .map((message) => ({ message, asked: triage.get(message.id as string) }))
-    .filter(({ asked }) => !!asked?.question_for_human)
+    .map(({ message, asked }) => ({ message, asked, question: questionOf(message, asked) }))
+    .filter(({ asked, question }) => !!asked && !!question)
     .sort((a, b) => String(a.asked!.created_at).localeCompare(String(b.asked!.created_at)))
     .slice(0, limit)
-    .map(({ message, asked }) => {
+    .map(({ message, asked, question }) => {
       const sender = senders.find((row) => row.message_id === message.id);
       const projectId = projectOf.get(message.thread_id as string) ?? null;
       return {
@@ -395,7 +417,9 @@ export async function waitingQuestions(supabase: SupabaseClient, inboxIds: strin
         conversation_id: message.thread_id,
         subject: message.subject,
         from: sender ? { address: sender.address, name: sender.name } : null,
-        question: asked!.question_for_human,
+        question,
+        // Suggestions of its plan still waiting for an Add or a Skip.
+        suggestions_waiting: suggestions.get(message.id as string) ?? 0,
         asked_at: asked!.created_at,
         project: projectId ? { id: projectId, name: names.get(projectId) ?? null } : null,
         projects: (filed.get(message.thread_id as string) ?? []).map((project) => ({ id: project.id, name: project.name, source: project.source })),

@@ -183,6 +183,19 @@ const MEETING_REASON = 'A meeting suggests; you add what you want.';
 const MAILED_NOTES_REASON = 'Meeting notes suggest; you add what you want.';
 /** Reasons that only say "this is a suggestion": the card leaves them out, since every suggestion row is one. */
 export const PLAIN_SUGGESTION_REASONS: readonly string[] = [ASK_FIRST_REASON, MEETING_REASON, MAILED_NOTES_REASON];
+const UNSURE_REASON = 'The agent is not sure of this one: check it.';
+const UNDATED_REASON = 'No date, so check when it should remind you.';
+
+/**
+ * What to check on a meeting's suggestion, when there is something: an
+ * unsure one, or a reminder with no date. Kept instead of the plain
+ * "a meeting suggests", which the card leaves out.
+ */
+function meetingCheck(item: PolicyItem): string | null {
+  if (item.confidence === 'unsure') return UNSURE_REASON;
+  if (item.type === 'add_reminder' && item.undated) return UNDATED_REASON;
+  return null;
+}
 
 const OWNER_COPIED_INTENTS: PlanIntent[] = ['commitment', 'waiting_on', 'context'];
 const FILING_TYPES: PlanItemType[] = ['link_task', 'file_project'];
@@ -247,7 +260,7 @@ export function decideItem(message: PolicyMessage, item: PolicyItem): PolicyDeci
   let ruled = decideByRules(message, item);
   // A reminder with no date cannot remind on its own: a person checks when it should.
   if (ruled.decision === 'apply' && item.type === 'add_reminder' && item.undated) {
-    ruled = decided('apply_unsure', 'No date, so check when it should remind you.');
+    ruled = decided('apply_unsure', UNDATED_REASON);
   }
   if (ruled.decision === 'reject' || ruled.decision === 'propose') return outcome(ruled.decision, ruled.reason);
   // A question or a reply owed reaches a person either way.
@@ -257,7 +270,8 @@ export function decideItem(message: PolicyMessage, item: PolicyItem): PolicyDeci
   // The person telling the agent to do it is the approval: it applies whatever the setting.
   const instructed = message.speaker === 'owner' && message.addressedToAgent && !message.ownerForwardWithoutNote && item.intent === 'owner_instruction';
   if (instructed) return outcome('apply', ruled.reason);
-  if (!message.autoApply) return outcome('propose', ASK_FIRST_REASON);
+  // Waiting for a person: an unsure one keeps what to check, the rest only say they are suggestions.
+  if (!message.autoApply) return outcome('propose', ruled.decision === 'apply_unsure' ? ruled.reason : ASK_FIRST_REASON);
   // Applied automatically, with Undo; an unsure one keeps the reason it may be off.
   return outcome('apply', ruled.decision === 'apply_unsure' ? ruled.reason : 'Applied automatically. You can undo it.');
 }
@@ -279,7 +293,7 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): RuleDecision {
   if (message.meeting) {
     return [...FILING_TYPES, 'add_context'].includes(item.type)
       ? decided('apply', 'The meeting is linked and filed.')
-      : decided('propose', MEETING_REASON);
+      : decided('propose', meetingCheck(item) ?? MEETING_REASON);
   }
 
   // 3. The Owner.
@@ -297,7 +311,7 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): RuleDecision {
     if (standingFor(message) === 'suspicious') return decided('propose', SUSPICIOUS_SENDER_REASON);
     return FILING_TYPES.includes(item.type)
       ? decided('apply', 'The meeting notes are linked and filed.')
-      : decided('propose', MAILED_NOTES_REASON);
+      : decided('propose', meetingCheck(item) ?? MAILED_NOTES_REASON);
   }
 
   if (message.speaker === 'owner') {
@@ -382,7 +396,7 @@ function decideByRules(message: PolicyMessage, item: PolicyItem): RuleDecision {
 
   // 8. Unsure: low confidence, or work aimed at someone else.
   if (decision.decision === 'apply' && (item.confidence === 'unsure' || ['teammate', 'client', 'other'].includes(item.addressee))) {
-    return decided('apply_unsure', item.confidence === 'unsure' ? 'The agent is not sure of this one: check it.' : 'It is aimed at someone other than you: check it.');
+    return decided('apply_unsure', item.confidence === 'unsure' ? UNSURE_REASON : 'It is aimed at someone other than you: check it.');
   }
   return decision;
 }

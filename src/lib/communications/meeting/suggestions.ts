@@ -72,8 +72,11 @@ export async function addAllSuggestions(ctx: InboxContext, threadId: string): Pr
   const failed: MeetingAddAllResult['failed'] = [];
   for (const item of items) {
     try {
-      await acceptPlanItem(ctx, item.id);
+      const result = await acceptPlanItem(ctx, item.id);
       added.push(item.id);
+      // A group's parent is added with its pieces, a piece with its parent: they count as added too.
+      const alongside = [...((result.children as Row[] | undefined) ?? []), ...(result.parent ? [result.parent as Row] : [])];
+      for (const other of alongside) if (other.state === 'accepted' && !added.includes(other.id as string)) added.push(other.id as string);
     } catch (error) {
       // Settled meanwhile (another Add, Add all or Skip claimed it first): not a failure.
       if (error instanceof InboxError && error.status === 409) continue;

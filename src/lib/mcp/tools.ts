@@ -251,9 +251,10 @@ function emailInFull(limits: typeof EMAIL_LIMITS) {
  * The triage context's projects, bounded: each keeps its newest open tasks,
  * their first open subtasks and its newest recent items, and then the whole
  * context shrinks until it fits CONTEXT_LIMITS.total, the same way the task
- * brief fits (task-brief.ts): recent items first, then subtasks, then open
- * tasks down to a few per project, then the email's thread, then the last
- * open tasks. Each cut is noted where it happened and named in cut_to_fit.
+ * brief fits (task-brief.ts): recent items first, then recently done
+ * titles, then subtasks, then open tasks down to a few per project, then the
+ * email's thread, then the last open tasks. Each cut is noted where it
+ * happened and named in cut_to_fit.
  */
 const CONTEXT_LIMITS = { openTasks: 15, subtasks: 5, recent: 10, openTasksFloor: 3, total: 36_000 };
 
@@ -271,7 +272,10 @@ function triageContextInFull(data: unknown) {
       totals.set(copy, rowsOf(task.subtasks).length);
       return copy;
     });
-    const copy: Row = { ...project, open_tasks: openTasks.slice(0, CONTEXT_LIMITS.openTasks), recent: rowsOf(project.recent).slice(0, CONTEXT_LIMITS.recent) };
+    const copy: Row = {
+      ...project, open_tasks: openTasks.slice(0, CONTEXT_LIMITS.openTasks), recent: rowsOf(project.recent).slice(0, CONTEXT_LIMITS.recent),
+      ...('recently_done' in project ? { recently_done: rowsOf(project.recently_done).slice() } : {}),
+    };
     totals.set(copy, openTasks.length);
     totals.set(copy.recent as Row[], rowsOf(project.recent).length);
     return copy;
@@ -314,6 +318,7 @@ function triageContextInFull(data: unknown) {
   };
   const allTasks = () => projects.flatMap((project) => project.open_tasks as Row[]);
   shrink('recent', () => popFromLargest(projects.map((project) => project.recent as Row[])));
+  shrink('recently_done', () => popFromLargest(projects.map((project) => rowsOf(project.recently_done))));
   shrink('subtasks', () => popFromLargest(allTasks().map((task) => task.subtasks as Row[])));
   shrink('open_tasks', () => popFromLargest(projects.map((project) => project.open_tasks as Row[]), CONTEXT_LIMITS.openTasksFloor));
   const thread = ((context.message as Row | null)?.thread ?? null) as Row | null;
@@ -3420,7 +3425,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Read everything needed to triage one email.',
     progressLabel: 'Reading email triage context',
     detail:
-      'One call before you plan: the email (bounded as in get_email, tighter), who is speaking and how it reached us (speaker, trust, standing: verified, known, unverified or suspicious, delivery, addressed_to_agent), what earlier plans on the conversation did, replies owed and the open question, its reminders, and each project in scope with its open tasks, their subtasks and what triage did there lately. Bounded to fit: each project keeps its newest open tasks (15), their first open subtasks (5) and its newest recent items (10), less when many projects are in scope; every cut is noted (open_tasks_note, subtasks_note, recent_note, cut_to_fit). mode shadow leaves out what this email already caused, for a shadow triage. get_email has more of the text.',
+      'One call before you plan: the email (bounded as in get_email, tighter), who is speaking and how it reached us (speaker, trust, standing: verified, known, unverified or suspicious, delivery, addressed_to_agent), what earlier plans on the conversation did, replies owed and the open question, its reminders, each project in scope with its open tasks, their subtasks, what was finished there lately (recently_done: do not suggest it again) and what triage did there lately, team (who a new task can be suggested for: suggested_assignee_id), and today with timezone (the workspace\'s date, for loosely worded dates). Bounded to fit: each project keeps its newest open tasks (15), their first open subtasks (5) and its newest recent items (10), less when many projects are in scope; every cut is noted (open_tasks_note, subtasks_note, recent_note, cut_to_fit). mode shadow leaves out what this email already caused, for a shadow triage. get_email has more of the text.',
     input: z.object({ message_id: id('message_id'), mode: z.enum(['live', 'shadow']).optional().describe('Default live') }).strict(),
     permission: 'inbound_email.read',
     method: 'GET',
@@ -3461,7 +3466,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Submit a triage plan for one email.',
     progressLabel: 'Submitting a triage plan',
     detail:
-      'Applies in inboxes switched to plans (and for every meeting); anywhere else it is recorded as shadow and applies nothing. A summary, then items, each with a type, an intent, evidence and confidence: create_task, update_task, comment, attach_file, add_reminder, update_reminder, complete_reminder, link_task, file_project, reply_owed, revert_item, mute_conversation, add_context, propose_mapping, create_lead, log_interaction, or ask (one question at most). Every item is checked first: one bad item rejects the plan (422 with each problem, nothing written). Then the policy decides each: apply (with Undo), propose (a suggestion that waits for a person) or reject, with its reason. Unless the inbox has Apply automatically on, everything allowed is a suggestion (a question and a reply owed still reach a person); money, account matters, strangers, prospects and unverified senders always are. idempotency_key is per email: the same plan again replays, finishing an interrupted one; another plan with it is 409; once a person sent the email back (or answered its question), the key starts afresh.',
+      'Applies in inboxes switched to plans (and for every meeting); anywhere else it is recorded as shadow and applies nothing. A summary, then items, each with a type, an intent, evidence and confidence: create_task, update_task, comment, attach_file, add_reminder, update_reminder, complete_reminder, link_task, file_project, reply_owed, revert_item, mute_conversation, add_context, propose_mapping, create_lead, log_interaction, or ask (one question at most). A create_task may carry tags (an idea is ["idea"]), suggested_assignee_id (from the context\'s team: a person adding it gives it to them) and parent_item (the index of another create_task in this plan, same project, with no parent itself): a group, its pieces made as subtasks of that task and never more applied than it. Every item is checked first: one bad item rejects the plan (422 with each problem, nothing written). Then the policy decides each: apply (with Undo), propose (a suggestion that waits for a person) or reject, with its reason. Unless the inbox has Apply automatically on, everything allowed is a suggestion (a question and a reply owed still reach a person); money, account matters, strangers, prospects and unverified senders always are. A create_task repeating a suggestion still waiting is rejected; one repeating an open task waits, its reason naming it. idempotency_key is per email: the same plan again replays, finishing an interrupted one; another plan with it is 409; once a person sent the email back (or answered its question), the key starts afresh.',
     input: z.object({ message_id: id('message_id'), ...planSchema.shape }).strict(),
     permission: 'inbound_email.triage',
     method: 'POST',

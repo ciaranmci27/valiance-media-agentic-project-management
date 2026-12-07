@@ -8,13 +8,16 @@ import { senderCheckOf, standingOf, type SenderCheck, type SenderSignal, type Se
  * A person's word on who sent an email (sender-standing.ts):
  * - "This is really them" (real): the email, and the others in its
  *   conversation from the same address that are unverified or suspicious,
- *   become known. Later email from the address reads as known too (its
- *   history carries the word, standing-facts.ts), until someone reports one
- *   as fake: the newest word wins.
+ *   become known, and their trust trusted, so everything that reads trust
+ *   agrees with the person. Later email from the address reads as known too
+ *   (its history carries the word, standing-facts.ts), even when its
+ *   signature or DMARC check fails, until someone reports one as fake: the
+ *   newest word wins.
  * - "Report as fake" (fake): the email becomes suspicious, so the agent
  *   proposes everything it plans for it and nothing applies on its own.
- * Each keeps the standing it replaced (sender_check.previous), so Undo puts
- * it back. People who may act on the conversation only (triage or manage,
+ * Each keeps the standing and trust it replaced (sender_check.previous), so
+ * Undo puts them back. A report after a confirmation puts the check's own
+ * trust back. People who may act on the conversation only (triage or manage,
  * or their own inbox); over the API a person's own key, never an agent: an
  * agent vouching for a sender would let a fake email vouch for itself.
  * Every change is audited by ids, never the mail.
@@ -92,11 +95,15 @@ export async function setSenderCheck(ctx: InboxContext, threadId: string, messag
     if (existing?.verdict === verdict) continue;
     // Undo returns to what the email check said, however many words came since.
     const previous = existing?.previous ?? standingOf(auth);
+    // A word from before trust was kept did not change it: the email's trust is still the check's.
+    const previousTrust = existing?.previous.trust !== undefined ? existing.previous.trust : typeof auth.trust === 'string' ? auth.trust : null;
     const signals: SenderSignal[] = verdict === 'real'
       ? [{ code: 'confirmed_by_person', text: `${name} confirmed this is really them.` }]
       : [{ code: 'reported_fake', text: `${name} reported this email as fake.` }, ...previous.signals.filter((s) => s.code !== 'reported_fake')];
-    const check: SenderCheck = { verdict, by: ctx.memberId, at, previous: { standing: previous.standing, signals: previous.signals } };
-    await writeAuth(ctx, row.id, { ...auth, standing: verdict === 'real' ? 'known' : 'suspicious', signals, sender_check: check });
+    const check: SenderCheck = { verdict, by: ctx.memberId, at, previous: { standing: previous.standing, signals: previous.signals, trust: previousTrust } };
+    const trust = verdict === 'real' ? 'trusted' : previousTrust;
+    const { trust: _trust, ...rest } = auth;
+    await writeAuth(ctx, row.id, { ...rest, ...(trust ? { trust } : {}), standing: verdict === 'real' ? 'known' : 'suspicious', signals, sender_check: check });
   }
   await audit(ctx, `/api/workspace/inbox/threads/${thread.id}/${verdict === 'real' ? 'confirm-sender' : 'report-fake'}`, thread.id, {
     message_ids: touched.map((row) => row.id), verdict,
@@ -115,6 +122,11 @@ export async function undoSenderCheck(ctx: InboxContext, threadId: string, messa
   for (const row of touched) {
     const { sender_check: _check, ...auth } = row.auth as Record<string, unknown>;
     const previous = senderCheckOf(row.auth)!.previous;
+    // The trust it had before, when the word kept it (a word from before then left trust alone).
+    if (previous.trust !== undefined) {
+      delete auth.trust;
+      if (previous.trust) auth.trust = previous.trust;
+    }
     await writeAuth(ctx, row.id, { ...auth, standing: previous.standing, signals: previous.signals });
   }
   await audit(ctx, `/api/workspace/inbox/threads/${thread.id}/sender-check/undo`, thread.id, { message_ids: touched.map((row) => row.id), undone: check.verdict });

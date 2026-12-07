@@ -167,9 +167,16 @@ export function SuggestionRow({ item, onAdd, onSkip, busy, showProject, select, 
   // A comment's task opens where it lives, so the person can read it before adding to it.
   const taskHref = item.type === 'comment' && item.task_id && item.project_id ? taskPath(item.task_id) : null;
   const long = (item.body?.length ?? 0) > BODY_FOLD;
+  // A group's piece sits a step in, under its parent, and says whose piece it is; who it is suggested for shows too.
+  const indent = item.parent_item_id ? 'ml-5' : '';
+  const meta = [
+    item.parent_title ? `Subtask of ${item.parent_title}` : null,
+    item.suggested_assignee ? `For: ${item.suggested_assignee.name}` : null,
+    showProject ? item.project_name : null,
+  ].filter(Boolean).join(' · ');
   return (
     <li className={`min-w-0 ${className} ${select?.checked ? 'bg-brand-500/[0.06]' : ''}`}>
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+      <div className={`flex flex-wrap items-start gap-x-3 gap-y-2 ${indent}`}>
         {select && <SelectCheckbox className="mt-0.5" checked={select.checked} label={item.label} onToggle={select.onToggle} />}
         {/* Phones: the text takes the whole row and the buttons wrap under it. */}
         <div className={`min-w-0 ${select ? 'flex-1' : 'basis-full sm:flex-1 sm:basis-0'}`}>
@@ -192,7 +199,7 @@ export function SuggestionRow({ item, onAdd, onSkip, busy, showProject, select, 
               </span>
             )}
           </p>
-          {showProject && item.project_name && <p className="mt-0.5 truncate text-[11px] text-zinc-400">{item.project_name}</p>}
+          {meta && <p className="mt-0.5 break-words text-[11px] text-zinc-400">{meta}</p>}
           {reason && <p className="mt-1 break-words text-xs text-zinc-300 [overflow-wrap:anywhere]">{reason}</p>}
           {item.body && (
             <div className="mt-1">
@@ -239,7 +246,7 @@ export function SuggestionRow({ item, onAdd, onSkip, busy, showProject, select, 
         )}
       </div>
       {changing && (
-        <div className="mt-2.5 space-y-2.5 border-t border-white/[0.06] pt-2.5">
+        <div className={`mt-2.5 space-y-2.5 border-t border-white/[0.06] pt-2.5 ${indent}`}>
           <div className={`grid gap-2.5 ${item.type === 'create_task' ? 'sm:grid-cols-[minmax(0,1fr)_11rem]' : ''}`}>
             <TextInput label="Title" size="sm" value={title} onChange={setTitle} maxLength={500} autoFocus />
             {item.type === 'create_task' && <DateInput label="Due" size="sm" value={due} onChange={setDue} clearable />}

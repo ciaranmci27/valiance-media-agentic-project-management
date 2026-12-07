@@ -14,8 +14,8 @@ import { afterResponseOrNow } from '@/lib/api/after-response';
 import { firstInRequest } from '@/lib/api/request-memo';
 import { assertId, assertTriagesInbox, InboxError, inboxChannel, loadTriageableThread, many, PLAN_ITEM_VIEW_COLUMNS, presentPlanItems, type InboxContext } from './inbox-service';
 import { comms } from './db';
-import { inboxAgentName, loadPlanItem, PlanError, resolveAccept, resolveDismiss, restoreItem, syncWaitingNotification, undoItem, undoPlan, type PlanActor, type PlanMessage } from './plans';
-import type { PlanItemRequest } from './plan-schemas';
+import { inboxAgentName, loadPlanItem, PlanError, resolveAccept, resolveDismiss, restoreItem, syncWaitingNotification, undoItem, undoPlan, type PlanActor, type PlanItemEdits, type PlanMessage, type ResolvedItem, type SettledAlongside } from './plans';
+import { calendarDate } from '@/lib/schemas/shared';
 import type { InboxPlanItem } from './inbox-types';
 import { taskPath } from '@/lib/task-path';
 
@@ -50,21 +50,27 @@ async function syncAfter(ctx: InboxContext, message: PlanMessage): Promise<void>
     syncWaitingNotification(ctx.service, message, await inboxAgentName(ctx.service, message.inbox_id)));
 }
 
-/** What a person may change on a proposal as they accept it (the app and the API). */
+/**
+ * What a person may change on a proposal as they accept it (the app and the
+ * API). A new task: parent_item null ungroups it (a top-level task in its
+ * project), parent_task_id puts it under an open top-level task of the same
+ * project (null: top level), suggested_assignee_id gives it to that member
+ * (null: the inbox's defaults). A reminder: remind_on and remind_at.
+ */
 export const acceptPlanItemSchema = z.object({
   project_id: z.uuid().optional(),
   task_id: z.uuid().optional(),
   title: z.string().trim().min(1).max(500).optional(),
   due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  parent_item: z.null().optional(),
+  parent_task_id: z.uuid().nullable().optional(),
+  suggested_assignee_id: z.uuid().nullable().optional(),
+  remind_on: calendarDate.nullable().optional(),
+  remind_at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Use HH:MM (24-hour)').nullable().optional(),
 }).strict();
 
 /** Fields a person may change on a proposal before accepting it. */
-export interface AcceptEdits {
-  project_id?: string;
-  task_id?: string;
-  title?: string;
-  due_date?: string | null;
-}
+export type AcceptEdits = PlanItemEdits;
 
 /** What accepting made, for a link on the screen: a task, reminder, comment, lead or note. */
 export interface CreatedRecord {
@@ -77,6 +83,10 @@ export interface CreatedRecord {
 export interface PlanItemOutcome {
   item: InboxPlanItem;
   created?: CreatedRecord;
+  /** A group's parent added or skipped: each of its waiting pieces as it is now (error when one could not be added). */
+  children?: (PlanItemOutcome & { error?: string })[];
+  /** A group's piece added while its parent waited: the parent, added first. */
+  parent?: PlanItemOutcome;
 }
 
 function createdOf(row: Row, result: Row): CreatedRecord | undefined {
@@ -98,25 +108,59 @@ async function itemViews(ctx: InboxContext, ids: string[]): Promise<InboxPlanIte
   return ids.map((id) => views.find((view) => view.id === id)).filter((view): view is InboxPlanItem => !!view);
 }
 
-async function acceptResolved(ctx: InboxContext, itemId: string, edits: AcceptEdits) {
+async function acceptResolved(ctx: InboxContext, itemId: string, edits: AcceptEdits, keepWaiting?: ReadonlySet<string>) {
   const loaded = await readableItem(ctx, itemId);
-  const resolved = await inboxErrors(() => resolveAccept(actorOf(ctx), itemId, edits as Partial<PlanItemRequest>, loaded));
+  let resolved: ResolvedItem;
+  try {
+    resolved = await inboxErrors(() => resolveAccept(actorOf(ctx), itemId, edits, loaded, keepWaiting));
+  } catch (error) {
+    // A group's parent may have gone in before its piece failed: what waits on the message still syncs.
+    await syncAfter(ctx, loaded.message).catch((syncError) => console.error('[inbox] accept: sync after a failed accept failed:', syncError));
+    throw error;
+  }
   await syncAfter(ctx, resolved.message);
   return resolved;
 }
 
+/** What else the request settled, for the API: each item's id, state and task, and why one could not be added. */
+function alongside(settled: SettledAlongside): Row {
+  return {
+    id: settled.row.id,
+    state: settled.row.state,
+    task_id: (settled.row.task_id as string | null) ?? null,
+    ...(settled.error ? { error: settled.error } : {}),
+  };
+}
+
+function groupFields(resolved: Pick<ResolvedItem, 'children' | 'parent'>): Row {
+  return {
+    ...(resolved.children ? { children: resolved.children.map(alongside) } : {}),
+    ...(resolved.parent ? { parent: alongside(resolved.parent) } : {}),
+  };
+}
+
+/** Accept, for the API: what applying did (task_id and the rest), and for a group what else it settled. */
 export async function acceptPlanItem(ctx: InboxContext, itemId: string, edits: AcceptEdits = {}): Promise<Row> {
-  return (await acceptResolved(ctx, itemId, edits)).result;
+  const resolved = await acceptResolved(ctx, itemId, edits);
+  return { ...resolved.result, ...groupFields(resolved) };
+}
+
+/** Items a request settled, as the thread shows them now: tasks just made are open and need no read back. */
+async function settledViews(ctx: InboxContext, settled: SettledAlongside[]): Promise<(PlanItemOutcome & { error?: string })[]> {
+  const fresh = new Set(settled.flatMap(({ row, result }) => (row.type === 'create_task' && typeof result.task_id === 'string' && !result.suggestion_id ? [result.task_id as string] : [])));
+  const items = await presentPlanItems(ctx, settled.map((one) => one.row), { freshTasks: fresh });
+  return settled.map((one, index) => {
+    const created = createdOf(one.row, one.result);
+    return { item: items[index], ...(created ? { created } : {}), ...(one.error ? { error: one.error } : {}) };
+  });
 }
 
 /** Accept, answered as the app needs it: the item as the thread shows it, and what it made. */
-export async function acceptPlanItemView(ctx: InboxContext, itemId: string, edits: AcceptEdits = {}): Promise<PlanItemOutcome> {
-  const { result, row } = await acceptResolved(ctx, itemId, edits);
-  // A task it just made is open: it need not be read back.
-  const fresh = row.type === 'create_task' && typeof result.task_id === 'string' && !result.suggestion_id ? new Set([result.task_id as string]) : undefined;
-  const [item] = await presentPlanItems(ctx, [row], { freshTasks: fresh });
-  const created = createdOf(row, result);
-  return { item, ...(created ? { created } : {}) };
+export async function acceptPlanItemView(ctx: InboxContext, itemId: string, edits: AcceptEdits = {}, keepWaiting?: ReadonlySet<string>): Promise<PlanItemOutcome> {
+  const resolved = await acceptResolved(ctx, itemId, edits, keepWaiting);
+  const [outcome, ...others] = await settledViews(ctx, [resolved, ...(resolved.parent ? [resolved.parent] : []), ...(resolved.children ?? [])]);
+  const parent = resolved.parent ? others.shift() : undefined;
+  return { ...outcome, ...(resolved.children ? { children: others } : {}), ...(parent ? { parent } : {}) };
 }
 
 async function dismissResolved(ctx: InboxContext, itemId: string) {
@@ -126,16 +170,16 @@ async function dismissResolved(ctx: InboxContext, itemId: string) {
   return resolved;
 }
 
-export async function dismissPlanItem(ctx: InboxContext, itemId: string): Promise<{ dismissed: true }> {
-  await dismissResolved(ctx, itemId);
-  return { dismissed: true };
+export async function dismissPlanItem(ctx: InboxContext, itemId: string): Promise<{ dismissed: true } & Row> {
+  const resolved = await dismissResolved(ctx, itemId);
+  return { dismissed: true, ...groupFields(resolved) };
 }
 
 /** Dismiss, answered as the app needs it (dismissed: true kept for older screens). */
-export async function dismissPlanItemView(ctx: InboxContext, itemId: string): Promise<{ dismissed: true; item: InboxPlanItem }> {
-  const { row } = await dismissResolved(ctx, itemId);
-  const [item] = await presentPlanItems(ctx, [row]);
-  return { dismissed: true, item };
+export async function dismissPlanItemView(ctx: InboxContext, itemId: string): Promise<{ dismissed: true; item: InboxPlanItem; children?: PlanItemOutcome[] }> {
+  const { row, children } = await dismissResolved(ctx, itemId);
+  const [item, ...pieces] = await presentPlanItems(ctx, [row, ...(children ?? []).map((child) => child.row)]);
+  return { dismissed: true, item, ...(children ? { children: pieces.map((piece) => ({ item: piece })) } : {}) };
 }
 
 export async function undoPlanItem(ctx: InboxContext, itemId: string): Promise<Row> {
@@ -160,11 +204,12 @@ export async function restorePlanItem(ctx: InboxContext, itemId: string): Promis
   return result;
 }
 
-/** Restore, answered as the app needs it. */
+/** Restore, answered as the app needs it: a group's parent with the pieces that came back with it. */
 export async function restorePlanItemView(ctx: InboxContext, itemId: string): Promise<Row & { item: InboxPlanItem }> {
   const result = await restorePlanItem(ctx, itemId);
-  const [item] = await itemViews(ctx, [itemId]);
-  return { ...result, item };
+  const pieces = Array.isArray(result.children) ? result.children as string[] : [];
+  const [item, ...children] = await itemViews(ctx, [itemId, ...pieces]);
+  return { ...result, item, ...(pieces.length ? { children: children.map((child) => ({ item: child })) } : {}) };
 }
 
 /** At most this many items in one bulk request. */
@@ -181,6 +226,16 @@ export type BulkPlanItemResult =
   | ({ id: string; ok: true } & PlanItemOutcome)
   | { id: string; ok: false; status: number; error: string };
 
+/** A group's pieces and parent in an outcome, as the single routes answer them. */
+function groupViews(outcome: { children?: PlanItemOutcome[]; parent?: PlanItemOutcome }): Pick<PlanItemOutcome, 'children' | 'parent'> {
+  return { ...(outcome.children ? { children: outcome.children } : {}), ...(outcome.parent ? { parent: outcome.parent } : {}) };
+}
+
+/** The items an outcome settled beside its own: a group's pieces and parent. */
+function settledWith(outcome: { children?: PlanItemOutcome[]; parent?: PlanItemOutcome }): PlanItemOutcome[] {
+  return [...(outcome.children ?? []), ...(outcome.parent ? [outcome.parent] : [])];
+}
+
 /**
  * Accepts or dismisses many items, one by one, each through the single
  * action (its own access check, its own claim): one that fails is reported
@@ -189,12 +244,30 @@ export type BulkPlanItemResult =
  */
 export async function bulkPlanItems(ctx: InboxContext, body: z.infer<typeof bulkPlanItemsSchema>): Promise<{ results: BulkPlanItemResult[] }> {
   const results: BulkPlanItemResult[] = [];
-  for (const id of [...new Set(body.ids.map((value) => value.toLowerCase()))]) {
+  // A group's parent settles its waiting pieces with it: a piece also asked for is answered from that.
+  const settled = new Map<string, PlanItemOutcome>();
+  const ids = [...new Set(body.ids.map((value) => value.toLowerCase()))];
+  // A piece with its own edits goes after its parent, which leaves it waiting for them.
+  const edited = new Set(Object.keys(body.edits ?? {}).map((value) => value.toLowerCase()));
+  let order = ids;
+  if (body.action === 'accept' && edited.size) {
+    const rows = await many<Row>(comms(ctx.service).from('plan_items').select('id, payload').in('id', ids));
+    const editedPieces = new Set(rows.filter((row) => typeof ((row.payload ?? {}) as Row).parent_item === 'number')
+      .map((row) => String(row.id).toLowerCase()).filter((id) => edited.has(id)));
+    order = [...ids.filter((id) => !editedPieces.has(id)), ...ids.filter((id) => editedPieces.has(id))];
+  }
+  for (const id of order) {
+    const already = settled.get(id);
+    if (already && (body.action === 'accept' ? already.item.state === 'accepted' : already.item.state === 'dismissed')) {
+      results.push({ id, ok: true, item: already.item, ...(already.created ? { created: already.created } : {}) });
+      continue;
+    }
     try {
       const outcome = body.action === 'accept'
-        ? await acceptPlanItemView(ctx, id, body.edits?.[id] ?? {})
+        ? await acceptPlanItemView(ctx, id, body.edits?.[id] ?? {}, edited)
         : await dismissPlanItemView(ctx, id);
-      results.push({ id, ok: true, item: outcome.item, ...('created' in outcome && outcome.created ? { created: outcome.created } : {}) });
+      for (const other of settledWith(outcome)) settled.set(other.item.id.toLowerCase(), other);
+      results.push({ id, ok: true, item: outcome.item, ...('created' in outcome && outcome.created ? { created: outcome.created } : {}), ...groupViews(outcome) });
     } catch (error) {
       if (error instanceof InboxError) {
         results.push({ id, ok: false, status: error.status, error: error.message });

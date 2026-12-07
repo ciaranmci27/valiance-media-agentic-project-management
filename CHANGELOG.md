@@ -9,6 +9,20 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.104 (2026-12-07)
+
+### Added
+- **Triage plans can suggest a new task with its subtasks.** A plan's `create_task` item takes `parent_item`, the index of another new task in the same plan, so a meeting's pieces of one deliverable arrive as one parent with its subtasks. Adding the parent adds its waiting subtasks under it; adding a subtask first adds its parent. Accept edits take `parent_item: null` (Ungroup), `parent_task_id` (under an open task), `suggested_assignee_id`, and `remind_on` and `remind_at` for reminders.
+- `create_task` takes `tags` (up to 5; ideas use `["idea"]`).
+- The triage context lists the `team`, `today` and `timezone` in the workspace's time zone, open tasks per project (one busy project no longer crowds out the rest) and each project's `recently_done` titles.
+
+### Changed
+- **The suggested person gets the task.** When a person adds a suggested task, it goes to the member the agent suggested (when they can open the project); the card says who it is for.
+- **Repeats are caught on suggestions too.** A suggestion that repeats one already waiting is skipped ("Already suggested"); one that looks like an open task waits with that reason.
+- A suggestion keeps its check-this reason (unsure, aimed at someone else, no date) when it waits for you, also for meetings.
+- `question_for_human` holds only a real question; waiting suggestions are counted from the plan itself.
+- **"This is really them" settles it.** Confirming a sender marks their mail trusted, and later mail from that address reads as known even when a signature check fails (still shown in Details). Report as fake still wins.
+
 ## 2.0.103 (2026-12-07)
 
 ### Added

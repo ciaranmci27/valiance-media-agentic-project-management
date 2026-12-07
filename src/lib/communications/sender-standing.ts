@@ -9,7 +9,9 @@
  *   verified: the sender's domain vouched for it (today's trusted);
  *   known: not proved, but a mapped contact with history (we replied to
  *     them, this answers our email, three or more verified emails from the
- *     address before) or an address a person confirmed. Never by name alone;
+ *     address before) or an address a person confirmed, even when its
+ *     signature or DMARC check failed (the failure stays among its signals).
+ *     Never by name alone;
  *   unverified: nothing proved or disproved it. Absence of proof is not
  *     evidence of faking: mail signed by Microsoft 365 or a CRM, SPF only,
  *     or forwarded on the way lands here, and shows no warning;
@@ -46,8 +48,8 @@ export interface SenderCheck {
   verdict: 'real' | 'fake';
   by: string;
   at: string;
-  /** The standing before it, for Undo. */
-  previous: { standing: SenderStanding; signals: SenderSignal[] };
+  /** The standing before it, for Undo, and the trust (left out by a word from before trust was kept). */
+  previous: { standing: SenderStanding; signals: SenderSignal[]; trust?: string | null };
 }
 
 export interface StandingAnswer {

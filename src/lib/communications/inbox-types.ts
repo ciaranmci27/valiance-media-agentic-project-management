@@ -380,6 +380,11 @@ export interface InboxPlanItem {
   remind_on?: string | null;
   /** The task or reminder it made is finished since: it reads as done, with nothing to wave off. */
   target_done?: boolean;
+  /** A new task that is a piece of another in the same plan (a group): that item's id and title. */
+  parent_item_id?: string;
+  parent_title?: string | null;
+  /** Who the agent suggests the new task for: a person adding it gives it to them. */
+  suggested_assignee?: { id: string; name: string };
 }
 
 export interface InboxPlan {
