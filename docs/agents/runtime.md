@@ -245,27 +245,76 @@ Model API keys are never sent to or stored by the app. They live only in the ser
 
 ## Custom agents on the standard runtime
 
-Each agent has a slot on the data volume, `/data/agents/<agent_id>/`:
+Each agent has a slot on the data volume, `/data/agents/<agent_id>/`. The runtime applies it whenever it builds the agent's profile: when the agent's key is first collected, at each context refresh (`CONTEXT_REFRESH_MINUTES`, default 15) and at every restart.
 
 | Path | What goes there |
 |---|---|
 | `agent.yaml` | Extra MCP servers and toolsets for this agent |
-| `plugins/` | Its own plugins |
-| `skills/` | Its own skills |
-| `instructions.md` | Added to the context pack's instructions |
+| `instructions.md` | Added after the context pack's instructions |
+| `plugins/<name>/` | Its own Hermes plugins: typed tools and hooks |
+| `skills/<name>/SKILL.md` | Its own Hermes skills |
 
-A secret in `agent.yaml` is an environment reference, such as `${GITHUB_TOKEN}`, set in the server's `.env`. Never write the value itself.
+### agent.yaml
 
-```yaml
-mcp_servers:
-  github:
-    url: https://api.githubcopilot.com/mcp/
-    headers:
-      Authorization: "Bearer ${GITHUB_TOKEN}"
-toolsets:
-  - web
-  - files
+Write it as JSON. JSON is also valid YAML, and the runtime parses it as JSON only: block-style YAML (`key:` lines, `- item` lists) is refused, and the agent's profile is not rebuilt until the file is fixed (the log names the file).
+
+```json
+{
+  "mcp_servers": {
+    "github": {
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {"Authorization": "${GITHUB_AUTH}"}
+    }
+  },
+  "toolsets": ["web", "todo"]
+}
 ```
+
+- **Secrets:** a header or env value whose name looks secret (key, token, secret, password, authorization) must be exactly one `${VAR}` reference to the server's `.env`, nothing around it. Put any prefix in the variable: here the `.env` holds `GITHUB_AUTH=Bearer <token>`. Never write the value itself.
+- **Server names:** lowercase letters, digits, `-` and `_`, starting with a letter. `pm` is the app's.
+- **Toolsets:** only `memory`, `session_search`, `skills`, `todo`, `vision` and `web`. Anything else (`files`, `terminal`, code execution) is refused: a hosted agent works through the app's tools and its own MCP servers, never the machine.
+
+### plugins/
+
+One folder per plugin, in Hermes' plugin format:
+
+```
+plugins/
+  crm/
+    plugin.yaml     name: crm (the folder name when left out), version, description
+    __init__.py     def register(ctx): ctx.register_tool(name=..., toolset=..., schema=..., handler=...)
+```
+
+- The profile's `plugins` folder links to the slot's (Hermes scans `<profile>/plugins`), and `config.yaml` lists each plugin under `plugins.enabled`: Hermes loads only enabled plugins. A folder with no `plugin.yaml` or no `__init__.py` is skipped, with a warning in the log.
+- Each plugin's tools join the agent's turns under the toolset it registers them in. A plugin is code the server's owner chose to put in the slot, and it runs inside the runtime: review it like any code you deploy.
+- The safety rules still hold: a tool a plugin registers into a toolset that is off (`terminal`, `file`, `code_execution` and the rest, or `memory` and `session_search` for a personal assistant) stays off.
+- A change to a plugin's code reaches the agent's next turn: a spare that loaded the old code is replaced.
+
+### skills/
+
+One folder per skill, each with a `SKILL.md` (front matter with `name` and `description`, then the instructions), in Hermes' skill format. The profile reads the slot's `skills/` through `skills.external_dirs`, which Hermes treats as owned by you: its own upkeep never rewrites them. A slot with a `skills/` folder turns the `skills` toolset on, so the agent can list and open them.
+
+For a personal assistant, skills are read-only: it reads its slot's skills from a read-only copy the runtime keeps in its profile (`slot-skills/`, refreshed when the slot changes), and its own skills folder points at an empty folder it cannot write. Asking it to create, change or delete a skill fails with a permission error. A company agent can write skills of its own and change its slot's skills.
+
+### Check what loaded
+
+The runtime logs each agent's plugins and skills when it starts, and again when they change: `docker compose logs runtime | grep "plugins"` shows lines such as `agent <agent_id>: plugins crm; skills quotes`.
+
+To see what Hermes itself loaded, ask it in the agent's profile:
+
+```
+docker compose exec runtime sh -c 'HERMES_HOME=/data/hermes/profiles/<agent_id> HOME=$HERMES_HOME hermes plugins list --plain --no-bundled'
+docker compose exec runtime sh -c 'HERMES_HOME=/data/hermes/profiles/<agent_id> HOME=$HERMES_HOME hermes tools list --platform cron'
+docker compose exec runtime sh -c 'HERMES_HOME=/data/hermes/profiles/<agent_id> HOME=$HERMES_HOME hermes skills list'
+```
+
+- `plugins list`: each slot plugin shows `enabled  user`. This is the config only.
+- `tools list`: under "Plugin toolsets (cron)", each toolset your plugins registered shows `enabled`. A plugin that failed to import (a syntax error, a missing package) registers nothing, so its toolset is missing here. A toolset listed as on can still be off for the turn when it is one the runtime keeps off (see above).
+- `skills list`: each slot skill shows with source `local`.
+
+### A personal assistant's memory
+
+A personal assistant keeps no memory of its own in Hermes, by design: `memory` and `session_search` stay off for it whatever its slot says, its skills are read-only (it cannot write a skill as a note to itself), and its session logs are deleted after 30 days. What it should remember lives in the app, under its person's **Remember things for me** switch, where that person can see every note and delete it. A company agent may turn Hermes memory on through its slot's `toolsets`.
 
 ## Building your own runtime
 
