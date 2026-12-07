@@ -11,6 +11,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { TemplateDraftReviewPanel } from '@/components/templates/TemplateDraftReviewPanel';
 import { invalidateTables } from '@/lib/query-cache';
+import { toast } from '@/components/ui/Toast';
 import { decidedView, useNeedsYouActions, type ActionResult } from '@/lib/needs-you-actions';
 import { usePending } from '@/lib/action-outbox';
 import { PendingMark } from '@/components/ui/PendingMark';
@@ -165,9 +166,9 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
   const context = approval && !heldWrite && question.question !== headline ? question.question : null;
 
   // The card shows its outcome line the moment the answer is sent (with a
-  // quiet Saving mark), so the item stays on the lists until the server
-  // answers (optimistic: false); the action layer refreshes them after. A
-  // refusal puts the question back with the reason.
+  // quiet Saving mark), and the question reads as decided wherever it shows
+  // ('in-place'): every count and Needs you list drops it in the same frame.
+  // A refusal puts the question back open, and the toast says why.
   // One decision per tap: a second click before the first re-renders is dropped.
   const inFlight = useRef(false);
   const answer = async (decide?: 'approve' | 'reject') => {
@@ -184,7 +185,7 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
     else if (choice !== null) body.choice = choice;
     if (text.trim()) body.text = text.trim();
     setResult(decidedView(question, teamMemberId ?? null, body));
-    settle(await actions.answer(question, body, { optimistic: false }));
+    settle(await actions.answer(question, body, { optimistic: 'in-place' }));
     inFlight.current = false;
     setBusy(null);
     setDeciding(null);
@@ -194,7 +195,7 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
     setBusy('cancel');
     setError(null);
     setResult({ ...question, status: 'cancelled' });
-    settle(await actions.cancel(question, { optimistic: false }));
+    settle(await actions.cancel(question, { optimistic: 'in-place' }));
     setBusy(null);
   };
 
@@ -203,7 +204,12 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
   function settle(outcome: ActionResult<QuestionView>) {
     if (outcome.status === 'done') setResult(outcome.data);
     else if (outcome.status === 'handled') { setResult(null); setClosed(outcome.message); }
-    else { setResult(null); setError(outcome.message); }
+    else {
+      setResult(null);
+      setError(outcome.message);
+      // The card may have left a list while the answer was on its way: the toast says it wherever the person is.
+      toast('error', outcome.message);
+    }
   }
   // An answer sent before a reload (still in this browser's outbox): shown as on its way.
   const pending = usePending(question.id);
@@ -229,7 +235,10 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
     );
   }
 
-  if (result) {
+  // Decided here, or shown decided by this person's answer on its way from another card of the same question.
+  const settled = result ?? (question.status === 'open' ? null : question);
+  if (settled) {
+    const result = settled;
     const yours = result.answered_by === teamMemberId;
     const line = result.status !== 'answered'
       ? (approval ? 'Approval request cancelled' : 'Question cancelled')
@@ -513,7 +522,7 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
       inFlight.current = true;
       setBusy('answer');
       setError(null);
-      settle(await actions.answer(question, { choice: option }, { optimistic: false }));
+      settle(await actions.answer(question, { choice: option }, { optimistic: 'in-place' }));
       inFlight.current = false;
       setBusy(null);
     };

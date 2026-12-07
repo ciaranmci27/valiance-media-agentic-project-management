@@ -8,7 +8,11 @@ import { toast } from '@/components/ui/Toast';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { inboxClient } from '@/lib/communications/inbox-client';
-import type { InboxThreadDetail, TaskLinkRelation } from '@/lib/communications/inbox-types';
+import type { InboxLinkedTask, InboxThreadDetail, TaskLinkRelation } from '@/lib/communications/inbox-types';
+
+type LinkResult = { task_id: string; message_id: string; relation: string; project_set: boolean };
+/** Shows the link on the thread at once and runs the write behind it (ThreadView's changeNow); a failure is its to say. */
+export type LinkRunner = (task: Omit<InboxLinkedTask, 'relation'>, relation: TaskLinkRelation, write: () => Promise<LinkResult>) => Promise<{ ok: true; value: LinkResult } | { ok: false }>;
 
 const STATUS_LABELS: Record<string, string> = { backlog: 'Backlog', todo: 'To do', in_progress: 'In progress', in_review: 'In review', done: 'Done' };
 
@@ -24,17 +28,16 @@ const RELATIONS: { value: TaskLinkRelation; label: string; description: string }
  * already links are left out; the thread's own projects list first, then
  * open tasks before done ones.
  */
-export function LinkTaskDialog({ isOpen, onClose, detail, onLinked }: {
+export function LinkTaskDialog({ isOpen, onClose, detail, onLink }: {
   isOpen: boolean;
   onClose: () => void;
   detail: InboxThreadDetail;
-  onLinked: () => Promise<void> | void;
+  onLink: LinkRunner;
 }) {
   const { tasks, projects } = useApp();
   const { isDemoMode } = useDemo();
   const [taskId, setTaskId] = useState('');
   const [relation, setRelation] = useState<TaskLinkRelation>('related');
-  const [saving, setSaving] = useState(false);
 
   const linked = useMemo(() => new Set(detail.messages.flatMap((message) => message.linked_tasks.map((task) => task.task_id))), [detail.messages]);
   const options = useMemo(() => {
@@ -59,26 +62,27 @@ export function LinkTaskDialog({ isOpen, onClose, detail, onLinked }: {
     onClose();
   };
 
+  // The link shows on the thread the moment it is chosen; the dialog closes and the write runs behind it.
   const save = async () => {
-    if (!taskId) return;
-    setSaving(true);
-    try {
-      const result = await inboxClient(isDemoMode).linkTask(detail.id, { task_id: taskId, relation });
-      toast('success', result.project_set ? 'Linked, and the thread is now filed on that task\'s project too' : 'Linked to the task');
-      setTaskId('');
-      setRelation('related');
-      await onLinked();
-    } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'Could not link the task');
-    } finally {
-      setSaving(false);
-    }
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    const chosen = relation;
+    close();
+    const linked = await onLink({
+      task_id: task.id,
+      by: 'person',
+      title: task.title,
+      status: task.status,
+      project_id: task.project_id,
+      project_name: projects.find((p) => p.id === task.project_id)?.name ?? null,
+    }, chosen, () => inboxClient(isDemoMode).linkTask(detail.id, { task_id: task.id, relation: chosen }));
+    if (linked.ok) toast('success', linked.value.project_set ? 'Linked, and the thread is now filed on that task\'s project too' : 'Linked to the task');
   };
 
   return (
     <Modal isOpen={isOpen} onClose={close} title="Link a task"
       size="lg"
-      primaryAction={{ label: 'Link task', onClick: () => void save(), disabled: !taskId, busy: saving }}
+      primaryAction={{ label: 'Link task', onClick: () => void save(), disabled: !taskId }}
     >
       <div className="space-y-5">
         <p className="sr-only">Choose a task this thread is about, and how it relates.</p>

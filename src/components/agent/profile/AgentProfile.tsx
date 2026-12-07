@@ -16,7 +16,8 @@ import { BUCKETS } from '@/lib/supabase/schema';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
-import { invalidateTables, loadRead, useRead } from '@/lib/query-cache';
+import { invalidateTables, loadRead, optimistic, useRead } from '@/lib/query-cache';
+import { agentChanges } from '@/lib/agent-optimistic';
 import {
   agentActivityRead, agentAutonomyRead, agentContextRead, agentDetailRead, agentRolesRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
   appChatsRead,
@@ -279,7 +280,9 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         router.push('/ai?tab=company');
         return;
       }
-      await workspaceApi(`${base}/${action}`, { method: 'POST' });
+      // Retired or back on the profile, the org chart and the roster at once; a refusal puts it back.
+      await optimistic(agentChanges(agentId, { retiredAt: action === 'retire' ? new Date().toISOString() : null }),
+        () => workspaceApi(`${base}/${action}`, { method: 'POST' }));
       invalidateTables(['team_members', 'api_keys', 'agent_runs', 'tasks', 'project_time_entries', 'inboxes', 'inbox_handlers', 'questions']);
       detail.reload();
       toast('success', action === 'retire' ? `${name} is retired` : `${name} is back. Make it a new key on Access to connect it.`);

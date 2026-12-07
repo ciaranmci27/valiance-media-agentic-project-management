@@ -35,7 +35,12 @@ export interface Read<T> {
 }
 
 interface Entry {
+  /** What the server answered (or a local write put in place). */
+  base: unknown;
+  /** base with every optimistic change still in force on top: what screens show. */
   data: unknown;
+  /** The request (or write) that produced base, in the order they started: tells an answer from before a change from one after it. */
+  seq: number;
   at: number;
   /** A table it reads from changed since: shown, but refreshed on sight. */
   stale: boolean;
@@ -68,14 +73,36 @@ function notify(key: string) {
   for (const listener of listeners.get(key) ?? []) listener();
 }
 
-function store(key: string, data: unknown, tables: readonly string[]) {
+/** Which request produced each answer object, for screens that keep their own copy (answerSeq). */
+const answerSeqs = new WeakMap<object, number>();
+function tagAnswer(data: unknown, seq: number) {
+  if (data && typeof data === 'object' && !answerSeqs.has(data)) answerSeqs.set(data, seq);
+}
+
+/**
+ * Where in time an answer a load resolved to was read: pass it to
+ * withOptimistic with the screen's own copy, so changes whose write was in
+ * before it are not laid over it again. Undefined for an object no load made.
+ */
+export function answerSeq(data: unknown): number | undefined {
+  return data && typeof data === 'object' ? answerSeqs.get(data) : undefined;
+}
+
+/** A screen reading outside the cache (a later page) notes this before its request starts, and passes it to withOptimistic. */
+export function beginSeq(): number {
+  return ++requestCount;
+}
+
+function store(key: string, base: unknown, tables: readonly string[], seq: number) {
+  tagAnswer(base, seq);
   entries.delete(key);
-  entries.set(key, { data, at: Date.now(), stale: false, tables });
+  entries.set(key, { base, data: withChanges(key, base, seq), seq, at: Date.now(), stale: false, tables });
   while (entries.size > MAX_ENTRIES) {
     const oldest = entries.keys().next().value;
     if (oldest === undefined) break;
     entries.delete(oldest);
   }
+  if (changes.size) pruneChanges();
   failures.delete(key);
   notify(key);
 }
@@ -96,7 +123,8 @@ export function peekRead<T>(read: Read<T>): T | undefined {
 export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): Promise<T> {
   const entry = entries.get(read.key);
   const fresh = entry && !entry.stale && Date.now() - entry.at < (read.ttlMs ?? DEFAULT_TTL_MS);
-  if (fresh && !options.force) return Promise.resolve(entry.data as T);
+  // The server's answer, as a load resolves to: a screen that keeps its own copy lays changes over it (withOptimistic).
+  if (fresh && !options.force) return Promise.resolve(entry.base as T);
   const running = inflight.get(read.key) as Promise<T> | undefined;
   if (running && !options.force) return running;
 
@@ -106,7 +134,8 @@ export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
   const current = () => started === generation && newestRequest.get(read.key) === id;
   const request: Promise<T> = read.load()
     .then((data) => {
-      if (current()) store(read.key, data, read.tables ?? []);
+      tagAnswer(data, id);
+      if (current()) store(read.key, data, read.tables ?? [], id);
       return data;
     }, (error: unknown) => {
       if (current()) failures.add(read.key);
@@ -139,7 +168,14 @@ export function warmRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
  * every screen showing it updates at once without a round trip.
  */
 export function setReadData<T>(read: Read<T>, update: (current: T | undefined) => T) {
-  store(read.key, update(entries.get(read.key)?.data as T | undefined), read.tables ?? []);
+  const entry = entries.get(read.key);
+  // A local edit of the answer it was loaded as: it keeps that answer's place in time.
+  store(read.key, update(entry?.base as T | undefined), read.tables ?? [], entry?.seq ?? ++requestCount);
+}
+
+/** The server's answer without the optimistic changes on top: for a screen that keeps its own copy and lays them over it. */
+export function peekReadBase<T>(read: Read<T>): T | undefined {
+  return entries.get(read.key)?.base as T | undefined;
 }
 
 /** Warm many reads at once (a project's whole Overview, a task's panel). */
@@ -174,6 +210,10 @@ export function invalidateAllReads() {
 /** Forget everything: sign-out, or a switch of person. */
 export function clearReads() {
   generation++;
+  for (const change of changes.values()) if (change.expiry) clearTimeout(change.expiry);
+  changes.clear();
+  changeVersion++;
+  for (const listener of changeListeners) listener();
   const keys = [...entries.keys(), ...failures];
   entries.clear();
   failures.clear();
@@ -261,4 +301,164 @@ export function useRead<T>(read: Read<T> | null): ReadState<T> {
     failed,
     reload,
   };
+}
+
+// ── Optimistic changes ──────────────────────────────────────────────────
+
+/**
+ * One change a person just made, shown everywhere before the server answers:
+ * the app's one way to make an action instant. It is laid over the cached
+ * answers it touches (never written into them), so:
+ *
+ *  - every read it changes updates in the same frame: the list, its counts,
+ *    the sidebar badge, the open item;
+ *  - an answer that lands while the write is on its way (a realtime echo, a
+ *    refresh) gets the change laid over it too, so nothing flickers back;
+ *  - a failed write takes it off, and every read shows the server's answer
+ *    again, with nothing else rewound;
+ *  - once the write is in, it lies only over answers loaded before then:
+ *    the next answer already holds it, so it is never applied twice.
+ *
+ * `apply` must be idempotent: laid over an answer that already shows the
+ * change, it changes nothing (compare against the state it changes from).
+ * `loadedBefore` says the answer was loaded before the change was made, so
+ * it certainly lacks it: a bare count (a badge) can only be adjusted then.
+ */
+export interface OptimisticChange {
+  /** Whether a cached read (by key) shows this change. */
+  applies: (key: string) => boolean;
+  apply: (data: unknown, key: string, loadedBefore: boolean) => unknown;
+}
+
+interface LiveChange extends OptimisticChange {
+  /** Answers loaded from this request on may already hold the change. */
+  startSeq: number;
+  /** Set once the write is in: answers loaded from then on hold it. */
+  doneSeq?: number;
+  expiry?: ReturnType<typeof setTimeout>;
+  /** Kept long enough for screens' own copies: forgotten once no cached answer from before its write needs it. */
+  expired?: boolean;
+}
+
+/** How long a finished change is kept at least, for screens' own copies loaded before its write that have not refreshed yet. */
+const SETTLED_CHANGE_MS = 60_000;
+const changes = new Map<number, LiveChange>();
+let changeCount = 0;
+let changeVersion = 0;
+const changeListeners = new Set<() => void>();
+
+/** Forgets finished changes no cached answer from before their write still needs. */
+function pruneChanges() {
+  for (const [id, change] of changes) {
+    if (!change.expired || change.doneSeq === undefined) continue;
+    let needed = false;
+    for (const [key, entry] of entries) {
+      if (entry.seq < change.doneSeq && change.applies(key)) { needed = true; break; }
+    }
+    if (!needed) changes.delete(id);
+  }
+}
+
+function withChanges(key: string, base: unknown, seq: number): unknown {
+  let data = base;
+  for (const change of changes.values()) {
+    if (change.doneSeq !== undefined && seq >= change.doneSeq) continue;
+    if (change.applies(key)) data = change.apply(data, key, seq < change.startSeq);
+  }
+  return data;
+}
+
+/** Shows every cached answer the change touches again, and tells screens. */
+function relayer(change: OptimisticChange) {
+  for (const [key, entry] of entries) {
+    if (!change.applies(key)) continue;
+    const data = withChanges(key, entry.base, entry.seq);
+    if (data === entry.data) continue;
+    entries.set(key, { ...entry, data });
+    notify(key);
+  }
+  changeVersion++;
+  for (const listener of changeListeners) listener();
+}
+
+export interface OptimisticHandle {
+  /** The write is in: the change stays over older answers until fresh ones replace them. */
+  commit: () => void;
+  /** The write failed: the change comes off everywhere. */
+  rollback: () => void;
+}
+
+/** Lays a change over every read it touches, now. Prefer `optimistic`, which also runs the write. */
+export function addOptimistic(change: OptimisticChange): OptimisticHandle {
+  const id = ++changeCount;
+  const live: LiveChange = { ...change, startSeq: ++requestCount };
+  changes.set(id, live);
+  relayer(live);
+  let settled = false;
+  return {
+    commit: () => {
+      if (settled || changes.get(id) !== live) return;
+      settled = true;
+      live.doneSeq = ++requestCount;
+      live.expiry = setTimeout(() => {
+        if (changes.get(id) !== live) return;
+        live.expired = true;
+        pruneChanges();
+        changeVersion++;
+        for (const listener of changeListeners) listener();
+      }, SETTLED_CHANGE_MS);
+    },
+    rollback: () => {
+      if (settled || changes.get(id) !== live) return;
+      settled = true;
+      changes.delete(id);
+      relayer(live);
+    },
+  };
+}
+
+/**
+ * Shows a change everywhere at once, then runs the write. Resolves to the
+ * write's answer, after marking the tables changed so every read fetches
+ * the truth behind the change; rejects with the write's error after taking
+ * the change off (the caller says what failed).
+ */
+export async function optimistic<T>(change: OptimisticChange | readonly OptimisticChange[], write: () => Promise<T>, options: { tables?: readonly string[] } = {}): Promise<T> {
+  const handles = (Array.isArray(change) ? change : [change] as readonly OptimisticChange[]).map(addOptimistic);
+  try {
+    const result = await write();
+    handles.forEach((handle) => handle.commit());
+    if (options.tables?.length) invalidateTables(options.tables);
+    return result;
+  } catch (error) {
+    handles.forEach((handle) => handle.rollback());
+    throw error;
+  }
+}
+
+/**
+ * A screen's own copy of a read (an inbox list with its later pages, an open
+ * thread) with the changes in force laid over it, the same way the cache
+ * shows them. Re-render on useOptimisticVersion.
+ */
+export function withOptimistic<T>(key: string, data: T, seq: number | undefined = answerSeq(data)): T {
+  // A copy of unknown age is treated as older than every change.
+  const at = seq ?? 0;
+  let shown: unknown = data;
+  for (const change of changes.values()) {
+    // Read after the write was in: it already holds the change, and anything newer than it.
+    if (change.doneSeq !== undefined && at >= change.doneSeq) continue;
+    if (change.applies(key)) shown = change.apply(shown, key, at < change.startSeq);
+  }
+  return shown as T;
+}
+
+function subscribeChanges(listener: () => void) {
+  changeListeners.add(listener);
+  return () => { changeListeners.delete(listener); };
+}
+
+/** Bumps whenever a change is laid on or taken off: for screens that keep their own copy (withOptimistic). */
+export function useOptimisticVersion(): number {
+  return useSyncExternalStore(subscribeChanges, () => changeVersion, () => 0);
 }

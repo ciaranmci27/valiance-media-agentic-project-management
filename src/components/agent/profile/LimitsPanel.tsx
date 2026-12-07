@@ -17,7 +17,8 @@ import { workspaceApi } from '@/lib/agent-workspace';
 import type { AgentCopiesState } from '@/lib/api/agent-copies';
 import { periodWords } from '@/lib/agent-profile';
 import { useDemo } from '@/lib/demo-context';
-import { invalidateTables } from '@/lib/query-cache';
+import { invalidateTables, optimistic } from '@/lib/query-cache';
+import { agentChanges } from '@/lib/agent-optimistic';
 import { Card } from '@/components/ui/Card';
 import { NumberInput } from '@/components/ui/inputs/NumberInput';
 import { Select } from '@/components/ui/inputs/Select';
@@ -88,7 +89,9 @@ export function useAgentPause(agentId: string, agentName: string) {
     }
     setBusy(true);
     try {
-      await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { paused } });
+      // The profile, the roster card and every other place it shows switch at once; a refusal switches them back.
+      await optimistic(agentChanges(agentId, { pausedAt: paused ? new Date().toISOString() : null }),
+        () => workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { paused } }));
       invalidateTables(['team_members']);
       if (!quiet) toast('success', paused ? `${agentName} is paused` : `${agentName} is working again`);
       return true;

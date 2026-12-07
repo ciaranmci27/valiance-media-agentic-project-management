@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { invalidateTables, peekRead, setReadData } from '@/lib/query-cache';
+import { addOptimistic, invalidateTables, peekRead, setReadData, type OptimisticHandle } from '@/lib/query-cache';
 import { blockedCommentsRead, decidedQuestionsRead, mySnoozesRead, openQuestionsRead } from '@/lib/reads';
 import { demoDecidedQuestions } from '@/lib/demo-agents-home';
 import { demoMarkDone, demoMarkGroupDone, demoMarkGroupRead, demoMarkRead, demoSnooze, demoUnsnooze } from '@/lib/demo-notifications';
@@ -25,7 +25,12 @@ import { enqueue, type OutboxOutcome } from '@/lib/action-outbox';
  *   security on suggestions and notifications); nothing here decides it.
  * - optimistic (the default) takes the item off every list at once and puts
  *   it back if the server refuses; a card that shows its own outcome line
- *   first passes optimistic: false and the list refreshes after.
+ *   passes 'in-place': the question reads as decided wherever it shows (its
+ *   card says the outcome, and every count and Needs you list drops it in
+ *   the same frame), and comes back open if the server refuses. Either way
+ *   a decision joins the Decided list at once. Both are optimistic changes
+ *   on the read cache (query-cache.ts), so a refresh that lands meanwhile
+ *   never brings the question back.
  * - Someone else got there first (409): the item leaves, and the result
  *   says who handled it ("Already answered by Mia."), never an error.
  * - Answers, decisions and withdrawals go through the action outbox
@@ -41,8 +46,8 @@ export type ActionResult<T> =
   | { status: 'failed'; message: string };
 
 export interface ActionOptions {
-  /** Take the item off the lists before the server answers (default true). */
-  optimistic?: boolean;
+  /** Take the item off the lists before the server answers (default true), or show it decided where it is ('in-place'). */
+  optimistic?: boolean | 'in-place';
 }
 
 import { ActionError, sendJson } from '@/lib/send-json';
@@ -54,23 +59,44 @@ function failure<T>(error: unknown, fallback: string): ActionResult<T> {
   return { status: 'failed', message: error instanceof Error && error.message ? error.message : fallback };
 }
 
-/** Takes a question off the open list; answers how to put it back where it was. */
-function removeOpenQuestion(isDemo: boolean, id: string): () => void {
-  const read = openQuestionsRead(isDemo);
-  const before = peekRead(read);
-  const index = before?.findIndex((q) => q.id === id) ?? -1;
-  const removed = index >= 0 ? before![index] : null;
-  setReadData(read, (open) => (open ?? []).filter((q) => q.id !== id));
-  return () => {
-    if (!removed) return;
-    setReadData(read, (open) => {
-      const list = open ?? [];
-      if (list.some((q) => q.id === id)) return list;
-      const next = [...list];
-      next.splice(Math.min(index, next.length), 0, removed);
-      return next;
-    });
+/**
+ * A question settled before the server answers, on every read that shows
+ * it: off the open list (or shown as settled there, 'in-place'), and a
+ * decision onto the Decided list. Idempotent, so the server's own answer,
+ * which already holds it, is left as it is.
+ */
+export function openQuestionsAfter(open: readonly QuestionView[], settled: QuestionView, mode: true | 'in-place'): QuestionView[] {
+  if (mode === 'in-place') return open.map((q) => (q.id === settled.id && q.status === 'open' ? settled : q));
+  return open.some((q) => q.id === settled.id) ? open.filter((q) => q.id !== settled.id) : [...open];
+}
+
+export function decidedQuestionsAfter(decided: readonly QuestionView[], settled: QuestionView): QuestionView[] {
+  return decided.some((q) => q.id === settled.id) ? [...decided] : [settled, ...decided];
+}
+
+function settleQuestion(settled: QuestionView, mode: true | 'in-place'): { open: OptimisticHandle; decided: OptimisticHandle | null } {
+  const openKey = openQuestionsRead(false).key;
+  const decidedKey = decidedQuestionsRead(false).key;
+  return {
+    open: addOptimistic({ applies: (key) => key === openKey, apply: (data) => openQuestionsAfter((data as QuestionView[] | undefined) ?? [], settled, mode) }),
+    decided: settled.status === 'answered'
+      ? addOptimistic({ applies: (key) => key === decidedKey, apply: (data) => decidedQuestionsAfter((data as QuestionView[] | undefined) ?? [], settled) })
+      : null,
   };
+}
+
+/** Ends a settled question's changes by how the server answered: kept when it is settled, taken off when it was refused. */
+function endSettle(handles: ReturnType<typeof settleQuestion> | null, result: ActionResult<unknown>) {
+  if (!handles) return;
+  if (result.status === 'failed') {
+    handles.open.rollback();
+    handles.decided?.rollback();
+    return;
+  }
+  handles.open.commit();
+  // Settled by someone else: it leaves the open list, and Decided reads theirs.
+  if (result.status === 'handled') handles.decided?.rollback();
+  else handles.decided?.commit();
 }
 
 /** The question as it reads once decided: what a card shows the moment an answer is sent. */
@@ -160,7 +186,8 @@ export function createNeedsYouActions(deps: ActionDeps): NeedsYouActions {
   const { isDemoMode, teamMemberId, approveSuggestion, declineSuggestion, rejectSuggestion, addComment } = deps;
   const decideQuestion = async (question: QuestionView, body: { choice?: string; text?: string }, options: ActionOptions = {}): Promise<ActionResult<QuestionView>> => {
     if (isDemoMode) return { status: 'done', data: demoDecide(question, teamMemberId ?? null, body) };
-    const restore = options.optimistic === false ? null : removeOpenQuestion(false, question.id);
+    const mode = options.optimistic ?? true;
+    const handles = mode === false ? null : settleQuestion(decidedView(question, teamMemberId ?? null, body), mode);
     // Live sync refreshes the lists too; the outbox reads them again once it is done (or handled elsewhere).
     const label = question.kind === 'approval' ? (body.choice === 'approve' ? 'Approve' : body.choice === 'reject' ? 'Reject' : 'Answer') : 'Answer';
     const outcome = await enqueue({
@@ -168,7 +195,7 @@ export function createNeedsYouActions(deps: ActionDeps): NeedsYouActions {
       body, tables: QUESTION_TABLES, label, silent: true,
     }).result;
     const result = asResult<QuestionView>(outcome, 'Could not send the answer');
-    if (result.status === 'failed') restore?.();
+    endSettle(handles, result);
     return result;
   };
 
@@ -181,13 +208,14 @@ export function createNeedsYouActions(deps: ActionDeps): NeedsYouActions {
         setReadData(openQuestionsRead(true), (open) => (open ?? []).filter((q) => q.id !== question.id));
         return { status: 'done', data: { ...question, status: 'cancelled' } };
       }
-      const restore = options.optimistic === false ? null : removeOpenQuestion(false, question.id);
+      const mode = options.optimistic ?? true;
+      const handles = mode === false ? null : settleQuestion({ ...question, status: 'cancelled', can_answer: false, can_cancel: false }, mode);
       const outcome = await enqueue({
         kind: QUESTION_OUTBOX_KIND, action: 'cancel', targets: [question.id], url: `/api/workspace/questions/${question.id}/cancel`,
         body: {}, tables: QUESTION_TABLES, label: question.kind === 'approval' ? 'Cancel request' : 'Cancel question', silent: true,
       }).result;
       const result = asResult<QuestionView>(outcome, 'Could not cancel the question');
-      if (result.status === 'failed') restore?.();
+      endSettle(handles, result);
       return result;
     },
     // The store's suggestion writes show at once and go through the outbox:

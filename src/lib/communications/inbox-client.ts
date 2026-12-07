@@ -11,6 +11,7 @@ import { invalidateTables, peekRead, setReadData, type Read } from '@/lib/query-
 import { enqueue, findWaiting, cancel, registerOutboxKind, type OutboxEntry, type OutboxOutcome } from '@/lib/action-outbox';
 import type { InboxAttention } from './inbox-view';
 import type { InboxSenderRule } from './inbox-rules';
+import { patchThreadItems, type PlanItemPatch } from './inbox-optimistic';
 
 /**
  * The browser side of the Inbox: session routes in the app, in-memory
@@ -71,7 +72,7 @@ export const PLAN_ITEMS_BULK_URL = '/api/workspace/inbox/plan-items/bulk';
 export const INBOX_ITEMS_PATCHED_EVENT = 'pm:inbox-items-patched';
 
 export type PlanItemAction = 'accept' | 'dismiss' | 'undo' | 'restore';
-export type PlanItemPatch = Partial<InboxPlanItem> & { id: string };
+export type { PlanItemPatch };
 export interface InboxItemsPatched {
   threadId: string | null;
   items: PlanItemPatch[];
@@ -89,24 +90,8 @@ export function optimisticPlanItem(item: InboxPlanItem, action: PlanItemAction, 
   return { id: item.id, state: item.state === 'dismissed' ? 'pending' : 'accepted' };
 }
 
-/** The thread with these items changed, wherever they show (each email's plan, and the plan it replaced). */
-export function patchThreadItems(detail: InboxThreadDetail, patches: readonly PlanItemPatch[]): InboxThreadDetail {
-  if (!patches.length) return detail;
-  const byId = new Map(patches.map((p) => [p.id, p] as const));
-  let changed = false;
-  const patchItems = (items: InboxPlanItem[]) => items.map((item) => {
-    const next = byId.get(item.id);
-    if (!next) return item;
-    changed = true;
-    return { ...item, ...next };
-  });
-  const messages = detail.messages.map((message) => {
-    if (!message.plan) return message;
-    const plan = { ...message.plan, items: patchItems(message.plan.items), ...(message.plan.earlier ? { earlier: { ...message.plan.earlier, items: patchItems(message.plan.earlier.items) } } : {}) };
-    return { ...message, plan };
-  });
-  return changed ? { ...detail, messages } : detail;
-}
+/** The thread with these items changed, wherever they show (pure, in inbox-optimistic.ts). */
+export { patchThreadItems };
 
 function threadReadOf(threadId: string): Read<InboxThreadDetail> {
   return { key: `inbox-thread:${threadId}`, tables: INBOX_TABLES, load: () => inboxClient(false).threadDetail(threadId) };

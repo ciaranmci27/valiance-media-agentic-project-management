@@ -38,7 +38,7 @@ import {
 import type {
   AgentActivity, BillingForecastItem, ProjectBillingPlan, ProjectBillingRun, ProjectContext, TaskSource, TeamActivity,
 } from '@/lib/types';
-import type { InboxAttention } from '@/lib/communications/inbox-view';
+import { isInboxTab, type InboxAttention } from '@/lib/communications/inbox-view';
 import {
   DEMO_ADMIN_TEAM_MEMBER_ID, demoInitiativeDetail, demoInitiativeEntryViews, demoInitiatives, demoInitiativeView, demoProjects,
   demoTaskTemplateRuns, demoTaskTemplates, demoTeam, demoTemplateDrafts, demoScheduleOccurrences, demoSchedules,
@@ -738,10 +738,23 @@ export interface InboxThreadsQuery {
  */
 export function inboxThreadsRead(query: InboxThreadsQuery, isDemo: boolean): Read<InboxThreadList> {
   return {
-    key: `inbox-threads:${isDemo ? 'demo:' : ''}${query.inboxId ?? ''}:${query.projectId ?? ''}:${query.taskId ?? ''}:${query.tab}:${query.search}`,
+    key: `${inboxThreadsKeyPrefix(isDemo)}${query.inboxId ?? ''}:${query.projectId ?? ''}:${query.taskId ?? ''}:${query.tab}:${query.search}`,
     tables: INBOX_TABLES,
     load: () => inboxClient(isDemo).listThreads({ ...query, limit: INBOX_PAGE_SIZE, offset: 0 }),
   };
+}
+
+/** Every inbox list read starts with this (live and demo kept apart). */
+export function inboxThreadsKeyPrefix(isDemo: boolean): string {
+  return `inbox-threads:${isDemo ? 'demo:' : 'live:'}`;
+}
+
+/** The view an inbox list read is of, from its key (ids hold no colons; the search, last, may). */
+export function inboxThreadsTabOf(key: string, isDemo: boolean): InboxTab | null {
+  const prefix = inboxThreadsKeyPrefix(isDemo);
+  if (!key.startsWith(prefix)) return null;
+  const tab = key.slice(prefix.length).split(':')[3];
+  return isInboxTab(tab) ? tab : null;
 }
 
 /** The inbox's own landing list (all inboxes, every status), or one project's. */

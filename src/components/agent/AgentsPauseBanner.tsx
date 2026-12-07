@@ -5,7 +5,7 @@ import { PauseCircle, PlayCircle } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
+import { invalidateTables, optimistic, setReadData, useRead } from '@/lib/query-cache';
 import { agentsPauseDemoRead, agentsPauseRead } from '@/lib/reads';
 import type { AgentsPauseState } from '@/lib/audit-log';
 import { Button } from '@/components/ui/Button';
@@ -33,9 +33,15 @@ export function useAgentsPause() {
       setConfirming(false);
       return;
     }
+    // The banner and every roster card switch at once; a refusal switches them back.
     setBusy(true);
+    setConfirming(false);
+    const shown: AgentsPauseState = { paused_at: paused ? new Date().toISOString() : null, paused_by: null };
     try {
-      const next = await workspaceApi<AgentsPauseState>('/api/workspace/agents-pause', { method: 'PUT', body: { paused } });
+      const next = await optimistic(
+        { applies: (key) => key === agentsPauseRead.key, apply: (data) => ((data as AgentsPauseState | undefined)?.paused_at ? !paused : paused) ? shown : data },
+        () => workspaceApi<AgentsPauseState>('/api/workspace/agents-pause', { method: 'PUT', body: { paused } }),
+      );
       setReadData(agentsPauseRead, () => next);
       invalidateTables(['business_settings']);
       toast('success', paused ? 'Every agent is paused' : 'Agents are working again. Ones paused one by one stay paused.');
@@ -43,7 +49,6 @@ export function useAgentsPause() {
       toast('error', error instanceof Error ? error.message : 'Could not change it. Try again.');
     } finally {
       setBusy(false);
-      setConfirming(false);
     }
   };
 

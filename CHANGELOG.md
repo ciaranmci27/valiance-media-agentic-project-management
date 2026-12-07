@@ -9,6 +9,11 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.101 (2026-12-07)
+
+### Changed
+- **Inbox and agent decisions show at once.** Mark handled, send back, send to agent, move to Inbox, answering or approving an agent's question, pausing or retiring agents, confirming a project and linking a task now update the list, the thread and every badge and count on the click; the save runs behind it. If it fails, the screen goes back and a message says what failed.
+
 ## 2.0.100 (2026-12-07)
 
 ### Added

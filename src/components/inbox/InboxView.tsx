@@ -21,7 +21,7 @@ import { Tooltip } from '@/components/ui/Tooltip';
 import { ThreadView } from './ThreadView';
 import type { InboxLatestCode, InboxThreadList } from '@/lib/communications/inbox-types';
 import { INBOX_PAGE_SIZE, inboxThreadRead, inboxThreadsRead, useIntent } from '@/lib/reads';
-import { loadRead, peekRead, setReadData, warmRead, warmReads } from '@/lib/query-cache';
+import { answerSeq, beginSeq, loadRead, peekReadBase, setReadData, useOptimisticVersion, warmRead, warmReads, withOptimistic } from '@/lib/query-cache';
 import { SenderRulesManager } from './SenderRulesManager';
 import { InboxEmptyState } from './InboxEmptyState';
 import { useInboxUpdates } from './use-inbox-updates';
@@ -100,12 +100,15 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   const [urlReady, setUrlReady] = useState(embedded);
 
   const [inboxes, setInboxes] = useState<InboxSummary[]>([]);
-  const [threads, setThreads] = useState<InboxThreadSummary[]>([]);
-  const [counts, setCounts] = useState<InboxTabCounts | null>(null);
+  // What the server answered, page by page; what shows is it with the person's own changes on their way laid over it (below).
+  const [loadedThreads, setThreads] = useState<InboxThreadSummary[]>([]);
+  const [loadedCounts, setCounts] = useState<InboxTabCounts | null>(null);
   const [latestCode, setLatestCode] = useState<InboxLatestCode | null>(null);
   /** A personal inbox is listed and Owners may read personal inboxes: one quiet line says so. */
   const [ownersReadPersonal, setOwnersReadPersonal] = useState(false);
-  const [total, setTotal] = useState(0);
+  const [loadedTotal, setTotal] = useState(0);
+  // When the list was read (its oldest page): changes whose write was in before then are already in it.
+  const [listSeq, setListSeq] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
@@ -118,8 +121,8 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   /** A page asked for but not yet shown: a refresh that overtakes it fetches it too. */
   const pendingPageRef = useRef(0);
   useEffect(() => {
-    shownRef.current = threads.length;
-  }, [threads.length]);
+    shownRef.current = loadedThreads.length;
+  }, [loadedThreads.length]);
 
   const lockedProject = projectId ?? null;
   const activeProject = lockedProject ?? (projectFilter || null);
@@ -191,7 +194,8 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     // at once and refreshes behind itself instead of showing the skeleton.
     const firstPage = inboxThreadsRead(
       { inboxId: inboxId || null, projectId: activeProject, taskId: taskFilter || null, tab, search }, isDemoMode);
-    const show = (data: InboxThreadList, append: boolean) => {
+    const show = (data: InboxThreadList, append: boolean, seq: number | undefined) => {
+      setListSeq((current) => (append && current !== undefined && seq !== undefined ? Math.min(current, seq) : append ? current ?? seq : seq));
       setInboxes(data.inboxes);
       setThreads((current) => (append ? [...current, ...data.threads.filter((t) => !current.some((c) => c.id === t.id))] : data.threads));
       setCounts(data.counts);
@@ -202,9 +206,9 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
       setError('');
     };
     if (options.mode === 'reset') {
-      const cached = peekRead(firstPage);
+      const cached = peekReadBase(firstPage);
       if (cached) {
-        show(cached, false);
+        show(cached, false, answerSeq(cached));
         setLoading(false);
         options = { mode: 'refresh' };
       }
@@ -220,7 +224,10 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
       const limit = options.mode === 'refresh' ? Math.min(Math.max(PAGE_SIZE, shownRef.current + pendingPageRef.current), MAX_REFRESH) : PAGE_SIZE;
       // The first page goes through the cache, so a warm in flight (or a
       // second mount in dev) shares one request; longer lists read directly.
-      const data = options.mode !== 'append' && limit === PAGE_SIZE
+      const direct = !(options.mode !== 'append' && limit === PAGE_SIZE);
+      // A page read outside the cache notes when its request started.
+      const startedAt = direct ? beginSeq() : undefined;
+      const data = !direct
         ? await loadRead(firstPage, { force })
         : await client.listThreads({
           inboxId: inboxId || null,
@@ -232,7 +239,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
           offset: options.mode === 'append' ? options.offset : 0,
         });
       if (requestRef.current !== requestId) return;
-      show(data, options.mode === 'append');
+      show(data, options.mode === 'append', startedAt ?? answerSeq(data));
       if (options.mode !== 'append') setReadData(firstPage, () => data);
     } catch (err) {
       if (requestRef.current !== requestId) return;
@@ -270,6 +277,18 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
 
   // Live updates, one source: realtime and actions both fire the inbox event.
   useInboxUpdates(() => { void load({ mode: 'refresh' }); });
+
+  // A thread acted on (Mark handled, Send back, an answer) moves here in the
+  // same frame, on this list's own copy and every page of it, as on every
+  // cached read (query-cache.ts optimistic changes).
+  const optimisticVersion = useOptimisticVersion();
+  const listKey = inboxThreadsRead({ inboxId: inboxId || null, projectId: activeProject, taskId: taskFilter || null, tab, search }, isDemoMode).key;
+  const shownList = useMemo(() => withOptimistic<InboxThreadList>(listKey, {
+    inboxes: [], threads: loadedThreads, counts: loadedCounts ?? ({} as InboxTabCounts), total: loadedTotal, latest_code: null,
+  }, listSeq), [listKey, loadedThreads, loadedCounts, loadedTotal, listSeq, optimisticVersion]); // eslint-disable-line react-hooks/exhaustive-deps -- optimisticVersion: a change laid on or taken off
+  const threads = shownList.threads;
+  const counts = loadedCounts ? shownList.counts : null;
+  const total = shownList.total;
   const retry = () => void load(failedRef.current);
 
   const projectColor = useCallback((id: string) => projects.find((p) => p.id === id)?.color, [projects]);
@@ -569,7 +588,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
               step={PAGE_SIZE}
               noun="threads"
               className="border-t border-white/[0.06]"
-              onMore={() => { if (!loadingMore) void load({ mode: 'append', offset: threads.length }); }}
+              onMore={() => { if (!loadingMore) void load({ mode: 'append', offset: loadedThreads.length }); }}
             />
             {threads.length >= total && filteredNote}
           </>

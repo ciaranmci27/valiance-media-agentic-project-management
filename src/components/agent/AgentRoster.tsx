@@ -7,7 +7,8 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
-import { useRead } from '@/lib/query-cache';
+import { beginSeq, useOptimisticVersion, useRead, withOptimistic } from '@/lib/query-cache';
+import { TEAM_KEY } from '@/lib/agent-optimistic';
 import { agentRolesRead, agentsListRead, agentsPauseDemoRead, agentsPauseRead, agentTemplatesRead, runningAgentRunsRead, useAgentWarmer } from '@/lib/reads';
 import { useRemembered } from '@/lib/use-remembered';
 import { useAgentHealth } from '@/lib/use-agent-health';
@@ -59,7 +60,14 @@ const PAGE = 24;
 const PROJECT_IDS_CAP = 50;
 
 export function useAgentRoster(): { entries: RosterEntry[]; ready: boolean } {
-  const { team, agentActivity, tasks, projects } = useApp();
+  const { team: storeTeam, agentActivity, tasks, projects } = useApp();
+  // A pause or retire made here shows on its card at once, before realtime brings the row.
+  const optimisticVersion = useOptimisticVersion();
+  // The team is stamped when it arrives: a change whose write was in before then is already in it (the realtime row).
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- storeTeam: a new team array is a new arrival to stamp
+  const teamSeq = useMemo(() => beginSeq(), [storeTeam]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- optimisticVersion: a change laid on or taken off
+  const team = useMemo(() => withOptimistic(TEAM_KEY, storeTeam, teamSeq), [storeTeam, teamSeq, optimisticVersion]);
   const { isDemoMode } = useDemo();
   const health = useAgentHealth();
   const running = useRead(runningAgentRunsRead(isDemoMode));

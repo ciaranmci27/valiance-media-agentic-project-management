@@ -3,7 +3,7 @@
 import { Pill } from '@/components/ui/Pill';
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { loadRead, peekRead, setReadData } from '@/lib/query-cache';
+import { answerSeq, loadRead, peekReadBase, setReadData, useOptimisticVersion, withOptimistic } from '@/lib/query-cache';
 import { inboxThreadRead } from '@/lib/reads';
 import { appLocale } from '@/lib/region';
 import Link from 'next/link';
@@ -21,7 +21,7 @@ import { Tooltip } from '@/components/ui/Tooltip';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { copyText } from '@/lib/task-copy';
 import { toast } from '@/components/ui/Toast';
-import { actOnPlanItems, announceInboxChange, inboxClient, INBOX_ITEMS_PATCHED_EVENT, INBOX_PLAN_KIND, patchThreadItems, type InboxItemsPatched, type PlanItemPatch } from '@/lib/communications/inbox-client';
+import { actOnPlanItems, announceInboxChange, inboxClient, INBOX_ITEMS_PATCHED_EVENT, INBOX_PLAN_KIND, optimisticPlanItem, patchThreadItems, type InboxItemsPatched, type PlanItemAction, type PlanItemEdits, type PlanItemPatch } from '@/lib/communications/inbox-client';
 import { enqueue, useOutboxEntries, useOutboxOnline, usePending } from '@/lib/action-outbox';
 import { PendingMark } from '@/components/ui/PendingMark';
 import { SelectionBar, useSelectMode } from '@/components/ui/SelectionBar';
@@ -42,6 +42,8 @@ import { MeetingDetails, meetingNoteLines, SuggestionRow, TranscriptReader, type
 import { DecisionCard } from './DecisionCard';
 import { ThreadAttachmentsDialog, threadAttachments } from './ThreadAttachmentsDialog';
 import { useInboxUpdates } from './use-inbox-updates';
+import { changeThread, startThreadChange } from '@/lib/communications/inbox-actions';
+import type { ThreadChange } from '@/lib/communications/inbox-optimistic';
 import { ICONS } from '@/lib/icons';
 import { PLAN_GROUPS, PLAN_GROUP_WORDS, PROPOSAL_DAYS, planItemKind, type PlanGroup } from '@/lib/communications/plan-item-kinds';
 import { MoveTaskDialog, TaskMoveDialog, canMoveTask, type LostAccessChoice, type MovableTask, type MoveRunner } from '@/components/tasks/MoveTaskDialog';
@@ -185,7 +187,16 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
   const client = useMemo(() => inboxClient(isDemoMode), [isDemoMode]);
   // A thread seen or warmed before (pointing at it in the list) paints at
   // once from the cache; the load below refreshes it behind itself.
-  const [detail, setDetail] = useState<InboxThreadDetail | null>(() => peekRead(inboxThreadRead(threadId, isDemoMode)) ?? null);
+  // The server's answer; what shows is it with the person's own changes still on their way laid over it (query-cache.ts).
+  const [loaded, setDetail] = useState<InboxThreadDetail | null>(() => peekReadBase(inboxThreadRead(threadId, isDemoMode)) ?? null);
+  // When it was read: a change whose write was in before then is already in it, so it is not laid over it again.
+  const [loadedSeq, setLoadedSeq] = useState<number | undefined>(() => answerSeq(loaded));
+  const optimisticVersion = useOptimisticVersion();
+  const detail = useMemo(
+    () => (loaded ? withOptimistic(inboxThreadRead(loaded.id, isDemoMode).key, loaded, loadedSeq) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- optimisticVersion: a change laid on or taken off
+    [loaded, loadedSeq, isDemoMode, optimisticVersion],
+  );
   // Acting on a thread is per inbox: the server says (your own inbox, or one
   // shared with you while you hold triage). The demo, which leaves it out, goes by role.
   const canTriage = detail?.can_triage
@@ -196,8 +207,8 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
   // A rule for every inbox is receiving setup's (inbound_email.setup); anyone else makes one for this thread's inbox.
   const canRuleEveryInbox = hasPermission(access, 'inbound_email.setup');
   useEffect(() => {
-    if (detail) setReadData(inboxThreadRead(detail.id, isDemoMode), () => detail);
-  }, [detail, isDemoMode]);
+    if (loaded) setReadData(inboxThreadRead(loaded.id, isDemoMode), () => loaded);
+  }, [loaded, isDemoMode]);
   // The answer to an Add or a Skip patches its item in place: no thread reload.
   useEffect(() => {
     const onPatched = (event: Event) => {
@@ -220,8 +231,13 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
     }
     return patchThreadItems(detail, patches);
   }, [detail, outbox]);
+  // The thread as shown now (with changes still on their way), for actions that work out their change from it.
+  const shownRef = useRef(shown);
+  useEffect(() => { shownRef.current = shown; });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'handled' | 'send_back' | null>(null);
+  /** The email whose sender check is saving. */
+  const [checking, setChecking] = useState<string | null>(null);
   const [projectDialog, setProjectDialog] = useState(false);
   // A task moved from its receipt, and the agent's tasks offered to follow the thread to a project.
   const [movingTask, setMovingTask] = useState<MovableTask | null>(null);
@@ -283,7 +299,10 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
       // Through the cache: opening joins the warm the list started on hover
       // (or uses its answer); a quiet refresh always reads again.
       const next = await loadRead(inboxThreadRead(threadId, isDemoMode), { force: silent });
-      if (requestRef.current === requestId) setDetail(next);
+      if (requestRef.current === requestId) {
+        setDetail(next);
+        setLoadedSeq(answerSeq(next));
+      }
     } catch (err) {
       if (requestRef.current !== requestId) return;
       const message = err instanceof Error ? err.message : 'Could not load this thread';
@@ -336,44 +355,46 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
     }
   }, [detail, threadId]);
 
+  /**
+   * A change to this thread, at once everywhere (this view, the list and its
+   * counts, the sidebar badge); the write runs behind it, and a failure puts
+   * everything back and says what failed. Every view reads the truth after.
+   */
+  const changeNow = useCallback(async <T,>(change: ThreadChange, write: () => Promise<T>, failed: string): Promise<{ ok: true; value: T } | { ok: false }> => {
+    // From the thread as shown, so a second action before the first returns starts where the first left it.
+    const base = shownRef.current;
+    if (!base || base.id !== threadId) return { ok: false };
+    try {
+      return { ok: true, value: await changeThread(isDemoMode, base, change, write) };
+    } catch (err) {
+      toast('error', err instanceof Error && err.message ? err.message : failed);
+      return { ok: false };
+    }
+  }, [threadId, isDemoMode]);
+  const handledChange = useCallback((): ThreadChange => {
+    const me = team.find((member) => member.id === teamMemberId);
+    return { kind: 'handled', at: new Date().toISOString(), by: me ? { id: me.id, name: me.name } : null };
+  }, [team, teamMemberId]);
+
   // An answer to the agent's question sends the email back to it with the answer.
   // The card shows the answer, and the agent acting on it, the moment it is sent; a failure puts the question back.
   const answerQuestion = useCallback(async (messageId: string, text: string): Promise<boolean> => {
     const me = team.find((member) => member.id === teamMemberId);
     const answer = { text, at: new Date().toISOString(), by: me ? { id: me.id, name: me.name } : null };
-    let before: InboxThreadDetail | null = null;
-    setDetail((current) => {
-      before = current;
-      if (!current) return current;
-      const messages = current.messages.map((m) => (m.id === messageId ? { ...m, answer, status: 'new' as const } : m));
-      // Back with the agent: the thread no longer needs you unless another email still does.
-      const state = current.state === 'needs_you' && !messages.some((m) => m.status === 'needs_human') ? 'new' as const : current.state;
-      return { ...current, messages, state };
-    });
-    // Through the outbox when live: saved first and sent once, so leaving the thread mid-send loses nothing.
-    let failure: string | null = null;
-    if (isDemoMode) {
-      try {
-        await client.answerQuestion(threadId, messageId, text);
-      } catch (err) {
-        failure = err instanceof Error ? err.message : 'Could not send the answer';
-      }
-    } else {
+    // Back with the agent: the thread no longer needs you unless another email still does.
+    const sent = await changeNow({ kind: 'answer', messageId, answer }, async () => {
+      // Through the outbox when live: saved first and sent once, so leaving the thread mid-send loses nothing.
+      if (isDemoMode) return client.answerQuestion(threadId, messageId, text);
       const outcome = await enqueue({
         kind: 'inbox-answer', action: 'answer', targets: [messageId], scope: threadId, url: `/api/workspace/inbox/threads/${threadId}/answer`,
         body: { message_id: messageId, answer: text }, tables: [...INBOX_TABLES], label: 'Answer', silent: true,
       }).result;
-      if (outcome.status === 'failed' || outcome.status === 'cancelled') failure = outcome.status === 'failed' ? outcome.message : 'Could not send the answer';
-    }
-    if (failure) {
-      if (before) setDetail(before);
-      toast('error', failure);
-      return false;
-    }
-    announceInboxChange({ threadId });
-    void load(true);
-    return true;
-  }, [client, threadId, load, team, teamMemberId, isDemoMode]);
+      if (outcome.status === 'failed') throw new Error(outcome.message);
+      if (outcome.status === 'cancelled') throw new Error('Could not send the answer');
+      return outcome;
+    }, 'Could not send the answer');
+    return sent.ok;
+  }, [client, threadId, team, teamMemberId, isDemoMode, changeNow]);
 
   // This thread's session state, starting clean on another thread.
   const ownTrash = useCallback((prev: typeof trashedIn) => (prev.threadId === threadId ? prev : { threadId, tasks: {}, reminders: {}, links: {} }), [threadId]);
@@ -525,17 +546,32 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
     }
     return null;
   }, [detail]);
+  /**
+   * Suggestions acted on through the outbox, with the list row's waiting
+   * count following in the same frame (the card already does): kept once
+   * sent, taken back if refused or cancelled.
+   */
+  const planNow = useCallback((items: InboxPlanItem[], action: PlanItemAction, edits: Record<string, PlanItemEdits> = {}) => {
+    const base = shownRef.current;
+    const handle = base && base.id === threadId
+      ? startThreadChange(isDemoMode, base, { kind: 'plan_items', patches: items.map((item) => optimisticPlanItem(item, action, edits[item.id])) })
+      : null;
+    const sent = actOnPlanItems(threadId, items, action, edits);
+    if (!sent) handle?.rollback();
+    else void sent.result.then((outcome) => (outcome.status === 'done' || outcome.status === 'handled' ? handle?.commit() : handle?.rollback()));
+    return sent;
+  }, [threadId, isDemoMode]);
   // A skip has no row to show it once the settled list is folded: the toast carries its Undo.
   const skipped = useCallback((items: InboxPlanItem[]) => {
     toast('success', items.length === 1 ? 'Skipped' : `Skipped ${items.length}`, {
-      action: { label: 'Undo', onClick: () => { actOnPlanItems(threadId, items.map((item) => ({ ...item, state: 'dismissed' as const })), 'restore'); } },
+      action: { label: 'Undo', onClick: () => { planNow(items.map((item) => ({ ...item, state: 'dismissed' as const })), 'restore'); } },
     });
-  }, [threadId]);
+  }, [planNow]);
   const act = useCallback(async (action: PlanAction, id: string) => {
       const item = action === 'accept' || action === 'dismiss' || action === 'undo' ? itemById(id) : null;
       // Through the outbox: the row changes now, the rest of the card stays live.
       if (item && !isDemoMode) {
-        const sent = actOnPlanItems(threadId, [item], action as 'accept' | 'dismiss' | 'undo');
+        const sent = planNow([item], action as 'accept' | 'dismiss' | 'undo');
         if (action === 'dismiss') skipped([item]);
         if (action === 'undo' && sent) {
           const outcome = await sent.result;
@@ -570,22 +606,16 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
       } finally {
         setPlanPending(null);
       }
-  }, [client, load, threadId, isDemoMode, itemById, skipped]);
+  }, [client, load, threadId, isDemoMode, itemById, skipped, planNow]);
 
   // Nothing to do: every suggestion skipped, the meeting handled and marked.
   const nothingToDo = useCallback(async () => {
+    // The meeting reads as handled at once (here, in the list and on the badge); the line with its Undo follows the answer.
     setBulk('nothing');
-    try {
-      const result = await client.nothingToDo(threadId);
-      setOutcome({ threadId, text: 'Marked nothing to do', dismissed: { skipped: result.skipped, handled: result.handled } });
-      announceInboxChange({ threadId });
-      await load(true);
-    } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'That did not go through');
-    } finally {
-      setBulk(null);
-    }
-  }, [client, threadId, load]);
+    const done = await changeNow(handledChange(), () => client.nothingToDo(threadId), 'That did not go through');
+    if (done.ok) setOutcome({ threadId, text: 'Marked nothing to do', dismissed: { skipped: done.value.skipped, handled: done.value.handled } });
+    setBulk(null);
+  }, [client, threadId, changeNow, handledChange]);
   const undoOutcome = useCallback(async () => {
     if (!outcome || outcome.threadId !== threadId) return;
     setUndoingOutcome(true);
@@ -606,20 +636,20 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
   // One suggestion, added (as it is, or changed first) or skipped: at once, through the outbox.
   // A refused add comes back as the suggestion with the reason and Retry (which sends the same edits).
   const addSuggestion = useCallback(async (item: MeetingSuggestion, edits: SuggestionEdits = {}): Promise<boolean> => {
-    actOnPlanItems(threadId, [item], 'accept', Object.keys(edits).length ? { [item.id]: edits } : {});
+    planNow([item], 'accept', Object.keys(edits).length ? { [item.id]: edits } : {});
     return true;
-  }, [threadId]);
+  }, [planNow]);
   const skipSuggestion = useCallback(async (item: MeetingSuggestion) => {
-    actOnPlanItems(threadId, [item], 'dismiss');
+    planNow([item], 'dismiss');
     skipped([item]);
-  }, [threadId, skipped]);
+  }, [planNow, skipped]);
   // An undo or a skip taken back: the work returns, or the suggestion waits again.
   const restoreItem = useCallback(async (item: InboxPlanItem) => {
-    actOnPlanItems(threadId, [item], 'restore');
-  }, [threadId]);
+    planNow([item], 'restore');
+  }, [planNow]);
   // Add all (or the ones selected), the same for an email and a meeting: one request; each then has its own Undo.
   const addAllIn = useCallback(async (_cardKey: string, items: InboxPlanItem[]) => {
-    const sent = actOnPlanItems(threadId, items, 'accept');
+    const sent = planNow(items, 'accept');
     if (!sent) return;
     const outcome = await sent.result;
     if (outcome.status === 'done' && items.length > 1) {
@@ -627,11 +657,11 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
       const added = results ? results.filter((r) => r.ok).length : items.length;
       if (added) toast('success', `Added ${added}`);
     }
-  }, [threadId]);
+  }, [planNow]);
   const skipAll = useCallback(async (items: InboxPlanItem[]) => {
-    if (!actOnPlanItems(threadId, items, 'dismiss')) return;
+    if (!planNow(items, 'dismiss')) return;
     skipped(items);
-  }, [threadId, skipped]);
+  }, [planNow, skipped]);
   const undoAll = useCallback(async (cardKey: string, messageIds: string[] | null) => {
     setPlanPending(`undo-all:${cardKey}`);
     try {
@@ -732,23 +762,19 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
 
   const agentName = detail?.inbox.handler?.name ?? 'the agent';
   // Done with the thread: the toast says which reply reminders it closed with it.
+  // It reads as handled everywhere at once; the write runs behind it.
   const markHandled = async () => {
-    setBusy('handled');
-    try {
-      const closed = (await client.markHandled(threadId)).closed_reminders ?? [];
-      const short = (title: string) => (title.length > 60 ? `${title.slice(0, 57)}...` : title);
-      toast('success', closed.length === 1 ? `Marked handled, and "${short(closed[0])}" is done`
-        : closed.length > 1 ? `Marked handled, and ${closed.length} reply reminders are done` : 'Marked handled');
-      await load(true);
-      announceInboxChange({ threadId });
-    } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'That did not work');
-    } finally {
-      setBusy(null);
-    }
+    const done = await changeNow(handledChange(), () => client.markHandled(threadId), 'Could not mark it handled');
+    if (!done.ok) return;
+    const closed = done.value.closed_reminders ?? [];
+    const short = (title: string) => (title.length > 60 ? `${title.slice(0, 57)}...` : title);
+    toast('success', closed.length === 1 ? `Marked handled, and "${short(closed[0])}" is done`
+      : closed.length > 1 ? `Marked handled, and ${closed.length} reply reminders are done` : 'Marked handled');
   };
   /** "This is really them" or "Report as fake": acts at once, with Undo on the toast. */
   const senderCheck = async (messageId: string, verdict: 'real' | 'fake' | 'undo') => {
+    // The server works out what the verdict changes: the control shows it is saving until then.
+    setChecking(messageId);
     try {
       await client.senderCheck(threadId, messageId, verdict);
       if (verdict === 'undo') toast('success', 'Undone');
@@ -761,9 +787,16 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
       announceInboxChange({ threadId });
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'That did not work');
+    } finally {
+      setChecking(null);
     }
   };
-  const after = async (action: () => Promise<unknown>, success: string, kind: 'handled' | 'send_back') => {
+  const after = async (action: () => Promise<unknown>, success: string, kind: 'handled' | 'send_back', change?: ThreadChange) => {
+    // A change the browser can work out shows at once; the rest waits for the server.
+    if (change) {
+      if ((await changeNow(change, action, 'That did not work')).ok) toast('success', success);
+      return;
+    }
     setBusy(kind);
     try {
       await action();
@@ -843,23 +876,15 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
     }
   };
   const projectColor = (projectId: string) => projects.find((p) => p.id === projectId)?.color;
+  // Confirming or removing a project shows on the thread and its list row at once.
   const confirmProject = async (project: ThreadProject) => {
-    try {
-      await client.addProject(detail.id, { project_id: project.id });
-      toast('success', `Confirmed ${project.name}`);
-      await refresh();
-      await offerTasksTo(project.id);
-    } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'Could not confirm the project');
-    }
+    if (!(await changeNow({ kind: 'confirm_project', project }, () => client.addProject(detail.id, { project_id: project.id }), 'Could not confirm the project')).ok) return;
+    toast('success', `Confirmed ${project.name}`);
+    await offerTasksTo(project.id);
   };
   const removeProject = async (project: ThreadProject) => {
-    try {
-      await client.removeProject(detail.id, project.id);
+    if ((await changeNow({ kind: 'remove_project', projectId: project.id }, () => client.removeProject(detail.id, project.id), 'Could not remove the project')).ok) {
       toast('success', `Removed ${project.name}`);
-      await refresh();
-    } catch (err) {
-      toast('error', err instanceof Error ? err.message : 'Could not remove the project');
     }
   };
   const multiDay = new Set(detail.messages.map((message) => dayLabel(message.received_at))).size > 1;
@@ -944,7 +969,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
     ...(canManageRules && !isMeeting ? [{ label: 'Filter mail like this', icon: <Filter size={14} aria-hidden="true" />, onClick: () => setRuleFor(latest) }] : []),
     // The newest message's id: the API and pm-tasks read the whole conversation from any of its messages.
     { label: 'Copy thread ID', icon: <Hash size={14} aria-hidden="true" />, onClick: () => void copyText(latest.id, 'Thread ID') },
-    ...(canSendBack ? [{ label: `Send back to ${agentName}`, icon: <CornerUpLeft size={14} aria-hidden="true" />, onClick: () => void after(() => sendBackNow(null), `Sent back to ${agentName}. Waiting for a new plan.`, 'send_back') }] : []),
+    ...(canSendBack ? [{ label: `Send back to ${agentName}`, icon: <CornerUpLeft size={14} aria-hidden="true" />, onClick: () => void after(() => sendBackNow(null), `Sent back to ${agentName}. Waiting for a new plan.`, 'send_back', { kind: 'send_back', messageId: null }) }] : []),
   ];
   let lastDay = '';
   // The decision the agent waits on, answered inside the reply that asked it. A meeting's card speaks
@@ -1037,12 +1062,9 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
                 canEdit={canTriage && !isDemoMode}
                 onLink={() => setLinkDialog(true)}
                 onUnlink={async (task) => {
-                  try {
-                    await client.unlinkTask(detail.id, task.task_id);
+                  // Gone from the thread and its row's task count at once.
+                  if ((await changeNow({ kind: 'unlink_task', taskId: task.task_id }, () => client.unlinkTask(detail.id, task.task_id), 'Could not unlink the task')).ok) {
                     toast('success', `Unlinked "${task.title ?? 'the task'}"`);
-                    await refresh();
-                  } catch (err) {
-                    toast('error', err instanceof Error ? err.message : 'Could not unlink the task');
                   }
                 }}
               />
@@ -1133,14 +1155,15 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
                   focused={message.id === focusMessageId}
                   viewUrl={isDemoMode ? null : attachmentViewUrl}
                   onPreview={isDemoMode ? undefined : setPreview}
-                  onSendToAgent={canTriage ? () => void after(() => sendBackNow(message.id), `Sent to ${agentName}`, 'send_back') : undefined}
-                  onMoveToInbox={canTriage ? () => void after(() => client.moveToInbox(detail.id, message.id), `Moved to the Inbox. ${agentName} will read it in full.`, 'send_back') : undefined}
+                  onSendToAgent={canTriage ? () => void after(() => sendBackNow(message.id), `Sent to ${agentName}`, 'send_back', { kind: 'send_back', messageId: message.id }) : undefined}
+                  onMoveToInbox={canTriage ? () => void after(() => client.moveToInbox(detail.id, message.id), `Moved to the Inbox. ${agentName} will read it in full.`, 'send_back', { kind: 'send_back', messageId: message.id }) : undefined}
                   onAlwaysFilter={canManageRules ? (address) => void after(() => client.createSenderRule({
                     match_kind: 'address', match_value: address, topic: null, action: 'ignore', reason: 'Pitched more than once.',
                     ...(canRuleEveryInbox ? {} : { scope: 'inbox' as const, inbox_id: detail.inbox.id }),
                   }), `Mail from ${address} goes straight to Filtered from now on.`, 'send_back') : undefined}
                   onRule={canManageRules && message.channel !== 'meeting' ? () => setRuleFor(message) : undefined}
                   onSenderCheck={canTriage && !isDemoMode ? (verdict) => void senderCheck(message.id, verdict) : undefined}
+                  checking={checking === message.id}
                   decision={!isMeeting && asking?.id === message.id ? decisionCard : undefined}
                   inMeetingCard={isMeeting}
                   busy={busy !== null}
@@ -1244,10 +1267,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
             isOpen={linkDialog}
             onClose={() => setLinkDialog(false)}
             detail={detail}
-            onLinked={async () => {
-              setLinkDialog(false);
-              await refresh();
-            }}
+            onLink={(task, relation, write) => changeNow({ kind: 'link_task', messageId: null, task: { ...task, relation } }, write, 'Could not link the task')}
           />
           {ruleFor && (
             <SenderRuleDialog
@@ -1450,9 +1470,11 @@ function EmailText({ text }: { text: string }) {
   );
 }
 
-function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent, onMoveToInbox, onAlwaysFilter, onRule, onSenderCheck, decision, inMeetingCard, onDownload, onPreview, draft, reply }: {
+function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent, onMoveToInbox, onAlwaysFilter, onRule, onSenderCheck, checking, decision, inMeetingCard, onDownload, onPreview, draft, reply }: {
   /** "This is really them" or "Report as fake", for people who may act on the thread. */
   onSenderCheck?: (verdict: 'real' | 'fake' | 'undo') => void;
+  /** Its sender check is saving. */
+  checking?: boolean;
   message: InboxMessage;
   agentName: string;
   focused: boolean;
@@ -1579,7 +1601,7 @@ function MessageCard({ message, agentName, focused, busy, viewUrl, onSendToAgent
           )}
           {recipients && <p className="mt-0.5 truncate text-[11px] text-zinc-400 sm:whitespace-normal sm:break-words">{recipients}</p>}
           {/* The standing is about the outer sender, the one the check was on: a teammate's forward names them. */}
-          {!meetingPackage && <SenderStandingNote trust={message.trust} sender={message.from} onCheck={onSenderCheck} />}
+          {!meetingPackage && <SenderStandingNote trust={message.trust} sender={message.from} onCheck={onSenderCheck} checking={checking} />}
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">
           {reply && (

@@ -1,7 +1,7 @@
 'use client';
 
 import { Pill } from '@/components/ui/Pill';
-import { CircleHelp, MoreHorizontal, Plus, Reply, ShieldAlert, ShieldCheck, Undo2, X, type LucideIcon } from 'lucide-react';
+import { CircleHelp, Loader2, MoreHorizontal, Plus, Reply, ShieldAlert, ShieldCheck, Undo2, X, type LucideIcon } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
@@ -196,10 +196,12 @@ export function messageStanding(trust: InboxMessage['trust']): SenderStanding {
  * (visible on phones too). People who may act on the thread get "This is
  * really them", "Report as fake" and Undo of either (onCheck).
  */
-export function SenderStandingNote({ trust, sender, onCheck }: {
+export function SenderStandingNote({ trust, sender, onCheck, checking = false }: {
   trust: InboxMessage['trust'];
   sender: { name?: string | null; address?: string | null } | null;
   onCheck?: (verdict: 'real' | 'fake' | 'undo') => void;
+  /** A verdict is saving: the menu's place shows the spinner until the server answers. */
+  checking?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const standing = messageStanding(trust);
@@ -215,7 +217,9 @@ export function SenderStandingNote({ trust, sender, onCheck }: {
     : confirmed ? [undo, fake]
       : check?.verdict === 'fake' ? [undo, real]
         : [real, fake];
-  const menu = actions.length > 0 && (
+  const menu = checking ? (
+    <Loader2 size={14} className="mx-0.5 animate-spin text-zinc-400 motion-reduce:animate-none" role="status" aria-label="Saving" />
+  ) : actions.length > 0 && (
     <Tooltip content="Is this really them?">
       <RowActionsMenu
         actions={actions}
