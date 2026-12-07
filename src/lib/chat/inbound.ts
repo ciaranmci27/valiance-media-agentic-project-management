@@ -113,7 +113,7 @@ const refused = (): InboundResult => done({ error: 'Unauthorized' }, 401);
 async function answer(
   service: SupabaseClient,
   ctx: Ctx,
-  inbound: { id: string; conversationId: string; threadId: string | null; replyTo?: string | null },
+  inbound: { id: string | null; conversationId: string; threadId: string | null; replyTo?: string | null },
   text: string,
 ): Promise<void> {
   let externalId: string | null = null;
@@ -382,7 +382,9 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
   const agent = await findPersonalAgent(service, member.id);
   if (!agent) return unrouted(known, CHAT_WORDS.noAssistant);
   // /new or "new topic": a new topic with their assistant, on every channel.
-  if (isNewTopicMessage(parsed.text)) return newTopicFromChat(service, member.id, { id: agent.id, name: agent.name }, 'personal');
+  if (isNewTopicMessage(parsed.text)) {
+    return newTopicFromChat(service, member.id, { id: agent.id, name: agent.name }, 'personal', (words) => answer(service, ctx, { id: null, conversationId: parsed.conversationId, threadId: parsed.threadId }, words));
+  }
   const status = (await statesOf(service, [agent])).get(agent.id)!;
   const alert = alertOf(status);
   const fixer = alert ? await assistantFixer(service, agent.id, { id: member.id, role: member.role }) : 'admin';
@@ -432,12 +434,17 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
  * /new (or "new topic", which Slack lets through) sent alone in a person's own DM: a new topic with that agent
  * (lib/chat/topics.ts). The command itself is never recorded or passed on;
  * the divider posted to this DM (and their other ones) is the answer. With
- * nothing said since the current topic started, nothing happens at all.
+ * nothing said since the current topic started, nothing starts and the DM
+ * hears so once (reply), never silence. Only ever called for a DM.
  */
-async function newTopicFromChat(service: SupabaseClient, memberId: string, agent: { id: string; name: string }, kind: 'personal' | 'company'): Promise<InboundResult> {
+async function newTopicFromChat(
+  service: SupabaseClient, memberId: string, agent: { id: string; name: string }, kind: 'personal' | 'company', reply: (words: string) => Promise<void>,
+): Promise<InboundResult> {
   try {
     const result = await startTopic(service, { memberId, agent, kind });
-    return done(result.started ? { status: 'topic_started', started_at: result.at } : { status: 'ignored', reason: 'topic_empty' });
+    if (result.started) return done({ status: 'topic_started', started_at: result.at });
+    await reply(CHAT_WORDS.topicEmpty);
+    return done({ status: 'ignored', reason: 'topic_empty' });
   } catch (error) {
     if (error instanceof ApiError && (error.details as Record<string, unknown> | undefined)?.reason === 'migration_pending') return done({ status: 'ignored', reason: 'migration_pending' });
     throw error;
@@ -584,7 +591,8 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
   const sender = await senderOf(service, ctx, parsed);
   // /new or "new topic" in a DM from a linked person: a new topic with the agent the DM goes to.
   if (parsed.direct && isNewTopicMessage(parsed.text) && sender.person && decision.kind === 'request' && decision.agent) {
-    return newTopicFromChat(service, sender.person.id, { id: decision.agent.id, name: decision.agent.name }, 'company');
+    return newTopicFromChat(service, sender.person.id, { id: decision.agent.id, name: decision.agent.name }, 'company',
+      (words) => answer(service, ctx, { id: null, conversationId: parsed.conversationId, threadId: parsed.threadId }, words));
   }
 
   // Context: recorded for the mapped agent so it knows what was said, never
@@ -667,20 +675,43 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
  * pending for the poll. A request sent to any endpoint reads notified;
  * context stays context either way. In-app chat (app.ts) delivers through it too.
  */
+/**
+ * Whether any active webhook endpoint could take these events for this
+ * agent: its own, or an assistant setup's (pm.emit_chat_message and
+ * pm.emit_assistant_message match within these). One read; false means
+ * neither would queue anything. A database without the column answers true
+ * (the RPCs decide, as before).
+ */
+async function mayHaveWebhook(service: SupabaseClient, agentId: string, events: string[]): Promise<boolean> {
+  const { data, error } = await service.from('webhook_endpoints').select('id').eq('is_active', true).overlaps('events', events)
+    .or(`member_id.eq.${agentId},and(member_id.is.null,assistant_setup_id.not.is.null)`).limit(1);
+  if (error) return true;
+  return (data ?? []).length > 0;
+}
+
 export async function deliver(service: SupabaseClient, id: string, agentId: string, webhooksOn: boolean, options: { legacy: boolean; request: boolean }): Promise<InboundResult> {
   const waiting = done({ status: options.request ? 'pending' : 'context', id });
   // The message is on the feed already (its insert's trigger): a long-poll open here hears it now, not at the next probe.
   probeNow();
   if (!webhooksOn) return waiting;
+  // No webhook could hear it (an agent on the event feed, the usual case): nothing to build or queue.
+  const events = options.legacy ? ['chat.message', 'assistant.message'] : ['chat.message'];
+  if (!(await mayHaveWebhook(service, agentId, events))) return waiting;
   let emitted = false;
+  // Both payloads are read at once; the events are queued in their usual order.
+  const [legacyPayload, chatPayload] = await Promise.allSettled([
+    options.legacy ? assistantMessagePayload(service, id) : Promise.resolve(null),
+    chatMessagePayload(service, id),
+  ]);
   if (options.legacy) {
-    const payload = await assistantMessagePayload(service, id);
-    const { data, error } = await service.rpc('emit_assistant_message', { p_message_id: id, p_agent_id: agentId, p_data: payload });
+    if (legacyPayload.status === 'rejected') throw legacyPayload.reason;
+    const { data, error } = await service.rpc('emit_assistant_message', { p_message_id: id, p_agent_id: agentId, p_data: legacyPayload.value });
     if (error) console.error(`[chat] could not queue assistant.message for ${id}`, error.code);
     else emitted = data === true;
   }
   try {
-    const payload = await chatMessagePayload(service, id);
+    if (chatPayload.status === 'rejected') throw chatPayload.reason;
+    const payload = chatPayload.value;
     const { data, error } = await service.rpc('emit_chat_message', { p_message_id: id, p_agent_id: agentId, p_data: payload });
     // Before 20261125001100 there is no chat.message: assistant.message alone.
     if (error) {
@@ -809,6 +840,19 @@ export async function managesBudgets(service: SupabaseClient, memberId: string):
   return !error && data === true;
 }
 
+/** What is held for an agent (unrouted, not handled), newest first: one read, usually empty. A bad id holds nothing. */
+export async function heldChatOf(service: SupabaseClient, agentId: string): Promise<Row[]> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agentId)) return [];
+  const { data, error } = await service.from('chat_messages').select('id, created_at')
+    .eq('agent_id', agentId).eq('direction', 'inbound').eq('status', 'unrouted').is('handled_at', null)
+    .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(500);
+  if (error) {
+    if (missingAssistantSchema(error)) return [];
+    throw error;
+  }
+  return (data ?? []) as Row[];
+}
+
 /**
  * Sends an agent what was held for it while it was paused (a personal
  * assistant, by its person or an admin) or while an AI budget that covers it
@@ -819,15 +863,8 @@ export async function managesBudgets(service: SupabaseClient, memberId: string):
  * suspended. Answers how many it sent. Safe to call often: with nothing
  * held it is one read.
  */
-export async function deliverHeldChat(service: SupabaseClient, agentId: string): Promise<number> {
-  const { data, error } = await service.from('chat_messages').select('id, created_at')
-    .eq('agent_id', agentId).eq('direction', 'inbound').eq('status', 'unrouted').is('handled_at', null)
-    .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(500);
-  if (error) {
-    if (missingAssistantSchema(error)) return 0;
-    throw error;
-  }
-  const held = (data ?? []) as Row[];
+export async function deliverHeldChat(service: SupabaseClient, agentId: string, prefetched?: Row[]): Promise<number> {
+  const held = prefetched ?? await heldChatOf(service, agentId);
   if (held.length === 0) return 0;
   const { data: agent } = await service.from('team_members').select('id, status, delegate_of').eq('id', agentId).maybeSingle();
   if (!agent || (agent as Row).status === 'suspended') return 0;

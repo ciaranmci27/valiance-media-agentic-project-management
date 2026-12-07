@@ -16,6 +16,7 @@
  *   npm run -s test:chat-typing
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
@@ -32,7 +33,19 @@ function check(label: string, ok: boolean, detail?: unknown) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- answers are untyped JSON read field by field
 type Loose = any;
 type Answer = { status: number; body: Loose };
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Work a route queues with after() (the working signal): held until
+ * flushAfter, so each call's provider requests are counted with that call
+ * however slowly they run, never with the next one.
+ */
+const afterQueue: (() => unknown)[] = [];
+function installAfter() {
+  const nextServer = createRequire(__filename)('next/server') as { after: (work: () => unknown) => void };
+  nextServer.after = (work) => { afterQueue.push(work); };
+}
+async function flushAfter(): Promise<void> {
+  while (afterQueue.length) await afterQueue.shift()!();
+}
 
 const APP_KEY = 'e'.repeat(64);
 const AGENT_SCOPES = ['notifications.manage_own', 'projects.read', 'tasks.read'];
@@ -94,6 +107,7 @@ async function main() {
   // Every provider call is recorded and answered here; nothing leaves the machine.
   const calls: { url: string; body: Loose; auth: string }[] = [];
   const failing = new Set<string>();
+  installAfter();
   chatHttp.fetch = async (input, init) => {
     const url = String(input);
     const raw = String(init?.body ?? '');
@@ -133,8 +147,8 @@ async function main() {
       const response = await handler(new NextRequest(`http://localhost${path}`, {
         method: 'POST', headers: { 'x-api-key': apiKey, 'content-type': 'application/json' }, body: JSON.stringify(body),
       }), { params: Promise.resolve({ id }) } as never);
-      // The working signal runs after the answer (after(), straight away outside Next): let it finish.
-      await sleep(150);
+      // The working signal runs after the answer (after()): run it to the end before counting.
+      await flushAfter();
       return { status: response.status, body: await response.json() };
     };
     const reason = (answer: Answer) => answer.body?.error?.details?.reason ?? answer.body?.data?.reason;

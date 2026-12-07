@@ -40,7 +40,7 @@ const sameJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JS
  * your messages' status and hold brought up to date, everything unchanged
  * kept as the same object (so a memoized bubble never draws again), and the
  * page itself returned as is when nothing on it changed. A typing-only
- * refresh changes only working_until.
+ * refresh changes only working_until (and working_since).
  */
 export function mergeSince(cached: AppChatThread, since: AppChatThreadSince): AppChatThread {
   const statuses = new Map(since.statuses.map((s) => [s.id, s]));
@@ -77,10 +77,11 @@ export function mergeSince(cached: AppChatThread, since: AppChatThreadSince): Ap
     messages: changed ? messages : cached.messages,
     read_at: since.read_at,
     working_until: since.working_until,
+    working_since: since.working_since ?? null,
     ref_items: newRefs.length ? { ...cached.ref_items, ...since.ref_items } : cached.ref_items,
   };
   const same = next.agent === cached.agent && next.messages === cached.messages && next.read_at === cached.read_at
-    && next.working_until === cached.working_until && next.ref_items === cached.ref_items;
+    && next.working_until === cached.working_until && next.working_since === cached.working_since && next.ref_items === cached.ref_items;
   return same ? cached : next;
 }
 

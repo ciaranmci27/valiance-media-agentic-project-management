@@ -13,6 +13,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_app_chats',
     lead: 'List your chats with AI agents in the app.',
+    progressLabel: 'Listing app chats',
     detail: `Every agent you may write to (your own assistant first, then company agents you may reach), each with its state (ready, working, paused, on_hold, offline, not_responding), the last message with it on any channel, and how many of its answers in the app you have not read; open_agent_id names the chat to open when none is named (the agent you talked to last, else your assistant). ${PEOPLE}`,
     input: z.object({}).strict(),
     permission: 'notifications.manage_own',
@@ -25,7 +26,8 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_app_chat',
     lead: 'Read your conversation with one agent.',
-    detail: `agent_id from list_app_chats. Your messages with it across every channel (the app, and your DMs on Telegram, Slack and Discord), oldest first, each with its provider and status; before (a message id) pages back; around (a message id of yours, from search_app_chat) reads the page around it instead (with has_newer). Each of your messages carries context, refs and quotes (what it quotes, each with your reply tied to it). Also working_until while it works on one of yours, and ref_items (the records the page points at that you can open, by id). since (the time of the newest message you have) answers only what changed: newer messages, has_gap, statuses of your messages of the last day, read_at and working_until. Someone else's assistant reads as missing. ${PEOPLE}`,
+    progressLabel: 'Reading app chat',
+    detail: `agent_id from list_app_chats. Your messages with it across every channel (the app, and your DMs on Telegram, Slack and Discord), oldest first, each with its provider and status; before (a message id) pages back; around (a message id of yours, from search_app_chat) reads the page around it instead (with has_newer). Each of your messages carries context, refs and quotes (what it quotes, each with your reply tied to it). Also working_until while it works on one of yours (working_since: when it started), an agent's answer's steps and worked_ms when stored (stopped: true when you stopped it part way), and ref_items (the records the page points at that you can open, by id). since (the time of the newest message you have) answers only what changed: newer messages, has_gap, statuses of your messages of the last day, read_at and working_until. Someone else's assistant reads as missing. ${PEOPLE}`,
     input: z.object({ agent_id: z.uuid(), before: z.uuid().optional(), around: z.uuid().optional(), since: z.string().max(40).optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
     permission: 'notifications.manage_own',
     peopleOnly: true,
@@ -37,6 +39,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'send_app_chat_message',
     lead: 'Write to your assistant or a company agent, as in the app.',
+    progressLabel: 'Sending app chat message',
     detail: `agent_id from list_app_chats. The agent hears it as any chat message and answers in the app. context names a task (task_id) or project (project_id) you can open that it is about; refs (at most ${APP_CHAT_REFS_MAX}, from list_app_chat_refs) what it points at, each one you can open; quotes (at most ${APP_CHAT_QUOTES_MAX}) parts of messages of this conversation it quotes, each { message_id, excerpt (the quoted words, plain text), note (your reply to it) }, and text is then the general message (422 quote_not_found for words not in that message's text or a reply under one of its own quotes); quote_of (deprecated: use quotes) quotes one whole message. client_id makes a retry the same message. Answers the message and its delivery: sent, held (your assistant is paused), awaiting_approval (its managers were asked first) or not_sent. At most ${APP_CHAT_TEXT_MAX} characters with the replies under quotes; text may be empty when a quote has a reply. ${PEOPLE}`,
     input: z.object({
       agent_id: z.uuid(),
@@ -57,6 +60,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'mark_app_chat_read',
     lead: 'Mark your conversation with an agent read.',
+    progressLabel: 'Marking app chat read',
     detail: `Everything it said up to now is read. seen_only: only note that you have it on screen (answers then stay in the app instead of also going to your linked chat). ${PEOPLE}`,
     input: z.object({ agent_id: z.uuid(), seen_only: z.boolean().optional() }).strict(),
     permission: 'notifications.manage_own',
@@ -70,6 +74,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'start_app_chat_topic',
     lead: 'Start a new topic with an agent, so it starts fresh.',
+    progressLabel: 'Starting app chat topic',
     detail: `agent_id from list_app_chats. From here on the agent reads only what is said after the divider, on every channel (the app and your DMs on Telegram, Slack and Discord), plus anything still open from before (a message it has not answered, held, waiting on approval or claimed, a question it asked you) and what a reply or quote points at; its running summary starts again. Nothing is deleted. The divider shows in the app and is posted once to each of your DMs with it. With nothing said since the current topic started, nothing changes (started false). Answers { started, started_at, message }. ${PEOPLE}`,
     input: z.object({ agent_id: z.uuid() }).strict(),
     permission: 'notifications.manage_own',
@@ -81,8 +86,23 @@ export const APP_CHAT_TOOLS: PmTool[] = [
     request: ({ agent_id }) => ({ params: { id: agent_id }, body: {} }),
   }),
   routeTool({
+    name: 'stop_chat_message',
+    lead: 'Stop an agent\'s answer to a message you sent.',
+    progressLabel: 'Stopping an answer',
+    detail: `message_id is your message (from get_app_chat). While the agent is on it, it stops and keeps what it had written (the app shows Stopped); it is never picked up again. With nobody on it yet, it is not answered. Answers { id, stopped, status, running, stop_requested_at }; stopped false when it was already answered. ${PEOPLE}`,
+    input: z.object({ message_id: z.uuid() }).strict(),
+    permission: 'notifications.manage_own',
+    peopleOnly: true,
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/chat/messages/{id}/stop',
+    idempotent: true,
+    request: ({ message_id }) => ({ params: { id: message_id }, body: {} }),
+  }),
+  routeTool({
     name: 'list_app_chat_topics',
     lead: 'List the topics of your conversation with an agent.',
+    progressLabel: 'Listing app chat topics',
     detail: `agent_id from list_app_chats. Newest first (at most 30): each topic's divider id and time, and the first message after it; current_started_at is where the current topic starts (null: never). Read around a topic with get_app_chat around (the first message's id). ${PEOPLE}`,
     input: z.object({ agent_id: z.uuid() }).strict(),
     permission: 'notifications.manage_own',
@@ -95,6 +115,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'count_unread_app_chat',
     lead: 'Count answers from agents you have not read in the app.',
+    progressLabel: 'Counting unread app chat',
     detail: `Answers { unread, agents }: the total over every agent and which agents they are from. ${PEOPLE}`,
     input: z.object({}).strict(),
     permission: 'notifications.manage_own',
@@ -107,6 +128,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'search_app_chat',
     lead: 'Search your chat messages with agents.',
+    progressLabel: 'Searching app chat',
     detail: `q (at least 2 characters) over what you read in your messages and the answers to them (plain text and your replies under quotes, never a link's address), across agents and channels (agent_id: only with that agent), newest first: results (at most 30), hits (every match's id and time, at most 500) and total. ${PEOPLE}`,
     input: z.object({ q: z.string().min(2).max(100), agent_id: z.uuid().optional() }).strict(),
     permission: 'notifications.manage_own',
@@ -119,6 +141,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_app_chat_refs',
     lead: 'Find things to point a chat message at.',
+    progressLabel: 'Listing app chat refs',
     detail: `Only records you can open. q (1 to 100 characters) finds them by name; left out, your recent ones; ids (comma separated, at most 20) reads those records instead. agent_id (an agent from list_app_chats) adds agent_can_open to each. Pass { kind, id } of each as refs to send_app_chat_message. ${PEOPLE}`,
     input: z.object({ q: z.string().max(100).optional(), agent_id: z.uuid().optional(), ids: z.string().max(800).optional() }).strict(),
     permission: 'notifications.manage_own',
@@ -131,6 +154,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_app_chat_settings',
     lead: 'Read your in-app chat choices.',
+    progressLabel: 'Reading app chat settings',
     detail: `away_forward (answers to what you wrote in the app also go to your linked chat while you are away from the app) and away_channel (the chat app they would go to, or null). ${PEOPLE}`,
     input: z.object({}).strict(),
     permission: 'notifications.manage_own',
@@ -143,6 +167,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_app_chat_settings',
     lead: 'Turn on or off getting answers in your chat app when away.',
+    progressLabel: 'Updating app chat settings',
     detail: `away_forward true or false (409 chat_not_linked to turn it on before you link a chat app). Answers as get_app_chat_settings. ${PEOPLE}`,
     input: z.object({ away_forward: z.boolean() }).strict(),
     permission: 'notifications.manage_own',

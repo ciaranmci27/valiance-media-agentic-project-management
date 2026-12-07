@@ -23,11 +23,18 @@ import { QuoteReaderSheet } from './QuoteReaderSheet';
 import { RefCard } from './RefCard';
 import { openRefRecord, RefPreview } from './RefPreview';
 import { RefIcon } from './RefPicker';
+import { StepsFold, streamedHere } from './StepList';
+import type { LiveStep } from '@/lib/chat/live-stream';
 
 /**
  * One sender's run of messages in a conversation, and each message in it:
  * yours in a bubble on the right in the brand tint; the agent's as plain
  * text across the thread, its avatar once beside the first line of the run.
+ * An answer that streamed its steps shows them first, folded to "Worked
+ * for 14 s · 3 steps" (StepsFold). A saved reply that streamed on this
+ * screen (streamedHere) arrives unfolded and without motion, in the live
+ * row's place. Your message sent while the agent still answers an earlier
+ * one reads Queued.
  * A message shows the files, the quotes it makes (MessageQuotes) with the
  * reply under each, then the general text (an answer as Markdown with ref
  * links), an open question it points at as its card, and, when the answer
@@ -41,7 +48,11 @@ import { RefIcon } from './RefPicker';
  * never draws it again. Callbacks come in one stable object (BubbleActions).
  */
 
-export type ThreadItem = AppChatMessageView & { delivery?: 'sending' | 'failed'; error?: string; sendStatus?: number };
+export type ThreadItem = AppChatMessageView & {
+  delivery?: 'sending' | 'failed'; error?: string; sendStatus?: number;
+  /** On an answer that streamed its steps: the steps summary and how long it worked, stored once at the end. */
+  steps?: LiveStep[] | null; worked_ms?: number | null;
+};
 
 /** What a bubble can ask the thread to do: one object, made once per thread. */
 export interface BubbleActions {
@@ -59,7 +70,7 @@ const BUBBLE_MINE = 'bg-brand-500/[0.22] text-zinc-100 ring-1 ring-inset ring-br
 /** Whether a message's words can be quoted: saved, not a line the app said, with words of its own (its text or a reply under one of its quotes). */
 export const quotable = (message: ThreadItem) => message.from !== 'app' && !message.delivery && quotePlainText(ownWords(message)).length > 0;
 
-export const MessageGroup = memo(function MessageGroup({ from, messages, agent, refs, questions, actions, tabbable, current, flash, pinned }: {
+export const MessageGroup = memo(function MessageGroup({ from, messages, agent, refs, questions, actions, tabbable, current, flash, pinned, queued = null }: {
   from: 'me' | 'agent';
   messages: readonly ThreadItem[];
   agent: AppChatAgent | null;
@@ -75,6 +86,8 @@ export const MessageGroup = memo(function MessageGroup({ from, messages, agent, 
   flash: string | null;
   /** The newest answer, if it is in this group: its row stays shown on a touch screen. */
   pinned: string | null;
+  /** Your message sent while the agent was still answering an earlier one, if it is in this group: it reads Queued. */
+  queued?: string | null;
 }) {
   const mine = from === 'me';
   return (
@@ -97,13 +110,14 @@ export const MessageGroup = memo(function MessageGroup({ from, messages, agent, 
             current={current === message.id}
             flash={flash === message.id}
             pinned={pinned === message.id}
+            queued={queued === message.id}
           />
         ))}
       </div>
     </div>
   );
 }, (a, b) => a.from === b.from && a.agent === b.agent && a.questions === b.questions && a.actions === b.actions
-  && a.tabbable === b.tabbable && a.current === b.current && a.flash === b.flash && a.pinned === b.pinned
+  && a.tabbable === b.tabbable && a.current === b.current && a.flash === b.flash && a.pinned === b.pinned && a.queued === b.queued
   && a.messages.length === b.messages.length && a.messages.every((m, i) => m === b.messages[i])
   && a.messages.every((m) => a.refs.get(m.id) === b.refs.get(m.id)));
 
@@ -131,7 +145,7 @@ const META_ACTION = 'inline-flex items-center gap-1 rounded px-1 font-medium tex
  * clock; not sent reads "Not sent · Retry · Remove" (Edit instead of Retry
  * when the server refused what it says).
  */
-function SendState({ last, onEdit }: { last: ThreadItem; onEdit: (message: ThreadItem) => void }) {
+function SendState({ last, onEdit, queued }: { last: ThreadItem; onEdit: (message: ThreadItem) => void; queued: boolean }) {
   const slow = useSlowSend(last.delivery === 'sending' ? last.at : null);
   // Refused for what it says (a quote no longer there, too long): the reason, and Edit instead of a Retry that would fail the same way.
   const refused = last.delivery === 'failed' && last.error !== APP_CHAT_FILES_GONE && sendFailure(last.sendStatus) === 'edit';
@@ -139,7 +153,7 @@ function SendState({ last, onEdit }: { last: ThreadItem; onEdit: (message: Threa
     : last.delivery === 'failed' ? (last.error === APP_CHAT_FILES_GONE ? `Not sent. ${APP_CHAT_FILES_GONE}.` : refused && last.error ? `Not sent: ${last.error}` : 'Not sent')
       : last.hold === 'approval' ? 'Needs approval'
         : last.status === 'not_sent' ? 'Not sent'
-          : last.status === 'waiting' ? 'Sent'
+          : last.status === 'waiting' ? (queued ? 'Queued' : 'Sent')
             : null;
   if (!slow && !state) return null;
   return (
@@ -178,7 +192,7 @@ const NO_SKIP: ReadonlySet<string> = new Set();
 /** A message this new when it is first drawn arrived while the conversation was open. */
 const FRESH_MS = 15_000;
 
-const MessageBubble = memo(function MessageBubble({ message, mine, first, last, agentName, refs, questions, actions, tabbable, current, flash, pinned }: {
+const MessageBubble = memo(function MessageBubble({ message, mine, first, last, agentName, refs, questions, actions, tabbable, current, flash, pinned, queued }: {
   message: ThreadItem;
   mine: boolean;
   first: boolean;
@@ -191,6 +205,7 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
   current: boolean;
   flash: boolean;
   pinned: boolean;
+  queued: boolean;
 }) {
   const pointsAt = useMemo(() => {
     if (mine) return [];
@@ -201,8 +216,10 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
   const sheet = useActionSheet();
   const longPress = useLongPress(sheet.show);
   const [reading, setReading] = useState(false);
+  // Streamed on this screen: it takes the live row's place as it is, unfolded and without motion.
+  const [streamed] = useState(() => !mine && (streamedHere.has(message.id) || (!!message.reply_to && streamedHere.has(message.reply_to))));
   // Just sent or just arrived (not history on opening): it fades and rises in.
-  const [fresh] = useState(() => Date.now() - Date.parse(message.at) < FRESH_MS);
+  const [fresh] = useState(() => !streamed && Date.now() - Date.parse(message.at) < FRESH_MS);
   // Touch screens: a tap on the message shows or hides its row (a tap on a link, a button or a selection does what it did).
   const [tapped, setTapped] = useState(false);
   const canQuote = quotable(message);
@@ -236,6 +253,8 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
       onClick={onTap}
     >
       {tags.length > 0 && first && <RefTags refs={tags} mine={mine} />}
+      {!mine && message.steps && message.steps.length > 0 && <StepsFold steps={message.steps} workedMs={message.worked_ms} stopped={message.stopped} />}
+      {!mine && message.stopped && !message.steps?.length && <span className="text-xs text-zinc-500">Stopped</span>}
       <MessageFiles messageId={message.delivery ? null : message.id} files={message.attachments} mine={mine} />
       {(message.text || quotes.length > 0 || !message.attachments.length) && (
         <div
@@ -255,7 +274,7 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
             <div data-quotable={canQuote ? '' : undefined} data-search-text="" className={quotes.length ? 'mt-1.5' : ''}>
               {mine
                 ? <ChatMarkdown plain text={legacy.rest} expanded={current} />
-                : <ChatMarkdown text={message.text} refs={refs} skip={questionIds} expanded={current} />}
+                : <ChatMarkdown text={message.text} refs={refs} skip={questionIds} expanded={current || streamed} />}
             </div>
           )}
         </div>
@@ -272,7 +291,7 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
         name={mine ? null : agentName}
         shown={pinned || tapped}
         actions={message.delivery ? null : menu}
-        state={mine && last ? <SendState last={message} onEdit={actions.editFailed} /> : null}
+        state={mine && last ? <SendState last={message} onEdit={actions.editFailed} queued={queued} /> : null}
       />
       {preview && <RefPreview item={preview.item} anchor={preview.anchor} onClose={() => setPreview(null)} />}
       {sheet.open && <ActionSheet text={message.text} actions={menu} onClose={sheet.close} />}

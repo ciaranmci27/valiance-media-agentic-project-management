@@ -461,6 +461,8 @@ export const CHAT_WORDS = {
   agentThroughOrchestrator: (name: string, orchestrator: string) => `${name} takes work through ${orchestrator}. Ask ${orchestrator} instead.`,
   /** A company agent that asks its managers first: they were asked; the next message goes through once one approves. */
   agentAskFirst: (name: string) => `${name} asks its managers before it helps here. I've asked them. Message again once one of them approves.`,
+  /** /new in a person's own DM with nothing said since the current topic started. */
+  topicEmpty: 'Nothing new to start from yet.',
 } as const;
 
 /**

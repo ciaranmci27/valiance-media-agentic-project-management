@@ -15,6 +15,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_asana_import',
     lead: 'See whether Asana is connected and how the import is doing.',
+    progressLabel: 'Reading an asana import',
     detail: 'Answers token { saved, saved_at, unreadable } (never the token), app_key, open_job (the run in progress, or null) and last_job. A person saves the token in Settings > Data (or PUT /api/v1/imports/asana/token with their own key).',
     input: z.object({}).strict(),
     permission: 'data.import',
@@ -25,6 +26,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'preview_asana_import',
     lead: 'List the Asana projects and people the saved token sees.',
+    progressLabel: 'Previewing an asana import',
     detail: 'workspace_id picks the Asana workspace (default the first). Answers workspaces, projects [{ id, name, archived, task_count, imported: no|yes|deleted }] and people [{ id, name, email, member, matched_by }] (matched by the pick made for them, else by email; nobody is invited). Changes nothing. 409 token_missing without a saved token.',
     input: z.object({ workspace_id: asanaId('workspace_id').optional() }).strict(),
     permission: 'data.import',
@@ -35,6 +37,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_asana_import_people',
     lead: 'See who is who for the Asana projects about to be imported.',
+    progressLabel: 'Listing asana import people',
     detail: 'workspace_id and project_ids as for start_asana_import. Answers people [{ id, name, email, tasks, projects, last_import_items, email_match, pick: { member: { id, name } | null (Nobody), set_at } | null }]: everyone with work in those projects whom no teammate\'s email matches, then everyone picked before; matched (how many matched by email), complete (false: Asana\'s time ran out, counts are at least these) and members (who can be picked). Reads Asana only; changes nothing.',
     input: z.object({ workspace_id: asanaId('workspace_id'), project_ids: z.array(asanaId('project_id')).min(1).max(500) }).strict(),
     permission: 'data.import',
@@ -45,6 +48,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_asana_import_person',
     lead: 'Choose who an Asana person is here, for every import.',
+    progressLabel: 'Setting asana import person',
     detail: 'person_id from list_asana_import_people. member_id a teammate (an active person, not an agent; 422 unknown_member otherwise), or null for Nobody: their tasks come in unassigned and their comments say who wrote them. A pick wins over email matching and is used by every later run, wherever the import\'s own values still stand. Nobody is invited. Answers { id, name, email, member, set_at }.',
     input: z.object({ person_id: asanaId('person_id'), member_id: id('member_id').nullable() }).strict(),
     permission: 'data.import',
@@ -56,6 +60,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'clear_asana_import_person',
     lead: "Drop an Asana person's pick, back to matching by email.",
+    progressLabel: 'Clearing asana import person',
     detail: 'person_id from list_asana_import_people. Answers { id, cleared } (false when there was no pick).',
     input: z.object({ person_id: asanaId('person_id') }).strict(),
     permission: 'data.import',
@@ -67,6 +72,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'start_asana_import',
     lead: 'Import chosen Asana projects into the app.',
+    progressLabel: 'Starting an asana import',
     detail: `project_ids from preview_asana_import, in workspace_id. Runs in the background: follow it with get_asana_import_job. ${NEVER} restore_deleted true (default false) imports again, in the chosen projects only, what was imported before and deleted here since; what was deleted stays in Trash. One import at a time (409 import_open).`,
     input: z.object({ workspace_id: asanaId('workspace_id'), project_ids: z.array(asanaId('project_id')).min(1).max(500), restore_deleted: z.boolean().optional() }).strict(),
     permission: 'data.import',
@@ -77,6 +83,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_asana_import_job',
     lead: "Follow an Asana import's progress.",
+    progressLabel: 'Reading an asana import job',
     detail: 'status running, paused, cancelled, finished or failed; progress { projects_done, projects_total, project_name, tasks_seen }; counts { added, updated, present, deleted } per type; failure_count and the first failures; unmatched people; message (what it waits on).',
     input: z.object({ job_id: id('job_id') }).strict(),
     permission: 'data.import',
@@ -87,6 +94,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'pause_asana_import',
     lead: 'Pause an Asana import.',
+    progressLabel: 'Pausing an asana import',
     detail: 'It stops after the step it is on; nothing is lost. Answers the import.',
     input: z.object({ job_id: id('job_id') }).strict(),
     permission: 'data.import',
@@ -98,6 +106,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'resume_asana_import',
     lead: 'Resume a paused Asana import.',
+    progressLabel: 'Resuming an asana import',
     detail: 'It picks up where it stopped. Answers the import.',
     input: z.object({ job_id: id('job_id') }).strict(),
     permission: 'data.import',
@@ -109,6 +118,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'cancel_asana_import',
     lead: 'Cancel an Asana import.',
+    progressLabel: 'Cancelling an asana import',
     detail: 'What it already added stays; a new import adds the rest. Answers the import.',
     input: z.object({ job_id: id('job_id') }).strict(),
     permission: 'data.import',
@@ -121,6 +131,7 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_asana_import_results',
     lead: "Read an Asana import's full results.",
+    progressLabel: 'Reading asana import results',
     detail: 'As get_asana_import_job, with every failure (up to 500) and its reason. As a CSV file: GET /api/v1/imports/asana/jobs/{id}/results?format=csv.',
     input: z.object({ job_id: id('job_id') }).strict(),
     permission: 'data.import',

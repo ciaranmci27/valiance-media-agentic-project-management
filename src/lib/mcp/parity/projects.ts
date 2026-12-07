@@ -24,6 +24,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_project',
     lead: 'Change a project: name, dates, status, people, billing.',
+    progressLabel: 'Updating a project',
     detail: "Only what you send changes. member_ids replaces the people on it (needs project_members.manage; agents go through set_project_agent). Billing fields (hourly_rate, budget_type, budget_value, billing_address, billing_email, tax_rate, client_time_billing) need billing.manage and the agent's working setup (autonomous_enabled, repo_path, branches, caps) agents.manage: without them those fields are left alone and meta.ignored_fields names each with the permission it needs. A budget change is kept in the project's budget history, as the app does.",
     input: z.object({
       project_id: id('project_id'),
@@ -60,6 +61,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'archive_project',
     lead: 'Archive a finished project.',
+    progressLabel: 'Archiving a project',
     detail: 'Hidden from active lists, still readable; nothing is deleted. unarchive_project brings it back to the lists. To delete it, delete_project moves it to Trash.',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'projects.manage',
@@ -71,6 +73,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'unarchive_project',
     lead: 'Bring an archived project back to the lists.',
+    progressLabel: 'Unarchiving a project',
     detail: 'Clears archived_at. Answers { archived: false }.',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'projects.manage',
@@ -84,6 +87,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_project_goal',
     lead: 'Add a goal to a project.',
+    progressLabel: 'Creating a project goal',
     detail: 'title, and optionally description, target_date and status (active by default). Tasks point at it with project_goal_id.',
     input: z.object({
       project_id: id('project_id'),
@@ -101,6 +105,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_project_goal',
     lead: "Change a project goal's title, date or status.",
+    progressLabel: 'Updating a project goal',
     detail: 'Only what you send changes. status achieved, paused or abandoned closes it; active opens it again.',
     input: z.object({
       project_id: id('project_id'),
@@ -118,6 +123,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'archive_project_goal',
     lead: 'Archive a project goal.',
+    progressLabel: 'Archiving a project goal',
     detail: 'It leaves the goal lists; tasks keep their link. Answers { archived: true }.',
     input: z.object({ project_id: id('project_id'), goal_id: id('goal_id') }).strict(),
     permission: 'goals.manage',
@@ -130,6 +136,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_context',
     lead: "Read one scope's brief, section by section.",
+    progressLabel: 'Listing context',
     detail: "scope_type workspace, group, project, agent, member or initiative, and scope_id (left out for the workspace). Each section's first page, pinned first then newest; section with offset and limit pages one section. Who reads which scope follows the app (a person's memory: only them and their own assistant). To search, use search_context.",
     input: z.object({
       scope_type: CONTEXT_SCOPE,
@@ -146,6 +153,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_context_entry',
     lead: 'Edit, pin, move or mark checked a brief entry.',
+    progressLabel: 'Updating a context entry',
     detail: "Any scope you may write, as the Brief tab: content, section (move it), pinned, and checked true to confirm an entry an agent wrote (Written by an agent clears; a person's key only makes sense here). 404 for an entry you cannot read.",
     input: z.object({
       entry_id: id('entry_id'),
@@ -162,6 +170,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'archive_context_entry',
     lead: 'Remove a brief entry.',
+    progressLabel: 'Archiving a context entry',
     detail: "Archived (kept, out of every brief), or deleted from a person's memory, which is theirs. Answers { id, deleted, archived }.",
     input: z.object({ entry_id: id('entry_id') }).strict(),
     permission: [...API_ENDPOINT_PERMISSIONS],
@@ -174,6 +183,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_project_contacts',
     lead: "List a project's contacts and their roles.",
+    progressLabel: 'Listing project contacts',
     detail: 'Each link: the contact, its role (custom_role when role is custom) and whether it is the primary client. Oldest first, paged.',
     input: z.object({ project_id: id('project_id'), page, limit: limit(25) }).strict(),
     permission: 'contacts.read',
@@ -184,6 +194,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'link_project_contact',
     lead: 'Link a contact to a project with a role.',
+    progressLabel: 'Linking a project contact',
     detail: 'role such as client, stakeholder or custom (then custom_role); is_primary_client marks the one the portal and invoices address. Find contacts with list_contacts.',
     input: z.object({
       project_id: id('project_id'),
@@ -201,6 +212,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_project_contact',
     lead: "Change a contact's role on a project.",
+    progressLabel: 'Updating a project contact',
     detail: 'role, custom_role, or is_primary_client.',
     input: z.object({
       project_id: id('project_id'),
@@ -217,6 +229,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'unlink_project_contact',
     lead: 'Take a contact off a project.',
+    progressLabel: 'Unlinking a project contact',
     detail: 'The contact itself stays in Contacts.',
     input: z.object({ project_id: id('project_id'), contact_id: id('contact_id') }).strict(),
     permission: 'contacts.manage',
@@ -229,6 +242,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_entity_files',
     lead: 'List the files on a project, lead or contact.',
+    progressLabel: 'Listing entity files',
     detail: 'entity_type project, lead or contact and its entity_id; visibility internal or external (shown to the client). Each with a download_url that lasts an hour. Newest first, paged. Upload over REST (POST /api/v1/entity-files).',
     input: z.object({
       entity_type: ENTITY_TYPE,
@@ -244,6 +258,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_entity_file',
     lead: 'Read one project, lead or contact file.',
+    progressLabel: 'Reading an entity file',
     detail: 'Its name, visibility, size and a download_url that lasts an hour.',
     input: z.object({ file_id: id('file_id') }).strict(),
     permission: 'files.read',
@@ -254,6 +269,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_entity_file',
     lead: 'Rename a file or change who can see it.',
+    progressLabel: 'Updating an entity file',
     detail: 'name, or visibility internal (the team) or external (the client portal too).',
     input: z.object({
       file_id: id('file_id'),
@@ -270,6 +286,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_portal_settings',
     lead: "Read a project's client portal settings.",
+    progressLabel: 'Reading portal settings',
     detail: 'Whether it is on, the welcome message, accent color, which sections show and their order. The link token and PIN are never shown here (has_pin says whether one is set).',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'portal.read',
@@ -281,6 +298,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_portal_settings',
     lead: "Change a project's client portal settings.",
+    progressLabel: 'Updating portal settings',
     detail: 'enabled, welcome_message, accent_color, the show_* switches and section_order. The PIN is set in the app or over REST, never through a tool. What a client sees changes at once.',
     input: z.object({
       project_id: id('project_id'),
@@ -302,6 +320,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_portal_updates',
     lead: "List the updates on a project's client portal.",
+    progressLabel: 'Listing portal updates',
     detail: 'Newest first, pinned first, paged: title, content, update_type and when.',
     input: z.object({ project_id: id('project_id'), page, limit: limit(25) }).strict(),
     permission: 'portal.read',
@@ -312,6 +331,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'post_portal_update',
     lead: "Post an update to a project's client portal.",
+    progressLabel: 'Posting portal update',
     detail: 'The client sees it at once in their portal: write it for them. title, content and update_type (general, milestone, deliverable or note).',
     input: z.object({
       project_id: id('project_id'),
@@ -328,6 +348,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_portal_update',
     lead: 'Edit or pin a client portal update.',
+    progressLabel: 'Updating a portal update',
     detail: 'title, content, update_type or pinned. The client sees the change at once.',
     input: z.object({
       project_id: id('project_id'),
@@ -346,6 +367,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'share_credential',
     lead: 'Choose who a project credential is shared with.',
+    progressLabel: 'Sharing a credential',
     detail: 'As Share on a credential: member_ids is the whole list afterwards (each a member of the project; [] shares it with nobody). Never reads or answers a value. A person\'s own API key only (a connected AI tool never carries credentials.manage): an agent never changes who sees a secret. Answers { credential_id, member_ids }.',
     input: z.object({
       project_id: id('project_id'),

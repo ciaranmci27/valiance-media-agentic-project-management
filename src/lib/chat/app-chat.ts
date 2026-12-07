@@ -1,3 +1,4 @@
+import type { ChatStep } from './steps';
 import { z } from 'zod';
 import { appChatFilesSchema, type AppChatFileView } from './app-files-shared';
 
@@ -288,6 +289,11 @@ export interface AppChatMessageView {
   client_id: string | null;
   /** Files with the message: kind, name, mime_type, size and url (a signed link for an hour, or the person's file route). */
   attachments: AppChatFileView[];
+  /** An agent's saved answer (live chat): the steps it took, newest 30, and how long it worked; null when not stored. Left out on a database without them. */
+  steps?: ChatStep[] | null;
+  worked_ms?: number | null;
+  /** An agent's saved answer (live chat): true when the person stopped it part way; these are the words it had written. Left out on a database without it. */
+  stopped?: boolean;
 }
 
 /** A person's timeline with one agent. */
@@ -299,6 +305,8 @@ export interface AppChatThread {
   read_at: string | null;
   /** The agent is working on one of your messages right now (it claimed it, or shows typing), until then. */
   working_until: string | null;
+  /** When it took the lease it is working under (null when it only shows typing): the Thinking row counts from it. */
+  working_since: string | null;
   /** Example questions to start with (the agent's template examples, else by its kind). */
   examples: string[];
   /** Every record this page's messages point at (links and bare ids in their text) that you can open, by id: no per-message lookups. */
@@ -320,6 +328,8 @@ export interface AppChatThreadSince {
   statuses: Pick<AppChatMessageView, 'id' | 'status' | 'hold'>[];
   read_at: string | null;
   working_until: string | null;
+  /** As on the full page. */
+  working_since: string | null;
   /** The records the new messages point at, as on the full page. */
   ref_items: Record<string, AppChatRefItem>;
 }

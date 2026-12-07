@@ -338,6 +338,16 @@ async function main() {
     const dmSearch = await call(searchRoute.GET, 'GET', '/api/v1/chat/app/search?q=40k', s.keys.ana);
     check('search: finds the company DM answer', (dmSearch.body?.data?.results ?? []).some((r: Loose) => r.message.text === 'DM answer: about 40k'), dmSearch.body);
 
+    // A send that fails never asks the managers; a company agent that cannot act for people refuses before anything else.
+    const asks = async () => (await s.q("SELECT count(*)::int AS n FROM pm.questions"))[0].n;
+    const asksBefore = await asks();
+    const emptyToLedger = await send(s.keys.ana, { agent_id: s.ledger, text: '' });
+    const badFileToLedger = await send(s.keys.ana, { agent_id: s.ledger, text: 'With a file', files: [{ upload_id: randomUUID(), name: 'missing.pdf' }] });
+    check('ask first: an empty message or a missing file is refused without asking the managers', emptyToLedger.status === 422 && badFileToLedger.status >= 400
+      && (await asks()) === asksBefore, { empty: emptyToLedger.status, badFile: badFileToLedger.body, asks: (await asks()) - asksBefore });
+    const plainWithBadRef = await send(s.keys.ana, { agent_id: s.plain, text: 'About this', refs: [{ kind: 'task', id: s.hiddenTask }] });
+    check('refused: an agent that may not act for people answers agent_cannot_act_for before a ref is checked', reason(plainWithBadRef) === 'agent_cannot_act_for', plainWithBadRef.body);
+
     // Ask first: the message waits on the managers, and is no proof for acting for her.
     const toLedger = await send(s.keys.ana, { agent_id: s.ledger, text: 'Can you book the invoice?' });
     check('ask first: writing to Ledger Bot asks its managers (awaiting_approval)', toLedger.status === 201 && toLedger.body.data.delivery === 'awaiting_approval', toLedger.body);

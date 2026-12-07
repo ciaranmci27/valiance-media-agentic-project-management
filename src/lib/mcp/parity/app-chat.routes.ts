@@ -9,6 +9,7 @@ import * as appUnread from '@/app/api/v1/chat/app/unread/route';
 import * as appSearch from '@/app/api/v1/chat/app/search/route';
 import * as appSettings from '@/app/api/v1/chat/app/settings/route';
 import * as appRefs from '@/app/api/v1/chat/app/refs/route';
+import * as messageStop from '@/app/api/v1/chat/messages/[id]/stop/route';
 
 /** In-app chat: the v1 route module behind each tool path (routes.ts merges these). */
 export const APP_CHAT_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unknown>>> = {
@@ -21,4 +22,5 @@ export const APP_CHAT_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, u
   '/api/v1/chat/app/search': appSearch,
   '/api/v1/chat/app/settings': appSettings,
   '/api/v1/chat/app/refs': appRefs,
+  '/api/v1/chat/messages/{id}/stop': messageStop,
 };

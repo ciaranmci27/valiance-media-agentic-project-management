@@ -18,6 +18,14 @@
   padding-top: 4px;
   margin-top: -4px;
 }
+/*
+ * The newest groups are where messages arrive and where a streamed answer is
+ * swapped for its saved row: drawn at once, so a new group never shows for a
+ * frame at the 120px placeholder (a jump at the swap).
+ */
+.chat-group:nth-last-child(-n + 3) {
+  content-visibility: visible;
+}
 
 /* A name not known yet: a quiet bar the width of a short name, never the raw id. */
 .chat-ref-pending {

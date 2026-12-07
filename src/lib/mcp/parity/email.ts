@@ -20,6 +20,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_email_inboxes',
     lead: 'List the email inboxes and the relay domain.',
+    progressLabel: 'Listing email inboxes',
     detail: `Shared inboxes in full (address, routing address, handler, who reads it, defaults, verified_at), personal inboxes by health only (Owners only: owner, on or off, counts), relay_domain and owners_read_personal. ${MANAGE}`,
     input: z.object({}).strict(),
     permission: ['inbound_email.manage', 'inbound_email.read'],
@@ -30,6 +31,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_email_inbox',
     lead: 'Make a shared email inbox.',
+    progressLabel: 'Creating an email inbox',
     detail: `Send the whole form, as Settings does: name, address, routing_local_part and routing_domain (empty takes the address's local part and the relay domain), handler_member_id (its agent, or null), enabled, retention_days, max_attachment_mb, agent_readable_types, summary_interval_minutes, filter_auto_mail, access_member_ids (who else reads it); handlers, defaults, aliases, triage_mode and auto_apply (Apply automatically, I can undo; off by default) are optional. Who gets its decisions is an Owner's choice; auto_apply is a person's, never an agent's (403 people_only). ${MANAGE}`,
     input: inboxSettingsSchema,
     permission: 'inbound_email.manage',
@@ -40,6 +42,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_email_inbox',
     lead: 'Change a shared email inbox; send the whole form.',
+    progressLabel: 'Updating an email inbox',
     detail: `The same fields as create_email_inbox, all of them (read it with list_email_inboxes and send it back changed); optional ones left out stay as they are. A new routing address clears verified_at, so its forwarder is verified again. Inboxes are never deleted: enabled false turns one off. ${MANAGE}`,
     input: inboxSettingsSchema.extend({ inbox_id: inboxId }).strict(),
     permission: 'inbound_email.manage',
@@ -51,6 +54,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_personal_inbox_on',
     lead: "Turn someone's personal inbox off or on.",
+    progressLabel: 'Setting personal inbox on',
     detail: `When someone leaves, say; an Owner's key only (403 owner_only). Nothing else about it changes and its mail is never read; only its owner changes it otherwise. A shared inbox answers 409 (use update_email_inbox). ${MANAGE}`,
     input: z.object({ inbox_id: inboxId, enabled: z.boolean() }).strict(),
     permission: 'inbound_email.manage',
@@ -62,6 +66,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_owners_read_personal_inboxes',
     lead: 'Allow or stop Owners reading personal inboxes.',
+    progressLabel: 'Setting owners read personal inboxes',
     detail: 'Settings > Email, Personal inboxes: owners_read_personal true lets Owners (and whoever manages inboxes) read people\'s personal inboxes; false keeps them to their owners and whom they share with. An Owner\'s own API key only (a connected AI tool never carries inbound_email.manage), never an agent. Answers { owners_read_personal }.',
     input: z.object({ owners_read_personal: z.boolean() }).strict(),
     permission: 'inbound_email.manage',
@@ -73,6 +78,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'check_email_mx',
     lead: 'Check whether a domain has an MX record.',
+    progressLabel: 'Checking email mx',
     detail: `A live DNS lookup, never cached: { domain, found, records: [{ exchange, priority }], error }. Use it on a routing domain before pointing inboxes at it. ${MANAGE}`,
     input: z.object({ domain: z.string().trim().min(3).max(253) }).strict(),
     permission: ['inbound_email.manage', 'inbound_email.read', 'inbound_email.setup'],
@@ -83,6 +89,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_email_relay_domain',
     lead: 'Set the routing domain for new inboxes.',
+    progressLabel: 'Setting email relay domain',
     detail: 'The default routing domain (like relay.yourdomain.com) new inboxes and addresses take; existing inboxes keep theirs. Needs inbound_email.setup (setting up receiving mail: Owners by default), as Settings > Email > Mail server.',
     input: z.object({ domain: z.string().trim().min(3).max(253) }).strict(),
     permission: 'inbound_email.setup',
@@ -96,6 +103,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_email_inbox_members',
     lead: "List a shared inbox's members and their roles.",
+    progressLabel: 'Listing email inbox members',
     detail: `People (and agents) and groups in a shared inbox, each a member (reads it) or a handler (also acts on its mail); is_primary marks the main handler, added_by_update someone added so nobody lost access. For whoever manages shared inboxes, and for its own members. Answers { inbox_id, members }.`,
     input: z.object({ inbox_id: inboxId }).strict(),
     permission: ['inbound_email.manage', 'inbound_email.read'],
@@ -106,6 +114,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_email_inbox_member',
     lead: 'Add someone to a shared inbox, or change their role.',
+    progressLabel: 'Setting email inbox member',
     detail: `One of member_id (a person or agent) or group_id, and role: member (reads it) or handler (also triages and acts on its mail). Managing shared inboxes is not reading them: only an Owner adds themselves (403 self_add; use add_me_to_email_inbox). A personal inbox is 409. Answers { inbox_id, members }. ${MANAGE}`,
     input: z.object({
       inbox_id: inboxId,
@@ -122,6 +131,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_email_inbox_member',
     lead: 'Take someone out of a shared inbox.',
+    progressLabel: 'Removing an email inbox member',
     detail: `By the person's (or agent's) or group's id: they stop reading and handling it. Answers { inbox_id, members }. ${MANAGE}`,
     input: z.object({ inbox_id: inboxId, member_or_group_id: id('member_or_group_id') }).strict(),
     permission: 'inbound_email.manage',
@@ -133,6 +143,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_me_to_email_inbox',
     lead: 'Add yourself (an Owner) to a shared inbox.',
+    progressLabel: 'Joining an email inbox',
     detail: `Owners only: managing shared inboxes does not read them, so an Owner joins one in a click to read it (a handler stays one). Anyone else is 403 self_add: ask an Owner. Answers { inbox_id, members }. ${MANAGE}`,
     input: z.object({ inbox_id: inboxId }).strict(),
     permission: 'inbound_email.manage',
@@ -145,6 +156,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_my_shared_inboxes',
     lead: "List the shared inboxes you're in.",
+    progressLabel: 'Listing my shared inboxes',
     detail: 'Each shared inbox you are in (yourself, through a group, or as a handler): name, address, on or off, your role, its members and who handles it, last email. Read only. Answers { inboxes }.',
     input: z.object({}).strict(),
     permission: ['inbound_email.read', 'inbound_email.manage', 'inbound_email.personal'],
@@ -157,6 +169,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_email_addresses',
     lead: 'List the addresses people write to, and your domains.',
+    progressLabel: 'Listing email addresses',
     detail: `Settings > Email > Your addresses: each address with its project, whose it is (a person or the company), its inbox and on or off; domains (yours: mail to any address on one reads as written to you); the inboxes an address may deliver to. review true also scans recent mail for addresses nobody listed (unlisted). ${MANAGE}`,
     input: z.object({ review: z.boolean().optional() }).strict(),
     permission: ['inbound_email.manage', 'inbound_email.read'],
@@ -167,6 +180,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_email_address',
     lead: 'Add an address people write to.',
+    progressLabel: 'Adding email address',
     detail: `address in full; project_id files its mail on a project (or null); owner_member_id makes it a person's (or null for the company); inbox_id is the inbox it delivers to (default the first one on). 409 when it is already listed or is an inbox's own address. ${MANAGE}`,
     input: z.object(yourAddressSchema.shape).strict(),
     permission: 'inbound_email.manage',
@@ -177,6 +191,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_email_address',
     lead: 'Change an address: its project, owner, inbox, on or off.',
+    progressLabel: 'Updating email address',
     detail: `Send only what changes: project_id, owner_member_id (null for the company), inbox_id, enabled. Address ids come from list_email_addresses. ${MANAGE}`,
     input: z.object({
       address_id: id('address_id'),
@@ -194,6 +209,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_email_address',
     lead: 'Remove an address people write to.',
+    progressLabel: 'Removing email address',
     detail: `Mail it already brought in stays where it is. To pause one instead, update_email_address with enabled false. ${MANAGE}`,
     input: z.object({ address_id: id('address_id') }).strict(),
     permission: 'inbound_email.manage',
@@ -205,6 +221,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'ignore_email_address',
     lead: 'Mark an unlisted address as not yours.',
+    progressLabel: 'Ignoring email address',
     detail: `From list_email_addresses with review true: the address is never suggested again. ${MANAGE}`,
     input: z.object({ address: z.string().trim().toLowerCase().min(3).max(320) }).strict(),
     permission: 'inbound_email.manage',
@@ -216,6 +233,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_email_domain',
     lead: 'Add a domain of yours.',
+    progressLabel: 'Adding an email domain',
     detail: `Mail to any address on it reads as written to you, not by a client. list_email_addresses lists them. ${MANAGE}`,
     input: z.object({ domain: z.string().trim().toLowerCase().min(3).max(253) }).strict(),
     permission: 'inbound_email.manage',
@@ -226,6 +244,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_email_domain',
     lead: 'Remove one of your domains.',
+    progressLabel: 'Removing an email domain',
     detail: `Domain ids come from list_email_addresses (domains). ${MANAGE}`,
     input: z.object({ domain_id: id('domain_id') }).strict(),
     permission: 'inbound_email.manage',
@@ -239,6 +258,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_my_inboxes',
     lead: 'List your own personal inboxes.',
+    progressLabel: 'Listing my inboxes',
     detail: `Settings > Email > Your inbox: each in full (address, routing address to forward to, its agent, who else reads it, on or off), the relay domain, and whether Owners may read personal inboxes. ${PERSON_ONLY}`,
     input: z.object({}).strict(),
     permission: 'inbound_email.personal',
@@ -251,6 +271,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_my_inbox',
     lead: 'Connect your own inbox.',
+    progressLabel: 'Creating my inbox',
     detail: `address (yours), handler_member_id (one of your agents to sort it, or null), enabled, access_member_ids (who else reads it). Forward your mail to the routing address in the answer. ${PERSON_ONLY}`,
     input: z.object(myInboxSchema.shape).strict(),
     permission: 'inbound_email.personal',
@@ -263,6 +284,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_my_inbox',
     lead: 'Change one of your own inboxes; send every field.',
+    progressLabel: 'Updating my inbox',
     detail: `address, handler_member_id, enabled and access_member_ids, all of them; auto_apply (Apply automatically, I can undo) is optional and stays when left out. ${PERSON_ONLY}`,
     input: z.object({ inbox_id: inboxId, ...myInboxSchema.shape }).strict(),
     permission: 'inbound_email.personal',
@@ -276,6 +298,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_my_inbox',
     lead: 'Remove one of your own inboxes while it has no mail.',
+    progressLabel: 'Removing my inbox',
     detail: `409 when it holds mail: turn it off with update_my_inbox instead. ${PERSON_ONLY}`,
     input: z.object({ inbox_id: inboxId }).strict(),
     permission: 'inbound_email.personal',
@@ -291,6 +314,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_project_email_addresses',
     lead: "List a project's own email addresses.",
+    progressLabel: 'Listing project email addresses',
     detail: 'Mail to one lands in its inbox, filed on this project. For whoever reads the project and its contacts or its mail.',
     input: z.object({ project_id: projectId }).strict(),
     permission: ['contacts.read', 'inbound_email.read'],
@@ -302,6 +326,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_project_email_address',
     lead: 'Give a project an email address of its own.',
+    progressLabel: 'Adding project email address',
     detail: `inbox_id (the inbox it lands in), routing_local_part (empty: from public_address), public_address (what people write to, or null), enabled. ${PROJECT_WRITE}`,
     input: z.object({ project_id: projectId, ...projectAddressSchema.shape }).strict(),
     permission: ['contacts.manage', 'inbound_email.triage'],
@@ -314,6 +339,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_project_email_address',
     lead: "Change a project's email address, or turn it off.",
+    progressLabel: 'Updating project email address',
     detail: `Send only what changes (inbox_id, routing_local_part, public_address, enabled). A new routing address retires the old one. ${PROJECT_WRITE}`,
     input: z.object({
       project_id: projectId,
@@ -331,6 +357,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_project_email_address',
     lead: "Remove a project's email address.",
+    progressLabel: 'Removing project email address',
     detail: `Conversations it filed keep their project. ${PROJECT_WRITE}`,
     input: z.object({ project_id: projectId, address_id: id('address_id') }).strict(),
     permission: ['contacts.manage', 'inbound_email.triage'],
@@ -344,6 +371,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_project_email_domains',
     lead: "List the sender domains that map to a project.",
+    progressLabel: 'Listing project email domains',
     detail: 'Mail from any address at one of these domains maps to this project.',
     input: z.object({ project_id: projectId }).strict(),
     permission: ['contacts.read', 'inbound_email.read'],
@@ -355,6 +383,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_project_email_domain',
     lead: 'Map a sender domain to a project.',
+    progressLabel: 'Adding a project email domain',
     detail: `Mail from any address at it maps to this project. Public mail domains (gmail.com and the like) are refused. ${PROJECT_WRITE}`,
     input: z.object({ project_id: projectId, domain: z.string().trim().min(1).max(253) }).strict(),
     permission: ['contacts.manage', 'inbound_email.triage'],
@@ -367,6 +396,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_project_email_domain',
     lead: 'Remove a sender domain from a project.',
+    progressLabel: 'Removing a project email domain',
     detail: `Domain ids come from list_project_email_domains. ${PROJECT_WRITE}`,
     input: z.object({ project_id: projectId, domain_id: id('domain_id') }).strict(),
     permission: ['contacts.manage', 'inbound_email.triage'],
@@ -380,6 +410,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_project_email_senders',
     lead: 'List the sender addresses that map to a project.',
+    progressLabel: 'Listing project email senders',
     detail: "Each address added by hand, and the project's contacts' addresses (contact names only for whoever reads contacts).",
     input: z.object({ project_id: projectId }).strict(),
     permission: ['contacts.read', 'inbound_email.read'],
@@ -391,6 +422,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_project_email_sender',
     lead: 'Map a sender address to a project.',
+    progressLabel: 'Adding a project email sender',
     detail: `Mail from this address maps to the project. ${PROJECT_WRITE}`,
     input: z.object({ project_id: projectId, address: z.string().trim().min(1).max(320) }).strict(),
     permission: ['contacts.manage', 'inbound_email.triage'],
@@ -403,6 +435,7 @@ export const EMAIL_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_project_email_sender',
     lead: 'Remove a sender address from a project.',
+    progressLabel: 'Removing a project email sender',
     detail: `Sender ids come from list_project_email_senders (added by hand). ${PROJECT_WRITE}`,
     input: z.object({ project_id: projectId, sender_id: id('sender_id') }).strict(),
     permission: ['contacts.manage', 'inbound_email.triage'],

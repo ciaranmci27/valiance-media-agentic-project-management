@@ -11,6 +11,7 @@ export const TRASH_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_trash',
     lead: 'List what is in Trash that you could restore.',
+    progressLabel: 'Listing trash',
     detail: 'Newest first: record_type, id, label, context (its project, task or lead), project_id, when and by whom it was deleted, and blocker (what must come back first, or null). Only what your key could have moved to Trash. types narrows to some record types; limit 1-500, default 100. Bring one back with restore_from_trash.',
     input: z.object({
       types: z.array(z.enum(MCP_TRASH_TYPES)).min(1).max(MCP_TRASH_TYPES.length).optional().describe('Record types, such as tasks or projects'),
@@ -24,6 +25,7 @@ export const TRASH_TOOLS: PmTool[] = [
   routeTool({
     name: 'restore_from_trash',
     lead: 'Bring a record back from Trash exactly as it was.',
+    progressLabel: 'Restoring from Trash',
     detail: "The same rules as Settings > Trash: whoever could move it there may restore it. 404 when it is not in Trash or out of your reach; 409 names what must come back first (its task or project). Answers { restored: true, record_type, id }.",
     input: z.object({ record_type: z.enum(MCP_TRASH_TYPES), id: id('id') }).strict(),
     permission: TRASH_PERMISSIONS,

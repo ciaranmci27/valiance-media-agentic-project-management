@@ -31,6 +31,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_contact',
     lead: 'Get one client contact.',
+    progressLabel: 'Reading a contact',
     detail: 'name, email (the primary address), phone, company, notes, color, avatar_url. Every address is in list_contact_emails. 404 for one in Trash or out of your reach.',
     input: z.object({ contact_id: id('contact_id') }).strict(),
     permission: 'contacts.read',
@@ -41,6 +42,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_contact',
     lead: 'Add a client contact.',
+    progressLabel: 'Creating a contact',
     detail: 'name is required; email, phone, company, notes, color (#RRGGBB) and avatar_url are optional. More addresses go on with set_contact_emails. Answers the contact.',
     input: createContactSchema.extend({ idempotency_key: idempotencyKeyInput }).strict(),
     permission: 'contacts.manage',
@@ -51,6 +53,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_contact',
     lead: "Change a contact's details.",
+    progressLabel: 'Updating a contact',
     detail: 'Send only what changes: name, email (the primary address), phone, company, notes, color, avatar_url. Answers the contact.',
     input: updateContactSchema.extend({ contact_id: id('contact_id') }).strict().refine(atLeastOne(keysOf(updateContactSchema)), sendOne),
     permission: 'contacts.manage',
@@ -61,6 +64,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_contact_emails',
     lead: "List a contact's email addresses, primary first.",
+    progressLabel: 'Listing contact emails',
     detail: 'Each has id, email, label and is_primary. The primary one is the contact\'s email. Change the list with set_contact_emails.',
     input: z.object({ contact_id: id('contact_id') }).strict(),
     permission: 'contacts.read',
@@ -71,6 +75,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_contact_emails',
     lead: "Save a contact's whole list of email addresses.",
+    progressLabel: 'Setting contact emails',
     detail: 'As the contact form saves it: a row with an id (from list_contact_emails) keeps that address and takes the new email or label, a row without one is added, and an address left out is removed. The row marked is_primary (else the first) becomes primary and the contact\'s email; an empty list clears them. Up to 50. 409 for an address twice. Answers the saved list.',
     input: contactEmailsSchema.extend({ contact_id: id('contact_id') }).strict(),
     permission: 'contacts.manage',
@@ -81,6 +86,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_contact',
     lead: 'Move a contact to Trash.',
+    progressLabel: 'Deleting a contact',
     detail: `Its project and lead links stay for when it comes back. ${TO_TRASH}`,
     input: z.object({ contact_id: id('contact_id') }).strict(),
     permission: 'contacts.manage',
@@ -93,6 +99,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_lead',
     lead: 'Add a sales lead to the pipeline.',
+    progressLabel: 'Creating a lead',
     detail: 'name is required. Without contact_id a contact is made from the lead\'s name, email, phone and company and linked. status defaults to new, source to other; member_ids are the people on it, assigned_to who owns it. Answers the lead with member_ids.',
     input: createLeadSchema.extend({ idempotency_key: idempotencyKeyInput }).strict(),
     permission: 'leads.manage',
@@ -103,6 +110,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_lead',
     lead: "Change a lead's details or stage.",
+    progressLabel: 'Updating a lead',
     detail: 'Send only what changes: name, email, phone, company, source, status (new, contacted, qualified, proposal, won, lost), notes, assigned_to, contact_id. member_ids replaces the whole list. To make it a project, use convert_lead instead of status won.',
     input: updateLeadSchema.extend({ lead_id: id('lead_id') }).strict().refine(atLeastOne(keysOf(updateLeadSchema)), sendOne),
     permission: 'leads.manage',
@@ -113,6 +121,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'archive_lead',
     lead: 'Archive a lead: off the pipeline, still readable.',
+    progressLabel: 'Archiving a lead',
     detail: 'Not Trash: it stays readable (list_leads include_archived) and unarchive_lead puts it back. Answers { archived: true, archived_at }.',
     input: z.object({ lead_id: id('lead_id') }).strict(),
     permission: 'leads.manage',
@@ -124,6 +133,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'unarchive_lead',
     lead: 'Put an archived lead back on the pipeline.',
+    progressLabel: 'Unarchiving a lead',
     detail: 'Answers { archived: false }.',
     input: z.object({ lead_id: id('lead_id') }).strict(),
     permission: 'leads.manage',
@@ -135,6 +145,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_lead_home_items',
     lead: 'List a lead\'s work waiting on the home project.',
+    progressLabel: 'Listing lead home items',
     detail: 'Open tasks and reminders on the workspace\'s home project that came from the lead\'s conversations (mail from its email address, or the plan that created it or logged an interaction on it). Answers { home_project (null when the workspace does not use one), tasks: [{ id, title, status }], reminders: [{ id, title }] }. Empty (home_project null) for someone who cannot open the home project. After convert_lead, move them with move_lead_home_items.',
     input: z.object({ lead_id: id('lead_id') }).strict(),
     permission: 'leads.read',
@@ -145,6 +156,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'move_lead_home_items',
     lead: 'Move a lead\'s work from the home project to a project.',
+    progressLabel: 'Moving lead home items',
     detail: 'Moves what list_lead_home_items lists to project_id (usually the project convert_lead made). Each task moves with its subtasks and reminders by the task move rules; a task someone on it could not open in the new project stays, listed in skipped with why. Answers { project_id, moved_tasks, moved_reminders, skipped: [{ task_id, reason }], skipped_reminders: [{ reminder_id, reason }] }. Needs the home project open; reminders move only when the key and its member hold reminders.manage_own, else they stay, listed in skipped_reminders.',
     input: z.object({ lead_id: id('lead_id'), project_id: id('project_id') }).strict(),
     permission: 'leads.manage',
@@ -155,6 +167,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'convert_lead',
     lead: 'Turn a won lead into a project.',
+    progressLabel: 'Converting a lead',
     detail: 'Makes the project (project_name; project_color and project_description optional), links the lead\'s contact as primary client, copies its people, and sets the lead to won. 409 when it was already converted. Answers { lead, project, contact, project_contact }.',
     input: convertLeadSchema.extend({ lead_id: id('lead_id'), idempotency_key: idempotencyKeyInput }).strict(),
     permission: 'leads.manage',
@@ -165,6 +178,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_lead',
     lead: 'Move a lead to Trash, with its interactions and proposals.',
+    progressLabel: 'Deleting a lead',
     detail: `To set it aside instead, archive_lead. ${TO_TRASH}`,
     input: z.object({ lead_id: id('lead_id') }).strict(),
     permission: 'leads.manage',
@@ -175,6 +189,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_lead_contacts',
     lead: 'List the contacts linked to a lead.',
+    progressLabel: 'Listing lead contacts',
     detail: 'Each link has id (the link, for update_lead_contact and remove_lead_contact), role, custom_role, is_primary_client and the contact.',
     input: z.object({ lead_id: id('lead_id'), page, limit: limit(25) }).strict(),
     permission: 'leads.read',
@@ -185,6 +200,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_lead_contact',
     lead: 'Link an existing contact to a lead, with a role.',
+    progressLabel: 'Adding a lead contact',
     detail: 'contact_id and role are required; custom_role and is_primary_client optional. Answers the link.',
     input: addLeadContactSchema.extend({ lead_id: id('lead_id'), idempotency_key: idempotencyKeyInput }).strict(),
     permission: 'leads.manage',
@@ -195,6 +211,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_lead_contact',
     lead: "Change a contact's role on a lead.",
+    progressLabel: 'Updating a lead contact',
     detail: 'link_id is the link\'s id from list_lead_contacts. Send role, custom_role or is_primary_client.',
     input: updateLeadContactSchema.extend({ lead_id: id('lead_id'), link_id: id('link_id') }).strict().refine(atLeastOne(keysOf(updateLeadContactSchema)), sendOne),
     permission: 'leads.manage',
@@ -205,6 +222,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_lead_contact',
     lead: 'Unlink a contact from a lead.',
+    progressLabel: 'Removing a lead contact',
     detail: 'link_id is the link\'s id from list_lead_contacts. The contact itself stays.',
     input: z.object({ lead_id: id('lead_id'), link_id: id('link_id') }).strict(),
     permission: 'leads.manage',
@@ -215,6 +233,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_lead_fields',
     lead: "List a lead's custom fields.",
+    progressLabel: 'Listing lead fields',
     detail: 'Key and value pairs, oldest first; each has id, field_key and value.',
     input: z.object({ lead_id: id('lead_id'), page, limit: limit(50) }).strict(),
     permission: 'leads.read',
@@ -225,6 +244,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_lead_fields',
     lead: 'Set custom fields on a lead by key.',
+    progressLabel: 'Setting lead fields',
     detail: 'fields: [{ field_key, value }]. A key it has is updated, a new key is added; fields not sent stay. Answers the fields written.',
     input: upsertLeadFieldsSchema.extend({ lead_id: id('lead_id') }).strict(),
     permission: 'leads.manage',
@@ -236,6 +256,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_lead_field',
     lead: 'Move a custom field on a lead to Trash.',
+    progressLabel: 'Deleting a lead field',
     detail: `Setting the same key again with set_lead_fields brings it back with the new value. ${TO_TRASH}`,
     input: z.object({ lead_id: id('lead_id'), field_id: id('field_id') }).strict(),
     permission: 'leads.manage',
@@ -246,6 +267,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_lead_proposals',
     lead: 'List the proposals on a lead, newest first.',
+    progressLabel: 'Listing lead proposals',
     detail: 'status narrows it (draft, sent, accepted, rejected).',
     input: z.object({ lead_id: id('lead_id'), status: z.enum(['draft', 'sent', 'accepted', 'rejected']).optional(), page, limit: limit(25) }).strict(),
     permission: 'leads.read',
@@ -256,6 +278,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_lead_proposal',
     lead: 'Add a proposal to a lead.',
+    progressLabel: 'Creating a lead proposal',
     detail: 'title is required; description, estimated_value, status (default draft) and sent_at optional. Answers the proposal.',
     input: createLeadProposalSchema.extend({ lead_id: id('lead_id'), idempotency_key: idempotencyKeyInput }).strict(),
     permission: 'leads.manage',
@@ -266,6 +289,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_lead_proposal',
     lead: 'Change a proposal on a lead.',
+    progressLabel: 'Updating a lead proposal',
     detail: 'Send only what changes: title, description, estimated_value, status, sent_at.',
     input: updateLeadProposalSchema.extend({ lead_id: id('lead_id'), proposal_id: id('proposal_id') }).strict().refine(atLeastOne(keysOf(updateLeadProposalSchema)), sendOne),
     permission: 'leads.manage',
@@ -276,6 +300,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_lead_proposal',
     lead: 'Move a proposal on a lead to Trash.',
+    progressLabel: 'Deleting a lead proposal',
     detail: TO_TRASH,
     input: z.object({ lead_id: id('lead_id'), proposal_id: id('proposal_id') }).strict(),
     permission: 'leads.manage',
@@ -286,6 +311,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_lead_interactions',
     lead: 'List the calls, emails, meetings and notes on a lead.',
+    progressLabel: 'Listing lead interactions',
     detail: 'Newest first. type narrows it; completed true or false finds done or open follow-ups. Add one with log_lead_interaction.',
     input: z.object({
       lead_id: id('lead_id'),
@@ -301,6 +327,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_lead_interaction',
     lead: 'Change an interaction on a lead.',
+    progressLabel: 'Updating a lead interaction',
     detail: 'Send only what changes: type, title, description, occurred_at, scheduled_at, completed (true closes a follow-up).',
     input: updateLeadInteractionSchema.extend({ lead_id: id('lead_id'), interaction_id: id('interaction_id') }).strict().refine(atLeastOne(keysOf(updateLeadInteractionSchema)), sendOne),
     permission: 'leads.manage',
@@ -311,6 +338,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_lead_interaction',
     lead: 'Move an interaction on a lead to Trash.',
+    progressLabel: 'Deleting a lead interaction',
     detail: TO_TRASH,
     input: z.object({ lead_id: id('lead_id'), interaction_id: id('interaction_id') }).strict(),
     permission: 'leads.manage',
@@ -323,6 +351,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_identity',
     lead: 'Link chat accounts to members, verified.',
+    progressLabel: 'Adding an identity',
     detail: 'Needs team.manage. identities: up to 500 of { member_id, provider (slack, teams, telegram, discord, github, email or custom.<name>), external_id, workspace_id, handle, verified }. Verified as admin unless verified is false (kept, never resolves). One already linked to the same member is updated; one linked to someone else refuses the whole call (409 identity_linked_elsewhere): move it with move_identity. Answers { linked, created, updated }.',
     input: adminLinkSchema,
     permission: 'team.manage',
@@ -334,6 +363,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_identity',
     lead: "Unlink a member's chat account.",
+    progressLabel: 'Removing an identity',
     detail: 'Needs team.manage. identity_id from get_member_identities. The link goes for good, with every delegation token minted for it, so no agent acts through that account again. Answers { removed }.',
     input: z.object({ identity_id: id('identity_id') }).strict(),
     permission: 'team.manage',
@@ -344,6 +374,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'move_identity',
     lead: 'Move a chat account to another member.',
+    progressLabel: 'Moving an identity',
     detail: 'Needs team.manage. It is unlinked (its tokens go with it), then linked to to_member_id, verified as admin. Answers { removed, linked }.',
     input: z.object({ identity_id: id('identity_id'), to_member_id: id('to_member_id') }).strict(),
     permission: 'team.manage',
@@ -356,6 +387,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_template_runs',
     lead: "List a template's runs, newest first.",
+    progressLabel: 'Listing template runs',
     detail: 'Who ran it and how (app, api, mcp), the project, start date, fill-in values, the version it was at and every task it made. Only runs on projects you can open. A run id here is what reflow_template_run takes.',
     input: z.object({ template_id: id('template_id'), page, limit: limit(25) }).strict(),
     permission: ['tasks.create', 'templates.manage'],
@@ -366,6 +398,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'approve_template_run_draft',
     lead: 'Approve an AI-drafted template run, making it.',
+    progressLabel: 'Approving a template run draft',
     detail: "A person's decision, as Approve on the approval card: only whom its approval names (or the Owner), with approvals.decide on their own key. Never an agent, a personal agent acting for its person included (403 draft_needs_person). Makes the run as you, through the usual run path. note is optional. Twice is 409 draft_decided. Answers { draft, run, template_changed_since }.",
     input: z.object({ draft_id: id('draft_id'), note: z.string().trim().min(1).max(TEMPLATE_DRAFT_NOTE_MAX).optional() }).strict(),
     permission: 'tasks.create',
@@ -377,6 +410,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'reject_template_run_draft',
     lead: 'Reject an AI-drafted template run.',
+    progressLabel: 'Rejecting a template run draft',
     detail: "A person's decision, with the same gate as approve_template_run_draft: whom its approval names (or the Owner), approvals.decide on their own key, never an agent. note says why. Nothing is made. Twice is 409 draft_decided.",
     input: z.object({ draft_id: id('draft_id'), note: z.string().trim().min(1).max(TEMPLATE_DRAFT_NOTE_MAX).optional() }).strict(),
     permission: 'tasks.create',
@@ -390,6 +424,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_project',
     lead: 'Move a project to Trash, with everything in it.',
+    progressLabel: 'Deleting a project',
     detail: `Needs projects.manage. What is in it goes with it and comes back with it. To close it instead, archive it. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'projects.manage',
@@ -400,6 +435,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_task',
     lead: 'Move a task to Trash.',
+    progressLabel: 'Deleting a task',
     detail: `Needs tasks.manage_all. To finish it instead, update_task with status done. ${TO_TRASH}`,
     input: z.object({ task_id: id('task_id') }).strict(),
     permission: 'tasks.manage_all',
@@ -410,6 +446,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_subtask',
     lead: 'Move a checklist subtask to Trash.',
+    progressLabel: 'Deleting a subtask',
     detail: TO_TRASH,
     input: z.object({ task_id: id('task_id'), subtask_id: id('subtask_id') }).strict(),
     permission: 'tasks.manage_assigned',
@@ -420,6 +457,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_acceptance_criterion',
     lead: 'Remove an acceptance criterion from a task for good.',
+    progressLabel: 'Deleting an acceptance criterion',
     detail: 'Criteria do not go to Trash: it cannot be restored. To mark one met, update_acceptance_criterion instead.',
     input: z.object({ task_id: id('task_id'), criterion_id: id('criterion_id') }).strict(),
     permission: 'tasks.manage_assigned',
@@ -430,6 +468,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_task_comment',
     lead: 'Move a comment on a task to Trash.',
+    progressLabel: 'Deleting a task comment',
     detail: `Your own comments; others' need someone who manages the task. ${TO_TRASH}`,
     input: z.object({ task_id: id('task_id'), comment_id: id('comment_id') }).strict(),
     permission: 'tasks.read',
@@ -440,6 +479,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_task_file',
     lead: 'Move a file, link or note on a task to Trash.',
+    progressLabel: 'Deleting a task file',
     detail: TO_TRASH,
     input: z.object({ task_id: id('task_id'), file_id: id('file_id') }).strict(),
     permission: ['files.upload', 'files.manage'],
@@ -450,6 +490,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_initiative',
     lead: 'Move an initiative to Trash.',
+    progressLabel: 'Deleting an initiative',
     detail: `projects.manage, or initiatives.manage for whoever made it. Its tasks stay and read as having no initiative until it comes back. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), initiative_id: id('initiative_id') }).strict(),
     permission: ['projects.manage', 'initiatives.manage'],
@@ -460,6 +501,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_initiative_entry',
     lead: "Move an initiative's log entry to Trash.",
+    progressLabel: 'Deleting an initiative entry',
     detail: `Needs initiatives.read: its author's, or any with projects.manage; never a guest. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), initiative_id: id('initiative_id'), entry_id: id('entry_id') }).strict(),
     permission: 'initiatives.read',
@@ -470,6 +512,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_task_template',
     lead: 'Move a task template to Trash.',
+    progressLabel: 'Deleting a task template',
     detail: `Tasks its runs already made stay. ${TO_TRASH}`,
     input: z.object({ template_id: id('template_id') }).strict(),
     permission: ['templates.manage', 'projects.manage'],
@@ -480,6 +523,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_time_entry',
     lead: 'Move a time entry to Trash.',
+    progressLabel: 'Deleting a time entry',
     detail: `Your own with time.manage_own (not once approved), anyone's with time.manage_all. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), entry_id: id('entry_id') }).strict(),
     permission: ['time.manage_own', 'time.manage_all'],
@@ -490,6 +534,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_entity_file',
     lead: "Move a file from a project's Files to Trash.",
+    progressLabel: 'Deleting an entity file',
     detail: TO_TRASH,
     input: z.object({ file_id: id('file_id') }).strict(),
     permission: 'files.manage',
@@ -500,6 +545,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_portal_update',
     lead: "Move a client portal update to Trash.",
+    progressLabel: 'Deleting a portal update',
     detail: `The client stops seeing it. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), update_id: id('update_id') }).strict(),
     permission: 'portal.manage',
@@ -510,6 +556,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_portal_update_attachment',
     lead: 'Move an attachment on a portal update to Trash.',
+    progressLabel: 'Deleting a portal update attachment',
     detail: TO_TRASH,
     input: z.object({ project_id: id('project_id'), update_id: id('update_id'), attachment_id: id('attachment_id') }).strict(),
     permission: 'portal.manage',
@@ -520,6 +567,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_group',
     lead: 'Delete a group.',
+    progressLabel: 'Deleting a group',
     detail: 'Needs groups.manage. It stops being a target for new questions, escalation and ownership; who was in it is kept on record. It is not listed by list_trash, so it cannot be restored over the API.',
     input: z.object({ group_id: id('group_id') }).strict(),
     permission: 'groups.manage',
@@ -530,6 +578,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_reminder',
     lead: 'Move a reminder to Trash.',
+    progressLabel: 'Deleting a reminder',
     detail: `Its owner's, its writer's, or a task manager's. To close it, tick it off with update_reminder instead. ${TO_TRASH}`,
     input: z.object({ reminder_id: id('reminder_id') }).strict(),
     permission: 'reminders.manage_own',
@@ -540,6 +589,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_notification',
     lead: 'Remove one of your own notifications for good.',
+    progressLabel: 'Deleting a notification',
     detail: 'Only your own. Notifications do not go to Trash: it cannot be restored.',
     input: z.object({ notification_id: id('notification_id') }).strict(),
     permission: 'notifications.manage_own',
@@ -552,6 +602,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'review_time_entries',
     lead: "Approve or reject people's finished time on a project.",
+    progressLabel: 'Reviewing time entries',
     detail: 'Needs time.approve, which agents never hold by default. entry_ids: pending, finished entries in this project; decision approved or rejected, reason optional. Nobody approves their own time. Answers the entries reviewed.',
     input: z.object({
       project_id: id('project_id'),
@@ -570,6 +621,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_invoices',
     lead: 'List every invoice you can see, across projects.',
+    progressLabel: 'Listing invoices',
     detail: 'Oldest first, for accounting: lines that sum to amount, tax_amount, total, payments, outstanding, the project and the customer. status: one or more statuses; updated_since an ISO date-time; project_id narrows it.',
     input: z.object({
       status: z.array(z.enum(INVOICE_STATUSES)).min(1).optional(),
@@ -585,6 +637,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_project_invoices',
     lead: "List a project's invoices with their time.",
+    progressLabel: 'Listing project invoices',
     detail: 'Each with its time-session allocations and download_url (a signed PDF link for an hour, or null). status narrows it.',
     input: z.object({ project_id: id('project_id'), status: invoiceStatusEnum.optional(), page, limit: limit(25) }).strict(),
     permission: 'invoices.read',
@@ -595,6 +648,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_invoice',
     lead: 'Get one invoice and its time allocations.',
+    progressLabel: 'Reading an invoice',
     detail: 'With download_url (a signed PDF link for an hour, or null) and currency (read only).',
     input: z.object({ project_id: id('project_id'), invoice_id: id('invoice_id') }).strict(),
     permission: 'invoices.read',
@@ -605,6 +659,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_invoice',
     lead: 'Create an invoice on a project.',
+    progressLabel: 'Creating an invoice',
     detail: 'Needs invoices.manage. amount must equal the line-item total; hourly time_allocations must reference finished sessions in this project and match their stored rates. Takes the workspace currency. Status defaults to draft: nothing is sent to the client.',
     input: createInvoiceSchema.extend({ project_id: id('project_id'), idempotency_key: idempotencyKeyInput }).strict(),
     permission: 'invoices.manage',
@@ -615,6 +670,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_invoice',
     lead: 'Change an invoice.',
+    progressLabel: 'Updating an invoice',
     detail: 'Needs invoices.manage. Send only what changes. Leaving out time_allocations keeps them; sending it replaces them all. Currency never changes.',
     input: updateInvoiceSchema.extend({ project_id: id('project_id'), invoice_id: id('invoice_id') }).strict().refine(atLeastOne(keysOf(updateInvoiceSchema)), sendOne),
     permission: 'invoices.manage',
@@ -625,6 +681,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_invoice',
     lead: 'Move an invoice to Trash.',
+    progressLabel: 'Deleting an invoice',
     detail: `Needs invoices.manage. Its time and retainer period become free to invoice again; a paid one is reported as invoice.deleted to webhooks. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), invoice_id: id('invoice_id') }).strict(),
     permission: 'invoices.manage',
@@ -635,6 +692,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_invoice_payments',
     lead: 'List the payments recorded on an invoice.',
+    progressLabel: 'Listing invoice payments',
     detail: 'Oldest first, with the invoice status, paid_date, total, paid_total and outstanding.',
     input: z.object({ project_id: id('project_id'), invoice_id: id('invoice_id') }).strict(),
     permission: 'invoices.read',
@@ -645,6 +703,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'record_invoice_payment',
     lead: 'Record a payment received on an invoice.',
+    progressLabel: 'Recording invoice payment',
     detail: 'Needs invoices.record_payments. The invoice must be sent, overdue or paid, and amount at most what is outstanding (422 otherwise). Once payments reach the total it is marked paid. external_id is your own reference, so a retry is not counted twice.',
     input: recordInvoicePaymentSchema.extend({ project_id: id('project_id'), invoice_id: id('invoice_id'), idempotency_key: idempotencyKeyInput }).strict(),
     permission: 'invoices.record_payments',
@@ -655,6 +714,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_invoice_payment',
     lead: 'Move a payment an API key recorded to Trash.',
+    progressLabel: 'Deleting an invoice payment',
     detail: `Needs invoices.record_payments. One recorded by hand in the app is refused (409). A paid invoice that no longer is goes back to sent or overdue. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), invoice_id: id('invoice_id'), payment_id: id('payment_id') }).strict(),
     permission: 'invoices.record_payments',
@@ -667,6 +727,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_hourly_rates',
     lead: "List a project's hourly-rate schedule.",
+    progressLabel: 'Listing hourly rates',
     detail: 'Needs billing.manage. Newest effective date first. Each time session keeps the rate in effect when it started.',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'billing.manage',
@@ -677,6 +738,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_hourly_rate',
     lead: 'Schedule an hourly rate on a project.',
+    progressLabel: 'Adding a hourly rate',
     detail: 'Needs billing.manage. hourly_rate from effective_at (an ISO date-time). Sessions already recorded keep their rate. Two rates at the same moment are 409.',
     input: z.object({
       project_id: id('project_id'),
@@ -692,6 +754,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_hourly_rate',
     lead: 'Move a scheduled hourly rate to Trash.',
+    progressLabel: 'Deleting a hourly rate',
     detail: `Needs billing.manage. At least one rate must remain; sessions keep their stored rate. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), rate_id: id('rate_id') }).strict(),
     permission: 'billing.manage',
@@ -704,6 +767,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_billing_draft_notices',
     lead: 'List new invoice drafts not yet passed on.',
+    progressLabel: 'Listing billing draft notices',
     detail: 'Oldest first, in projects you can open: invoice_number, project_name, amount, currency, date, due_date, summary and a link. Read only: nothing here sends an invoice. Mark them passed on with mark_billing_draft_notices_relayed.',
     input: z.object({}).strict(),
     permission: 'invoices.read',
@@ -714,6 +778,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'mark_billing_draft_notices_relayed',
     lead: 'Mark invoice draft notices as passed on.',
+    progressLabel: 'Marking billing draft notices relayed',
     detail: 'So the next check does not repeat them. invoice_ids up to 100; ids in projects you cannot open are ignored and listed in ignored.',
     input: z.object({ invoice_ids: z.array(id('invoice_ids')).min(1).max(100) }).strict(),
     permission: 'invoices.read',
@@ -725,6 +790,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_earned_work',
     lead: 'Work earned in a date range, per project.',
+    progressLabel: 'Reading an earned work',
     detail: 'For accrual accounting. time: approved billable client time by day (date, hours, amount), billed or not. scheduled: retainer periods started with no issued invoice yet. from and to are YYYY-MM-DD.',
     input: z.object({ from: calendarDate, to: calendarDate }).strict(),
     permission: 'invoices.read',
@@ -737,6 +803,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_client_communications',
     lead: "List a project's client communication history.",
+    progressLabel: 'Listing client communications',
     detail: 'Queued (pending), sent, failed and dismissed emails to the client, newest first. status narrows it.',
     input: z.object({ project_id: id('project_id'), status: z.enum(CLIENT_COMM_STATUSES).optional(), page, limit: limit(25) }).strict(),
     permission: 'communications.read',
@@ -747,6 +814,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'send_client_communication',
     lead: 'Preview or send a client email from a template.',
+    progressLabel: 'Sending client communication',
     detail: 'action preview answers the recipients, subject, HTML and text without sending; action send emails the client for real and records it. Preview first. type: portal_welcome, project_summary, invoice (context.invoiceId; preview needs invoices.read, send invoices.manage), budget_threshold, dollar_interval, budget_extended. slot_overrides replaces template text by slot.',
     input: z.object({
       project_id: id('project_id'),
@@ -772,6 +840,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'decide_client_communication',
     lead: 'Approve and send, or dismiss, a queued client email.',
+    progressLabel: 'Deciding client communication',
     detail: 'action approve sends it to the client for real (an invoice one also needs invoices.manage); dismiss drops it. slot_overrides and recipients adjust it before sending.',
     input: z.object({
       project_id: id('project_id'),
@@ -788,6 +857,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'send_client_notification',
     lead: 'Email the client the portal welcome or a project summary.',
+    progressLabel: 'Sending client notification',
     detail: 'A real email to the project client: type portal_welcome or project_summary.',
     input: z.object({ project_id: id('project_id'), type: z.enum(['portal_welcome', 'project_summary']) }).strict(),
     permission: 'communications.manage',
@@ -800,6 +870,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'approve_task_suggestion',
     lead: 'Approve a task suggestion, making the task.',
+    progressLabel: 'Approving a task suggestion',
     detail: 'Needs suggestions.manage. Pending or needs_info only. Optional overrides on the task: priority, assigned_to, due_date, task_type, ai_readiness. The agent it would go to is checked for you first: 403 not_your_report or agent_not_available, or 202 with an approval when that agent asks first.',
     input: approveSuggestionSchema.extend({ suggestion_id: id('suggestion_id') }).strict(),
     permission: 'suggestions.manage',
@@ -810,6 +881,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'decline_task_suggestion',
     lead: 'Decline a task suggestion, with no lesson recorded.',
+    progressLabel: 'Declining task suggestion',
     detail: 'Needs suggestions.manage. "Not this one": no reason and no lesson_learned entry, so agents are not taught the finding was unwanted (use reject_task_suggestion for that). Pending or needs_info only.',
     input: z.object({ suggestion_id: id('suggestion_id') }).strict(),
     permission: 'suggestions.manage',
@@ -820,6 +892,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'reject_task_suggestion',
     lead: 'Reject a task suggestion, teaching agents why.',
+    progressLabel: 'Rejecting a task suggestion',
     detail: 'Needs suggestions.manage. A rejection_reason is added to the project context as a lesson_learned entry. Not for one already approved or rejected.',
     input: z.object({ suggestion_id: id('suggestion_id'), rejection_reason: z.string().optional() }).strict(),
     permission: 'suggestions.manage',
@@ -830,6 +903,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'request_suggestion_info',
     lead: 'Ask the proposing agent for more on a suggestion.',
+    progressLabel: 'Requesting suggestion info',
     detail: 'Needs suggestions.manage. Pending only; it becomes needs_info with your info_request.',
     input: z.object({ suggestion_id: id('suggestion_id'), info_request: z.string().min(1) }).strict(),
     permission: 'suggestions.manage',
@@ -840,6 +914,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'bulk_approve_task_suggestions',
     lead: 'Approve several task suggestions at once.',
+    progressLabel: 'Approving task suggestions in bulk',
     detail: 'Needs suggestions.manage. Skips any not pending or needs_info. Answers per id; one whose agent you may not use carries agent_not_available or not_your_report, one whose agent asks first ask_first and approval_id, and no task is made for either.',
     input: z.object({ ids: z.array(id('ids')).min(1) }).strict(),
     permission: 'suggestions.manage',
@@ -850,6 +925,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'bulk_decline_task_suggestions',
     lead: 'Decline several task suggestions, no lessons recorded.',
+    progressLabel: 'Declining task suggestions in bulk',
     detail: 'Needs suggestions.manage. As decline_task_suggestion, for each id; others are reported per id.',
     input: z.object({ ids: z.array(id('ids')).min(1) }).strict(),
     permission: 'suggestions.manage',
@@ -861,6 +937,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'bulk_reject_task_suggestions',
     lead: 'Reject several task suggestions at once.',
+    progressLabel: 'Rejecting task suggestions in bulk',
     detail: 'Needs suggestions.manage. Skips any already approved or rejected; rejection_reason applies to each. Answers per id.',
     input: z.object({ ids: z.array(id('ids')).min(1), rejection_reason: z.string().optional() }).strict(),
     permission: 'suggestions.manage',
@@ -874,6 +951,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_team_member',
     lead: 'Add a person to the team.',
+    progressLabel: 'Adding a team member',
     detail: 'Needs team.manage. name and email; role member (default) or guest, and admin only from an Owner\'s key; never owner. timezone defaults to UTC. A person whose role has an assistant setup gets their personal agent. To add an agent, use hire_agent.',
     input: z.object({
       name: z.string().trim().min(1).max(100),
@@ -891,6 +969,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_team_member',
     lead: "Change a team member's name, email, role or status.",
+    progressLabel: 'Updating a team member',
     detail: 'Needs team.manage. Send only what changes. Only an Owner changes roles, nobody is made Owner, and the Owner is changed only by themselves. status suspended ends their access (active brings it back). Agent rules go through set_agent_rules.',
     input: z.object({
       team_member_id: id('team_member_id'),
@@ -909,6 +988,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_team_member',
     lead: 'Remove someone from the team (suspends them).',
+    progressLabel: 'Removing a team member',
     detail: "Owner's key only. Members are never deleted: this ends their access and keeps their time, comments and pay history; update_team_member status active brings them back. The Owner cannot be removed. Answers { deleted: false, suspended: true }.",
     input: z.object({ team_member_id: id('team_member_id') }).strict(),
     permission: 'team.manage',
@@ -921,6 +1001,7 @@ export const CRM_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_activity_feed',
     lead: 'Read the app-wide change history, newest first.',
+    progressLabel: 'Listing activity feed',
     detail: 'Needs audit.read. Who changed what and when, across every project. project_id, entity_type (such as task), entity_id and type narrow it. Agent events are in list_agent_activity.',
     input: z.object({
       project_id: id('project_id').optional(),

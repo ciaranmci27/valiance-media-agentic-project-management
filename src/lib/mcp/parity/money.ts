@@ -33,6 +33,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_retainers',
     lead: "List a project's retainers with amounts and periods.",
+    progressLabel: 'Listing retainers',
     detail: 'Answers { retainers, amounts, periods }: each retainer (name, billing_timing, start_date, end_date, status, lead_days, currency), its dated amounts, and the periods already handled (generated or skipped, with invoice_id). Revenue splits are not included.',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'invoices.read',
@@ -43,6 +44,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'create_retainer',
     lead: 'Set up a monthly retainer on a project.',
+    progressLabel: 'Creating a retainer',
     detail: 'Like Billing > Retainers, Create: name, the first amount (from start_date), billing_timing, end_date, status and lead_days. Drafts then appear on their own each period. link_lines ties lines you already invoiced by hand to it, so those periods never draft again. Revenue splits cannot be set here.',
     input: z.object({
       project_id: id('project_id'),
@@ -65,6 +67,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_retainer',
     lead: 'Edit, pause, resume or end a retainer.',
+    progressLabel: 'Updating a retainer',
     detail: 'Only the fields sent change. status paused stops new drafts; active resumes them. end_date ends it (the last month prorates). Change its amount by date with schedule_retainer_amount instead.',
     input: z.object({
       project_id: id('project_id'),
@@ -84,6 +87,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'schedule_retainer_amount',
     lead: "Change a retainer's amount from a date.",
+    progressLabel: 'Scheduling retainer amount',
     detail: 'Periods from effective_date on bill the new amount; an amount already set for that date is replaced. Periods already invoiced keep theirs. Answers the dated amount.',
     input: z.object({
       project_id: id('project_id'),
@@ -100,6 +104,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_due_retainer_periods',
     lead: 'List retainer periods that are due and not invoiced.',
+    progressLabel: 'Listing due retainer periods',
     detail: 'The app\'s Due now list: retainer_id, retainer_name, period_start, period_end, bill_date, amount (prorated when partial), full_amount and skipped. Draft one with draft_retainer_invoice.',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'invoices.manage',
@@ -110,6 +115,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'draft_retainer_invoice',
     lead: 'Draft the invoice for one retainer period now.',
+    progressLabel: 'Drafting a retainer invoice',
     detail: 'As the daily job would on its date. period_start is the period\'s first day (list_due_retainer_periods). A skipped period is drafted; one already on an invoice answers 409. Answers the draft invoice, which is not sent.',
     input: z.object({
       project_id: id('project_id'),
@@ -127,6 +133,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_billing_plan',
     lead: "Read a project's payment terms and hours billing.",
+    progressLabel: 'Reading a billing plan',
     detail: 'payment_terms_days, hours_trigger (manual, days_of_month, every_weeks, reaches_amount, fixed_blocks) with its settings, cap_mode and cap_value, min_amount, combine_with_retainer, paused, starts_on, ends_on. The defaults when none is saved.',
     input: z.object({ project_id: id('project_id') }).strict(),
     permission: 'invoices.read',
@@ -137,6 +144,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_billing_plan',
     lead: "Change a project's payment terms or hours billing.",
+    progressLabel: 'Updating a billing plan',
     detail: 'Only the fields sent change. A new hours_trigger without starts_on starts today, so switching drafting on never drafts past dates. every_weeks needs weeks_anchor; reaches_amount and fixed_blocks need trigger_amount; a cap_mode other than none needs cap_value. Answers the saved plan.',
     input: z.object({
       project_id: id('project_id'),
@@ -164,6 +172,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_invoice_details',
     lead: 'Read the company details printed on invoices.',
+    progressLabel: 'Reading invoice details',
     detail: 'business_name, business_address, business_email, business_phone, payment_terms, payment_instructions and default_invoice_notes (Settings > Billing > Invoice details). Needs Client invoicing on.',
     input: z.object({}).strict(),
     permission: 'settings.manage',
@@ -175,6 +184,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_invoice_details',
     lead: 'Change the company details printed on invoices.',
+    progressLabel: 'Updating invoice details',
     detail: 'Only the fields sent change; every invoice PDF made afterwards carries them. A blank payment_terms becomes Upon receipt. payment_instructions at most 500 characters, default_invoice_notes at most 300. Answers the saved details.',
     input: z.object({
       business_name: z.string().max(200).optional(),
@@ -196,6 +206,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_hour_approvals',
     lead: "Read whether people's hours approve as logged.",
+    progressLabel: 'Reading hour approvals',
     detail: 'auto_approve_human_hours: true means finished sessions approve at once; false means they wait for someone who approves time. Agent hours always wait; an Owner\'s own never do. Exists while Time tracking and Client invoicing or Team pay are on.',
     input: z.object({}).strict(),
     permission: 'settings.manage',
@@ -207,6 +218,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_hour_approvals',
     lead: "Turn auto-approval of people's hours on or off.",
+    progressLabel: 'Setting hour approvals',
     detail: 'Settings > Billing > Hour approvals. Applies to sessions finished from now on; entries already logged keep their status. Answers { auto_approve_human_hours }.',
     input: z.object({ auto_approve_human_hours: z.boolean() }).strict(),
     permission: 'settings.manage',
@@ -220,6 +232,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'schedule_pay_rate',
     lead: "Schedule a team member's pay rate from a date.",
+    progressLabel: 'Scheduling pay rate',
     detail: `Finances > Payroll, Schedule rate: time from effective_at that is not paid out yet takes the new rate. Answers { rate, updated_entries }. ${PAY_PERSON_ONLY}`,
     input: z.object({
       member_id: memberId,
@@ -237,6 +250,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_pay_adjustment',
     lead: 'Record a bonus or a deduction for a team member.',
+    progressLabel: 'Adding a pay adjustment',
     detail: `Finances > Payroll, Adjustment: adjustment_type bonus or deduction, a positive amount, the date it counts from and an optional project and note. Answers the adjustment. ${PAY_PERSON_ONLY}`,
     input: z.object({
       member_id: memberId,
@@ -257,6 +271,7 @@ export const MONEY_TOOLS: PmTool[] = [
   routeTool({
     name: 'record_payout',
     lead: 'Record a payment to a team member and what it pays.',
+    progressLabel: 'Recording payout',
     detail: `Finances > Payroll, Record payout: the amount, payment_date and how it splits across their approved time entries, adjustments and share earnings (allocations, each naming one source; they must add up to the amount, and no source is paid twice). One transaction. Answers the payout. ${PAY_PERSON_ONLY}`,
     input: z.object({
       member_id: memberId,

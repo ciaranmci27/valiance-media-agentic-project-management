@@ -1,11 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { useRead } from '@/lib/query-cache';
 import { appChatThreadRead, useOpenQuestions } from '@/lib/reads';
 import { useAuth } from '@/lib/auth-context';
 import { useApp } from '@/lib/store';
+import { useDemo } from '@/lib/demo-context';
+import { useLiveChat } from '@/lib/chat/live-subscribe';
 import { firstName } from '@/components/team/profile/format';
 import { workspaceApi } from '@/lib/agent-workspace';
 import {
@@ -32,6 +34,7 @@ import { AgentIntro, AppLine, DayLabel, NewDivider, ThreadSkeleton, UnavailableB
 import { unavailableWords } from './chat-ui';
 import { ThreadWait } from './ThreadWait';
 import { NewTopicChip, TopicDivider, useNewTopic } from './Topics';
+import { LiveReply } from './LiveReply';
 import './chat.css';
 
 /**
@@ -60,6 +63,11 @@ import './chat.css';
  * - Data: the thread read refreshes with ?since (lib/reads.ts), so an agent
  *   typing never reloads it, and a message whose object did not change is
  *   never drawn again. Older history loads by itself near the top.
+ * - Live answers (LiveReply): while the thread is on screen it joins the
+ *   person's private progress topic with this agent (lib/chat/live-subscribe.ts);
+ *   the answer's steps and words draw in the last row, which alone redraws
+ *   as they arrive. A final reads the thread at once and the saved reply
+ *   takes the row's place. A message sent meanwhile reads Queued.
  */
 
 const NO_REFS: ReadonlyMap<string, Readonly<Record<string, AppChatRefItem>>> = new Map();
@@ -88,6 +96,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
 }) {
   const { teamMemberId } = useAuth();
   const { team } = useApp();
+  const { isDemoMode } = useDemo();
   const me = team.find((member) => member.id === teamMemberId);
   const person = me ? firstName(me.name) : null;
   // While the agent cannot answer until reconnected, its state changes refresh the thread too (see below).
@@ -186,7 +195,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     items, windowed: !!windowed, resetKey: agentId, opening: !!thread && settled, agentName,
     canLoadOlder: hasMore && !loadingOlder, onLoadOlder: () => loadOlderRef.current(),
   });
-  const { scroller, sentinel, content, atBottom, firstPaint, farUp, setFarUp, unseen, announce, scrollToBottom, keepAnchor } = scroll;
+  const { scroller, sentinel, content, atBottom, firstPaint, farUp, setFarUp, unseen, away, announce, scrollToBottom, keepAnchor } = scroll;
 
   const loadingOlderRef = useRef(false);
   const showOlder = useCallback(async () => {
@@ -383,21 +392,48 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [agentId, loaded, onScreen]);
 
-  // ── Working: the clock lives in ThreadWait; the thread hears only the kind.
+  // ── Working: the clock lives in ThreadWait; the thread hears only the kind, and whether the agent holds a message (thinking).
   const [waitKind, setWaitKind] = useState<AppChatWait['kind'] | null>(null);
+  const [thinking, setThinking] = useState(false);
   useLayoutEffect(() => { if (waitKind && atBottom.current) scrollToBottom(true); }, [waitKind, scrollToBottom, atBottom]);
+
+  // ── The live answer: the thread hears only whether there is one; its words redraw the live row alone.
+  const live = useLiveChat({ memberId: teamMemberId, agentId, enabled: onScreen && !isDemoMode && !!agent && !unavailableWords(agent), onReconnect: reload });
+  const hasLive = useSyncExternalStore(live.subscribe, () => Object.keys(live.getSnapshot().entries).length > 0, () => false);
+  const workingSince = thread?.working_since ?? null;
+  // Your message sent while the agent still answers an earlier one: it reads Queued until its turn,
+  // and the live answer sits under the message it answers, above the follow-up.
+  const { queuedId, answeringId } = useMemo(() => {
+    const none = { queuedId: null as string | null, answeringId: null as string | null };
+    if (!hasLive && !thinking) return none;
+    let answering: number | null = null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if (item.from === 'agent') break;
+      if (item.from === 'me' && !item.delivery && item.status === 'waiting' && !item.hold) answering = i;
+    }
+    if (answering === null || answering === items.length - 1) return none;
+    for (let i = items.length - 1; i > answering; i--) {
+      const item = items[i];
+      if (item.from === 'me' && (item.delivery === 'sending' || (item.status === 'waiting' && !item.hold))) return { queuedId: item.id, answeringId: items[answering].id };
+    }
+    return none;
+  }, [items, hasLive, thinking]);
+
   const retry = useCallback(() => {
     const list = itemsRef.current;
     let mine: ThreadItem | undefined;
     for (let i = list.length - 1; i >= 0; i--) if (list[i].from === 'me') { mine = list[i]; break; }
     if (!mine) return;
+    // A new try: the greyed words of the one that stopped go.
+    for (const id of Object.keys(live.getSnapshot().entries)) live.dispatch({ type: 'clear', messageId: id });
     // The same words, quotes and what they were about, as a new request; with files, the same stored files (the server says when one is gone).
     sendAppChat(agentId, mine.text, mine.context ?? null, {
       refs: mine.refs, quotes: mine.quotes?.length ? mine.quotes : undefined, quoteOf: mine.quote_of,
       ...(mine.attachments.length ? { retryOf: mine.id, previews: mine.attachments } : {}),
     });
     requestAnimationFrame(() => scrollToBottom(true));
-  }, [agentId, scrollToBottom]);
+  }, [agentId, scrollToBottom, live]);
 
   // ── Keyboard: the list is one tab stop.
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -470,6 +506,13 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     wasHidden.current = hideHistory;
   }, [hideHistory, searching, scrollToBottom]);
 
+  // The answer being written: the last row, or under the message it answers when you wrote again, so the saved reply lands in its place.
+  const liveRow = !windowed && agent && !down && (hasLive || thinking) ? (
+    <li key="live" className="chat-group empty:hidden">
+      <LiveReply agent={agent} store={live} thinking={thinking} workingSince={workingSince} items={items} onFinal={reload} />
+    </li>
+  ) : null;
+
   return (
     <ChatDropZone agentId={down ? null : agent?.id ?? null} agentName={agentName} className="relative flex h-full min-h-0 flex-col">
       <div
@@ -522,31 +565,44 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
               if (id) setFocusId(id);
             }}
           >
-            {groups.map((group) => (
-              <li key={group.key} className="chat-group">
-                {group.day && <DayLabel day={group.day} />}
-                {newId && group.messages[0]?.id === newId && <NewDivider />}
-                {group.from === 'app'
-                  ? group.messages[0].topic ? <TopicDivider message={group.messages[0]} agentName={agentName} /> : <AppLine message={group.messages[0]} />
-                  : (
-                    <MessageGroup
-                      from={group.from}
-                      messages={group.messages}
-                      agent={agent}
-                      refs={messageRefs}
-                      questions={questions}
-                      actions={actions}
-                      tabbable={group.messages.some((m) => m.id === tabbable) ? tabbable : null}
-                      current={group.messages.some((m) => m.id === current) ? current : null}
-                      flash={group.messages.some((m) => m.id === flash) ? flash : null}
-                      pinned={group.messages.some((m) => m.id === newestAnswer) ? newestAnswer : null}
-                    />
-                  )}
-              </li>
-            ))}
+            {groups.map((group) => {
+              // The group holding the message being answered splits after it: the live answer goes between.
+              const at = answeringId ? group.messages.findIndex((m) => m.id === answeringId) : -1;
+              const parts = at >= 0 && at < group.messages.length - 1
+                ? [{ key: group.key, messages: group.messages.slice(0, at + 1), day: group.day }, { key: `${group.key}:after`, messages: group.messages.slice(at + 1), day: null }]
+                : [{ key: group.key, messages: group.messages, day: group.day }];
+              const liveAfter = at >= 0 ? parts[0].key : null;
+              return parts.map((part) => (
+                <Fragment key={part.key}>
+                  <li className="chat-group">
+                    {part.day && <DayLabel day={part.day} />}
+                    {newId && part.messages[0]?.id === newId && <NewDivider />}
+                    {group.from === 'app'
+                      ? part.messages[0].topic ? <TopicDivider message={part.messages[0]} agentName={agentName} /> : <AppLine message={part.messages[0]} />
+                      : (
+                        <MessageGroup
+                          from={group.from}
+                          messages={part.messages}
+                          agent={agent}
+                          refs={messageRefs}
+                          questions={questions}
+                          actions={actions}
+                          tabbable={part.messages.some((m) => m.id === tabbable) ? tabbable : null}
+                          current={part.messages.some((m) => m.id === current) ? current : null}
+                          flash={part.messages.some((m) => m.id === flash) ? flash : null}
+                          pinned={part.messages.some((m) => m.id === newestAnswer) ? newestAnswer : null}
+                          queued={part.messages.some((m) => m.id === queuedId) ? queuedId : null}
+                        />
+                      )}
+                  </li>
+                  {liveAfter === part.key && liveRow}
+                </Fragment>
+              ));
+            })}
+            {!answeringId && liveRow}
           </ol>
           {!windowed && agent && !down && (
-            <ThreadWait agent={agent} items={items} workingUntil={thread?.working_until ?? null} onKind={setWaitKind} onRetry={retry} />
+            <ThreadWait agent={agent} items={items} workingUntil={thread?.working_until ?? null} onKind={setWaitKind} onThinking={setThinking} onRetry={retry} />
           )}
           {windowed && (
             <div className="mt-4 flex justify-center">
@@ -562,7 +618,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
         <p className="sr-only" role="status" aria-live="polite">{announce}</p>
         {!down && <SelectionQuote container={root} scroller={scroller} agentName={agentName ?? 'Agent'} onQuote={actions.addQuote} />}
 
-        {!hideHistory && (farUp || unseen > 0) && (
+        {!hideHistory && (farUp || unseen > 0 || (away && (hasLive || thinking))) && (
           <div className="pointer-events-none absolute right-4 sm:right-5" style={{ bottom: 'calc(var(--composer-height, 96px) + 12px)' }}>
             <span className="pointer-events-auto relative inline-flex rounded-full bg-surface-overlay shadow-[var(--shadow-overlay)] ring-1 ring-inset ring-white/[0.08]">
               <IconButton icon={<ArrowDown />} label={unseen > 0 ? `Jump to latest, ${unseen} new` : 'Jump to latest'} tooltipPosition="left" onClick={jumpToLatest} className="rounded-full" />

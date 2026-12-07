@@ -14,6 +14,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_agents_pause',
     lead: 'Whether every agent in the workspace is paused.',
+    progressLabel: 'Reading the agents pause',
     detail: 'The kill switch in Settings > Security and on the Agents home. Answers { paused_at, paused_by: { id, name } } (both null while agents run). While paused, agent keys still read, beat and report telemetry; every other agent write answers 423 agents_paused. Any member but a guest.',
     input: z.object({}).strict(),
     permission: 'tasks.read',
@@ -25,6 +26,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_agents_pause',
     lead: 'Pause or resume every agent in the workspace.',
+    progressLabel: 'Setting the agents pause',
     detail: `paused true stops every agent's writes at once (reads, heartbeats and telemetry go on; other writes answer 423 agents_paused); false resumes them. People's keys are never paused. ${OWNER_ONLY} Pausing again keeps when and by whom it was first paused. Answers { paused_at, paused_by }.`,
     input: z.object({ paused: z.boolean() }).strict(),
     permission: 'settings.manage',
@@ -38,6 +40,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'retire_agent',
     lead: 'Retire a company agent: it stops, its history stays.',
+    progressLabel: 'Retiring an agent',
     detail: `It leaves AI Agents and pickers; its time, comments, runs, activity and audit stay. In one step it is suspended, its keys and delegations are revoked, it leaves AI server keys, inbox handling (an inbox it handled falls back to none) and the org chart, its open questions are withdrawn, its runs stopped, its task claims and chat leases freed and its timers finished now. 409 orchestrates_agents (naming them) while it directs agents: move them first. 422 personal_agent for a personal assistant. Retiring it again changes nothing (already_retired true). ${PEOPLE_OWNER} Answers { agent, already_retired, retired_at, keys_revoked, delegations_revoked, host_key_ids, inbox_ids, questions_withdrawn, run_ids, released_task_ids, chat_leases_released, time_entry_ids }.`,
     input: z.object({ agent_id: id('agent_id') }).strict(),
     peopleOnly: true,
@@ -52,6 +55,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'restore_agent',
     lead: 'Bring a retired agent back.',
+    progressLabel: 'Restoring an agent',
     detail: `It is active again, in AI Agents and pickers. Its keys stay revoked (make new ones with create_api_key), and it is not put back on AI server keys, inboxes or under an orchestrator. 409 not_retired for an agent that is not retired. ${PEOPLE_OWNER} Answers { agent }.`,
     input: z.object({ agent_id: id('agent_id') }).strict(),
     peopleOnly: true,
@@ -64,6 +68,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_agent',
     lead: 'Delete an agent that never did anything, for good.',
+    progressLabel: 'Deleting an agent',
     detail: `Only for an agent with no history at all: no time, comments, runs, activity, questions, audit entries, task assignments, notifications or chat it sent. Its own setup (limits, owners, keys, project membership) goes with it. 409 has_history, with history (each { schema, table, column, label }), otherwise: use retire_agent. 409 orchestrates_agents while it directs agents. Cannot be undone. ${PEOPLE_OWNER} Answers { deleted: true, agent: { id, name } }.`,
     input: z.object({ agent_id: id('agent_id') }).strict(),
     peopleOnly: true,
@@ -78,6 +83,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_workspace_modules',
     lead: 'List which features the workspace has switched on.',
+    progressLabel: 'Reading workspace modules',
     detail: `Settings > Features. Answers { modules (the ids switched on: ${MODULE_IDS.join(', ')}), setupCompleted, setupCompletedAt }. ${OWNER_ONLY}`,
     input: z.object({}).strict(),
     permission: 'settings.manage',
@@ -88,6 +94,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_workspace_modules',
     lead: 'Switch workspace features on or off.',
+    progressLabel: 'Setting workspace modules',
     detail: `modules is the whole list to have on (every id left out is switched off, for everyone): read get_workspace_modules first and send it back changed. A module whose requirements are off stays off (sales needs contacts; billing and team_pay need time), so check the answer. complete_setup true marks first-run setup finished. ${OWNER_ONLY} Answers the new state.`,
     input: z.object({
       modules: z.array(z.enum(MODULE_IDS)).max(MODULE_IDS.length).describe('Every feature to have on'),
@@ -101,6 +108,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_workspace_brand',
     lead: "Read the workspace's brand: name, colors, sidebar.",
+    progressLabel: 'Reading workspace brand',
     detail: `Settings > Workspace > Brand and Sidebar. Answers { settings (as stored; null means the default), brand (resolved, defaults filled in, with the generated color scale), defaults }. ${OWNER_ONLY}`,
     input: z.object({}).strict(),
     permission: 'settings.manage',
@@ -111,6 +119,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_workspace_brand',
     lead: "Change the workspace's brand name, colors or sidebar.",
+    progressLabel: 'Updating workspace brand',
     detail: `Send only what changes; null puts a text or color back to the default. name and tagline 60 characters at most, description 200; colors are hex like #5B8A8A (brand_shades: shade to hex, overriding the generated scale). sidebar_projects list or menu; sidebar_active_projects shows the active projects section; sidebar_search shows the Search entry under Notifications (Ctrl K / Cmd K works either way). Logos upload in Settings. ${OWNER_ONLY} Everyone sees it on their next page load. Answers as get_workspace_brand.`,
     input: z.object({
       name: z.string().max(60).nullable().optional(),
@@ -147,6 +156,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_projects_mode',
     lead: 'Whether the workspace uses its home project.',
+    progressLabel: 'Reading projects mode',
     detail: 'Settings > Workspace > Projects. The home project (is_home on project reads) holds work that belongs to no client project: internal tasks, follow-ups, reminders. It is internal (no client, portal or invoices; time on it is internal) and triage files work with no fitting project on it. Answers { ready, mode (projects_and_home, the default; projects_only, which hides the home project without deleting it; or home_only, where the app shows the home project alone), home_in_use, home_project: { id, name } }. Any key that reads projects.',
     input: z.object({}).strict(),
     permission: 'projects.read',
@@ -157,6 +167,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_projects_mode',
     lead: 'Show or hide the workspace\'s home project.',
+    progressLabel: 'Setting projects mode',
     detail: `mode projects_and_home shows the home project first in lists and pickers (made when missing); projects_only hides it, never deletes it, and its tasks come back when switched back; home_only makes the app show the home project alone (its tabs in the sidebar, the only project in pickers), the others hidden in the app, not deleted, and still listed over the API. A person's decision: an Owner's own key or connected AI tool, never an agent (403 people_only). ${OWNER_ONLY} Answers as get_projects_mode.`,
     input: z.object({ mode: z.enum(['projects_and_home', 'projects_only', 'home_only']) }).strict(),
     permission: 'settings.manage',
@@ -167,6 +178,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_workspace_region',
     lead: "Read the workspace's currency, locale and week start.",
+    progressLabel: 'Reading workspace region',
     detail: `Settings > Workspace > Region. Answers { region: { currency, locale, weekStart (1 Monday, 0 Sunday, 6 Saturday) }, defaults }. ${OWNER_ONLY}`,
     input: z.object({}).strict(),
     permission: 'settings.manage',
@@ -177,6 +189,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_workspace_region',
     lead: "Change the workspace's currency, locale or week start.",
+    progressLabel: 'Updating workspace region',
     detail: `Send only what changes: currency (ISO 4217, like USD or EUR), locale (a language tag, like en-US or de-DE), week_start (1 Monday, 0 Sunday, 6 Saturday). Every amount, date and week in the app follows it at once. ${OWNER_ONLY} Answers as get_workspace_region.`,
     input: z.object({
       currency: z.string().min(3).max(3).optional(),
@@ -191,6 +204,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_data_retention',
     lead: 'Read how long the workspace keeps data that grows.',
+    progressLabel: 'Reading data retention',
     detail: `Keeping data (Settings > Security): ${DATA_RETENTION_KEYS.join(', ')}, each in days or null (kept forever). A daily job applies them. ${OWNER_ONLY}`,
     input: z.object({}).strict(),
     permission: 'settings.manage',
@@ -201,6 +215,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_data_retention',
     lead: 'Change how long the workspace keeps data that grows.',
+    progressLabel: 'Updating data retention',
     detail: `Send only the settings that change, in days (null keeps forever; each has its own minimum, 422 names it). The next daily cleanup removes what is older, so run preview_retention first when shortening one. ${OWNER_ONLY} Answers every setting.`,
     input: z.object(Object.fromEntries(DATA_RETENTION_KEYS.map((key) => [key, days(1).optional()])) as Record<(typeof DATA_RETENTION_KEYS)[number], z.ZodOptional<z.ZodNullable<z.ZodNumber>>>).strict(),
     permission: 'settings.manage',
@@ -213,6 +228,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_audit_settings',
     lead: "Read the audit log's retention and redacted fields.",
+    progressLabel: 'Reading audit settings',
     detail: `Keeping the log (Settings > Security). Answers { retention_days (null keeps rows forever), redact_keys (the workspace's own field names redacted beside the built-in list) }. ${OWNER_ONLY}`,
     input: z.object({}).strict(),
     permission: 'settings.manage',
@@ -223,6 +239,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_audit_settings',
     lead: "Change the audit log's retention or redacted fields.",
+    progressLabel: 'Updating audit settings',
     detail: `retention_days 30 to 3650, or null to keep rows forever (run preview_retention with audit_retention_days first when shortening it). redact_keys replaces the workspace's own field names to redact (letters, numbers, dots, dashes, underscores; up to 100). Send at least one. ${OWNER_ONLY} The change is itself audited. Answers { retention_days, redact_keys }.`,
     input: z.object({
       retention_days: z.number().int().min(30).max(3650).nullable().optional(),
@@ -236,6 +253,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'preview_retention',
     lead: 'Count what shorter keep periods would remove.',
+    progressLabel: 'Previewing retention',
     detail: `Before shortening a keep period: send the periods being considered, in days (null: forever), for any of ${DATA_RETENTION_KEYS.join(', ')} and audit_retention_days. Answers { rows: { <setting>: about how many rows the next daily cleanup would remove, or null } }. Changes nothing. ${OWNER_ONLY}`,
     input: z.object(Object.fromEntries([...DATA_RETENTION_KEYS, 'audit_retention_days'].map((key) => [key, days(1).optional()])) as Record<string, z.ZodOptional<z.ZodNullable<z.ZodNumber>>>).strict(),
     permission: 'settings.manage',
@@ -248,6 +266,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_audit_log',
     lead: 'List audit log entries, newest first.',
+    progressLabel: 'Listing audit log',
     detail: 'Every write through the API, MCP and the app, with before and after snapshots (secrets redacted). Filters: entity_type (task, project, lead, contact, workspace_brand ...), entity_id, team_member_id (who made it), method (POST, PATCH, PUT, DELETE). Paged: page from 1, limit up to 100 (default 25). Needs audit.read. For one record use get_audit_history.',
     input: z.object({
       entity_type: z.string().max(100).optional(),
@@ -265,6 +284,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_audit_history',
     lead: "Read one record's full change history.",
+    progressLabel: 'Reading audit history',
     detail: 'Every audit log entry for one record, newest first, with before and after snapshots (secrets redacted). entity_type as the log names it (task, project, lead, contact ...). Needs audit.read.',
     input: z.object({ entity_type: z.string().min(1).max(100), entity_id: id('entity_id') }).strict(),
     permission: 'audit.read',
@@ -277,6 +297,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_key_settings',
     lead: 'Read how long a new agent key lasts.',
+    progressLabel: 'Reading key settings',
     detail: `Settings > Developers. Answers { agent_key_lifetime_days } (null: until revoked, the default). Keys made before keep their own expiry. ${OWNER_ONLY}`,
     input: z.object({}).strict(),
     permission: 'settings.manage',
@@ -287,6 +308,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_key_settings',
     lead: 'Set how long a new agent key lasts.',
+    progressLabel: 'Updating key settings',
     detail: `agent_key_lifetime_days 1 to 3650, or null for until revoked. Only keys made after this change get the new expiry. ${OWNER_ONLY} Answers { agent_key_lifetime_days }.`,
     input: z.object({ agent_key_lifetime_days: days(1) }).strict(),
     permission: 'settings.manage',
@@ -297,6 +319,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_personal_key_settings',
     lead: "Read how long a person's new key lasts.",
+    progressLabel: 'Reading personal key settings',
     detail: "Answers { personal_key_lifetime_days }: how long a person's new key lasts unless they choose otherwise, and for anyone but an Owner the longest they may choose (null: until revoked, no limit). Any member.",
     input: z.object({}).strict(),
     permission: 'tasks.read',
@@ -307,6 +330,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_personal_key_settings',
     lead: "Set how long a person's new key lasts.",
+    progressLabel: 'Updating personal key settings',
     detail: `personal_key_lifetime_days 1 to 3650, or null for until revoked with no limit. Only keys made after this change follow it. ${OWNER_ONLY} Answers { personal_key_lifetime_days }.`,
     input: z.object({ personal_key_lifetime_days: days(1) }).strict(),
     permission: 'settings.manage',
@@ -319,6 +343,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_webhook_retries',
     lead: 'Whether failed webhook deliveries are retried.',
+    progressLabel: 'Reading webhook retries',
     detail: `Settings > Developers > Webhooks. Retries are on by default and turn on by themselves once the host has what they need (unless an Owner turned them off). Answers { on, source (app, env or null), turnedOff, appKey, appUrl, vault } (the last three: whether each thing retries need is there). ${OWNER_ONLY}`,
     input: z.object({}).strict(),
     permission: 'settings.manage',
@@ -329,6 +354,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_webhook_retries',
     lead: 'Turn webhook delivery retries on or off.',
+    progressLabel: 'Setting webhook retries',
     detail: `on true sets them up (409 says what the host lacks: the app key, its address or Supabase Vault); false turns them off until an Owner turns them on again. The scheduler secret stays on the server and is never answered. ${OWNER_ONLY} Answers as get_webhook_retries.`,
     input: z.object({ on: z.boolean() }).strict(),
     permission: 'settings.manage',
@@ -340,6 +366,7 @@ export const WORKSPACE_TOOLS: PmTool[] = [
   routeTool({
     name: 'search_workspace',
     lead: 'Search tasks, projects, people, contacts and email by name.',
+    progressLabel: 'Searching workspace',
     detail: 'Matches task titles, project names, people and contact names and emails (a contact\'s company too), and email subjects. Up to five of each, best match first (exact, then starts with, then newest), each { id, title, detail, href }. Each group needs its own scope on the key: tasks.read, projects.read, team.read, contacts.read, inbound_email.read; a group you cannot read answers empty. Tasks and projects only on projects you reach, contacts without contacts.read_all only those on your projects, email only from inboxes you read. Read one with get_task, get_project, get_contact or get_email.',
     input: z.object({ q: z.string().min(1).max(100).describe('The text to search for') }).strict(),
     permission: ['tasks.read', 'projects.read', 'team.read', 'contacts.read', 'inbound_email.read'],

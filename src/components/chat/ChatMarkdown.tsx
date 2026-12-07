@@ -31,7 +31,8 @@ import { openRefRecord, refHref, RefPreview } from './RefPreview';
  *   thread's height is taken once and again only when its width changes (a
  *   resize, the panel expanding), so a growing composer, a tray or the phone
  *   keyboard never refolds a reply being read (expanded unfolds it: a search
- *   match). Answers arrive whole, so one never folds while it is still coming in.
+ *   match). A live answer (streaming) never folds while it is still coming
+ *   in, and its saved copy stays unfolded on the screen that watched it.
  * Your own words show as typed (plain), folding the same way.
  */
 
@@ -85,7 +86,7 @@ function threadHeight(thread: HTMLElement): number {
   return height;
 }
 
-export function ChatMarkdown({ text, plain = false, className = '', refs = null, skip, expanded = false }: {
+export function ChatMarkdown({ text, plain = false, className = '', refs = null, skip, expanded = false, streaming = false }: {
   text: string;
   /** Your own words: shown as typed (no Markdown), still folding when long. */
   plain?: boolean;
@@ -96,6 +97,8 @@ export function ChatMarkdown({ text, plain = false, className = '', refs = null,
   skip?: ReadonlySet<string>;
   /** Unfold a long answer (a search match or a quote's source is in it). */
   expanded?: boolean;
+  /** Words still arriving (the live answer): never folded or measured, so each new word costs one parse and nothing else. */
+  streaming?: boolean;
 }) {
   const html = useMemo(() => (plain ? '' : markdownToHtml(text)), [text, plain]);
   // One object per html: React writes innerHTML again whenever this object changes, which would wipe the pills drawn below.
@@ -129,16 +132,17 @@ export function ChatMarkdown({ text, plain = false, className = '', refs = null,
       decorate(el, refs ?? {}, skip, sprites.current);
       el.dataset.decorated = '1';
     }
-    measure();
-  }, [html, text, plain, refs, skip, measure]);
+    if (!streaming) measure();
+  }, [html, text, plain, refs, skip, measure, streaming]);
 
   useEffect(() => {
+    if (streaming) return;
     const thread = body.current?.closest<HTMLElement>('[data-chat-thread]');
     if (!thread || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => measure());
     observer.observe(thread);
     return () => observer.disconnect();
-  }, [measure]);
+  }, [measure, streaming]);
 
   // ── The preview: hover after a moment, keyboard focus at once, leave with a little grace.
   const timer = useRef<number | null>(null);

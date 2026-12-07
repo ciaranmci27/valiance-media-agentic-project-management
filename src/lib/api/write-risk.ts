@@ -80,7 +80,7 @@ tag(1, 'report what it is doing', 'POST /agent-activities', 'POST /agents/heartb
 tag(1, 'back up the AI server', 'POST /ai-server/backups', 'POST /ai-server/backups/{id}/complete');
 tag(1, 'record its own run', 'POST /agents/runs', 'PATCH /agents/runs/{id}', 'POST /agents/runs/{id}/finish');
 tag(1, 'ask a question', 'POST /questions', 'POST /approvals', 'POST /questions/{id}/answer', 'POST /questions/{id}/cancel');
-tag(1, 'handle a chat message', 'POST /chat/messages/{id}/claim', 'POST /chat/messages/{id}/extend', 'POST /chat/messages/{id}/release', 'POST /chat/messages/{id}/handled',
+tag(1, 'handle a chat message', 'POST /chat/messages/{id}/start', 'POST /chat/messages/{id}/progress', 'POST /chat/messages/{id}/stop', 'POST /chat/messages/{id}/claim', 'POST /chat/messages/{id}/extend', 'POST /chat/messages/{id}/release', 'POST /chat/messages/{id}/handled',
   'POST /chat/conversations/{id}/claim', 'POST /chat/conversations/{id}/extend', 'POST /chat/conversations/{id}/release', 'POST /chat/conversations/{id}/typing',
   'POST /assistant/messages/{id}/handled', 'POST /chat/app/conversations/{id}/read', 'POST /chat/app/conversations/{id}/topics');
 // Minting a pass to act for the person who just wrote to it (and dropping it) is how an agent answers
@@ -131,7 +131,7 @@ tag(2, 'run or plan templates', 'POST /task-templates', 'PATCH /task-templates/{
   'POST /task-templates/runs/{runId}/reflow', 'PATCH /schedules/{id}');
 tag(2, 'restore something from Trash', 'POST /trash/{type}/{recordId}/restore');
 tag(2, 'notify team members', 'POST /notifications', 'POST /agent-activities/{id}/labels', 'POST /reminders', 'PATCH /reminders/{id}');
-tag(2, 'reply in chat', 'POST /chat/messages/{id}/reply', 'POST /assistant/messages/{id}/reply', 'POST /chat/app/messages', 'POST /chat/app/uploads', 'PATCH /chat/app/settings');
+tag(2, 'reply in chat', 'POST /chat/messages/{id}/reply', 'POST /chat/messages/{id}/finish', 'POST /assistant/messages/{id}/reply', 'POST /chat/app/messages', 'POST /chat/app/uploads', 'PATCH /chat/app/settings');
 tag(2, 'change your own settings', 'PATCH /me/assistant', 'POST /me/assistant/memory/forget', 'POST /me/assistant/memory/restore', 'POST /me/assistant/request',
   'POST /me/assistant/undo', 'PATCH /me/notification-preferences');
 
@@ -213,7 +213,7 @@ const PEOPLE_ONLY = new Set([
   'DELETE /me/inboxes/{id}', 'DELETE /projects/{id}/email-addresses/{addressId}', 'DELETE /projects/{id}/email-domains/{domainId}',
   'DELETE /projects/{id}/email-senders/{senderId}', 'PATCH /chat/app/settings', 'PATCH /me/assistant', 'PATCH /projects/{id}/email-addresses/{addressId}',
   'POST /agents/{id}/autonomy/hint/dismiss', 'POST /agents/{id}/autonomy/request', 'POST /agents/{id}/restore', 'POST /agents/{id}/retire',
-  'POST /chat/app/conversations/{id}/read', 'POST /chat/app/conversations/{id}/topics', 'POST /chat/app/messages', 'POST /chat/app/uploads', 'POST /inbox/inboxes/{id}/members/me',
+  'POST /chat/app/conversations/{id}/read', 'POST /chat/app/conversations/{id}/topics', 'POST /chat/app/messages', 'POST /chat/app/uploads', 'POST /chat/messages/{id}/stop', 'POST /inbox/inboxes/{id}/members/me',
   'POST /inbox/plan-items/{id}/accept', 'POST /inbox/plan-items/{id}/dismiss', 'POST /inbox/plan-items/{id}/restore', 'POST /inbox/plan-items/{id}/undo',
   'POST /inbox/plans/{id}/undo', 'POST /inbox/reply-points/{id}/resolve', 'POST /inbox/threads/{threadId}/add-all', 'POST /inbox/threads/{threadId}/agent-work',
   'POST /inbox/threads/{threadId}/agent-work/restore', 'POST /inbox/threads/{threadId}/answer', 'POST /inbox/threads/{threadId}/confirm-sender',

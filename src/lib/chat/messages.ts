@@ -10,6 +10,7 @@ import { clearWorkingAfter } from './working';
 import { APP_CHAT_PROVIDER } from './app-chat';
 import { composeQuotedText, readStoredQuotes } from './plain-text';
 import { topicContext } from './topics';
+import type { ChatStep } from './steps';
 
 /**
  * What an agent does with chat: reads the messages routed to it (the poll,
@@ -453,7 +454,32 @@ export async function replyToMessage(
   caller: ChatCaller,
   messageId: string,
   input: ChatReplyInput,
-): Promise<{ id: string; status: 'sent'; external_message_id: string | null; reply_to: string; conversation_id: string; private: boolean }> {
+): Promise<ChatReplySent> {
+  return (await recordChatReply(service, caller, messageId, input)).sent;
+}
+
+export type ChatReplySent = { id: string; status: 'sent'; external_message_id: string | null; reply_to: string; conversation_id: string; private: boolean };
+
+/** What finish adds to a reply (lib/chat/stream.ts): the steps it took and how long it worked, stored on the reply row, and its lease let go. */
+export interface ChatReplyExtras {
+  steps?: ChatStep[] | null;
+  workedMs?: number | null;
+  /** Let go of the worker's lease on the request and its conversation, with the reply. */
+  release?: boolean;
+}
+
+/**
+ * replyToMessage, also answering the request row and its connection's
+ * provider (for finish), and taking what finish adds (extras). The rules,
+ * gates and refusals are exactly /reply's.
+ */
+export async function recordChatReply(
+  service: SupabaseClient,
+  caller: ChatCaller,
+  messageId: string,
+  input: ChatReplyInput,
+  extras: ChatReplyExtras = {},
+): Promise<{ sent: ChatReplySent; message: Row; provider: string; direct: boolean }> {
   await requireCaller(service, caller);
   const message = await loadOwn(service, caller.memberId, messageId);
   if (message.is_request === false) throw notARequest();
@@ -481,12 +507,15 @@ export async function replyToMessage(
       throw forbidden('X-Act-For names someone other than the person who wrote this message', { reason: 'act_for_mismatch' });
     }
   }
+  const direct = kind === 'personal' || message.is_direct === true;
   // In-app chat: the answer is the record; the person's screen shows it live (lib/chat/app.ts).
-  if (connection.provider === APP_CHAT_PROVIDER) return replyInApp(service, caller.memberId, message, input.text, me);
+  if (connection.provider === APP_CHAT_PROVIDER) {
+    const sent = await replyInApp(service, caller.memberId, message, input.text, me, input.instance_id ?? null, extras);
+    return { sent, message, provider: APP_CHAT_PROVIDER, direct: true };
+  }
   const adapter = chatAdapter(connection.provider);
   if (!adapter) throw new ApiError(501, 'NOT_IMPLEMENTED', `${connection.provider} has no adapter yet`, { reason: 'no_adapter' });
   const credentials = openCredentials(connection as { id: string; credentials: string });
-  const direct = kind === 'personal' || message.is_direct === true;
   const goesPrivate = input.private === true && !direct;
   if (goesPrivate && !message.external_user_id) throw new ApiError(409, 'CONFLICT', 'This message has no sender to answer privately', { reason: 'no_sender' });
   const as = me ? { username: String((me as Row).name ?? 'Agent'), iconUrl: iconUrl((me as Row).avatar) } : null;
@@ -517,11 +546,16 @@ export async function replyToMessage(
     if (!(error instanceof ChatProviderError)) throw error;
     failure = error;
   }
-  const { data, error } = await service.from('chat_messages').insert({
+  const reply: Row = {
     connection_id: message.connection_id, direction: 'outbound', status: failure ? 'failed' : 'sent',
     conversation_id: conversationId, thread_id: threadId ?? replyTo, external_message_id: externalId,
     member_id: message.member_id, agent_id: caller.memberId, reply_to_id: message.id, text: input.text, error: failure ? failure.message.slice(0, 500) : null,
-  }).select('id').single();
+  };
+  let { data, error } = await service.from('chat_messages').insert({ ...reply, ...replyExtras(extras) }).select('id').single();
+  // Before 20261211000000_live_chat.sql there are no steps to keep: the reply is kept without them.
+  if (error && (error.code === '42703' || error.code === 'PGRST204') && Object.keys(replyExtras(extras)).length) {
+    ({ data, error } = await service.from('chat_messages').insert(reply).select('id').single());
+  }
   if (error) fail(error);
   if (failure) {
     throw new ApiError(502, 'BAD_GATEWAY', failure.message, { reason: 'provider_refused', provider: failure.provider, code: failure.code });
@@ -529,31 +563,53 @@ export async function replyToMessage(
   await service.from('chat_messages').update({ status: 'replied', handled_at: new Date().toISOString() }).eq('id', message.id);
   // Slack's "working" reaction on the request becomes a tick, best effort, after the answer.
   clearWorkingAfter(service, message, 'replied');
-  return { id: (data as Row).id, status: 'sent', external_message_id: externalId, reply_to: message.id, conversation_id: conversationId, private: goesPrivate };
+  const sent: ChatReplySent = { id: (data as Row).id, status: 'sent', external_message_id: externalId, reply_to: message.id, conversation_id: conversationId, private: goesPrivate };
+  return { sent, message, provider: String(connection.provider), direct };
+}
+
+/** The live chat columns a reply carries, when finish sends them (absent before 20261211000000_live_chat.sql: the insert retries without). */
+function replyExtras(extras: ChatReplyExtras): Row {
+  return {
+    ...(extras.steps ? { steps: extras.steps } : {}),
+    ...(typeof extras.workedMs === 'number' ? { worked_ms: extras.workedMs } : {}),
+  };
 }
 
 /**
  * An answer to a message sent from the app: recorded in the person's app
  * conversation, the request marked replied and the typing indicator
- * stopped. When the person asked for it and is away from the app, the
+ * stopped, in one transaction that touches the person's timeline once
+ * (pm.chat_record_app_reply; with extras.release, the worker's lease goes
+ * too). A database before 20261211000000_live_chat.sql takes the earlier
+ * three writes. When the person asked for it and is away from the app, the
  * answer also goes to their linked chat (forwardAnswerIfAway).
  */
-async function replyInApp(service: SupabaseClient, agentId: string, message: Row, text: string, me: Row | null) {
-  const { data, error } = await service.from('chat_messages').insert({
-    connection_id: message.connection_id, direction: 'outbound', status: 'sent', conversation_id: message.conversation_id, thread_id: null, is_direct: true,
-    member_id: message.member_id, agent_id: agentId, reply_to_id: message.id, text,
-  }).select('id').single();
-  if (error) fail(error);
-  const { appTypingDone, forwardAnswerIfAway } = await import('./app');
-  // The request reads replied and the typing stops together.
-  await Promise.all([
-    service.from('chat_messages').update({ status: 'replied', handled_at: new Date().toISOString() }).eq('id', message.id),
-    message.member_id ? appTypingDone(service, message.member_id, agentId) : null,
-  ]);
+async function replyInApp(service: SupabaseClient, agentId: string, message: Row, text: string, me: Row | null, instance: string | null, extras: ChatReplyExtras) {
+  const { data: replyId, error: rpcError } = await service.rpc('chat_record_app_reply', {
+    p_message: message.id, p_agent: agentId, p_instance: instance, p_text: text,
+    p_steps: extras.steps ?? null, p_worked_ms: typeof extras.workedMs === 'number' ? extras.workedMs : null, p_release: extras.release === true,
+  });
+  let id = replyId as string | null;
+  if (rpcError) {
+    if (!['PGRST202', '42883'].includes(rpcError.code ?? '')) fail(rpcError);
+    const { data, error } = await service.from('chat_messages').insert({
+      connection_id: message.connection_id, direction: 'outbound', status: 'sent', conversation_id: message.conversation_id, thread_id: null, is_direct: true,
+      member_id: message.member_id, agent_id: agentId, reply_to_id: message.id, text,
+    }).select('id').single();
+    if (error) fail(error);
+    id = (data as Row).id as string;
+    const { appTypingDone } = await import('./app');
+    // The request reads replied and the typing stops together.
+    await Promise.all([
+      service.from('chat_messages').update({ status: 'replied', handled_at: new Date().toISOString() }).eq('id', message.id),
+      message.member_id ? appTypingDone(service, message.member_id, agentId) : null,
+    ]);
+  }
   if (message.member_id) {
+    const { forwardAnswerIfAway } = await import('./app');
     forwardAnswerIfAway(service, { personId: message.member_id, agentId, agentName: String((me as Row | null)?.name ?? 'Agent'), agentAvatar: (me as Row | null)?.avatar ?? null, text });
   }
-  return { id: (data as Row).id as string, status: 'sent' as const, external_message_id: null, reply_to: message.id as string, conversation_id: message.conversation_id as string, private: false };
+  return { id: id as string, status: 'sent' as const, external_message_id: null, reply_to: message.id as string, conversation_id: message.conversation_id as string, private: false };
 }
 
 /** Marks a message handled without a reply, so the poll stops listing it. Context is never a request, so never handled. */

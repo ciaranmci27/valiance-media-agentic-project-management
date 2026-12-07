@@ -67,7 +67,7 @@ export function conversationLease(row: Row | null | undefined): ChatLease | null
   return { agent_id: row.holder_agent_id, instance_id: row.holder_instance ?? null, claimed_at: row.claimed_at ?? null, expires_at: row.claim_expires_at };
 }
 
-function heldError(subject: ChatClaimSubject, holder: Row | null | undefined): ApiError {
+export function heldError(subject: ChatClaimSubject, holder: Row | null | undefined): ApiError {
   const who = holder?.agent_name ?? 'Another agent';
   const worker = holder?.instance_id ? ` (worker ${holder.instance_id})` : '';
   return new ApiError(409, 'CONFLICT', `${who}${worker} holds this ${subject === 'message' ? 'chat message' : 'conversation'} until ${holder?.expires_at ?? 'its lease runs out'}.`, {

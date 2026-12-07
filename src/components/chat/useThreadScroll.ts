@@ -12,7 +12,8 @@ import { itemKey, type ThreadItem } from './MessageBubble';
  *   bottom.
  * - Anchored to the bottom: a new message keeps the newest in view while you
  *   are there; scrolled up, a new answer counts on Jump to latest instead.
- * - More than a screen up (or reading a far stretch), Jump to latest shows.
+ * - More than a screen up (or reading a far stretch), Jump to latest shows;
+ *   while an answer streams, any distance up (away) shows it too.
  * - Older history loads by itself when you come within 800px of the top (a
  *   sentinel the browser watches); loading keeps the first message you can
  *   see exactly where it was, measured before the change and restored in a
@@ -165,5 +166,5 @@ export function useThreadScroll({ items, windowed, resetKey, opening, agentName,
     if (atBottom.current) setUnseen((n) => (n ? 0 : n));
   }, [windowed]);
 
-  return { scroller, sentinel, content, atBottom, firstPaint, farUp, setFarUp, unseen, announce, scrollToBottom, keepAnchor, onScroll };
+  return { scroller, sentinel, content, atBottom, firstPaint, farUp, setFarUp, unseen, away, announce, scrollToBottom, keepAnchor, onScroll };
 }

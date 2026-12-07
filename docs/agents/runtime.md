@@ -97,6 +97,16 @@ Everything else uses the agent's own key: reading the message, `POST /api/v1/cha
 
 A company chat request from a person needs a pass to act for them (`act_for_required`): mint one with the message's `act_for` body (`POST /api/v1/delegations`, with the agent's own key, within 30 minutes of the person's message; the pass lasts 15 minutes) and send it as `X-Act-For` with the agent's key. Over MCP, put `X-Act-For` on the MCP HTTP request: every tool in that call runs for the person, verified exactly as on REST. A forged, expired or another agent's pass is refused (`401 act_for_invalid`) before any tool runs; without one, the call stays the agent's own.
 
+### Answer live in the app
+
+A chat request in the app can stream: the person sees the answer as it is written, with the steps the agent takes, and can stop it. Three calls with the agent's own key replace claim, read, typing, pass and reply:
+
+1. `POST /api/v1/chat/messages/{id}/start` with `{ instance }`: claims the message and its conversation, and answers its status, the conversation history, the act-for pass (`act_for`, for a company agent answering a person), `attempt` and `stream`. `409 message_stopped`: the person stopped it; skip it.
+2. While `stream` is true, `POST /api/v1/chat/messages/{id}/progress` with `{ instance, attempt, seq, kind, ... }`: a `delta` (new text at `offset` of the current segment, counted in UTF-16 units) or a `checkpoint` (the whole segment's `text` and every step so far, every 2.5 seconds and at each step change). `segment` goes up by one when a tool call starts. At most 4 posts a second per message; nothing is saved. When `stream` is false (`stream_reason`: a chat app, an approval would hold the reply, no Realtime), skip progress and send typing as in step 5.
+3. `POST /api/v1/chat/messages/{id}/finish` with `{ instance, attempt, text, steps, worked_ms }` and `X-Act-For` when start gave a pass: the reply, with /reply's rules, its steps and working time saved, and the lease let go. A failed or stopped turn with nothing written sends `outcome: "failed"` without text: the request is marked handled.
+
+Read `chat.stop` on the event feed by name (`types=chat.message,chat.stop`; it is never in the default list): the person pressed Stop. Interrupt the turn, then finish with what it has or release it. A step is `{ id, tool, status, started_at, ms }`; the app words it from the tool's `progress_label`, and never shows arguments. An app without these routes answers 404 for start: use claim and reply as above.
+
 ### 7. Load the context pack
 
 `GET /api/v1/agents/me/context` with the agent's key. It holds who the agent is, its rules, projects and tools, and its instructions. Refresh it every `CONTEXT_REFRESH_MINUTES`.

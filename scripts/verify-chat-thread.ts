@@ -58,10 +58,10 @@ const ref = (kind: AppChatRefItem['kind'], id: string, name: string): AppChatRef
 });
 
 function page(messages: AppChatMessageView[], over: Partial<AppChatThread> = {}): AppChatThread {
-  return { agent: AGENT, messages, has_more: false, read_at: null, working_until: null, examples: [], ref_items: {}, ...over };
+  return { agent: AGENT, messages, has_more: false, read_at: null, working_until: null, working_since: null, examples: [], ref_items: {}, ...over };
 }
 function since(over: Partial<AppChatThreadSince> = {}): AppChatThreadSince {
-  return { agent: { ...AGENT }, messages: [], has_gap: false, statuses: [], read_at: null, working_until: null, ref_items: {}, ...over };
+  return { agent: { ...AGENT }, messages: [], has_gap: false, statuses: [], read_at: null, working_until: null, working_since: null, ref_items: {}, ...over };
 }
 
 // ── mergeSince ─────────────────────────────────────────────────────────

@@ -14,16 +14,21 @@ import type { ThreadItem } from './MessageBubble';
 
 /**
  * Under your newest message, how it stands: the agent's typing dots from
- * Send until the answer lands, a line when it could not answer, or Extend
- * for a used-up AI budget. Away says nothing here: the composer says it once.
- * Owns the clock, so its ticks never redraw the thread; tells the thread
- * the kind (onKind), so it keeps the bottom in view as the row changes.
+ * Send until it picks the message up, a line when it could not answer, or
+ * Extend for a used-up AI budget. Once the agent holds it (its claim is
+ * live) the thread's live row says Thinking instead (LiveReply): this tells
+ * the thread (onThinking) and shows nothing. Away says nothing here: the
+ * composer says it once. Owns the clock, so its ticks never redraw the
+ * thread; tells the thread the kind (onKind), so it keeps the bottom in
+ * view as the row changes.
  */
-export function ThreadWait({ agent, items, workingUntil: until, onKind, onRetry }: {
+export function ThreadWait({ agent, items, workingUntil: until, onKind, onThinking, onRetry }: {
   agent: AppChatAgent;
   items: readonly ThreadItem[];
   workingUntil: string | null;
   onKind: (kind: AppChatWait['kind'] | null) => void;
+  /** The agent holds one of your messages now (from the database's claim): the live row shows Thinking. */
+  onThinking: (thinking: boolean) => void;
   onRetry: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
@@ -47,16 +52,20 @@ export function ThreadWait({ agent, items, workingUntil: until, onKind, onRetry 
     return () => window.clearTimeout(timer);
   }, [wait, newestMineAt]);
   const kind = wait?.kind ?? null;
+  const thinking = wait?.kind === 'typing' && wait.claimed;
   const report = useRef(onKind);
-  useLayoutEffect(() => { report.current = onKind; }, [onKind]);
+  const reportThinking = useRef(onThinking);
+  useLayoutEffect(() => { report.current = onKind; reportThinking.current = onThinking; }, [onKind, onThinking]);
   useLayoutEffect(() => { report.current(kind); }, [kind]);
-  useEffect(() => () => report.current(null), []);
-  // When the dots go (the answer landed), they fade out for a moment rather than vanish.
+  useLayoutEffect(() => { reportThinking.current(thinking); }, [thinking]);
+  useEffect(() => () => { report.current(null); reportThinking.current(false); }, []);
+  // When the dots go (the answer landed), they fade out for a moment rather than vanish (Thinking goes with its row).
   const [leaving, setLeaving] = useState(false);
-  const [lastKind, setLastKind] = useState(kind);
-  if (kind !== lastKind) {
-    setLastKind(kind);
-    if (lastKind === 'typing' && !kind) setLeaving(true);
+  const shownDots = kind === 'typing' && !thinking ? 'dots' : kind;
+  const [lastKind, setLastKind] = useState(shownDots);
+  if (shownDots !== lastKind) {
+    setLastKind(shownDots);
+    if (lastKind === 'dots' && !kind) setLeaving(true);
   }
   useEffect(() => {
     if (!leaving) return;
@@ -111,5 +120,7 @@ function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatW
   }
   // Away: the line above the message box says it once (Composer); nothing here repeats it.
   if (wait.kind === 'away') return null;
-  return <TypingBubble agent={agent} claimed={wait.claimed} />;
+  // Picked up: the live row under the thread says Thinking (LiveReply).
+  if (wait.claimed) return null;
+  return <TypingBubble agent={agent} claimed={false} />;
 }

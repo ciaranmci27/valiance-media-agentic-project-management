@@ -72,6 +72,12 @@ export interface PmTool {
   lead: string;
   /** What follows the lead: when to use it, what it returns, its limits. */
   detail: string;
+  /**
+   * What a person sees while an agent runs it in chat (live chat steps): a
+   * short present-tense phrase, 40 characters or fewer ("Searching tasks").
+   * Never shows arguments.
+   */
+  progressLabel: string;
   /** Strict input; arguments are checked here before any route runs. */
   input: z.ZodObject;
   /** Any of these (with the permissions that imply them) makes the tool visible. */
@@ -141,6 +147,8 @@ export function routeTool<I extends z.ZodObject>(config: {
   name: string;
   lead: string;
   detail: string;
+  /** What a person sees while an agent runs it in chat (PmTool.progressLabel). */
+  progressLabel: string;
   input: I;
   permission: PermissionKey | PermissionKey[];
   requires?: readonly PermissionKey[];
@@ -169,6 +177,7 @@ export function routeTool<I extends z.ZodObject>(config: {
     name: config.name,
     lead: config.lead,
     detail: config.detail,
+    progressLabel: config.progressLabel,
     input: config.input,
     permission: config.permission,
     requires: config.requires,

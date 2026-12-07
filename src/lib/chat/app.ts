@@ -10,12 +10,13 @@ import { extendStep } from '@/lib/ai-budgets';
 import { ApiError, forbidden, notFound } from '@/lib/api/errors';
 import { enabledModuleSet } from '@/lib/modules/server';
 import { assertPersonCaller } from '@/lib/api/people-only';
-import { budgetHoldWords, budgetSpell, companyQuietWords, deliver, deliverHeldChat, quietWords } from './inbound';
+import { budgetHoldWords, budgetSpell, companyQuietWords, deliver, deliverHeldChat, heldChatOf, quietWords } from './inbound';
 import { chatAdapter } from './providers';
 import { notRespondingAgents } from './unanswered';
 import { appChatFileViews, claimAppChatFiles, reuseAppChatFiles, signAppChatFiles } from './app-files';
 import { filesPreview } from './app-files-shared';
 import { chatProviderLabel, QUIET_WORDS, type ChatConnectionKind } from './types';
+import type { ChatStep } from './steps';
 import { guestPeerIds, isGuestReader } from '@/lib/team/guest-reach';
 import { taskPath } from '@/lib/task-path';
 import {
@@ -92,8 +93,21 @@ async function hasQuotes(service: SupabaseClient): Promise<boolean> {
   return quotesColumn.ok;
 }
 
-/** The columns a message is read with: with quotes once the database has them. */
-const rowColumns = async (service: SupabaseClient) => ((await hasQuotes(service)) ? `${ROW_COLUMNS}, quotes` : ROW_COLUMNS);
+/** Whether chat_messages has steps and worked_ms (20261211000000, live chat): checked as quotes are. */
+let liveColumns: { ok: boolean; at: number } | null = null;
+async function hasLiveColumns(service: SupabaseClient): Promise<boolean> {
+  if (liveColumns && (liveColumns.ok || Date.now() - liveColumns.at < 60_000)) return liveColumns.ok;
+  const { error } = await service.from('chat_messages').select('steps, worked_ms, stop_requested_at').limit(1);
+  if (error && !missingColumn(error)) fail(error);
+  liveColumns = { ok: !error, at: Date.now() };
+  return liveColumns.ok;
+}
+
+/** The columns a message is read with: with quotes, steps, worked_ms and stop_requested_at once the database has them. */
+const rowColumns = async (service: SupabaseClient) => {
+  const [quotes, live] = await Promise.all([hasQuotes(service), hasLiveColumns(service)]);
+  return `${ROW_COLUMNS}${quotes ? ', quotes' : ''}${live ? ', steps, worked_ms, stop_requested_at' : ''}`;
+};
 
 function fail(error: { code?: string; message?: string } | null | undefined): never {
   if (missingTable(error) || missingColumn(error) || missingAssistantSchema(error)) throw pending();
@@ -331,6 +345,20 @@ const roleWords = (role: unknown): string | null => {
 
 /** The agent row a person writes to, checked: their own assistant, or a company agent they may reach. 404 otherwise. */
 async function agentFor(service: SupabaseClient, personId: string, agentId: string): Promise<{ row: Row; kind: 'assistant' | 'company' }> {
+  const target = await agentRowFor(service, personId, agentId);
+  if (target.kind === 'company') await assertCanActFor(service, target.row);
+  return target;
+}
+
+/** A company agent answers for the person who wrote: it must be able to act for people. */
+async function assertCanActFor(service: SupabaseClient, row: Row): Promise<void> {
+  if (!(await canActFor(service, row.id))) {
+    throw forbidden(`${row.name} can't answer people yet: an Owner grants it Act for a person first`, { reason: 'agent_cannot_act_for', needs: 'agents.act_for' });
+  }
+}
+
+/** agentFor without the act-for check, so a sender can run that check beside its other reads (assertCanActFor). */
+async function agentRowFor(service: SupabaseClient, personId: string, agentId: string): Promise<{ row: Row; kind: 'assistant' | 'company' }> {
   if (!UUID.test(agentId)) throw notFound('Agent');
   const { data, error } = await service.from('team_members').select(AGENT_COLUMNS).eq('id', agentId).maybeSingle();
   if (error) fail(error);
@@ -344,9 +372,6 @@ async function agentFor(service: SupabaseClient, personId: string, agentId: stri
   // A retired agent is suspended too.
   if (row.status === 'suspended') {
     throw forbidden(`${row.name} can't take messages right now`, { reason: 'agent_suspended' });
-  }
-  if (!(await canActFor(service, row.id))) {
-    throw forbidden(`${row.name} can't answer people yet: an Owner grants it Act for a person first`, { reason: 'agent_cannot_act_for', needs: 'agents.act_for' });
   }
   return { row, kind: 'company' };
 }
@@ -366,9 +391,16 @@ const OPEN = ['pending', 'notified'];
  * messages: a live lease on an open request (the message, or its whole
  * conversation), or its typing call. Null when it is not.
  */
-async function workingUntil(service: SupabaseClient, personId: string, agentIds: string[], appIds: string[], timelines: Map<string, Row>): Promise<Map<string, string | null>> {
+async function workingUntil(service: SupabaseClient, personId: string, agentIds: string[], appIds: string[], timelines: Map<string, Row>, since?: Map<string, string>): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
   const now = Date.now();
+  // since (when asked for): when the agent took the message it is working on now (the newest live
+  // lease on one of yours), else its live lease on the conversation.
+  const started = (agentId: string, claimedAt: string | null | undefined, expiresAt: string | null | undefined, fallback = false) => {
+    if (!since || !claimedAt || !expiresAt || !(Date.parse(expiresAt) > now)) return;
+    const known = since.get(agentId);
+    if (!known || (!fallback && Date.parse(claimedAt) > Date.parse(known))) since.set(agentId, claimedAt);
+  };
   const later = (a: string | null | undefined, b: string | null | undefined) => {
     const ta = a ? Date.parse(a) : NaN;
     const tb = b ? Date.parse(b) : NaN;
@@ -377,18 +409,22 @@ async function workingUntil(service: SupabaseClient, personId: string, agentIds:
   };
   for (const id of agentIds) out.set(id, later(timelines.get(id)?.typing_until, null));
   if (appIds.length === 0 || agentIds.length === 0) return out;
-  const { data, error } = await service.from('chat_messages').select('agent_id, claim_expires_at, chat_conversation_id')
+  const { data, error } = await service.from('chat_messages').select('agent_id, claimed_at, claim_expires_at, chat_conversation_id')
     .eq('member_id', personId).eq('direction', 'inbound').in('connection_id', appIds).in('agent_id', agentIds).in('status', OPEN)
     .order('created_at', { ascending: false }).limit(100);
   if (error) fail(error);
   const open = (data ?? []) as Row[];
-  for (const row of open) out.set(row.agent_id, later(out.get(row.agent_id), row.claim_expires_at));
+  for (const row of open) {
+    out.set(row.agent_id, later(out.get(row.agent_id), row.claim_expires_at));
+    started(row.agent_id, row.claimed_at, row.claim_expires_at);
+  }
   const conversations = [...new Set(open.map((row) => row.chat_conversation_id).filter(Boolean))] as string[];
   if (conversations.length) {
-    const { data: leases } = await service.from('chat_conversations').select('id, holder_agent_id, claim_expires_at').in('id', conversations);
+    const { data: leases } = await service.from('chat_conversations').select('id, holder_agent_id, claimed_at, claim_expires_at').in('id', conversations);
     for (const lease of (leases ?? []) as Row[]) {
       if (!lease.holder_agent_id || !agentIds.includes(lease.holder_agent_id)) continue;
       out.set(lease.holder_agent_id, later(out.get(lease.holder_agent_id), lease.claim_expires_at));
+      started(lease.holder_agent_id, lease.claimed_at, lease.claim_expires_at, true);
     }
   }
   return out;
@@ -471,6 +507,8 @@ function presentMessage(row: Row, connections: Map<string, { provider: string; k
     reply_to: !mine ? row.reply_to_id ?? null : null,
     client_id: clientId,
     attachments: appChatFileViews(row),
+    // An agent's saved answer: the steps it took, how long it worked and whether the person stopped it part way (live chat), once the database has them.
+    ...(!mine && row.steps !== undefined ? { steps: Array.isArray(row.steps) ? row.steps as ChatStep[] : null, worked_ms: typeof row.worked_ms === 'number' ? row.worked_ms : null, stopped: !!row.stop_requested_at } : {}),
   };
 }
 
@@ -937,7 +975,8 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   const rows = ((data ?? []) as Row[]).filter((row) => inTimeline(row, connections, direct));
   const page = rows.slice(0, limit);
   const asked = askedIn(rows);
-  const working = await workingUntil(service, person.id, [agentId], appIds, timelines);
+  const leaseSince = new Map<string, string>();
+  const working = await workingUntil(service, person.id, [agentId], appIds, timelines, leaseSince);
   const [agent] = await presentAgents(service, [target], working, person);
   const messages = page.reverse().map((row) => presentMessage(row, connections, asked));
   const [refs] = await Promise.all([refItemsFor(service, person, page), signAppChatFiles(service, person, page, messages)]);
@@ -947,6 +986,7 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
     has_more: rows.length > limit || (data ?? []).length > limit * 2,
     read_at: timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
+    working_since: working.get(agentId) ? leaseSince.get(agentId) ?? null : null,
     examples: examplesFor(target.row, target.kind),
     ref_items: refs,
   };
@@ -988,7 +1028,8 @@ async function sinceChanges(service: SupabaseClient, person: AppChatPerson, agen
   const page = hasGap ? [] : rows;
   const own = (mine.data ?? []) as Row[];
   const asked = askedIn([...own, ...page]);
-  const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines);
+  const leaseSince = new Map<string, string>();
+  const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines, leaseSince);
   const [agent] = await presentAgents(service, [at.target], working, person);
   const messages = page.map((row) => presentMessage(row, at.connections, asked));
   const [refs] = await Promise.all([refItemsFor(service, person, page), signAppChatFiles(service, person, page, messages)]);
@@ -1000,6 +1041,7 @@ async function sinceChanges(service: SupabaseClient, person: AppChatPerson, agen
       .map((row) => ({ id: row.id as string, ...statusOf(row, asked) })),
     read_at: at.timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
+    working_since: working.get(agentId) ? leaseSince.get(agentId) ?? null : null,
     ref_items: refs,
   };
 }
@@ -1035,7 +1077,8 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
   const after = ((newer.data ?? []) as Row[]).filter(keep);
   const rows = [...before.slice(0, AROUND_BEFORE).reverse(), anchor, ...after.slice(0, AROUND_AFTER)];
   const asked = askedIn(all);
-  const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines);
+  const leaseSince = new Map<string, string>();
+  const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines, leaseSince);
   const [agent] = await presentAgents(service, [at.target], working, person);
   const messages = rows.map((row) => presentMessage(row, at.connections, asked));
   const [refs] = await Promise.all([refItemsFor(service, person, rows), signAppChatFiles(service, person, rows, messages)]);
@@ -1046,6 +1089,7 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
     has_newer: after.length > AROUND_AFTER || (newer.data ?? []).length > AROUND_AFTER * 2,
     read_at: at.timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
+    working_since: working.get(agentId) ? leaseSince.get(agentId) ?? null : null,
     examples: examplesFor(at.target.row, at.target.kind),
     ref_items: refs,
   };
@@ -1272,34 +1316,54 @@ export interface AppChatSendResult {
  * chat.message (a trigger) and the agent's webhook. A retry with the same
  * client_id is the same message.
  */
+/** Promise.all that, when several fail, throws the first failure in list order (not the first in time), so a refusal is always the same one. */
+async function inOrder<T extends readonly unknown[]>(work: T): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
+  const settled = await Promise.allSettled(work);
+  for (const result of settled) if (result.status === 'rejected') throw result.reason;
+  return settled.map((result) => (result as PromiseFulfilledResult<unknown>).value) as { -readonly [K in keyof T]: Awaited<T[K]> };
+}
+
 export async function sendAppMessage(service: SupabaseClient, person: AppChatPerson, input: AppChatSendInput): Promise<AppChatSendResult> {
   assertAppPerson(person);
-  const target = await agentFor(service, person.id, input.agent_id);
+  // Reads that need only the request go at once, beside the agent check; the
+  // agent's own refusal (404, 403, and a company agent that cannot act for
+  // people: 403 agent_cannot_act_for) still answers first, then the others in order.
+  const agentChecked = agentRowFor(service, person.id, input.agent_id).then(async (found) => {
+    if (found.kind !== 'assistant') await assertCanActFor(service, found.row);
+    return found;
+  });
+  const [target, quotesReady, modules, connections, context, refs, legacyQuoteOf, held] = await inOrder([
+    agentChecked, hasQuotes(service), enabledModuleSet(service), allConnections(service),
+    resolveContext(service, person, input.context), resolveRefs(service, person, input.refs, input.agent_id),
+    resolveQuote(service, person, input.agent_id, input.quote_of), heldChatOf(service, input.agent_id),
+  ] as const);
   const kind: ChatConnectionKind = target.kind === 'assistant' ? 'personal' : 'company';
-  const quotesReady = await hasQuotes(service);
   if (input.quotes?.length && !quotesReady) throw quotesPending();
-  const [connection, context, refs, legacyQuoteOf, quoted, modules] = await Promise.all([
-    appConnection(service, kind), resolveContext(service, person, input.context), resolveRefs(service, person, input.refs, target.row.id),
-    resolveQuote(service, person, target.row.id, input.quote_of), input.quotes?.length ? resolveQuotes(service, person, target.row, input.quotes) : Promise.resolve(null),
-    enabledModuleSet(service),
-  ]);
-  // An older client's quote_of becomes one quote once the database has quotes; before, it is stored as it always was.
-  const legacy = legacyQuoteOf && quotesReady ? await legacyQuote(service, person, target.row, legacyQuoteOf, input.text) : null;
+  const columns = quotesReady ? `${ROW_COLUMNS}, quotes` : ROW_COLUMNS;
+  // Everything that needs the agent, together. Its state decides below; the
+  // assistant's settings only word a quiet line; the context's check is the
+  // same as each ref's (a ref of the same record already says).
+  const contextRef = context ? refs.find((ref) => ref.kind === context.kind && ref.id === context.id) : undefined;
+  const [connection, quoted, legacy, status, settings, contextOpen, asker] = await inOrder([
+    appConnection(service, kind),
+    input.quotes?.length ? resolveQuotes(service, person, target.row, input.quotes) : Promise.resolve(null),
+    // An older client's quote_of becomes one quote once the database has quotes; before, it is stored as it always was.
+    legacyQuoteOf && quotesReady ? legacyQuote(service, person, target.row, legacyQuoteOf, input.text) : Promise.resolve(null),
+    statesOf(service, [target.row]).then((states) => states.get(target.row.id)!),
+    kind === 'personal' ? readAssistantSettings(service) : Promise.resolve(null),
+    !context ? Promise.resolve(false) : contextRef ? Promise.resolve(contextRef.agent_can_open)
+      : agentOpensRecords(service, [{ agentId: target.row.id, kind: context.kind, id: context.id }]).then((open) => open.has(`${target.row.id}:${context.kind}:${context.id}`)),
+    kind === 'company' ? personName(service, person.id) : Promise.resolve(''),
+  ] as const);
   const quotes = quoted ?? (legacy ? [legacy.quote] : null);
   const text = legacy ? legacy.text : input.text;
   const quoteOf = legacy ? null : legacyQuoteOf;
   // The database holds at most QUOTES_STORED_MAX characters of quotes; escaping (a control character takes six) can take what the API accepts past it.
   if (quotes?.length && jsonbTextLength(quotes) > QUOTES_STORED_MAX) throw quotesTooLong();
-  // The context as the agent may read it: the same check as each ref (a ref of the same record already says).
-  const contextOpen = !context ? false
-    : refs.find((ref) => ref.kind === context.kind && ref.id === context.id)?.agent_can_open
-      ?? (await agentOpensRecords(service, [{ agentId: target.row.id, kind: context.kind, id: context.id }])).has(`${target.row.id}:${context.kind}:${context.id}`);
   const appContext = appContextValue(context ? { ...context, agent_can_open: contextOpen } : null, refs, quoteOf);
   const conversationId = appConversationId(kind, person.id, target.row.id);
-  const connections = await allConnections(service);
   const dedupe = input.client_id ? `app:c:${person.id}:${input.client_id}` : null;
 
-  const columns = await rowColumns(service);
   if (dedupe) {
     const { data: seen } = await service.from('chat_messages').select(columns).eq('connection_id', connection.id).eq('dedupe_key', dedupe).maybeSingle();
     if (seen) {
@@ -1316,6 +1380,15 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   // Try again holds the earlier message's stored files instead.
   const files = input.retry_of ? await reuseAppChatFiles(service, person.id, target.row.id, input.retry_of) : await claimAppChatFiles(service, person.id, input.files);
   if (!text && files.length === 0 && !quotes?.some((quote) => quote.note)) throw new ApiError(422, 'VALIDATION_ERROR', 'Write a message or attach a file', { reason: 'empty' });
+  // A company agent: the same check as every other door (403 agent_not_available), with ask
+  // first. Only for a message that will be recorded: asking its managers is a side effect.
+  const asked = kind === 'company'
+    ? await gateAgentWork(service, {
+      agentId: target.row.id, personId: person.id, byAgentId: null, entry: 'chat',
+      target: `chat:${connection.id}:${conversationId}`,
+      ask: { summary: `${asker || 'Someone'} wants to use ${target.row.name} in the app's chat` },
+    })
+    : null;
   const base: Row = {
     ...(files.length ? { attachments: files } : {}),
     connection_id: connection.id, direction: 'inbound', conversation_id: conversationId, thread_id: null,
@@ -1336,22 +1409,14 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   };
   const at = (row: Row) => ({ connectionId: connection.id, conversationId, personId: person.id, agentId: target.row.id, replyToId: row.id as string });
 
-  // A company agent: the same check as every other door (403 agent_not_available), with ask first.
-  if (kind === 'company') {
-    const asked = await gateAgentWork(service, {
-      agentId: target.row.id, personId: person.id, byAgentId: null, entry: 'chat',
-      target: `chat:${connection.id}:${conversationId}`,
-      ask: { summary: `${await personName(service, person.id)} wants to use ${target.row.name} in the app's chat` },
-    });
-    if (asked) {
-      const row = await record({ status: 'unrouted', handled_at: new Date().toISOString() });
-      const words = APP_CHAT_WORDS.askFirst(target.row.name);
-      await appNotice(service, at(row), words, `ask:${row.id}`);
-      return { message: presentMessage(row, connections, new Set([row.id as string])), delivery: 'awaiting_approval', notice: words };
-    }
+  // A company agent whose managers were asked first: recorded, not sent.
+  if (asked) {
+    const row = await record({ status: 'unrouted', handled_at: new Date().toISOString() });
+    const words = APP_CHAT_WORDS.askFirst(target.row.name);
+    await appNotice(service, at(row), words, `ask:${row.id}`);
+    return { message: presentMessage(row, connections, new Set([row.id as string])), delivery: 'awaiting_approval', notice: words };
   }
 
-  const status = (await statesOf(service, [target.row])).get(target.row.id)!;
   // Held by a used-up AI budget, its own or its person's: one line per budget per month, for either kind.
   const budget = status.budget ?? null;
   const spell = budget ? budgetSpell(budget) : `${status.state}:${status.reason ?? ''}:${status.since ?? ''}`;
@@ -1363,15 +1428,13 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
     return { message: presentMessage(row, connections), delivery: 'held', notice: quiet };
   }
   if (kind === 'personal') {
-    const settings = await readAssistantSettings(service);
-    quiet = quietWords(status, target.row.name, settings.label, '/assistant', 'admin');
+    quiet = quietWords(status, target.row.name, settings!.label, '/assistant', 'admin');
     // Paused by its person or an admin: held for it, sent when it works again.
     if (status.state === 'paused' || (status.state === 'on_hold' && status.reason === 'paused_by_admin')) {
       const row = await record({ status: 'unrouted' });
       if (quiet) await appNotice(service, at(row), quiet, `quiet:${person.id}:${target.row.id}:${spell}`);
       return { message: presentMessage(row, connections), delivery: 'held', notice: quiet };
     }
-    await deliverHeldChat(service, target.row.id);
   } else {
     quiet = companyQuietWords(status, target.row.name);
     if (target.row.status === 'suspended') {
@@ -1379,17 +1442,18 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
       if (quiet) await appNotice(service, at(row), quiet, `quiet:${person.id}:${target.row.id}:${spell}`);
       return { message: presentMessage(row, connections), delivery: 'not_sent', notice: quiet };
     }
-    // Anything held for it while its budget was used up goes first, oldest first.
-    await deliverHeldChat(service, target.row.id);
   }
+  // Anything held for it (paused, or its budget used up) goes first, oldest first. Read above: usually nothing.
+  if (held.length) await deliverHeldChat(service, target.row.id, held);
 
   // Can't connect (agent.unavailable): the conversation already says so in one place, so no line joins the history.
   if (unavailableReason(status)) quiet = null;
   const row = await record({ status: 'pending' });
-  await deliver(service, row.id, target.row.id, modules.has('webhooks'), { legacy: kind === 'personal', request: true });
+  const delivered = await deliver(service, row.id, target.row.id, modules.has('webhooks'), { legacy: kind === 'personal', request: true });
   if (quiet) await appNotice(service, at(row), quiet, `quiet:${person.id}:${target.row.id}:${spell}`);
-  const { data: fresh } = await service.from('chat_messages').select(columns).eq('id', row.id).maybeSingle();
-  return { message: presentMessage((fresh as Row | null) ?? row, connections), delivery: 'sent', notice: quiet };
+  // Sent to its webhook: the request now reads notified (deliver moved it from pending), as a fresh read would say.
+  const sentRow = delivered.body.status === 'notified' && row.status === 'pending' ? { ...row, status: 'notified' } : row;
+  return { message: presentMessage(sentRow, connections), delivery: 'sent', notice: quiet };
 }
 
 // ── Topics ───────────────────────────────────────────────────────────────

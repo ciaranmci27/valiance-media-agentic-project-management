@@ -14,6 +14,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'mark_notification_read',
     lead: 'Mark one of your notifications read or unread.',
+    progressLabel: 'Marking notification read',
     detail: 'notification_id is one of your own (from list_notifications or list_notification_groups); is_read defaults to true, false marks it unread again. Someone else\'s is 403. Answers the notification.',
     input: z.object({ notification_id: id('notification_id'), is_read: z.boolean().default(true) }).strict(),
     permission: 'notifications.manage_own',
@@ -25,6 +26,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'mark_all_notifications_read',
     lead: 'Mark all your unread notifications read.',
+    progressLabel: 'Marking all notifications read',
     detail: 'Every unread notification of yours becomes read, or only one group\'s with group_key (from list_notification_groups), as opening a grouped row in the app; done and snoozes are left as they are. Answers { marked_read }.',
     input: z.object({ group_key: z.string().min(3).max(240).optional().describe('One group only'), scope: NOTIFICATION_SCOPE }).strict(),
     permission: 'notifications.manage_own',
@@ -36,6 +38,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'mark_notifications_done',
     lead: 'Mark your notifications done, or not done again.',
+    progressLabel: 'Marking notifications done',
     detail: 'Done takes a notification off your Updates (and marks it read), as in the app. ids with done true (the default) or false; all true for every open Update (receipts for a question or approval waiting on you stay, since Needs you owns those); or group_key for every open Update in one group (Done on a grouped row). Answers { updated }.',
     input: z.object({
       ids: z.array(id('ids')).min(1).max(200).optional().describe('Your notification ids'),
@@ -57,6 +60,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_notification_groups',
     lead: 'List your Updates grouped by what they are about.',
+    progressLabel: 'Listing notification groups',
     detail: 'As the Notifications page groups them: each group\'s latest notification (latest) with group_key, group_count and unread_count, newest group first, and total (how many groups); done, receipts and snoozed left out. from_agents keeps notices an agent sent; project_ids keeps some projects. Page with before set to the last answer\'s next_cursor (null at the end). limit 1-100, default 30. A group\'s rows: list_notifications with group_key; mark_all_notifications_read and mark_notifications_done take group_key too.',
     input: z.object({
       limit: z.number().int().min(1).max(100).optional(),
@@ -75,6 +79,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_snoozes',
     lead: 'List what you have snoozed and when it comes back.',
+    progressLabel: 'Listing snoozes',
     detail: 'Your snoozes still in force, soonest to wake first: item_kind, item_id and until. Bring one back early with unsnooze_item.',
     input: z.object({}).strict(),
     permission: 'notifications.manage_own',
@@ -85,6 +90,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'snooze_item',
     lead: 'Hide a question, task or notification until a time.',
+    progressLabel: 'Snoozing item',
     detail: `For you only, as Snooze in Needs you and Updates: item_kind question, task, suggestion or notification, item_id, and until (an ISO time with offset, in the future, at most ${SNOOZE_MAX_DAYS} days away). Snoozing it again moves the time. Answers the snooze.`,
     input: z.object({
       item_kind: z.enum(SNOOZE_KINDS),
@@ -100,6 +106,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'unsnooze_item',
     lead: 'Bring a snoozed item back now.',
+    progressLabel: 'Unsnoozing item',
     detail: 'item_kind and item_id as you snoozed them (list_snoozes). Answers { removed }: false when it was not snoozed.',
     input: z.object({ item_kind: z.enum(SNOOZE_KINDS), item_id: id('item_id') }).strict(),
     permission: 'notifications.manage_own',
@@ -113,6 +120,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_webhook_deliveries',
     lead: 'List what was sent to a webhook endpoint.',
+    progressLabel: 'Listing webhook deliveries',
     detail: 'Needs webhooks.manage. Newest first, as Recent deliveries in Settings > Developers: status (pending, delivering, succeeded, failed), attempts, next_attempt_at, last_status_code, last_error, last_response, delivered_at and the event (webhook_events: event_id, event_type). Use it to see why a harness was not woken. status narrows; limit 1-100, default 25. Resend a failed one with requeue_webhook_delivery.',
     input: z.object({
       endpoint_id: id('endpoint_id'),
@@ -127,6 +135,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'requeue_webhook_delivery',
     lead: 'Resend a failed webhook delivery.',
+    progressLabel: 'Requeueing webhook delivery',
     detail: 'Needs webhooks.manage. As Resend in Settings > Developers: a failed delivery starts over with a fresh attempt budget and is sent right away. 409 not_failed when it is waiting, sending or already delivered. Answers the delivery as it is now.',
     input: z.object({ endpoint_id: id('endpoint_id'), delivery_id: id('delivery_id') }).strict(),
     permission: 'webhooks.manage',
@@ -138,6 +147,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
   routeTool({
     name: 'rotate_webhook_secret',
     lead: 'Give a webhook endpoint a new signing secret.',
+    progressLabel: 'Rotating a webhook secret',
     detail: "Needs webhooks.manage. For when the old secret may have leaked: the endpoint keeps its id, filters and history, and the old secret stops at once. The answer's secret signs every delivery from now on and is the only copy: put it in the receiver now. An existing secret is never shown. No idempotency_key: on a timeout, rotate again.",
     input: z.object({ endpoint_id: id('endpoint_id') }).strict(),
     permission: 'webhooks.manage',

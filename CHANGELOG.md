@@ -9,6 +9,19 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.103 (2026-12-07)
+
+### Added
+- **Agent replies stream live in the app chat.** The answer appears as it is written, with the agent's steps (reading tasks, searching, saving) shown as they happen and how long it worked. A **Stop** button ends a reply part way; what was written so far stays. A second tab, or coming back to the chat, picks up the reply where it is. Only the person in the chat receives the live stream.
+- Agent runtime API for live replies: `POST /api/v1/chat/messages/{id}/start`, `/progress`, `/finish` and `/stop` (stop is people only), with the MCP tools `start_chat_message`, `post_chat_progress`, `finish_chat_message` and `stop_chat_message`. Agents that don't use them reply as before. Feed subscribers can opt in to the `chat.stop` event.
+- `/new` with nothing after it in a personal DM gets a short reply confirming the new topic.
+
+### Changed
+- **Agent replies start much sooner.** The agent runtime keeps a warm process ready per agent, so a reply starts in under a second instead of about 8, and the first words show in about 1 second. Sending a message to an agent does less work before it returns.
+
+### Database
+- `20261211000000_live_chat.sql`
+
 ## 2.0.102 (2026-12-07)
 
 ### Added

@@ -43,6 +43,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_sender_rule',
     lead: 'Change what a sender rule does, or switch it off.',
+    progressLabel: 'Updating a sender rule',
     detail: "action ignore (Filtered), fyi (kept as an update) or always (always triaged); enabled false switches it off, true back on (409 when another rule now covers the same sender). Rules are never deleted. A person needs to manage inboxes, and changing a rule's action makes it theirs. An agent changes only agents' rules, never a person's or one a person switched off (409 person_rule). Rule ids come from list_sender_rules.",
     input: z.object({
       rule_id: id('rule_id'),
@@ -60,6 +61,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_inbox_threads',
     lead: 'List Inbox conversations, newest activity first.',
+    progressLabel: 'Listing inbox threads',
     detail: "The Inbox's own list, by conversation rather than by email (list_inbox lists emails): each with its state, flags, projects and newest email, plus every tab's count. status is the tab: all (default), fyi, updates, codes, ignored (Filtered), everything, or the filters needs_you, needs_reply, new, handled, unassigned. inbox_id, project_id, task_id and q narrow it; limit 1-200 (default 50) and offset page it. Only the inboxes your key's member reads.",
     input: z.object({
       status: z.enum(INBOX_TABS).optional(),
@@ -78,6 +80,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_inbox_thread',
     lead: 'Read one Inbox conversation as the app shows it.',
+    progressLabel: 'Reading an inbox thread',
     detail: "Every email, oldest first, with what the agent made of each (triage, plans and their items with ids, replies owed), attachments, linked tasks, the projects it is filed on, can_triage (whether you may act on it), its newest reply draft, mail_host (where the inbox's own mail lives) and each email's internet_message_id. Bounded: the HTML part is left out where the text has the words, and long text is cut (*_truncated). A conversation in an inbox you cannot read is 404.",
     input: z.object({ thread_id: threadId }).strict(),
     permission: 'inbound_email.read',
@@ -89,6 +92,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_inbox_count',
     lead: 'Count Inbox conversations waiting on a person.',
+    progressLabel: 'Reading an inbox count',
     detail: "The Inbox badge: needs_attention (the total), then urgent, decide and reply, across every inbox your key's member reads.",
     input: z.object({}).strict(),
     permission: 'inbound_email.read',
@@ -101,6 +105,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'mark_inbox_thread_handled',
     lead: 'Mark an Inbox conversation handled.',
+    progressLabel: 'Marking inbox thread handled',
     detail: `What waited on the agent or on a person becomes handled, every email counts as reviewed, and your own open "Reply to" reminders from it close. Nothing is sent. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId }).strict(),
     permission: 'inbound_email.triage',
@@ -113,6 +118,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'send_inbox_thread_to_agent',
     lead: 'Send an email back to the agent to plan again.',
+    progressLabel: 'Sending inbox thread to agent',
     detail: `The email (message_id; the conversation's newest by default) is New again and the agent plans it from the conversation as it is now. What its earlier plans still waited on settles as superseded. 409 when it already waits for the agent. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, message_id: id('message_id').optional() }).strict(),
     permission: 'inbound_email.triage',
@@ -124,6 +130,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'move_email_to_inbox',
     lead: 'Move a filtered email back to the Inbox.',
+    progressLabel: 'Moving an email to inbox',
     detail: `For a pitch the agent filtered that was not one: the email is New and read in full, and if you manage inboxes its sender is always read in full from now on (a rule for that exact address, answered as rule). 409 when it is not filtered. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, message_id: id('message_id') }).strict(),
     permission: 'inbound_email.triage',
@@ -135,6 +142,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'answer_inbox_question',
     lead: "Answer the agent's question on an email.",
+    progressLabel: 'Answering inbox question',
     detail: `The decision card's answer, in your words (or the option you pick): kept with the email, which goes back to the agent to act on. message_id: the email asking (the newest one asking by default). 404 when nothing asks. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, message_id: id('message_id').optional(), answer: z.string().trim().min(1).max(ANSWER_MAX) }).strict(),
     permission: 'inbound_email.triage',
@@ -146,6 +154,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'request_reply_draft',
     lead: 'Ask the agent to draft a reply to a conversation.',
+    progressLabel: 'Requesting reply draft',
     detail: `Against its newest email, with instructions on what to say (optional). One request waits per conversation: asking again while one waits answers that one. On a personal inbox with no agent of its own, your assistant writes it. 409 when nobody can (no agent or assistant, or Sort my inbox off), or the writer has Draft replies off. You copy the draft into your own mail: nothing is sent. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, instructions: z.string().trim().max(2000).optional(), idempotency_key: idempotencyKeyInput }).strict(),
     permission: 'inbound_email.triage',
@@ -157,6 +166,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'mark_reply_draft_copied',
     lead: 'Mark a reply draft as copied into your mail.',
+    progressLabel: 'Marking reply draft copied',
     detail: `For a written draft (409 otherwise); the first copy is the one kept. Nothing is sent. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, draft_id: id('draft_id') }).strict(),
     permission: 'inbound_email.triage',
@@ -169,6 +179,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'undo_agent_work',
     lead: 'Undo everything the agent did with a conversation.',
+    progressLabel: 'Undoing agent work',
     detail: `Undo all: with message_ids, only those emails; with task_id, only the agent's links to that task. A live plan is undone through its items (a task changed since stays); an older triage's tasks and reminders go to Trash and its links are removed. Answers the receipt (plan_items, tasks, reminders, links, kept) that restore_agent_work takes. ${PERSON_ONLY}`,
     input: z.object({
       thread_id: threadId,
@@ -184,6 +195,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'restore_agent_work',
     lead: 'Put back what undo_agent_work took back.',
+    progressLabel: 'Restoring an agent work',
     detail: `Send the receipt undo_agent_work answered, as it came. Only what belongs to this conversation comes back; what cannot is listed in kept. ${PERSON_ONLY}`,
     input: z.object({
       thread_id: threadId,
@@ -211,6 +223,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_all_meeting_suggestions',
     lead: "Accept every waiting suggestion of a meeting.",
+    progressLabel: 'Adding all meeting suggestions',
     detail: `Add all: each is applied as yours through the usual accept; questions are left for an answer. A second call adds nothing twice. Undo is per item (undo_plan_item). Meetings only (422 for email). ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId }).strict(),
     permission: 'inbound_email.triage',
@@ -223,6 +236,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'mark_meeting_nothing_to_do',
     lead: 'Say a meeting needs no new work.',
+    progressLabel: 'Marking meeting nothing to do',
     detail: `Nothing to do: its waiting suggestions and questions are skipped, its messages handled and reviewed, and who said so recorded. Nothing is created or trashed. Answers the receipt (undo) that undo_meeting_nothing_to_do takes. Meetings only. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId }).strict(),
     permission: 'inbound_email.triage',
@@ -234,6 +248,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'undo_meeting_nothing_to_do',
     lead: "Undo a meeting's Nothing to do.",
+    progressLabel: 'Undoing meeting nothing to do',
     detail: `Send the undo receipt mark_meeting_nothing_to_do answered (skipped and handled): the suggestions wait again, the messages go back as they were, and the mark clears. Only what is still as it left it. ${PERSON_ONLY}`,
     input: z.object({
       thread_id: threadId,
@@ -256,6 +271,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'confirm_email_sender',
     lead: 'Say an email is really from who it says.',
+    progressLabel: 'Confirming email sender',
     detail: `"This is really them": the email (message_id, or the conversation's newest) and the address's other unconfirmed emails in it become known, not unverified or suspicious, and later email from the address reads as known. Answers { message_ids, standing, verdict }; undo_email_sender_check takes it back. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, message_id: id('message_id').optional() }).strict(),
     permission: 'inbound_email.triage',
@@ -268,6 +284,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'report_email_fake',
     lead: 'Report an email as fake.',
+    progressLabel: 'Reporting a fake email',
     detail: `"Report as fake": the email (message_id, or the conversation's newest) becomes suspicious, so the agent's plans for it only propose and nothing applies on its own. Answers { message_ids, standing, verdict }; undo_email_sender_check takes it back. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, message_id: id('message_id').optional() }).strict(),
     permission: 'inbound_email.triage',
@@ -280,6 +297,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'undo_email_sender_check',
     lead: 'Undo confirming or reporting a sender.',
+    progressLabel: 'Undoing email sender check',
     detail: `The emails confirm_email_sender or report_email_fake changed go back to the standing they had before. Answers { message_ids, standing, verdict: null }. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, message_id: id('message_id').optional() }).strict(),
     permission: 'inbound_email.triage',
@@ -294,6 +312,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'accept_plan_item',
     lead: "Accept the agent's proposal, as yours.",
+    progressLabel: 'Accepting plan item',
     detail: `A plan item waiting for an OK (its id from get_inbox_thread), applied as yours. Change its project_id, task_id, title or due_date (YYYY-MM-DD, or null) as you accept. 409 when it no longer waits. ${PERSON_ONLY}`,
     input: z.object({
       item_id: id('item_id'),
@@ -311,6 +330,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'dismiss_plan_item',
     lead: "Turn down the agent's proposal.",
+    progressLabel: 'Dismissing plan item',
     detail: `The plan item is skipped; restore_plan_item makes it wait again. ${PERSON_ONLY}`,
     input: z.object({ item_id: id('item_id') }).strict(),
     permission: 'inbound_email.triage',
@@ -322,6 +342,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'undo_plan_item',
     lead: 'Undo one thing the agent did.',
+    progressLabel: 'Undoing plan item',
     detail: `An applied plan item is taken back: a task it made goes to Trash (Not a task), a reminder it set goes to Trash, a link is removed. A task changed since is left alone and reported (changed_since). restore_plan_item takes it back. ${PERSON_ONLY}`,
     input: z.object({ item_id: id('item_id') }).strict(),
     permission: 'inbound_email.triage',
@@ -333,6 +354,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'restore_plan_item',
     lead: 'Take back an undo or a skip of a plan item.',
+    progressLabel: 'Restoring a plan item',
     detail: `An undone item's work comes back; a skipped suggestion waits again. 409 when it cannot. ${PERSON_ONLY}`,
     input: z.object({ item_id: id('item_id') }).strict(),
     permission: 'inbound_email.triage',
@@ -344,6 +366,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'undo_triage_plan',
     lead: 'Undo everything the agent did with one email.',
+    progressLabel: 'Undoing triage plan',
     detail: `Every applied item of the email's live plan (its id from get_inbox_thread) is undone, as undo_plan_item does each. ${PERSON_ONLY}`,
     input: z.object({ plan_id: id('plan_id') }).strict(),
     permission: 'inbound_email.triage',
@@ -355,6 +378,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'resolve_reply_owed',
     lead: 'Mark a reply owed as done.',
+    progressLabel: 'Resolving reply owed',
     detail: `A reply the agent noted is owed on a conversation (its id from get_inbox_thread) is done. ${PERSON_ONLY}`,
     input: z.object({ reply_point_id: id('reply_point_id') }).strict(),
     permission: 'inbound_email.triage',
@@ -369,6 +393,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'move_inbox_thread_tasks',
     lead: "Move a conversation's agent tasks to another project.",
+    progressLabel: 'Moving inbox thread tasks',
     detail: `After the conversation moved project: its agent's top-level tasks follow, each by the rules of moving a task. dry_run true answers { tasks (each with refused, null when it can move), losing (who would lose access), can_unassign, can_add_members } and changes nothing; then call again without it. task_ids moves only some. lost_access refuse (default), unassign or add_to_project for whoever cannot open the new project. Your own decision as a person, with your own API key (a connected AI tool never carries inbound_email.triage), never an agent.`,
     input: z.object({
       thread_id: threadId,
@@ -386,6 +411,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'add_inbox_thread_project',
     lead: 'File an Inbox conversation on a project.',
+    progressLabel: 'Adding an inbox thread project',
     detail: `Beside its other projects (or confirming one the agent guessed), as yours. remember_sender (an address that wrote in this conversation, needs contacts.manage) or remember_domain maps future mail to the projects you name. ${PERSON_ONLY} Agents file through submit_triage_plan.`,
     input: z.object({
       thread_id: threadId,
@@ -403,6 +429,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'remove_inbox_thread_project',
     lead: 'Take a project off an Inbox conversation.',
+    progressLabel: 'Removing an inbox thread project',
     detail: `409 while one of its emails is linked to a task on that project: unlink or move the task first. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, project_id: id('project_id') }).strict(),
     permission: 'inbound_email.triage',
@@ -414,6 +441,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'link_inbox_thread_task',
     lead: 'Link an Inbox conversation to a task.',
+    progressLabel: 'Linking an inbox thread task',
     detail: `Its newest email (or message_id) is tied to the task, as yours; relation related (default: about the task, asks no change), updated or created. The conversation is filed on the task's project too (project_set). ${PERSON_ONLY} Agents link through submit_triage_plan.`,
     input: z.object({
       thread_id: threadId,
@@ -431,6 +459,7 @@ export const INBOX_TOOLS: PmTool[] = [
   routeTool({
     name: 'unlink_inbox_thread_task',
     lead: 'Unlink an Inbox conversation from a task.',
+    progressLabel: 'Unlinking an inbox thread task',
     detail: `Every link between its emails and the task goes, whoever made it. The task stays. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId, task_id: id('task_id') }).strict(),
     permission: 'inbound_email.triage',

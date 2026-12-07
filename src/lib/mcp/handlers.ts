@@ -93,6 +93,9 @@ import * as assistantMessageHandled from '@/app/api/v1/assistant/messages/[id]/h
 import * as chatMessages from '@/app/api/v1/chat/messages/route';
 import * as chatMessage from '@/app/api/v1/chat/messages/[id]/route';
 import * as chatMessageReply from '@/app/api/v1/chat/messages/[id]/reply/route';
+import * as chatMessageStart from '@/app/api/v1/chat/messages/[id]/start/route';
+import * as chatMessageProgress from '@/app/api/v1/chat/messages/[id]/progress/route';
+import * as chatMessageFinish from '@/app/api/v1/chat/messages/[id]/finish/route';
 import * as chatMessageHandled from '@/app/api/v1/chat/messages/[id]/handled/route';
 // Agent runtime: chat leases, conversations, host keys.
 import * as chatMessageClaim from '@/app/api/v1/chat/messages/[id]/claim/route';
@@ -264,6 +267,10 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/chat/messages/{id}/claim': chatMessageClaim,
   '/api/v1/chat/messages/{id}/extend': chatMessageExtend,
   '/api/v1/chat/messages/{id}/release': chatMessageRelease,
+  // Live chat: start, progress, finish.
+  '/api/v1/chat/messages/{id}/start': chatMessageStart,
+  '/api/v1/chat/messages/{id}/progress': chatMessageProgress,
+  '/api/v1/chat/messages/{id}/finish': chatMessageFinish,
   '/api/v1/chat/conversations/{id}': chatConversation,
   '/api/v1/chat/conversations/{id}/claim': chatConversationClaim,
   '/api/v1/chat/conversations/{id}/extend': chatConversationExtend,

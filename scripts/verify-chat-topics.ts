@@ -268,8 +268,11 @@ async function main() {
     check('telegram: /new in her DM starts a topic, posted back to the DM once, the command never recorded', fromTg.status === 200 && fromTg.body?.status === 'topic_started'
       && new Date(resetNow).getTime() > new Date(timeline.context_reset_at).getTime() && telegramSends().length === sendsBeforeTg + 1 && recordedCommand === 0, { fromTg: fromTg.body, recordedCommand });
     const tgAgain = await fromTelegram(s.telegram, 's', '/new');
-    check('telegram: /new again with nothing said does nothing at all', tgAgain.status === 200 && tgAgain.body?.status === 'ignored' && tgAgain.body?.reason === 'topic_empty'
-      && telegramSends().length === sendsBeforeTg + 1, tgAgain.body);
+    const emptyReply = telegramSends().slice(sendsBeforeTg + 1);
+    const recordedEmpty = (await s.q("SELECT count(*)::int AS n FROM pm.chat_messages WHERE text = '/new'"))[0].n;
+    check('telegram: /new again with nothing said starts nothing and says so once in her DM', tgAgain.status === 200 && tgAgain.body?.status === 'ignored' && tgAgain.body?.reason === 'topic_empty'
+      && emptyReply.length === 1 && emptyReply[0].body?.text === 'Nothing new to start from yet.' && String(emptyReply[0].body?.chat_id) === '5001' && recordedEmpty === 0,
+    { body: tgAgain.body, sent: emptyReply.map((c) => c.body) });
     // "new topic" (Slack keeps / for itself): the same as /new in her DM, after something was said.
     await fromTelegram(s.telegram, 's', 'Next: the budget');
     const sendsBeforeWords = telegramSends().length;

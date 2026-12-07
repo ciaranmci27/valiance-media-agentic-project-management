@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext, PermissionKey } from '@/lib/access-control';
 import {
-  FEED_LIMIT_DEFAULT, FEED_LIMIT_MAX, FEED_MEMBER_TYPES, FEED_RETENTION_DAYS, FEED_TYPE_PERMISSIONS, FEED_TYPES, type FeedType,
+  FEED_LIMIT_DEFAULT, FEED_LIMIT_MAX, FEED_MEMBER_TYPES, FEED_OPT_IN_TYPES, FEED_RETENTION_DAYS, FEED_TYPE_PERMISSIONS, FEED_TYPES, type FeedType,
 } from '@/lib/event-feed-contract';
 import { ApiError, badRequest, forbidden } from './errors';
 import { accessAllows } from './access';
@@ -19,6 +19,8 @@ import type { FeedPosition } from './long-poll';
  * A caller sees only what it may already read, type by type:
  * - chat.message: messages routed to it (notifications.manage_own, as
  *   GET /api/v1/chat/messages);
+ * - chat.stop: a person stopped the answer its worker is on (opt in only,
+ *   types=chat.stop; notifications.manage_own);
  * - question.answered, question.cancelled, question.expired: questions it
  *   asked (tasks.read or questions.ask, as GET /api/v1/questions);
  * - run.updated: its own runs (as GET /api/v1/agents/runs);
@@ -106,7 +108,7 @@ export function parseFeedQuery(searchParams: URLSearchParams, access: AccessCont
     }
     types = asked as FeedType[];
   } else {
-    types = MEMBER_TYPES.filter(allowed);
+    types = MEMBER_TYPES.filter((type) => !FEED_OPT_IN_TYPES.includes(type)).filter(allowed);
   }
   return {
     after: decodeFeedCursor(searchParams.get('since')),
@@ -159,6 +161,10 @@ function present(row: Row): FeedEvent {
     read = { method: 'GET', path: `/api/v1/chat/messages/${row.subject_id}` };
     data.reply = { method: 'POST', path: `/api/v1/chat/messages/${row.subject_id}/reply` };
     data.handled = { method: 'POST', path: `/api/v1/chat/messages/${row.subject_id}/handled` };
+  } else if (row.type === 'chat.stop') {
+    // A person stopped the answer to this request: stop the turn, then finish with what you have or release it.
+    read = { method: 'GET', path: `/api/v1/chat/messages/${row.subject_id}` };
+    data.finish = { method: 'POST', path: `/api/v1/chat/messages/${row.subject_id}/finish` };
   } else if (row.type.startsWith('question.')) {
     read = { method: 'GET', path: `/api/v1/questions/${row.subject_id}` };
   } else if (row.type === 'run.updated') {

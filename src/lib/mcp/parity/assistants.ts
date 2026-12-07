@@ -24,6 +24,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_assistant_settings',
     lead: 'Read whether assistants are on and their name.',
+    progressLabel: 'Reading assistant settings',
     detail: "An Owner's key with team.manage, as Settings > Assistants. Answers enabled, label (what the workspace calls them) and custom_label (null when it uses the default). While assistants are off, every personal agent's key is refused (423 assistants_off).",
     input: z.object({}).strict(),
     permission: 'team.manage',
@@ -35,6 +36,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_assistant_settings',
     lead: 'Turn assistants on or off, or rename them.',
+    progressLabel: 'Updating assistant settings',
     detail: `An Owner's key with team.manage, as Settings > Assistants. enabled false holds every personal agent at once (their keys get 423 assistants_off) until it is turned back on; label renames them everywhere (at most ${ASSISTANT_LABEL_MAX} characters, null for the default). Answers the settings again.`,
     input: z.object({
       enabled: z.boolean().optional(),
@@ -49,6 +51,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_assistant_status',
     lead: "List every person's assistant and whether it works.",
+    progressLabel: 'Listing assistant status',
     detail: "An Owner's key with team.manage, as Settings > Assistants > Status. Each with its person, state (working, paused, on_hold, getting_ready, broken), reason, host_down and created_at; broken ones first, then on hold with the host down. Fix a broken one from its agent or the AI server.",
     input: z.object({}).strict(),
     permission: 'team.manage',
@@ -60,6 +63,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'bind_personal_agent',
     lead: 'Make an agent one person\'s, or shared again.',
+    progressLabel: 'Binding personal agent',
     detail: "An Owner's key with team.manage, as Settings > Assistants. person_id makes agent_id that person's personal agent (they become its owner); null makes it a shared agent again. Re-binding or unbinding revokes every key and delegation token the agent holds: it needs a new key for its new person. The person must be an active person (422 person_is_agent, person_suspended). Answers { agent }.",
     input: z.object({ agent_id: id('agent_id'), person_id: id('person_id').nullable() }).strict(),
     permission: 'team.manage',
@@ -74,6 +78,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_assistant_setup',
     lead: "Change an assistant setup's template, settings or switch.",
+    progressLabel: 'Updating assistant setup',
     detail: "Needs assistants.provision on an Owner's key. Send only what changes: template_key, settings (replaces them: name_template with {first_name} and {name}, title, description, rules) or enabled. What it matches (role or group) never changes: make another setup instead. 409 setup_exists when that role or group already has one with the template. Answers the setup.",
     input: z.object({
       setup_id: id('setup_id'),
@@ -90,6 +95,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_assistant_setup',
     lead: 'Remove an assistant setup.',
+    progressLabel: 'Deleting assistant setup',
     detail: "Needs assistants.provision on an Owner's key. The agents it made stay with their people. Cannot be undone: to pause it, update_assistant_setup with enabled false instead. 409 setup_has_webhooks while a webhook endpoint is scoped to it. Answers { id, deleted: true }.",
     input: z.object({ setup_id: id('setup_id') }).strict(),
     permission: 'assistants.provision',
@@ -103,6 +109,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_my_assistant',
     lead: 'Read your own assistant: state, settings and chat apps.',
+    progressLabel: 'Reading my assistant',
     detail: 'For your own key or connected AI tool, as My Assistant shows it: enabled and label (the workspace switch and name), agents_on, assistant (id, name, state working, paused, on_hold, getting_ready or broken, reason, host_down, fixer, preferences with tone, personality, avatar_tone and switches) or null when you have none, and connections (the chat apps you can link). Agents are refused.',
     input: z.object({}).strict(),
     permission: 'tasks.read',
@@ -115,6 +122,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_my_assistant',
     lead: 'Change your own assistant: name, tone, switches, pause.',
+    progressLabel: 'Updating my assistant',
     detail: `For your own key or connected AI tool. Send only what changes: name (at most 60), tone (${ASSISTANT_TONES.join(', ')}), personality (a note on how it should be, at most ${PERSONALITY_MAX}, null clears it), avatar_tone (1 to ${AVATAR_TONES}), switches (${ASSISTANT_SWITCHES.join(', ')}: each true or false), paused, setup (the setup wizard's progress: { step: ${SETUP_STEPS.join(', ')}, state: done, skipped (inbox and chat only) or null } or { reset: true }; assistant.setup reads it back). Resuming an assistant an admin paused is refused (403 paused_by_admin): ask the admin. Answers the same view as get_my_assistant.`,
     input: z.object({
       name: z.string().min(1).max(60).optional(),
@@ -139,6 +147,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'undo_assistant_action',
     lead: 'Take back one thing your assistant did.',
+    progressLabel: 'Undoing assistant action',
     detail: "For your own key or connected AI tool, with an item's undo from list_my_assistant_activity: kind task_created (the task goes to Trash), task_completed (the task is reopened) or task_restore (a task it made comes back out of Trash), and the task's id. Another assistant's work reads as missing (404). An inbox sort (kind inbox_sorted) is undone with the Inbox's own undo (422 use_inbox_undo). Answers { undone: true, status? }.",
     input: z.object({
       kind: z.enum(['task_created', 'task_completed', 'inbox_sorted', 'task_restore']),
@@ -154,6 +163,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_my_assistant_activity',
     lead: 'List what your assistant did in the last 30 days.',
+    progressLabel: 'Listing my assistant activity',
     detail: 'For your own key or connected AI tool. items, newest first (at most 30): kind task_created, task_completed, inbox_sorted, run or event, with text, at, href and undo (pass it to undo_assistant_action) or null; drafts: its reply drafts ready for you (id, thread_id, subject, completed_at). 404 when you have no assistant.',
     input: z.object({}).strict(),
     permission: 'tasks.read',
@@ -166,6 +176,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_my_assistant_request',
     lead: 'Read where your ask for an assistant stands.',
+    progressLabel: 'Reading my assistant request',
     detail: 'For your own key or connected AI tool, as AI > Your assistant shows it: state none (you may ask), pending (an Owner has not decided yet), declined (an Owner said no; you may ask again) or unavailable, with at and reason (has_assistant, assistants_off, owner: an Owner makes their own, no_owner, agents_off, guest: assistants are for team members). Agents are refused.',
     input: z.object({}).strict(),
     permission: 'tasks.read',
@@ -178,6 +189,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'request_my_assistant',
     lead: 'Ask an Owner for your own assistant.',
+    progressLabel: 'Requesting my assistant',
     detail: 'For your own key or connected AI tool. Every active Owner gets an approval in Needs you; approving gives you your assistant. Asking again while an ask is open changes nothing (created false). 409 has_assistant, owner (an Owner makes their own), no_owner; 423 assistants_off; 403 guest (assistants are for team members). Answers the same view as get_my_assistant_request, with created. Agents are refused.',
     input: z.object({}).strict(),
     permission: 'tasks.manage_assigned',
@@ -190,6 +202,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_my_assistant_memory',
     lead: 'List everything your assistant remembers about you.',
+    progressLabel: 'Listing my assistant memory',
     detail: 'For your own key or connected AI tool with context.memory: every note the app holds as your assistant\'s memory of you, grouped (About you, How you like things done, Decisions you made, Links, Words you use, From before), newest first, each with id, content, written_by (you or assistant), created_at and updated_at; remembering says whether "Remember things for me" is on. forgotten lists notes forgotten in the last 24 hours, which restore_my_assistant_memory can bring back. This is all it remembers. Agents are refused: your assistant reads the same notes with the context tools while you allow it.',
     input: z.object({}).strict(),
     permission: 'context.memory',
@@ -202,6 +215,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'forget_my_assistant_memory',
     lead: 'Make your assistant forget notes about you.',
+    progressLabel: 'Forgetting my assistant memory',
     detail: `For your own key or connected AI tool with context.memory. entry_ids (up to ${MEMORY_CHANGE_MAX}, from list_my_assistant_memory), or all true for every note. Ids that are not yours are skipped. Forgotten notes leave its context at once and are deleted for good after 24 hours; until then restore_my_assistant_memory brings them back. Confirm with the person before all true. Answers { forgotten }.`,
     input: z.object({
       entry_ids: z.array(id('entry_ids')).min(1).max(MEMORY_CHANGE_MAX).optional(),
@@ -218,6 +232,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'restore_my_assistant_memory',
     lead: 'Bring back notes your assistant forgot.',
+    progressLabel: 'Restoring my assistant memory',
     detail: 'For your own key or connected AI tool with context.memory: entry_ids from forget_my_assistant_memory, within 24 hours. Only your own. Answers { restored }.',
     input: z.object({ entry_ids: z.array(id('entry_ids')).min(1).max(MEMORY_CHANGE_MAX) }).strict(),
     permission: 'context.memory',
@@ -230,6 +245,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_my_personal_agents',
     lead: 'List your own personal agents and their keys.',
+    progressLabel: 'Listing my personal agents',
     detail: 'For your own key or connected AI tool, as Settings > Account lists them, newest first: each with its template_key, status (paused_with_person when it was paused with you) and live keys (name, prefix, expiry, last used), never a secret.',
     input: z.object({}).strict(),
     permission: 'tasks.read',
@@ -244,6 +260,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'list_chat_connections',
     lead: 'List chat app connections and their health.',
+    progressLabel: 'Listing chat connections',
     detail: "An Owner's key with team.manage, as Settings > Assistants > Chat apps. Each: id, provider, kind (personal or company), display_name, bot_handle, enabled, health (off, not_receiving, waiting, needs_agents, connected, quiet), inbound_url, last_inbound_at, last_refused_at, Discord relay_seen_at (its last heartbeat); a company one also agents (the default first), channels (mapped, with listen), candidates (company agents and whether they may act for people) and recent_channels (heard, not mapped yet). Never a token or secret. Connecting an app or replacing its token is done in the app only.",
     input: z.object({}).strict(),
     permission: 'team.manage',
@@ -255,6 +272,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_chat_connection',
     lead: 'Rename a chat connection or switch it on or off.',
+    progressLabel: 'Updating a chat connection',
     detail: "An Owner's key with team.manage. display_name, enabled, answer_buttons (Slack only: Approve, Reject and choices on the app's question messages; turn on only after the Interactivity Request URL, actions_url, is pasted in the Slack app, or presses fail), or any of them. A bot token, signing secret or relay secret is never changed here: that is done in the app. Answers the connection with its health.",
     input: z.object({
       connection_id: id('connection_id'),
@@ -271,6 +289,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'delete_chat_connection',
     lead: 'Remove a chat connection and its chat history.',
+    progressLabel: 'Deleting a chat connection',
     detail: "An Owner's key with team.manage. Deletes the connection with every chat message, its agents and channel mappings (Telegram's webhook goes too). Cannot be undone: confirm with the person first, or switch it off with update_chat_connection instead. Answers { id, deleted: true }.",
     input: z.object({ connection_id: id('connection_id') }).strict(),
     permission: 'team.manage',
@@ -282,6 +301,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'set_chat_connection_agents',
     lead: 'Pick the company agents a chat bot reaches.',
+    progressLabel: 'Setting chat connection agents',
     detail: "An Owner's key with team.manage, for a company connection (409 not_a_company_connection otherwise). agent_ids is the whole list (empty clears it); default_agent_id is the one a DM goes to, one of them, or null. Each must be a shared agent that may act for people (422 agent_cannot_act_for, personal_agent, not_an_agent). Agents left out lose their channel mappings. Answers the connection with its health.",
     input: z.object({
       connection_id: id('connection_id'),
@@ -297,6 +317,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'map_chat_channel',
     lead: 'Send a chat channel to one of the bot\'s agents.',
+    progressLabel: 'Mapping a chat channel',
     detail: "An Owner's key with team.manage, for a company connection. channel: an id (Slack C0123, a Telegram chat id) or a name the provider resolves (#general, a public group's @username); agent_id: one of the connection's agents (422 agent_not_on_connection); listen: mentions (default) or all. 409 channel_exists: change it with update_chat_channel. Answers the connection with its health.",
     input: z.object({
       connection_id: id('connection_id'),
@@ -314,6 +335,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_chat_channel',
     lead: "Change a mapped channel's agent or listen mode.",
+    progressLabel: 'Updating a chat channel',
     detail: "An Owner's key with team.manage. channel_id is the mapping's id from the connection's channels (not the provider's channel id). agent_id: another of the connection's agents; listen: mentions or all. Answers the connection with its health.",
     input: z.object({
       connection_id: id('connection_id'),
@@ -330,6 +352,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
   routeTool({
     name: 'unmap_chat_channel',
     lead: 'Unmap a chat channel from its agent.',
+    progressLabel: 'Unmapping a chat channel',
     detail: "An Owner's key with team.manage. channel_id is the mapping's id from the connection's channels. A mention of the bot there goes to the default agent again. Answers the connection with its health.",
     input: z.object({ connection_id: id('connection_id'), channel_id: id('channel_id') }).strict(),
     permission: 'team.manage',
