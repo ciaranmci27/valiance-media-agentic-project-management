@@ -4,6 +4,7 @@ import { GroupLabel } from '@/components/ui/GroupLabel';
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { Task } from '@/lib/types';
 import { TaskRow, TaskRowDesktop, LIST_GRID_COLS } from '@/components/tasks/TaskRow';
+import type { SubtaskMatch } from '@/components/tasks/TaskCard';
 import { LayoutGrid, ArrowUp, ArrowDown, ArrowUpDown, ChevronDown } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { parseDateOnly } from '@/lib/date-utils';
@@ -31,6 +32,8 @@ interface ListViewProps {
   onToggleSelect?: (id: string) => void;
   onStatusChange?: (taskId: string, newStatus: Task['status'], targetIndex?: number) => void;
   onReorder?: (taskId: string, newSortOrder: number) => void;
+  /** Parents shown only because of matching subtasks, by parent id (a filtered list). */
+  subtaskMatches?: Map<string, SubtaskMatch>;
 }
 
 interface ListDropIndicator {
@@ -43,7 +46,7 @@ interface ListDropIndicator {
 const SCROLL_EDGE_PX = 72;
 const SCROLL_MAX_STEP_PX = 16;
 
-export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggleSelect, onStatusChange, onReorder }: ListViewProps) {
+export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggleSelect, onStatusChange, onReorder, subtaskMatches }: ListViewProps) {
   const [sortField, setSortField] = useState<SortField | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   // Done starts folded: on a mature project it is the largest group and the
@@ -355,9 +358,11 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
                       task={task}
                       onView={onViewTask}
                       onDelete={onDeleteTask}
+                      matchLabel={subtaskMatches?.get(task.id)?.label}
                     />
                     <TaskRowDesktop
                       task={task}
+                      matchLabel={subtaskMatches?.get(task.id)?.label}
                       onView={onViewTask}
                       onDelete={onDeleteTask}
                       selected={selectedIds?.has(task.id)}

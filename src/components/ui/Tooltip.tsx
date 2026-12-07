@@ -13,6 +13,11 @@ export interface TooltipProps {
   disabled?: boolean;
   /** Gap in px between the trigger and the tooltip. */
   offset?: number;
+  /**
+   * When true, the trigger is an inline span instead of an inline-flex box,
+   * so a trigger inside running text (a link mid-sentence) wraps with it.
+   */
+  inline?: boolean;
 }
 
 export function Tooltip({
@@ -23,6 +28,7 @@ export function Tooltip({
   className = '',
   disabled = false,
   offset = 8,
+  inline = false,
 }: TooltipProps) {
   const [isVisible, setIsVisible] = useState(false);
   const [shouldRender, setShouldRender] = useState(false);
@@ -31,7 +37,7 @@ export function Tooltip({
   const [actualPosition, setActualPosition] = useState(position);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const hideTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const triggerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -185,17 +191,27 @@ export function Tooltip({
     </div>
   ) : null;
 
+  const triggerProps = {
+    onMouseEnter: showTooltip,
+    onMouseLeave: hideTooltip,
+    onFocus: showTooltip,
+    onBlur: hideTooltip,
+  };
+  const portal = mounted && tooltipContent && createPortal(tooltipContent, document.body);
+
+  if (inline) {
+    return (
+      <span ref={triggerRef as React.RefObject<HTMLSpanElement>} className={`relative inline ${className}`} {...triggerProps}>
+        {children}
+        {portal}
+      </span>
+    );
+  }
+
   return (
-    <div
-      ref={triggerRef}
-      className={`relative inline-flex ${className}`}
-      onMouseEnter={showTooltip}
-      onMouseLeave={hideTooltip}
-      onFocus={showTooltip}
-      onBlur={hideTooltip}
-    >
+    <div ref={triggerRef as React.RefObject<HTMLDivElement>} className={`relative inline-flex ${className}`} {...triggerProps}>
       {children}
-      {mounted && tooltipContent && createPortal(tooltipContent, document.body)}
+      {portal}
     </div>
   );
 }

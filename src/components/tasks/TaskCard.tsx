@@ -6,9 +6,9 @@ import { Task } from '@/lib/types';
 import { InitiativeTag, useTaskInitiativeName } from '@/components/initiatives/InitiativeBits';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
-import { PriorityBadge } from '@/components/ui/Badge';
+import { PriorityBadge, StatusBadge } from '@/components/ui/Badge';
 import { Avatar, AvatarGroup } from '@/components/ui/Avatar';
-import { Calendar, Check, ChevronDown, History, MessageSquare, Paperclip, Trash2, Lock, FileQuestion, ArrowRight, ClipboardCopy, Link2, Hash, PanelRight, BellRing, CornerLeftUp, Plus, CircleCheck, Bot, UserRound, Repeat, LockOpen } from 'lucide-react';
+import { Calendar, Check, ChevronDown, History, MessageSquare, Paperclip, Trash2, Lock, FileQuestion, ArrowRight, ClipboardCopy, Link2, Hash, PanelRight, BellRing, Plus, CircleCheck, Bot, UserRound, Repeat, LockOpen } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
@@ -30,6 +30,7 @@ import { useSubtaskMenuActions } from './MakeSubtaskDialog';
 import { useMoveTaskMenuAction } from './MoveTaskDialog';
 import { SubtaskRing, SUBTASK_STATUS_RING as STATUS_RING } from './SubtaskRing';
 import { claimUntil, liveClaim, occurrenceLabel } from '@/lib/claims';
+import { previewText } from '@/lib/link-text';
 
 interface TaskCardProps {
   task: Task;
@@ -37,6 +38,19 @@ interface TaskCardProps {
   onDelete?: (id: string) => void;
   /** Move to another column without dragging: the keyboard and touch path. */
   onMove?: (taskId: string, status: Task['status']) => void;
+  /** Set when a filter shows this card only because of some of its subtasks. */
+  subtaskMatch?: SubtaskMatch;
+}
+
+/**
+ * Why a filtered board shows a parent: the subtasks that matched, the quiet
+ * line saying so ("2 yours"), and whether any of them is still open (a Done
+ * parent then stays out of Archive).
+ */
+export interface SubtaskMatch {
+  ids: string[];
+  label: string;
+  anyOpen: boolean;
 }
 
 const MOVE_ORDER: Task['status'][] = ['backlog', 'todo', 'in_progress', 'in_review', 'done'];
@@ -77,12 +91,26 @@ function useTrayOpen(taskId: string): [boolean, (open: boolean) => void] {
   return [open, set];
 }
 
-export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
+export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskCardProps) {
   const { team, tasks, getProject, reminders, getSubtasks, getTaskUpdate, addSubtask, updateTask, releaseTaskClaim } = useApp();
   const cardUnread = useCardUnread();
   const { teamMemberId, access } = useAuth();
   const trayId = useId();
-  const [trayOpen, setTrayOpen] = useTrayOpen(task.id);
+  const [savedTrayOpen, setSavedTrayOpen] = useTrayOpen(task.id);
+  // A card a filter found through its subtasks opens its tray for that view
+  // only, never touching the saved state: clearing the filter puts the tray
+  // back as it was. Closing it holds for the same matches.
+  const matchKey = subtaskMatch?.ids.join(',') ?? '';
+  const [closedForMatch, setClosedForMatch] = useState<string | null>(null);
+  const autoOpen = !!matchKey && closedForMatch !== matchKey;
+  const trayOpen = matchKey ? autoOpen : savedTrayOpen;
+  const toggleTray = () => {
+    if (matchKey) setClosedForMatch(autoOpen ? matchKey : null);
+    else setSavedTrayOpen(!savedTrayOpen);
+  };
+  const matchedIds = new Set(subtaskMatch?.ids ?? []);
+  // Phones show the matching subtasks first and the rest behind "Show N more".
+  const [showUnmatched, setShowUnmatched] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newSubtask, setNewSubtask] = useState('');
@@ -92,7 +120,7 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
 
   const assignees = team.filter(m => task.assignee_ids.includes(m.id));
   const nameOf = (id: string) => team.find(m => m.id === id)?.name;
-  // A subtask shown on its own (a filtered list) names the task it belongs to.
+  // Boards show top-level tasks, but a card's access still follows a parent when it has one.
   const parent = task.parent_task_id ? tasks.find(t => t.id === task.parent_task_id) : undefined;
   const canEdit = canEditTask(access, task, teamMemberId, parent);
   // The initiative it is in, named; a subtask names its parent instead, which carries it.
@@ -103,6 +131,12 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
   const subtasks = subtaskProgress(subtaskList);
   const openSubtasks = subtaskList.filter(s => s.status !== 'done');
   const doneSubtasks = subtaskList.filter(s => s.status === 'done');
+  // In a filtered view the matching done ones show without asking.
+  const shownDone = showDone ? doneSubtasks : doneSubtasks.filter(s => matchedIds.has(s.id));
+  const hiddenDone = doneSubtasks.length - shownDone.length;
+  const unmatchedShown = matchedIds.size > 0 ? [...openSubtasks, ...shownDone].filter(s => !matchedIds.has(s.id)).length : 0;
+  // Done with work still open under it: the card warns.
+  const doneWithOpen = task.status === 'done' ? openSubtasks.length : 0;
   const loudPriority = task.priority === 'high' || task.priority === 'urgent';
   const needsSpec = isAgentsEnabled && canManageAgents && task.ai_readiness === 'needs_spec';
   const openBlockers = task.status === 'done' ? [] : (task.blocked_by_ids || [])
@@ -113,7 +147,7 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
   const repeats = occurrenceLabel(task);
   const claim = liveClaim(task, team);
   const claimByAgent = !!claim && team.find(m => m.id === claim.memberId)?.role === 'agent';
-  const hasBadges = unread || loudPriority || needsSpec || !!repeats;
+  const hasBadges = unread || loudPriority || needsSpec || !!repeats || doneWithOpen > 0;
   const linkCounts = useTaskLinkCounts(task.id);
   const fileCount = useTaskFileCount(task.id);
   const warmTask = useTaskWarmer();
@@ -173,6 +207,11 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
     const late = !!subtask.due_date && !done && isDateOverdue(subtask.due_date);
     const people = subtask.assignee_ids.map(nameOf).filter((name): name is string => !!name);
     const first = team.find(m => m.id === subtask.assignee_ids[0]);
+    // Its own status, named when it differs from the parent's (a done one shows its check instead).
+    const ownStatus = !done && subtask.status !== task.status;
+    // In a filtered view the matching rows stand out and the rest step back;
+    // on phones the rest wait behind "Show N more".
+    const dimmed = matchedIds.size > 0 && !matchedIds.has(subtask.id);
     const detail = [
       TASK_STATUS_LABELS[subtask.status],
       subtask.due_date ? `due ${longDate(subtask.due_date)}${late ? ', overdue' : ''}` : null,
@@ -181,7 +220,9 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
     return (
       <li
         key={subtask.id}
-        className="group/row grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-[10px] bg-white/[0.04] px-2.5 py-2 text-xs transition-colors hover:bg-white/[0.07]"
+        className={`group/row grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-[10px] px-2.5 py-2 text-xs transition-[background-color,opacity] hover:bg-white/[0.07] ${
+          dimmed ? `opacity-60 hover:opacity-100 bg-white/[0.02] ${showUnmatched ? 'grid' : 'hidden lg:grid'}` : `grid ${matchedIds.size > 0 ? 'bg-white/[0.07]' : 'bg-white/[0.04]'}`
+        }`}
       >
         {/* The circle finishes it (or reopens it) right here; its ring keeps the status colour. */}
         {canEdit ? (
@@ -208,7 +249,7 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
         <button
           type="button"
           onClick={() => onView?.(subtask)}
-          className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+          className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-2 rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           <Tooltip content={<span className="block max-w-[240px] whitespace-normal">{detail}</span>} className="min-w-0 max-w-full justify-self-start">
             <span className={`min-w-0 truncate ${done ? 'text-zinc-500 line-through' : 'text-zinc-200'}`}>
@@ -216,6 +257,7 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
               <span className="sr-only">, {detail}</span>
             </span>
           </Tooltip>
+          {ownStatus ? <span aria-hidden="true"><StatusBadge status={subtask.status} tooltip={false} /></span> : <span aria-hidden="true" />}
           <span className={late ? 'text-red-300' : 'text-zinc-400'} aria-hidden="true">
             {subtask.due_date ? shortDate(subtask.due_date) : ''}
           </span>
@@ -255,6 +297,11 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
       {hasBadges && (
         <div className="flex items-center gap-1.5 flex-wrap mb-2 pr-7">
           <UnreadLabel task={task} />
+          {doneWithOpen > 0 && (
+            <Tooltip content="Done, with subtasks still open">
+              <Pill tone="waiting" dot>{plural(doneWithOpen, 'open subtask')}</Pill>
+            </Tooltip>
+          )}
           {loudPriority && <PriorityBadge priority={task.priority} />}
           {needsSpec && (
             <Tooltip content="Meant for an agent; needs a spec before it can start">
@@ -269,28 +316,17 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
         </div>
       )}
 
-      {parent && (
-        <div className={`mb-0.5 min-w-0 ${hasBadges ? '' : 'pr-7'}`}>
-          <Tooltip content={`Subtask of ${parent.title}`} className="max-w-full">
-            <p className="flex min-w-0 items-center gap-1 text-[11px] text-zinc-400">
-              <CornerLeftUp size={11} className="flex-shrink-0" aria-hidden="true" />
-              <span className="sr-only">Subtask of </span>
-              <span className="truncate">{parent.title}</span>
-            </p>
-          </Tooltip>
-        </div>
-      )}
       {showInitiative && initiativeName && (
         <div className={`mb-1 flex min-w-0 ${hasBadges ? '' : 'pr-7'}`}>
           <InitiativeTag name={initiativeName} />
         </div>
       )}
-      <h3 className={`font-medium text-white text-sm leading-snug mb-1 line-clamp-2 ${hasBadges || parent || showInitiative ? '' : 'pr-7'}`}>
+      <h3 className={`font-medium text-white text-sm leading-snug mb-1 line-clamp-2 ${hasBadges || showInitiative ? '' : 'pr-7'}`}>
         {task.title}
       </h3>
 
       {task.description && (
-        <p className="text-xs leading-relaxed text-zinc-400 line-clamp-2">{task.description}</p>
+        <p className="text-xs leading-relaxed text-zinc-400 line-clamp-2">{previewText(task.description)}</p>
       )}
 
       {/* Where the work stands, one row per thing that applies. */}
@@ -299,14 +335,19 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
           {subtasks.total > 0 && (
             <button
               type="button"
-              onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen); }}
+              onClick={(e) => { e.stopPropagation(); toggleTray(); }}
               aria-expanded={trayOpen}
               aria-controls={trayId}
               className={`${PANEL_ROW} group/subtasks cursor-pointer rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}
             >
               <SubtaskRing done={subtasks.done} total={subtasks.total} />
               <span className="flex min-w-0 items-center gap-1 text-zinc-200 transition-colors group-hover/subtasks:text-white">
-                <span className="truncate">Subtasks</span>
+                {/* Why a filter shows this card: some of its subtasks matched.
+                    The label takes the word's place, so a narrow card never
+                    cuts it off; the ring and count still say these are subtasks. */}
+                {subtaskMatch
+                  ? <span className="truncate text-brand-300"><span className="sr-only">Subtasks: </span>{subtaskMatch.label}</span>
+                  : <span className="truncate">Subtasks</span>}
                 {/* Says it opens: on hover (and while open) where there is a
                     pointer, always on touch screens, which have no hover. */}
                 <ChevronDown
@@ -454,7 +495,7 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
           >
             <ul className="grid gap-1.5">
               {openSubtasks.map(subtaskRow)}
-              {showDone && doneSubtasks.map(subtaskRow)}
+              {shownDone.map(subtaskRow)}
             </ul>
             {adding && (
               <form
@@ -473,9 +514,19 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
                 />
               </form>
             )}
-            {(doneSubtasks.length > 0 || (canEdit && !adding)) && (
+            {(doneSubtasks.length > 0 || (canEdit && !adding) || (unmatchedShown > 0 && !showUnmatched)) && (
               <div className="mt-1.5 flex items-center justify-between px-1">
-                {doneSubtasks.length > 0 ? (
+                {unmatchedShown > 0 && !showUnmatched ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowUnmatched(true)}
+                    className="flex items-center gap-1 rounded py-0.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 lg:hidden"
+                  >
+                    <ChevronDown size={13} aria-hidden="true" />
+                    Show {unmatchedShown} more
+                  </button>
+                ) : null}
+                {doneSubtasks.length > 0 && (hiddenDone > 0 || showDone) ? (
                   <button
                     type="button"
                     onClick={() => setShowDone(!showDone)}
@@ -483,7 +534,7 @@ export function TaskCard({ task, onView, onDelete, onMove }: TaskCardProps) {
                     className="flex items-center gap-1 rounded py-0.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                   >
                     <CircleCheck size={13} aria-hidden="true" />
-                    {showDone ? 'Hide done' : `Show ${doneSubtasks.length} done`}
+                    {showDone ? 'Hide done' : `Show ${hiddenDone} done`}
                   </button>
                 ) : <span />}
                 {canEdit && !adding && (

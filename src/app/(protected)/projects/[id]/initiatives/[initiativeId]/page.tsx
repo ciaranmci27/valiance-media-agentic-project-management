@@ -237,9 +237,9 @@ export default function InitiativePage() {
             )}
           </div>
           {live.description ? (
-            <p className="mt-3 max-w-3xl text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap break-words">
+            <div className="mt-3 max-w-3xl text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap break-words">
               <LinkedText text={live.description} />
-            </p>
+            </div>
           ) : detail.can.edit ? (
             <button type="button" onClick={() => setEditing(true)} className="mt-3 text-sm text-zinc-500 hover:text-zinc-300 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
               Add a description

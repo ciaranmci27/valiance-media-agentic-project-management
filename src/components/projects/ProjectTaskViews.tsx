@@ -17,7 +17,9 @@ import { DateInput } from '@/components/ui/inputs/DateInput';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
 import { TaskFilterControl, UNASSIGNED_FILTER_ID, NO_INITIATIVE_FILTER_ID } from '@/components/tasks/TaskFilterControl';
-import { UnreadNotice, useCardUnread } from '@/components/tasks/TaskUnread';
+import { UnreadNotice } from '@/components/tasks/TaskUnread';
+import type { SubtaskMatch } from '@/components/tasks/TaskCard';
+import { parentsMatching, subtaskMatchLabel } from '@/lib/subtasks';
 import { NewTaskPanel } from '@/components/tasks/NewTaskPanel';
 import { TaskMoveDialog } from '@/components/tasks/MoveTaskDialog';
 import { Button } from '@/components/ui/Button';
@@ -39,6 +41,12 @@ const viewModes: { id: ViewMode; label: string }[] = [
 ];
 
 const NO_INITIATIVES = new Map<string, string>();
+
+/** What the finish-subtasks question says: which tasks are done, and how many subtasks are still open. */
+function finishSubtasksMessage(parents: Task[], openCount: number): string {
+  const done = parents.length === 1 ? `"${parents[0].title}" is done.` : `${parents.length} tasks are done.`;
+  return `${done} ${openCount === 1 ? '1 subtask is' : `${openCount} subtasks are`} still open.`;
+}
 
 /**
  * A project's task views: the toolbar (search, Board, List and Calendar,
@@ -68,9 +76,8 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
   const canManageTasks = canManageAllTasks(access);
   const canCreateTasks = hasPermission(access, 'tasks.create');
   const {
-    getProject, getTasksByProject, team, deleteTask, updateTask, reorderTasks, filters, setFilters, tasks,
+    getProject, getTasksByProject, getSubtasks, taskUnread, team, deleteTask, updateTask, reorderTasks, filters, setFilters, tasks,
   } = useApp();
-  const cardUnread = useCardUnread();
   const project = getProject(projectId);
   const scoped = !!newTaskInitiativeId;
 
@@ -87,6 +94,8 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
   // already cost real due dates to an accidental click.
   const [confirmClearDueDates, setConfirmClearDueDates] = useState(false);
   const [bulkMove, setBulkMove] = useState(false);
+  // Parents just moved to Done with subtasks still open, and those subtasks.
+  const [finishSubtasks, setFinishSubtasks] = useState<{ parents: Task[]; subtaskIds: string[] } | null>(null);
 
   // The project's live initiatives: the filter's choices and the tags' names.
   // An initiative's own board needs neither.
@@ -103,51 +112,62 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
   const columnTasks = getTasksByProject(projectId);
   // Unfiltered tasks for these views: the top-level ones they cover.
   const allProjectTasks = columnTasks.filter(keep);
-  // With their subtasks, which open in the panel and turn up in a search.
-  const everyProjectTask = tasks.filter(t => t.project_id === projectId && keep(t));
+  // With their subtasks, which open in the panel and which the filters find
+  // through their parent. A subtask follows its parent, so it is in these
+  // views when its parent is.
+  const shownParentIds = new Set(allProjectTasks.map(t => t.id));
+  const everyProjectTask = [
+    ...allProjectTasks,
+    ...tasks.filter(t => !!t.parent_task_id && shownParentIds.has(t.parent_task_id)),
+  ];
 
-  // Filtered tasks for the views. Looking for someone's work or a word also
-  // finds subtasks, which name their parent on the card.
-  const findsSubtasks = !!filters.search || filters.assigneeIds.length > 0;
-  let projectTasks = [...(findsSubtasks ? everyProjectTask : allProjectTasks)];
-  if (filters.unread) {
-    projectTasks = projectTasks.filter((task) => !!cardUnread(task));
-  }
-  if (filters.status.length > 0) {
-    projectTasks = projectTasks.filter(t => filters.status.includes(t.status));
-  }
-  if (filters.priority.length > 0) {
-    projectTasks = projectTasks.filter(t => filters.priority.includes(t.priority));
-  }
-  if (filters.assigneeIds.length > 0) {
-    projectTasks = projectTasks.filter(t =>
-      (filters.assigneeIds.includes(UNASSIGNED_FILTER_ID) && t.assignee_ids.length === 0) ||
-      t.assignee_ids.some(id => filters.assigneeIds.includes(id)));
-  }
+  // Every active filter, tested together on one task at a time. Boards and
+  // lists show top-level tasks only: a parent shows when it or one of its
+  // subtasks passes, and its card names the subtasks that did
+  // (lib/subtasks, parentsMatching).
   const initiativeIds = scoped ? [] : filters.initiativeIds ?? [];
-  if (initiativeIds.length > 0) {
-    // One in Trash reads as none, like everywhere else.
-    projectTasks = projectTasks.filter(t => {
-      const live = t.initiative_id && initiativeNames.has(t.initiative_id) ? t.initiative_id : null;
-      return live ? initiativeIds.includes(live) : initiativeIds.includes(NO_INITIATIVE_FILTER_ID);
-    });
-  }
-  if (filters.tags.length > 0) {
-    projectTasks = projectTasks.filter(t => t.tags.some(tag => filters.tags.includes(tag)));
-  }
-  if (filters.search) {
-    const search = filters.search.toLowerCase();
-    projectTasks = projectTasks.filter(t =>
-      t.title.toLowerCase().includes(search) ||
-      t.description.toLowerCase().includes(search)
-    );
-  }
+  const search = filters.search.toLowerCase();
+  const filtering = filters.unread || filters.status.length > 0 || filters.priority.length > 0
+    || filters.assigneeIds.length > 0 || initiativeIds.length > 0 || filters.tags.length > 0 || !!search;
+  const passes = filtering ? (t: Task, parent: Task) => {
+    if (filters.unread && !taskUnread(t)) return false;
+    if (filters.status.length > 0 && !filters.status.includes(t.status)) return false;
+    if (filters.priority.length > 0 && !filters.priority.includes(t.priority)) return false;
+    if (filters.assigneeIds.length > 0
+      && !(filters.assigneeIds.includes(UNASSIGNED_FILTER_ID) && t.assignee_ids.length === 0)
+      && !t.assignee_ids.some(id => filters.assigneeIds.includes(id))) return false;
+    if (initiativeIds.length > 0) {
+      // A subtask follows its parent's initiative, so the parent's decides.
+      // One in Trash reads as none, like everywhere else.
+      const live = parent.initiative_id && initiativeNames.has(parent.initiative_id) ? parent.initiative_id : null;
+      if (!(live ? initiativeIds.includes(live) : initiativeIds.includes(NO_INITIATIVE_FILTER_ID))) return false;
+    }
+    if (filters.tags.length > 0 && !t.tags.some(tag => filters.tags.includes(tag))) return false;
+    if (search && !t.title.toLowerCase().includes(search) && !t.description.toLowerCase().includes(search)) return false;
+    return true;
+  } : null;
+  const matches = parentsMatching(everyProjectTask, passes);
+  const projectTasks = matches.parents;
 
   // Exactly the viewer's own tasks, as the Tasks tab opens for most people.
   const showingMine = mineNote && !!teamMemberId
     && filters.assigneeIds.length === 1 && filters.assigneeIds[0] === teamMemberId;
   const nothingMine = showingMine && !everyProjectTask.some((t) => t.assignee_ids.includes(teamMemberId!));
   const showEveryone = () => setFilters({ ...filters, assigneeIds: [] });
+
+  // Parents shown only through their subtasks: which ones matched and why,
+  // for the card. "2 yours" while the only filter is the viewer's own work.
+  const onlyMine = !!teamMemberId && filters.assigneeIds.length === 1 && filters.assigneeIds[0] === teamMemberId
+    && !filters.unread && filters.status.length === 0 && filters.priority.length === 0
+    && initiativeIds.length === 0 && filters.tags.length === 0 && !search;
+  const subtaskMatches = new Map<string, SubtaskMatch>();
+  for (const [parentId, ids] of matches.throughSubtasks) {
+    subtaskMatches.set(parentId, {
+      ids,
+      label: subtaskMatchLabel(ids.length, onlyMine),
+      anyOpen: ids.some(id => tasks.find(t => t.id === id)?.status !== 'done'),
+    });
+  }
 
   if (!project) return null;
 
@@ -185,7 +205,20 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
     );
   };
 
+  // Tasks moving to Done now whose subtasks are still open: the moves go
+  // ahead at once (DESIGN.md Rule 6), then one question offers to finish
+  // those subtasks too, as the task panel does.
+  const askToFinishSubtasks = (taskIds: string[], newStatus: Task['status']) => {
+    if (newStatus !== 'done') return;
+    const moving = taskIds
+      .map(id => tasks.find(t => t.id === id))
+      .filter((t): t is Task => !!t && t.status !== 'done');
+    const open = moving.flatMap(t => getSubtasks(t.id).filter(s => s.status !== 'done'));
+    if (open.length > 0) setFinishSubtasks({ parents: moving.filter(t => getSubtasks(t.id).some(s => s.status !== 'done')), subtaskIds: open.map(s => s.id) });
+  };
+
   const handleStatusChange = (taskId: string, newStatus: Task['status'], targetIndex?: number) => {
+    askToFinishSubtasks([taskId], newStatus);
     updateTask(taskId, { status: newStatus });
 
     // If a drop position was specified, reorder within the target column
@@ -246,8 +279,10 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
   // Acts at once with Undo (DESIGN.md Rule 6): no confirm before Trash.
   const bulkTrash = () => runBulk('Deleted', id => deleteTask(id, { silent: true }));
 
-  const bulkUpdateStatus = (status: Task['status']) =>
-    runBulk('Updated', id => updateTask(id, { status }, { silent: true }));
+  const bulkUpdateStatus = (status: Task['status']) => {
+    askToFinishSubtasks([...selectedTaskIds], status);
+    return runBulk('Updated', id => updateTask(id, { status }, { silent: true }));
+  };
 
   const bulkUpdatePriority = (priority: Task['priority']) =>
     runBulk('Updated', id => updateTask(id, { priority }, { silent: true }));
@@ -430,7 +465,7 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
         </>}
         actions={<>
           {allProjectTasks.length > 0 && (
-            <TaskFilterControl tasks={allProjectTasks} initiatives={scoped ? undefined : initiatives} />
+            <TaskFilterControl tasks={everyProjectTask} initiatives={scoped ? undefined : initiatives} />
           )}
         </>}
         primary={canCreateTasks && (
@@ -482,6 +517,7 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
               onDeleteTask={onDeleteTask}
               onStatusChange={handleStatusChange}
               onReorder={handleReorder}
+              subtaskMatches={subtaskMatches}
             />
           )}
 
@@ -494,6 +530,7 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
               onToggleSelect={toggleTaskSelection}
               onStatusChange={handleStatusChange}
               onReorder={handleReorder}
+              subtaskMatches={subtaskMatches}
             />
           )}
 
@@ -532,6 +569,21 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
       {/* The project's own templates, from "Manage templates" at the picker's foot. */}
       {managingTemplates && <ProjectTemplatesPanel projectId={projectId} onClose={() => setManagingTemplates(false)} />}
 
+
+      {/* Finishing a parent leaves its subtasks as they are; this offers to
+          finish them too. Cancel keeps the move and the subtasks open. */}
+      <ConfirmDialog
+        isOpen={!!finishSubtasks}
+        onClose={() => setFinishSubtasks(null)}
+        onConfirm={() => {
+          finishSubtasks?.subtaskIds.forEach(id => updateTask(id, { status: 'done' }));
+          setFinishSubtasks(null);
+        }}
+        title={finishSubtasks && finishSubtasks.parents.length > 1 ? 'Finish their subtasks too?' : 'Finish its subtasks too?'}
+        message={finishSubtasks ? finishSubtasksMessage(finishSubtasks.parents, finishSubtasks.subtaskIds.length) : ''}
+        confirmLabel={finishSubtasks?.subtaskIds.length === 1 ? 'Finish it' : `Finish all ${finishSubtasks?.subtaskIds.length ?? ''}`}
+        variant="default"
+      />
 
       {/* Confirm Clear Due Dates: destructive but recoverable by re-entering
           dates, so the softer variant without double-confirm. */}

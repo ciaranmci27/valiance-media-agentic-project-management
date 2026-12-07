@@ -173,9 +173,10 @@ export class AsanaClient {
   /**
    * An attachment's bytes from the link Asana gave for it (a short-lived
    * signed address on Asana's file host). The token is never sent there.
-   * Answers null when it is too large or not reachable.
+   * Answers 'too_large' past the size cap (it stays a link, by design),
+   * and null when it could not be fetched (a later run tries again).
    */
-  async download(url: string): Promise<{ bytes: Buffer; contentType: string | null } | null> {
+  async download(url: string): Promise<{ bytes: Buffer; contentType: string | null } | 'too_large' | null> {
     let parsed: URL;
     try {
       parsed = new URL(url);
@@ -195,7 +196,7 @@ export class AsanaClient {
         }
         if (Number(response.headers.get('content-length') ?? 0) > MAX_DOWNLOAD_BYTES) {
           await response.body.cancel().catch(() => undefined);
-          return null;
+          return 'too_large';
         }
         const reader = response.body.getReader();
         const chunks: Uint8Array[] = [];
@@ -206,7 +207,7 @@ export class AsanaClient {
           size += value.byteLength;
           if (size > MAX_DOWNLOAD_BYTES) {
             await reader.cancel().catch(() => undefined);
-            return null;
+            return 'too_large';
           }
           chunks.push(value);
         }

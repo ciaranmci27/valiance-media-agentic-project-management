@@ -3,46 +3,60 @@
  * API docs and the import screen repeat them in short). Pure, so the tests
  * check each rule on its own.
  *
- * - A project keeps its name, notes (as its description), color (the
- *   nearest of the app's), dates and state: archived in Asana is archived
- *   here, completed is completed. Time tracking stays off.
- * - Sections: the app has no sections. A task's section name becomes one of
- *   its tags, so nothing is lost and a board can be filtered by it, and a
- *   section whose name says where work stands sets the status (Backlog;
- *   Doing or In progress; Review or QA). Completed in Asana is Done here,
- *   with when it was completed; everything else is To do.
- * - Asana tags become tags. A custom field named Priority with Low, Medium,
- *   High or Urgent (or Critical) sets the priority; every other custom field
- *   is kept as a line under the description, as are the start date (the app
- *   has no start date on tasks) and the link back to the task in Asana.
+ * - A project keeps its name, notes (as its description, formatting kept),
+ *   color (the nearest of the app's), dates and state: archived in Asana is
+ *   archived here, completed is completed. Time tracking stays off. Its
+ *   Asana members who match a member here join it (nobody is removed).
+ * - Sections: a section whose name says where work stands (Backlog, To do,
+ *   In progress, Review, Done and their usual variants, some Spanish too)
+ *   sets the status of its tasks and makes nothing else; so does a priority
+ *   section (High priority...) for the priority. Unnamed sections and the
+ *   due-date buckets of My Tasks make nothing. Every other section becomes
+ *   an initiative in its project, in Asana's order, and its tasks join it
+ *   (subtasks follow their parent). Completed in Asana is Done here, with
+ *   when; a task in a done section that Asana has not completed is Done too.
+ * - A task in several chosen Asana projects is made once, in its home
+ *   project: the first of its Asana projects among those chosen, whatever
+ *   order they run in. A task already here stays where it is. A task whose
+ *   Asana parent is imported is always a subtask, never a top-level copy.
+ * - Asana tags become tags. A custom field named Priority, Priority level or
+ *   Criticality sets the priority. The description keeps Asana's formatting
+ *   as plain text (links as [text](url), lists, headings, @mentions), then
+ *   a block of what the app has no field for: the link back to Asana, the
+ *   other projects it is in, start date, due time, milestone or approval,
+ *   custom type, and every other custom field.
  * - Subtasks are the app's subtasks, one level deep: a subtask of a subtask
  *   joins the top task, with its own parent named in its description.
- * - Comments keep when they were written. A person matched by email is their
- *   author; anyone else's comment is written as the person who started the
- *   import and starts with "From Asana: <name>", so nobody is impersonated.
- * - People match by email only; nobody is invited or made.
+ * - Comments keep when they were written, and their formatting. A person
+ *   matched (a pick in the import screen, else email) is their author;
+ *   anyone else's comment is written as the person who started the import
+ *   and starts with "From Asana: <name>", so nobody is impersonated.
+ * - Nobody is invited or made.
  *
  * Running it again (one way, Asana to the app; the app always wins):
  * - What is missing is added. What was deleted here stays deleted unless
  *   the run brings deleted items back on purpose.
- * - A task already here takes Asana's title, status (with when it was
- *   done), due date and assignee, each only while the app still holds what
- *   the import last wrote there (pm.import_sources.snapshot). A field
- *   changed here is the app's from then on, unless it later agrees with
- *   Asana again. An assignee is one person: a task with someone else or
- *   several people assigned here keeps them.
+ * - A task already here takes Asana's title, description, status (with
+ *   when it was done), due date, assignee and initiative, each only while
+ *   the app still holds what the import last wrote there
+ *   (pm.import_sources.snapshot). A field changed here is the app's from
+ *   then on, unless it later agrees with Asana again. An assignee is one
+ *   person: a task with someone else or several people assigned here keeps
+ *   them. An initiative's name, order and status follow Asana the same way.
  * - A comment already here moves to its author once they match a member
  *   (without the "From Asana" line), and takes Asana's edits, while its
  *   text is still what the import wrote. An author who matched once and
  *   is no longer on the team keeps the comment, in the form it has.
  * - Rows imported before re-runs updated anything have no snapshot: an
- *   empty assignee is filled when Asana's assignee now matches a member; a
+ *   empty assignee or initiative is filled when Asana now has one; a
  *   "From Asana: <name>" comment whose text is still exactly as imported
  *   (that line plus Asana's text) moves to the member who now matches,
  *   without the line; any other field is taken on only where the app
  *   already holds what the import would write now, and otherwise left
- *   alone.
+ *   alone (old section tags and old-style descriptions stay).
  */
+
+import { formatInZone } from '@/lib/time-format';
 
 export interface AsanaUserRef { gid: string; name?: string | null; email?: string | null }
 
@@ -50,6 +64,7 @@ export interface AsanaProject {
   gid: string;
   name?: string | null;
   notes?: string | null;
+  html_notes?: string | null;
   color?: string | null;
   archived?: boolean | null;
   completed?: boolean | null;
@@ -60,11 +75,15 @@ export interface AsanaProject {
   permalink_url?: string | null;
 }
 
+export interface AsanaSection { gid: string; name?: string | null }
+
 export interface AsanaTask {
   gid: string;
   name?: string | null;
   notes?: string | null;
+  html_notes?: string | null;
   resource_subtype?: string | null;
+  approval_status?: string | null;
   assignee?: AsanaUserRef | null;
   completed?: boolean | null;
   completed_at?: string | null;
@@ -73,8 +92,10 @@ export interface AsanaTask {
   due_at?: string | null;
   start_on?: string | null;
   tags?: { gid: string; name?: string | null }[] | null;
-  memberships?: { project?: { gid: string } | null; section?: { gid: string; name?: string | null } | null }[] | null;
-  custom_fields?: { gid: string; name?: string | null; display_value?: string | null }[] | null;
+  memberships?: { project?: { gid: string; name?: string | null } | null; section?: { gid: string; name?: string | null } | null }[] | null;
+  custom_fields?: { gid: string; name?: string | null; display_value?: string | null; date_value?: { date?: string | null; date_time?: string | null } | null }[] | null;
+  custom_type?: { gid?: string; name?: string | null } | null;
+  custom_type_status_option?: { gid?: string; name?: string | null } | null;
   dependencies?: { gid: string }[] | null;
   num_subtasks?: number | null;
   parent?: { gid: string; name?: string | null } | null;
@@ -86,6 +107,7 @@ export interface AsanaStory {
   type?: string | null;
   resource_subtype?: string | null;
   text?: string | null;
+  html_text?: string | null;
   created_at?: string | null;
   created_by?: AsanaUserRef | null;
 }
@@ -102,17 +124,24 @@ export interface AsanaAttachment {
 }
 
 /** What Asana is asked for on each kind of record. */
-export const PROJECT_FIELDS = 'name,notes,color,archived,completed,start_on,due_on,due_date,created_at,permalink_url';
+export const PROJECT_FIELDS = 'name,notes,html_notes,color,archived,completed,start_on,due_on,due_date,created_at,permalink_url';
 export const TASK_FIELDS = [
-  'name', 'notes', 'resource_subtype', 'assignee.name', 'assignee.email', 'completed', 'completed_at', 'created_at',
-  'due_on', 'due_at', 'start_on', 'tags.name', 'memberships.project', 'memberships.section.name',
-  'custom_fields.name', 'custom_fields.display_value', 'dependencies', 'num_subtasks', 'parent.name', 'permalink_url',
+  'name', 'notes', 'html_notes', 'resource_subtype', 'approval_status', 'assignee.name', 'assignee.email', 'completed', 'completed_at', 'created_at',
+  'due_on', 'due_at', 'start_on', 'tags.name', 'memberships.project.name', 'memberships.section.name',
+  'custom_fields.name', 'custom_fields.display_value', 'custom_fields.date_value', 'custom_type.name', 'custom_type_status_option.name',
+  'dependencies', 'num_subtasks', 'parent.name', 'permalink_url',
 ].join(',');
-export const STORY_FIELDS = 'type,resource_subtype,text,created_at,created_by.name,created_by.email';
+export const STORY_FIELDS = 'type,resource_subtype,text,html_text,created_at,created_by.name,created_by.email';
 export const ATTACHMENT_FIELDS = 'name,host,download_url,view_url,permanent_url,size,created_at';
+export const SECTION_FIELDS = 'name';
+export const PROJECT_MEMBER_FIELDS = 'user.name,user.email';
 
-/** People matched by email: Asana user gid to member, with their name and email. */
-export interface PersonMatch { id: string; name: string; email: string | null; member_id: string | null }
+/**
+ * An Asana person and who they are here: a member picked for them in the
+ * import screen, else the member with their email. nobody: picked as
+ * "Nobody" (no member, and no email match either).
+ */
+export interface PersonMatch { id: string; name: string; email: string | null; member_id: string | null; member_name?: string | null; nobody?: boolean }
 
 const ASANA_COLORS: Record<string, string> = {
   red: '#E8384F', orange: '#FD612C', 'yellow-orange': '#FD9A00', yellow: '#EEC300', 'yellow-green': '#A4CF30',
@@ -139,9 +168,242 @@ const day = (value: string | null | undefined): string | null => {
 /** A real timestamp or null (Asana sends ISO 8601). */
 const stamp = (value: string | null | undefined): string | null => (value && Number.isFinite(Date.parse(value)) ? value : null);
 
-export function projectRow(project: AsanaProject) {
-  const lines = [project.notes?.trim() || '', project.permalink_url ? `Imported from Asana: ${project.permalink_url}` : 'Imported from Asana']
-    .filter(Boolean);
+// ── Rich text ────────────────────────────────────────────────────────────
+
+/**
+ * A link as the app's text writes it: [text](url), the bare url when the
+ * text is the url, or "text: url" when brackets would break it (a ] in the
+ * text, a bracket or space in the url).
+ */
+export function linkText(text: string, url: string): string {
+  const label = text.replace(/\s+/g, ' ').trim();
+  if (!label || label === url) return url;
+  if (label.includes(']') || /[\s()[\]]/.test(url)) return `${label}: ${url}`;
+  return `[${label}](${url})`;
+}
+
+interface HtmlNode { tag: string; attrs: Record<string, string>; children: (HtmlNode | string)[] }
+
+const VOID_TAGS = new Set(['br', 'hr', 'img', 'input', 'meta', 'link', 'wbr', 'col', 'area', 'base', 'embed', 'source', 'track', 'param']);
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
+    if (name[0] === '#') {
+      const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    }
+    return ENTITIES[name.toLowerCase()] ?? whole;
+  });
+}
+
+const TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s"'=<>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*(\/?)>/y;
+const ATTR = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=`]+)))?/g;
+
+/** Asana's rich text as a tree; null when it does not parse (a broken tag, a closing tag with no opening one). */
+function parseHtml(html: string): HtmlNode | null {
+  const root: HtmlNode = { tag: '#root', attrs: {}, children: [] };
+  const stack: HtmlNode[] = [root];
+  let at = 0;
+  while (at < html.length) {
+    const lt = html.indexOf('<', at);
+    if (lt < 0) {
+      stack[stack.length - 1].children.push(decodeEntities(html.slice(at)));
+      break;
+    }
+    if (lt > at) stack[stack.length - 1].children.push(decodeEntities(html.slice(at, lt)));
+    if (html.startsWith('<!--', lt)) {
+      const end = html.indexOf('-->', lt + 4);
+      if (end < 0) return null;
+      at = end + 3;
+      continue;
+    }
+    if (html.startsWith('<!', lt) || html.startsWith('<?', lt)) {
+      const end = html.indexOf('>', lt);
+      if (end < 0) return null;
+      at = end + 1;
+      continue;
+    }
+    TAG.lastIndex = lt;
+    const match = TAG.exec(html);
+    if (!match) return null;
+    at = TAG.lastIndex;
+    const [, closing, rawTag, rawAttrs, selfClosing] = match;
+    const tag = rawTag.toLowerCase();
+    if (closing) {
+      if (VOID_TAGS.has(tag)) continue;
+      const index = stack.map((node) => node.tag).lastIndexOf(tag);
+      if (index < 1) return null;
+      stack.length = index;
+      continue;
+    }
+    const attrs: Record<string, string> = {};
+    for (const attr of rawAttrs.matchAll(ATTR)) attrs[attr[1].toLowerCase()] = decodeEntities(attr[2] ?? attr[3] ?? attr[4] ?? '');
+    const node: HtmlNode = { tag, attrs, children: [] };
+    stack[stack.length - 1].children.push(node);
+    if (!VOID_TAGS.has(tag) && !selfClosing) stack.push(node);
+  }
+  return root;
+}
+
+const BLOCK_TAGS = new Set(['p', 'div', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'section', 'article', 'header', 'footer']);
+const SAFE_URL = /^(https?:|mailto:)/i;
+
+interface RenderContext {
+  people: Map<string, PersonMatch>;
+  lists: { ordered: boolean; n: number }[];
+}
+
+class Out {
+  text = '';
+  push(value: string) { this.text += value; }
+  /** Starts a new line unless at the start of one. */
+  line() { if (this.text && !this.text.endsWith('\n')) this.text += '\n'; }
+}
+
+const oneLine = (value: string) => value.replace(/\s*\n\s*/g, ' ').trim();
+
+function renderInline(nodes: (HtmlNode | string)[], context: RenderContext): string {
+  return renderSpaced(nodes, context).text;
+}
+
+/** Inline text on one line, trimmed, and whether a space stood at either edge (kept outside a link). */
+function renderSpaced(nodes: (HtmlNode | string)[], context: RenderContext): { text: string; before: string; after: string } {
+  const out = new Out();
+  for (const child of nodes) renderNode(child, out, context);
+  const text = oneLine(out.text);
+  return { text, before: text && /^\s/.test(out.text) ? ' ' : '', after: text && /\s$/.test(out.text) ? ' ' : '' };
+}
+
+function renderNode(node: HtmlNode | string, out: Out, context: RenderContext): void {
+  if (typeof node === 'string') {
+    out.push(node);
+    return;
+  }
+  const { tag, attrs, children } = node;
+  const all = () => { for (const child of children) renderNode(child, out, context); };
+  // Whitespace between list items and table cells is markup, not text.
+  const blocks = () => { for (const child of children) if (typeof child !== 'string' || child.trim()) renderNode(child, out, context); };
+  switch (tag) {
+    case 'br':
+      out.push('\n');
+      return;
+    case 'hr':
+      out.line();
+      out.push('\n');
+      return;
+    case 'img': {
+      const name = (attrs.alt || attrs.title || attrs['data-asana-name'] || '').trim();
+      out.push(`[image: ${name || 'image'}]`);
+      return;
+    }
+    case 'a': {
+      const href = (attrs.href ?? '').trim();
+      // "the<a> list</a>": the space stays, outside the link.
+      const { text, before, after } = renderSpaced(children, context);
+      if (attrs['data-asana-type'] === 'user') {
+        const person = attrs['data-asana-gid'] ? context.people.get(attrs['data-asana-gid']) : undefined;
+        const name = (person?.member_id && person.member_name) || text.replace(/^@/, '').trim() || person?.name || 'someone';
+        out.push(`${before}@${name}${after}`);
+        return;
+      }
+      if (!href || !SAFE_URL.test(href)) {
+        out.push(`${before}${text}${after}`);
+        return;
+      }
+      out.push(`${before}${linkText(text, href)}${after}`);
+      return;
+    }
+    case 'ul':
+    case 'ol': {
+      out.line();
+      context.lists.push({ ordered: tag === 'ol', n: 0 });
+      blocks();
+      context.lists.pop();
+      out.line();
+      return;
+    }
+    case 'li': {
+      out.line();
+      const list = context.lists[context.lists.length - 1];
+      const indent = '  '.repeat(Math.max(0, context.lists.length - 1));
+      if (list) list.n += 1;
+      out.push(`${indent}${list?.ordered ? `${list.n}. ` : '- '}`);
+      all();
+      out.line();
+      return;
+    }
+    case 'blockquote': {
+      const inner = new Out();
+      for (const child of children) renderNode(child, inner, context);
+      const lines = inner.text.replace(/\n{3,}/g, '\n\n').trim().split('\n');
+      out.line();
+      out.push(lines.map((line) => (line ? `> ${line}` : '>')).join('\n'));
+      out.line();
+      return;
+    }
+    case 'table':
+    case 'thead':
+    case 'tbody':
+    case 'tfoot':
+      out.line();
+      blocks();
+      out.line();
+      return;
+    case 'tr': {
+      const cells = children.filter((child): child is HtmlNode => typeof child !== 'string' && (child.tag === 'td' || child.tag === 'th'));
+      out.line();
+      out.push(cells.map((cell) => renderInline(cell.children, context)).join(' | '));
+      out.line();
+      return;
+    }
+    default:
+      if (BLOCK_TAGS.has(tag)) {
+        out.line();
+        all();
+        out.line();
+        return;
+      }
+      // Bold, italic, underline, strike, code, body and anything unknown: their text.
+      all();
+  }
+}
+
+/**
+ * Asana's rich text (html_notes, html_text) as the app's plain text: links
+ * as [text](url), lists as "- " and "1. " lines, headings and paragraphs on
+ * their own lines, tables as "a | b" rows, quotes as "> " lines, @mentions
+ * by name (the member's when matched), inline images as [image: name] (the
+ * file itself comes over with the files). Null when it does not parse.
+ */
+export function htmlToText(html: string, people: Map<string, PersonMatch> = new Map()): string | null {
+  const tree = parseHtml(html);
+  if (!tree) return null;
+  const out = new Out();
+  renderNode(tree, out, { people, lists: [] });
+  return out.text
+    .replace(/ /g, ' ')
+    .split('\n').map((line) => line.replace(/[ \t]+$/, '')).join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** The rich text when Asana sent it and it parses, else Asana's plain text. */
+export function richText(html: string | null | undefined, plain: string | null | undefined, people: Map<string, PersonMatch> = new Map()): string {
+  if (html && html.trim()) {
+    const text = htmlToText(html, people);
+    if (text !== null) return text;
+  }
+  return (plain ?? '').trim();
+}
+
+// ── Projects ─────────────────────────────────────────────────────────────
+
+export function projectRow(project: AsanaProject, options: { people?: Map<string, PersonMatch>; members?: AsanaUserRef[] } = {}) {
+  const people = options.people ?? new Map<string, PersonMatch>();
+  const notes = richText(project.html_notes, project.notes, people);
+  const lines = [notes, project.permalink_url ? `Imported from Asana: ${project.permalink_url}` : 'Imported from Asana'].filter(Boolean);
+  const memberIds = [...new Set((options.members ?? []).map((ref) => matchPerson(people, ref)?.member_id).filter((id): id is string => !!id))];
   return {
     external_id: project.gid,
     label: project.name ?? '',
@@ -152,62 +414,223 @@ export function projectRow(project: AsanaProject) {
     start_date: day(project.start_on),
     due_date: day(project.due_on ?? project.due_date),
     created_at: stamp(project.created_at),
+    /** Its Asana members who match a member here: they join it, new or not (nobody is removed). */
+    member_ids: memberIds,
   };
 }
 
-const NO_SECTION = /^(untitled section|\(no section\)|no section)$/i;
+// ── Sections ─────────────────────────────────────────────────────────────
 
-/** The section a task sits in within this project, if it has a real name. */
-export function sectionName(task: AsanaTask, projectGid: string | null): string | null {
-  const memberships = task.memberships ?? [];
-  const here = memberships.find((m) => m.project?.gid === projectGid) ?? (projectGid ? null : memberships[0]);
-  const name = here?.section?.name?.trim();
-  return name && !NO_SECTION.test(name) ? name : null;
+type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done';
+type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+/** Case, accents, emoji and punctuation set aside ("On-hold 🚧" reads "on hold"); a "/" is kept. */
+function fold(name: string): string {
+  return name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9/]+/g, ' ').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ').trim();
 }
 
-/** Status from Asana: completed is done; otherwise a section that names where work stands; else to do. */
-export function taskStatus(task: AsanaTask, section: string | null): 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' {
+const STATUS_WORDS: [TaskStatus, string[]][] = [
+  ['backlog', ['backlog', 'icebox', 'someday', 'later', 'ideas', 'on hold', 'hold', 'parked', 'deferred', 'waiting', 'potential']],
+  ['todo', ['to do', 'todo', 'queue', 'new requests', 'not started', 'up next', 'next', 'por hacer']],
+  ['in_progress', ['in progress', 'in process', 'doing', 'in development', 'working on it', 'wip', 'started', 'active', 'ongoing', 'en progreso', 'en curso']],
+  ['in_review', ['review', 'in review', 'qa', 'testing', 'ready for review', 'ready to review', 'needs review', 'approval', 'waiting on approval', 'en revision']],
+  ['done', ['done', 'completed', 'complete', 'finished', 'shipped', 'hecho', 'completado']],
+];
+const STATUS_BY_WORD = new Map(STATUS_WORDS.flatMap(([status, words]) => words.map((word) => [word, status] as const)));
+const PRIORITY_SECTIONS = new Map<string, TaskPriority>([
+  ['urgent', 'urgent'], ['high priority', 'high'], ['important', 'high'], ['medium priority', 'medium'], ['low priority', 'low'], ['low priotity', 'low'],
+]);
+const NOTHING_SECTIONS = new Set([
+  'untitled section', 'seccion sin nombre', 'section sans titre', 'unbenannter abschnitt', 'secao sem titulo', 'sezione senza titolo', 'no section',
+  // The due-date buckets of Asana's My Tasks style views.
+  'overdue', 'due this week', 'due this month', 'no due date', 'scheduled later',
+]);
+
+export type SectionKind =
+  | { kind: 'none' }
+  | { kind: 'status'; status: TaskStatus }
+  | { kind: 'priority'; priority: TaskPriority }
+  | { kind: 'initiative'; name: string };
+
+/**
+ * What a section makes: nothing (unnamed, a due bucket), a status (its name
+ * says where work stands; "Ready to review / In review" when any part does),
+ * a priority, or else an initiative named after it (trimmed to 120).
+ */
+export function classifySection(name: string | null | undefined): SectionKind {
+  const raw = (name ?? '').trim();
+  if (!raw) return { kind: 'none' };
+  const folded = fold(raw);
+  const whole = folded.replace(/\//g, ' ');
+  if (NOTHING_SECTIONS.has(whole)) return { kind: 'none' };
+  for (const part of [whole, ...folded.split('/').map((p) => p.trim()).filter(Boolean)]) {
+    const status = STATUS_BY_WORD.get(part);
+    if (status) return { kind: 'status', status };
+  }
+  const priority = PRIORITY_SECTIONS.get(whole);
+  if (priority) return { kind: 'priority', priority };
+  return { kind: 'initiative', name: Array.from(raw).slice(0, 120).join('').trim() };
+}
+
+/** The section a task sits in within this Asana project. */
+export function taskSection(task: AsanaTask, projectGid: string | null): { gid: string; name: string | null } | null {
+  if (!projectGid) return null;
+  const section = (task.memberships ?? []).find((m) => m.project?.gid === projectGid)?.section;
+  return section?.gid ? { gid: section.gid, name: section.name ?? null } : null;
+}
+
+/**
+ * The initiatives a project's sections make, in Asana's order. With
+ * `flags` (per section: has tasks, has an open task), each carries its
+ * status: done when it has tasks and Asana has completed them all, else
+ * active. Without, the rows only make the missing ones (create_only).
+ */
+export function initiativeRows(projectGid: string, sections: AsanaSection[], flags: Record<string, [boolean, boolean]> | null = null) {
+  const rows: { external_id: string; label: string; project_external_id: string; name: string; sort_order: number; status?: 'active' | 'done'; create_only?: boolean }[] = [];
+  for (const section of sections) {
+    const made = classifySection(section.name);
+    if (made.kind !== 'initiative') continue;
+    const row: (typeof rows)[number] = { external_id: section.gid, label: made.name, project_external_id: projectGid, name: made.name, sort_order: rows.length };
+    if (flags) {
+      const [seen, open] = flags[section.gid] ?? [false, false];
+      row.status = seen && !open ? 'done' : 'active';
+    } else {
+      // Before the project's tasks: only the missing ones are made, so its tasks can join them.
+      row.create_only = true;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+// ── Tasks ────────────────────────────────────────────────────────────────
+
+/**
+ * Status from Asana: completed is done; otherwise the section's word (a
+ * done section is done even though Asana has not completed it); else to do.
+ */
+export function taskStatus(task: AsanaTask, section: string | null): TaskStatus {
   if (task.completed) return 'done';
-  const name = (section ?? '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!name) return 'todo';
-  if (/^(backlog|icebox|someday|later|ideas)$/.test(name)) return 'backlog';
-  if (/^(in progress|doing|in development|working on it|wip|started|active)$/.test(name)) return 'in_progress';
-  if (/^(review|in review|qa|testing|ready for review|needs review|approval)$/.test(name)) return 'in_review';
-  return 'todo';
+  const made = classifySection(section);
+  return made.kind === 'status' ? made.status : 'todo';
 }
 
-/** Priority from a custom field named Priority; medium otherwise. */
-export function taskPriority(task: AsanaTask): 'low' | 'medium' | 'high' | 'urgent' {
-  const field = (task.custom_fields ?? []).find((f) => (f.name ?? '').trim().toLowerCase() === 'priority');
-  const value = (field?.display_value ?? '').trim().toLowerCase();
-  if (/^(urgent|critical|highest|p0)$/.test(value)) return 'urgent';
-  if (/^(high|p1)$/.test(value)) return 'high';
-  if (/^(low|lowest|p3|p4)$/.test(value)) return 'low';
-  return 'medium';
+const PRIORITY_FIELDS = ['priority', 'priority level', 'criticality'];
+const PRIORITY_RANK: TaskPriority[] = ['low', 'medium', 'high', 'urgent'];
+
+function priorityWord(value: string): TaskPriority | null {
+  let best: TaskPriority | null = null;
+  for (const part of value.split(',')) {
+    const word = fold(part);
+    const found: TaskPriority | null = /^(urgent|critical|highest|p0)$/.test(word) ? 'urgent'
+      : /^(high|p1)$/.test(word) ? 'high'
+        : /^(medium|normal|p2)$/.test(word) ? 'medium'
+          : /^(low|lowest|p3|p4)$/.test(word) ? 'low' : null;
+    if (found && (!best || PRIORITY_RANK.indexOf(found) > PRIORITY_RANK.indexOf(best))) best = found;
+  }
+  return best;
 }
 
-/** The task's notes, then a short block of what the app has no field for. */
-export function taskDescription(task: AsanaTask, options: { parentName?: string | null } = {}): string {
-  const extra: string[] = [];
-  if (task.permalink_url) extra.push(`Imported from Asana: ${task.permalink_url}`);
-  else extra.push('Imported from Asana');
-  if (options.parentName) extra.push(`Subtask of: ${options.parentName}`);
+/** The custom field that sets the priority: the first named Priority, Priority level or Criticality whose value is one. */
+function priorityField(task: AsanaTask): { gid: string; priority: TaskPriority } | null {
+  for (const field of task.custom_fields ?? []) {
+    if (!PRIORITY_FIELDS.includes(fold(field.name ?? ''))) continue;
+    const priority = priorityWord(field.display_value ?? '');
+    if (priority) return { gid: field.gid, priority };
+  }
+  return null;
+}
+
+/** Priority from a priority custom field, else a priority section; medium otherwise. */
+export function taskPriority(task: AsanaTask, section: string | null = null): TaskPriority {
+  const field = priorityField(task);
+  if (field) return field.priority;
+  const made = classifySection(section);
+  return made.kind === 'priority' ? made.priority : 'medium';
+}
+
+const APPROVALS: Record<string, string> = { approved: 'approved', pending: 'pending', rejected: 'rejected', changes_requested: 'changes requested' };
+
+/** A time of day in a zone: "14:30 (UTC)". */
+function timeIn(value: string, zone: string): string | null {
+  const when = new Date(value);
+  if (!Number.isFinite(when.getTime())) return null;
+  try {
+    return `${new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(when)} (${zone})`;
+  } catch {
+    return `${new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(when)} (UTC)`;
+  }
+}
+
+/**
+ * The lines under the description for what the app has no field for, in
+ * this order: the link back to Asana, the parent when it is not the top
+ * task, the other Asana projects, start date, due time, milestone or
+ * approval, custom type, then every other custom field with a value.
+ */
+export function detailLines(task: AsanaTask, options: { parentName?: string | null; projectGid?: string | null; zone?: string } = {}): string[] {
+  const lines = [task.permalink_url ? `From Asana: ${linkText('Open in Asana', task.permalink_url)}` : 'From Asana'];
+  if (options.parentName) lines.push(`Subtask of: ${options.parentName}`);
+  const others = [...new Set((task.memberships ?? [])
+    .filter((m) => m.project?.gid && m.project.gid !== options.projectGid)
+    .map((m) => (m.project?.name ?? '').trim()).filter(Boolean))];
+  if (others.length) lines.push(`Also in: ${others.join(', ')}`);
   const start = day(task.start_on);
-  if (start) extra.push(`Start date: ${start}`);
-  if (task.due_at && Number.isFinite(Date.parse(task.due_at))) extra.push(`Due at: ${task.due_at}`);
-  if (task.resource_subtype === 'milestone') extra.push('Asana milestone');
-  if (task.resource_subtype === 'approval') extra.push('Asana approval');
+  if (start) lines.push(`Start date: ${start}`);
+  const due = task.due_at ? timeIn(task.due_at, options.zone ?? 'UTC') : null;
+  if (due) lines.push(`Due at: ${due}`);
+  if (task.resource_subtype === 'milestone') lines.push('Milestone');
+  if (task.resource_subtype === 'approval') lines.push(`Approval: ${APPROVALS[task.approval_status ?? ''] ?? 'pending'}`);
+  const type = (task.custom_type?.name ?? '').trim();
+  if (type) {
+    const state = (task.custom_type_status_option?.name ?? '').trim();
+    lines.push(`Type: ${type}${state ? ` (${state})` : ''}`);
+  }
+  const priority = priorityField(task);
   for (const field of task.custom_fields ?? []) {
     const name = (field.name ?? '').trim();
-    const value = (field.display_value ?? '').trim();
-    if (!name || !value || name.toLowerCase() === 'priority') continue;
-    extra.push(`${name}: ${value}`);
+    const value = fieldValue(field, options.zone ?? 'UTC');
+    if (!name || !value || field.gid === priority?.gid) continue;
+    lines.push(`${name}: ${value}`);
   }
-  return [task.notes?.trim() || '', extra.join('\n')].filter(Boolean).join('\n\n');
+  return lines;
 }
 
-export function taskTags(task: AsanaTask, section: string | null): string[] {
-  const tags = [...(task.tags ?? []).map((tag) => (tag.name ?? '').trim()), section ?? ''].filter(Boolean);
+const ISO_MOMENT = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/**
+ * A custom field's value as text. A date reads the way the app writes
+ * dates ("Jul 5, 2024", always with the year: it is kept in a description),
+ * with its time in the workspace's zone only when Asana has one. Asana
+ * sends a plain date as midnight UTC ("2024-07-05T00:00:00.000Z"): a date.
+ */
+export function fieldValue(field: { display_value?: string | null; date_value?: { date?: string | null; date_time?: string | null } | null }, zone = 'UTC'): string {
+  const moment = (field.date_value?.date_time ?? '').trim();
+  const date = (field.date_value?.date ?? '').trim();
+  const shown = (field.display_value ?? '').trim();
+  const value = moment || date || shown;
+  const match = ISO_MOMENT.exec(value);
+  if (!match || !Number.isFinite(Date.parse(value))) return shown;
+  const [, year, month, dayOf, hour, minute, second] = match;
+  const dateOnly = !moment && (!hour || (Number(hour) === 0 && Number(minute) === 0 && !Number(second ?? 0)));
+  if (dateOnly) return formatInZone(Date.UTC(Number(year), Number(month) - 1, Number(dayOf)), { year: 'numeric', month: 'short', day: 'numeric' }, 'UTC');
+  try {
+    return `${formatInZone(value, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }, zone)} (${zone})`;
+  } catch {
+    return `${formatInZone(value, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }, 'UTC')} (UTC)`;
+  }
+}
+
+/** The task's notes (formatting kept), a blank line, then the details block. */
+export function taskDescription(task: AsanaTask, options: { parentName?: string | null; projectGid?: string | null; zone?: string; people?: Map<string, PersonMatch> } = {}): string {
+  const notes = richText(task.html_notes, task.notes, options.people);
+  return [notes, detailLines(task, options).join('\n')].filter(Boolean).join('\n\n');
+}
+
+/** Asana's tags (sections are no longer tags). */
+export function taskTags(task: AsanaTask): string[] {
+  const tags = (task.tags ?? []).map((tag) => (tag.name ?? '').trim()).filter(Boolean);
   return [...new Set(tags)].slice(0, 20);
 }
 
@@ -216,35 +639,69 @@ export function matchPerson(people: Map<string, PersonMatch>, ref: AsanaUserRef 
   return people.get(ref.gid) ?? { id: ref.gid, name: ref.name?.trim() || 'Someone', email: ref.email?.toLowerCase() ?? null, member_id: null };
 }
 
+/**
+ * The home project of a task new here: the first of its Asana projects
+ * among those chosen, whatever order they run in (the project being read
+ * when none is).
+ */
+export function homeProject(task: AsanaTask, chosen: Set<string>, reading: string): string {
+  for (const membership of task.memberships ?? []) {
+    const gid = membership.project?.gid;
+    if (gid && chosen.has(gid)) return gid;
+  }
+  return reading;
+}
+
 export function taskRow(task: AsanaTask, context: {
+  /** The Asana project it goes into when new (its home project). */
   projectGid: string;
+  /**
+   * The Asana project whose section and initiative it takes: its home
+   * project, or for a task already here the one it lives in. Null: none
+   * (a subtask, or a task living where no Asana project of its own is),
+   * and its initiative is left as it is.
+   */
+  placementGid?: string | null;
+  /**
+   * The Asana project being read. With no placement, its section in this
+   * project still sets the status and priority (never the initiative), so a
+   * task that moved to another Asana project, or became a subtask, keeps
+   * the status Asana shows. Defaults to projectGid.
+   */
+  readingGid?: string;
   /** The top-level task it joins (a subtask of a subtask joins the top one). */
   parentGid: string | null;
   /** Its own parent's name when that is not the top task. */
   parentName?: string | null;
   people: Map<string, PersonMatch>;
+  zone?: string;
 }) {
-  const section = context.parentGid ? null : sectionName(task, context.projectGid);
-  const status = taskStatus(task, section);
+  const placement = context.parentGid ? null : context.placementGid === undefined ? context.projectGid : context.placementGid;
+  const section = taskSection(task, placement ?? context.readingGid ?? context.projectGid);
+  const status = taskStatus(task, section?.name ?? null);
   const assignee = matchPerson(context.people, task.assignee);
-  return {
+  const made = classifySection(section?.name);
+  const row = {
     external_id: task.gid,
     label: task.name ?? '',
     count_as: context.parentGid ? 'subtask' : 'task',
     project_external_id: context.projectGid,
     parent_external_id: context.parentGid,
     title: (task.name ?? '').trim() || 'Untitled task',
-    description: taskDescription(task, { parentName: context.parentName }),
+    description: taskDescription(task, { parentName: context.parentName, projectGid: placement ?? (context.parentGid ? null : context.projectGid), zone: context.zone, people: context.people }),
     status,
-    priority: taskPriority(task),
+    priority: taskPriority(task, section?.name ?? null),
     due_date: day(task.due_on ?? task.due_at),
-    tags: taskTags(task, section),
+    tags: taskTags(task),
     created_at: stamp(task.created_at),
+    // Done in Asana keeps when; done by its section only is stamped now.
     completed_at: status === 'done' ? stamp(task.completed_at) : null,
     assignee_id: assignee?.member_id ?? null,
     /** Asana's assignee, kept so a later run can tell a reassignment from a person who left the team. */
     asana_assignee: personRef(task.assignee),
   };
+  // The initiative its section makes (null: none). Left out when there is no placement: the app's stands.
+  return placement ? { ...row, initiative_external_id: made.kind === 'initiative' && section ? section.gid : null } : row;
 }
 
 /** Only real comments: Asana's stories also log every change, which the app does not copy. */
@@ -260,11 +717,11 @@ function personRef(ref: AsanaUserRef | null | undefined): { gid: string; email: 
 
 export function commentRow(story: AsanaStory, taskGid: string, people: Map<string, PersonMatch>) {
   const author = matchPerson(people, story.created_by);
-  const text = (story.text ?? '').trim();
+  const text = richText(story.html_text, story.text, people);
   const unmatched = `From Asana: ${author?.name ?? 'Someone'}\n\n${text}`;
   return {
     external_id: story.gid,
-    label: text.slice(0, 80),
+    label: Array.from(text).slice(0, 80).join(''),
     task_external_id: taskGid,
     user_id: author?.member_id ?? null,
     text: author?.member_id ? text : unmatched,

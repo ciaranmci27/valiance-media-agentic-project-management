@@ -33,6 +33,8 @@ const MIGRATION = '20261205000000_asana_import.sql';
 const MIGRATION_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', MIGRATION), 'utf8');
 const UPDATES = '20261207100000_asana_import_updates.sql';
 const UPDATES_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', UPDATES), 'utf8');
+const FINISH = '20261209000000_asana_import_finish.sql';
+const FINISH_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', FINISH), 'utf8');
 
 let passed = 0;
 const failures: string[] = [];
@@ -49,6 +51,8 @@ async function main() {
   check('schema.sql ends with the migration under its banner, word for word', banner > 0 && schema.slice(banner).includes(MIGRATION_SQL.trim()));
   const updatesBanner = schema.indexOf(`-- ASANA IMPORT UPDATES (${UPDATES})`);
   check('schema.sql carries the updates migration under its banner, word for word', updatesBanner > banner && schema.slice(updatesBanner).includes(UPDATES_SQL.trim()));
+  const finishBanner = schema.indexOf(`-- ASANA IMPORT FINISH (${FINISH})`);
+  check('schema.sql carries the finish migration under its banner, word for word', finishBanner > updatesBanner && schema.slice(finishBanner).includes(FINISH_SQL.trim()));
 
   const h = await createHarness(check);
   const stub: Stub = await startAsanaStub(sampleData());
@@ -58,8 +62,11 @@ async function main() {
     await h.db.exec(MIGRATION_SQL);
     await h.db.exec(UPDATES_SQL);
     await h.db.exec(UPDATES_SQL);
+    await h.db.exec(FINISH_SQL);
+    await h.db.exec(FINISH_SQL);
     check('the migrations run twice', true);
     await scenario(h, stub);
+    await finishScenario(h);
   } catch (error) {
     check('ran without throwing', false, (error as Error).stack);
   } finally {
@@ -77,6 +84,23 @@ async function main() {
 async function scenario(h: Harness, stub: Stub) {
   const { q, key, call, tool, toolNames, members } = h;
   const service = await import('../src/lib/import/asana/service');
+  // An emoji cut in half by a label once stalled a real import: the broken
+  // character made the whole page of comments invalid for the database.
+  const rowsLib = await import('../src/lib/import/asana/rows');
+  const emojiAt79 = rowsLib.commentRow({ gid: 'e1', text: 'x'.repeat(79) + '\u{1F389} party', created_at: '2026-01-01T00:00:00Z' } as never, 't1', new Map());
+  check('a comment label never cuts an emoji in half', emojiAt79.label.isWellFormed(), emojiAt79.label.length);
+  const healed = service.wellFormed({ a: ['ok \uD83C', { b: '\uDF89 x' }], n: 1, z: null }) as { a: [string, { b: string }] };
+  check('rows sent to the database never carry a broken character', healed.a[0].isWellFormed() && healed.a[1].b.isWellFormed() && healed.a[0].startsWith('ok '));
+
+  // A task with hundreds of subtasks once stalled a real import: the id list
+  // went in one request address and was refused as "URI too long".
+  const sliceSizes: number[] = [];
+  const read = await service.readByIds<{ id: string }>(Array.from({ length: 250 }, (_, i) => `id-${i}`), async (slice) => {
+    sliceSizes.push(slice.length);
+    return { data: slice.map((id) => ({ id })), error: null };
+  });
+  check('id lookups go a slice at a time, so a long list never makes one huge request',
+    read.length === 250 && sliceSizes.length === 3 && Math.max(...sliceSizes) <= service.ID_SLICE, sliceSizes);
   const { getServiceClient } = await import('../src/lib/api/supabase-service');
   const db = getServiceClient();
   const status = routes(await import('../src/app/api/v1/imports/asana/route'));
@@ -165,10 +189,10 @@ async function scenario(h: Harness, stub: Stub) {
   const forms = byTitle(rows, 'Check the forms');
   const contact = byTitle(rows, 'Test the contact form');
   check('tasks: all six made, each once', rows.length === 6, rows.map((r) => r.title));
-  check('tasks: a section naming where work stands sets the status and is a tag; Priority sets the priority; due date kept', design?.status === 'in_progress' && design.priority === 'high'
-    && design.due_date === '2026-04-15' && design.tags.includes('Design') && design.tags.includes('In progress'), design);
-  check('tasks: the start date, other custom fields and the Asana link are lines under the notes', !!design?.description.startsWith('Design the homepage notes')
-    && design.description.includes('Start date: 2026-04-01') && design.description.includes('Effort: 3') && design.description.includes('Imported from Asana: https://app.asana.com/0/0/3001'), design?.description);
+  check('tasks: a section naming where work stands sets the status (and is no tag); Priority sets the priority; due date kept', design?.status === 'in_progress' && design.priority === 'high'
+    && design.due_date === '2026-04-15' && JSON.stringify(design.tags) === JSON.stringify(['Design']), design);
+  check('tasks: the Asana link, start date and other custom fields are lines under the notes', design?.description
+    === 'Design the homepage notes\n\nFrom Asana: [Open in Asana](https://app.asana.com/0/0/3001)\nStart date: 2026-04-01\nEffort: 3', design?.description);
   check('tasks: completed in Asana is done, with when', copy?.status === 'done' && !!copy.completed_at && new Date(copy.completed_at).toISOString().startsWith('2026-03-20'), copy);
   check('tasks: an untitled section is no tag; the source says imported', checklist?.tags.length === 0 && checklist.created_via === 'system' && checklist.created_note === 'Imported from Asana', checklist);
   check('subtasks: one level deep, a subtask of a subtask joins the top task and names its parent', forms?.parent_task_id === checklist?.id && contact?.parent_task_id === checklist?.id
@@ -210,6 +234,8 @@ async function scenario(h: Harness, stub: Stub) {
     && (await q<{ n: number }>('SELECT count(*)::int AS n FROM pm.import_sources'))[0].n === entriesBefore, secondView.counts);
   const attachmentFetches = stub.log.filter((line) => line.startsWith('GET /files/')).length;
   check('second run: a file already imported is not downloaded again', attachmentFetches === 1, attachmentFetches);
+  check('second run: files and links already here are counted as already here', secondView.counts.present.file === 1 && secondView.counts.present.link === 1, secondView.counts.present);
+  check('second run: the unmatched person is listed again (their task and comment are already here)', secondView.unmatched.some((p) => p.id === '9002' && p.items === 2), secondView.unmatched);
   const nothingNotice = await q("SELECT title FROM pm.team_member_notifications WHERE user_id = $1 AND category = 'data_import' AND title LIKE '%already here%'", [members.owner]);
   check('second run: its notice says everything was already here', nothingNotice.length === 1, nothingNotice);
 
@@ -401,6 +427,23 @@ async function scenario(h: Harness, stub: Stub) {
     expiredView.status === 'finished' && stub.log.some((line) => line.includes('offset=expired-token')) && expiredView.failure_count === 0
     && (await q<{ progress: { stalls?: number } }>('SELECT progress FROM pm.import_jobs WHERE id = $1', [expired.id]))[0].progress.stalls === undefined, expiredView);
 
+  // ── A page read twice (its place lost) counts each item once ──────────
+  const twiceRun = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
+  for (let i = 0; i < 10; i++) {
+    await service.runImport(db, twiceRun.id, { sleep: noSleep, budgetMs: 0, pageSize: 2 });
+    const place = (await q<{ cursor: { stage?: string; offset?: string | null } }>('SELECT cursor FROM pm.import_jobs WHERE id = $1', [twiceRun.id]))[0].cursor;
+    if (place.stage === 'tasks' && place.offset) break;
+  }
+  await q(`UPDATE pm.import_jobs SET cursor = '{"project": 0, "stage": "tasks", "offset": null, "done": []}'::jsonb WHERE id = $1`, [twiceRun.id]);
+  await drain(db, service, twiceRun.id);
+  const cleanRun = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
+  await drain(db, service, cleanRun.id);
+  const met = (view: Awaited<ReturnType<typeof service.importResults>>) => Object.fromEntries((['task', 'subtask', 'comment', 'file', 'link'] as const).map((type) =>
+    [type, (view.counts.present[type] ?? 0) + (view.counts.updated[type] ?? 0) + (view.counts.deleted[type] ?? 0)]));
+  const twiceMet = met(await service.importResults(db, twiceRun.id));
+  const cleanMet = met(await service.importResults(db, cleanRun.id));
+  check('a page read twice counts each item already here once, as a clean run does', twiceMet.task > 0 && JSON.stringify(twiceMet) === JSON.stringify(cleanMet), { twiceMet, cleanMet });
+
   // ── A worker whose lease was taken over ────────────────────────────────
   const leased = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
   const firstClaim = (await db.rpc('import_job_claim', { p_job_id: leased.id, p_seconds: 60 })).data as string | null;
@@ -499,6 +542,350 @@ async function drain(db: Parameters<typeof import('../src/lib/import/asana/servi
     if (outcome === 'waiting') return outcome;
   }
   return 'timeout';
+}
+
+/**
+ * The finished mapping (20261209000000_asana_import_finish.sql), on a second
+ * Asana: sections to initiatives (order, status, re-runs), the word lists,
+ * home projects, subtasks also in a project, rich text, the details block,
+ * person picks, project members, description updates and older rows.
+ */
+async function finishScenario(h: Harness) {
+  const { q, members } = h;
+  const rows = await import('../src/lib/import/asana/rows');
+  const service = await import('../src/lib/import/asana/service');
+  const { getServiceClient } = await import('../src/lib/api/supabase-service');
+  const db = getServiceClient();
+
+  // ── The word lists, on their own ───────────────────────────────────────
+  const kinds: [string, string][] = [
+    ['Backlog', 'status:backlog'], ['On-hold', 'status:backlog'], ['Hold', 'status:backlog'], ['Deferred', 'status:backlog'], ['Waiting', 'status:backlog'], ['Potential', 'status:backlog'],
+    ['To-do', 'status:todo'], ['Not started', 'status:todo'], ['Por hacer', 'status:todo'],
+    ['In process', 'status:in_progress'], ['WIP 🚧', 'status:in_progress'], ['En progreso', 'status:in_progress'], ['En curso', 'status:in_progress'],
+    ['Ready to review / In review', 'status:in_review'], ['QA', 'status:in_review'], ['En revisión', 'status:in_review'],
+    ['✅ Done', 'status:done'], ['Complete', 'status:done'], ['Hecho', 'status:done'], ['Completado', 'status:done'],
+    ['High priority', 'priority:high'], ['Low priotity', 'priority:low'], ['Urgent', 'priority:urgent'], ['Important', 'priority:high'], ['Medium priority', 'priority:medium'],
+    ['Untitled section', 'none'], ['Sección sin nombre', 'none'], ['Section sans titre', 'none'], ['(no section)', 'none'], ['🔥 Overdue', 'none'], ['Due this week', 'none'], ['No due date', 'none'], ['Scheduled later', 'none'],
+    ['Phase 1', 'initiative:Phase 1'], ['Design / Build', 'initiative:Design / Build'], [`  ${'x'.repeat(130)}  `, `initiative:${'x'.repeat(120)}`],
+  ];
+  const kindOf = (name: string) => {
+    const made = rows.classifySection(name);
+    return made.kind === 'status' ? `status:${made.status}` : made.kind === 'priority' ? `priority:${made.priority}` : made.kind === 'initiative' ? `initiative:${made.name}` : 'none';
+  };
+  const wrongKinds = kinds.filter(([name, want]) => kindOf(name) !== want).map(([name, want]) => ({ name, want, got: kindOf(name) }));
+  check('sections: status, priority, unnamed and due-bucket words (case, accents, emoji and punctuation aside; any "/" part), else an initiative trimmed to 120', wrongKinds.length === 0, wrongKinds);
+  const priorityOf = (fields: [string, string][]) => rows.taskPriority({ gid: '1', custom_fields: fields.map(([name, display_value], i) => ({ gid: `f${i}`, name, display_value })) });
+  check('priority: Priority, Priority level or Criticality (the first with a priority value; P0 to P4; the highest of several)', priorityOf([['Priority level', 'P1']]) === 'high'
+    && priorityOf([['Priority', 'Blocker'], ['Criticality', 'Low, Critical']]) === 'urgent' && priorityOf([['Priority', 'P3']]) === 'low' && priorityOf([['Effort', 'High']]) === 'medium'
+    && rows.taskPriority({ gid: '1' }, 'Low priority') === 'low' && rows.taskPriority({ gid: '1', custom_fields: [{ gid: 'f', name: 'Priority', display_value: 'Urgent' }] }, 'Low priority') === 'urgent');
+  const status = (completed: boolean, section: string) => rows.taskStatus({ gid: '1', completed }, section);
+  check('status: completed is done; a done section is done even when Asana has not completed it; a status word sets it; else to do', status(true, 'Backlog') === 'done'
+    && status(false, 'Shipped') === 'done' && status(false, 'Testing') === 'in_review' && status(false, 'Phase 1') === 'todo');
+
+  // ── Rich text, on its own ──────────────────────────────────────────────
+  const people = new Map([
+    ['9001', { id: '9001', name: 'Max Member', email: null, member_id: 'm1', member_name: 'Max (here)' }],
+    ['9002', { id: '9002', name: 'Zed Outsider', email: null, member_id: null }],
+  ]);
+  const html = '<body>See <a href="https://example.com/a">the doc</a> and <a href="https://example.com/b">https://example.com/b</a>.\n'
+    + '<ul>\n<li>One</li>\n<li>Two<ol><li>Sub one</li><li>Sub two</li></ol></li>\n</ul><h2>Heading</h2><strong>Bold</strong> <em>it</em> <u>u</u> <s>s</s> <code>c</code> <custom-tag>kept</custom-tag>\n'
+    + '<table><tr><th>a</th><th>b</th></tr>\n<tr><td>c</td><td>d &amp; e</td></tr></table><blockquote>Quoted\nline</blockquote><hr/>'
+    + 'Links: <a href="https://x.test/p(1)">paren url</a>; <a href="https://x.test/q">a [b] c</a>; <a href="https://x.test/r">[x]</a> '
+    + '<a data-asana-type="user" data-asana-gid="9001" href="https://app.asana.com/0/profile/9001">@Max Member</a> <a data-asana-type="user" data-asana-gid="9002">@Zed Outsider</a> '
+    + '<a data-asana-type="task" data-asana-gid="7101" href="https://app.asana.com/0/0/7101/f">Alpha task</a> <img src="https://x.test/y.png" alt="shot.png"> [plain brackets]</body>';
+  const want = [
+    'See [the doc](https://example.com/a) and https://example.com/b.',
+    '- One',
+    '- Two',
+    '  1. Sub one',
+    '  2. Sub two',
+    'Heading',
+    'Bold it u s c kept',
+    'a | b',
+    'c | d & e',
+    '> Quoted',
+    '> line',
+    '',
+    'Links: paren url: https://x.test/p(1); a [b] c: https://x.test/q; [x]: https://x.test/r @Max (here) @Zed Outsider [Alpha task](https://app.asana.com/0/0/7101/f) [image: shot.png] [plain brackets]',
+  ].join('\n');
+  const got = rows.htmlToText(html, people);
+  check('html: links as [text](url) or the bare url; lists; headings; formatting dropped; unknown tags keep their text; tables as rows; quotes; hr; mentions by the member\'s name; task links; images; brackets made safe', got === want, { got, want });
+  check('html: a space at the edge of a link\'s text stays, outside the link',
+    rows.htmlToText('<body>Go to the<a href="https://x.test/list"> influencer list</a>now, <a href="https://x.test/b">this </a>one and<a data-asana-type="user" data-asana-gid="9002"> @Zed Outsider</a>.</body>', people)
+      === 'Go to the [influencer list](https://x.test/list)now, [this](https://x.test/b) one and @Zed Outsider.',
+    rows.htmlToText('<body>Go to the<a href="https://x.test/list"> influencer list</a>now, <a href="https://x.test/b">this </a>one and<a data-asana-type="user" data-asana-gid="9002"> @Zed Outsider</a>.</body>', people));
+  const dated = rows.detailLines({ gid: '1', custom_fields: [
+    { gid: 'd1', name: 'Goal Date', display_value: '2024-07-05T00:00:00.000Z' },
+    { gid: 'd2', name: 'Tracking to date', display_value: '2024-07-05', date_value: { date: '2024-07-05', date_time: null } },
+    { gid: 'd3', name: 'Call at', display_value: '2024-07-05T14:30:00.000Z', date_value: { date: '2024-07-05', date_time: '2024-07-05T14:30:00.000Z' } },
+    { gid: 'd4', name: 'End SKU', display_value: 'SKU-2024-07' },
+  ] }, { zone: 'UTC' }).slice(1);
+  check('details: a date field reads as a date (with its time only when Asana has one), never raw ISO; other values as they are',
+    JSON.stringify(dated) === JSON.stringify(['Goal Date: Jul 5, 2024', 'Tracking to date: Jul 5, 2024', 'Call at: Jul 5, 2024, 2:30 PM (UTC)', 'End SKU: SKU-2024-07']), dated);
+  check('html: what does not parse falls back to Asana\'s plain text', rows.htmlToText('<body>a < b <a href="x"</body>') === null
+    && rows.htmlToText('<body>one</i></body>') === null && rows.richText('<body>a < b</body>', 'a < b plain') === 'a < b plain' && rows.richText(null, ' notes ') === 'notes');
+
+  // ── The second Asana ───────────────────────────────────────────────────
+  const data = sampleData();
+  data.users.push({ gid: '9003', name: 'Pia Picked', email: 'pia@elsewhere.test' }, { gid: '9004', name: 'Nora Nobody', email: 'nora@elsewhere.test' },
+    { gid: '9005', name: 'Uma Unmatched', email: 'uma@elsewhere.test' });
+  const base = (gid: string, name: string, extra: Record<string, unknown> = {}) => ({
+    gid, name, notes: `${name} notes`, resource_subtype: 'default_task', assignee: null, completed: false, completed_at: null,
+    created_at: '2026-05-01T10:00:00.000Z', due_on: null, due_at: null, start_on: null, tags: [], memberships: [], custom_fields: [],
+    dependencies: [], num_subtasks: 0, parent: null, permalink_url: `https://app.asana.com/0/0/${gid}`, ...extra,
+  });
+  const P1 = '7001';
+  const P2 = '7002';
+  const sec = (gid: string, name: string) => ({ gid, name });
+  const at = (project: string, projectName: string, section: { gid: string; name: string }) => ({ project: { gid: project, name: projectName }, section });
+  const S = {
+    phase2: sec('71', 'Phase 2'), phase1: sec('72', 'Phase 1'), doing: sec('73', 'In progress'), untitled: sec('74', 'Untitled section'), sinNombre: sec('75', 'Sección sin nombre'),
+    done: sec('76', '✅ Done'), review: sec('77', 'Ready to review / In review'), high: sec('78', 'High priority'), dueWeek: sec('79', 'Due this week'), phase1b: sec('80', 'Phase 1'),
+    empty: sec('81', 'Empty phase'), enProgreso: sec('82', 'En progreso'), onHold: sec('83', 'On-hold'), build: sec('91', 'Build'),
+  };
+  const r = (s: { gid: string; name: string }) => [at(P1, 'Roadmap', s)];
+  data.projects = [
+    { gid: P1, name: 'Roadmap', notes: 'Plain roadmap notes', html_notes: '<body>The <strong>roadmap</strong>: <a href="https://example.com/plan">plan</a></body>', color: 'blue', archived: false, completed: false, created_at: '2026-04-01T09:00:00.000Z', permalink_url: 'https://app.asana.com/0/7001' },
+    { gid: P2, name: 'Platform', notes: '', color: 'green', archived: false, completed: false, created_at: '2026-04-01T09:00:00.000Z', permalink_url: 'https://app.asana.com/0/7002' },
+  ];
+  data.sections = {
+    [P1]: [S.phase2, S.phase1, S.doing, S.untitled, S.sinNombre, S.done, S.review, S.high, S.dueWeek, S.phase1b, S.empty, S.enProgreso, S.onHold],
+    [P2]: [S.build],
+  };
+  data.projectMembers = { [P2]: ['9000', '9001', '9003', '9004', '9005'] };
+  const richHtml = '<body>Read <a href="https://docs.example.com/spec">the spec</a>\n<ul><li>first</li><li>second</li></ul>Ask <a data-asana-type="user" data-asana-gid="9001" href="https://app.asana.com/0/profile/9001">@Max Member</a></body>';
+  const muChildRow = base('7114', 'Mu child in the project', { memberships: r(S.phase2), parent: { gid: '7112', name: 'Mu' } });
+  data.tasks = {
+    [P1]: [
+      base('7101', 'Alpha', { memberships: r(S.phase2), completed: true, completed_at: '2026-05-02T10:00:00.000Z' }),
+      base('7102', 'Beta', { memberships: r(S.phase1), completed: true, completed_at: '2026-05-02T10:00:00.000Z' }),
+      base('7103', 'Gamma', { memberships: r(S.phase1) }),
+      base('7104', 'Delta', { memberships: r(S.done) }),
+      base('7105', 'Epsilon', { memberships: r(S.review) }),
+      base('7106', 'Zeta', { memberships: r(S.high) }),
+      base('7107', 'Eta', { memberships: r(S.untitled) }),
+      base('7108', 'Theta', { memberships: r(S.sinNombre) }),
+      base('7109', 'Iota', { memberships: r(S.dueWeek), assignee: { gid: '9003', name: 'Pia Picked', email: 'pia@elsewhere.test' } }),
+      base('7110', 'Kappa', { memberships: r(S.enProgreso), assignee: { gid: '9001', name: 'Max Member', email: 'member@example.com' } }),
+      base('7111', 'Lambda', { memberships: r(S.onHold), assignee: { gid: '9004', name: 'Nora Nobody', email: 'nora@elsewhere.test' } }),
+      // Before its parent on the page: the subtask also in the project waits for its parent.
+      muChildRow,
+      base('7112', 'Mu', { memberships: r(S.phase1b), completed: true, completed_at: '2026-05-03T10:00:00.000Z', num_subtasks: 2 }),
+      base('7115', 'Rich', {
+        memberships: r(S.doing), html_notes: richHtml, resource_subtype: 'approval', approval_status: 'changes_requested',
+        due_on: '2026-06-01', due_at: '2026-06-01T14:30:00.000Z', start_on: '2026-05-20',
+        custom_type: { gid: 'ct', name: 'Bug' }, custom_type_status_option: { gid: 'cto', name: 'Triaged' },
+        custom_fields: [{ gid: 'cf1', name: 'Status', display_value: 'On track' }, { gid: 'cf2', name: 'Priority level', display_value: 'P1' }, { gid: 'cf3', name: 'Empty', display_value: null }, { gid: 'cf4', name: 'Department', display_value: 'Ops' }],
+      }),
+      base('7116', 'Broken html', { memberships: r(S.doing), notes: 'a < b, said plainly', html_notes: '<body>a < b <a href="x"</body>' }),
+      // In both projects, Platform first: it lives in Platform.
+      base('7120', 'Moved', { memberships: [at(P2, 'Platform', S.build), at(P1, 'Roadmap', S.phase1)] }),
+    ],
+    [P2]: [
+      base('7120', 'Moved', { memberships: [at(P2, 'Platform', S.build), at(P1, 'Roadmap', S.phase1)] }),
+      base('7201', 'Platform task', { memberships: [at(P2, 'Platform', S.build)] }),
+    ],
+  };
+  data.subtasks = { '7112': [base('7301', 'Mu subtask', { parent: { gid: '7112', name: 'Mu' } }), muChildRow] };
+  data.stories = {
+    '7115': [{ gid: '7401', type: 'comment', resource_subtype: 'comment_added', text: 'Plain fallback', html_text: '<body>Done, see <a href="https://example.com/pr/1">the PR</a> <a data-asana-type="user" data-asana-gid="9003">@Pia Picked</a></body>', created_at: '2026-05-04T10:00:00.000Z', created_by: { gid: '9003', name: 'Pia Picked' } }],
+  };
+  // An Asana-held file whose download fails the first time.
+  data.attachments = { '7115': [{ gid: '7501', name: 'late.pdf', host: 'asana', download_url: '/files/late.pdf', view_url: null, permanent_url: 'https://app.asana.com/app/asana/-/get_asset?asset_id=7501', size: 10, created_at: '2026-05-04T12:00:00.000Z' },
+    // One that fails the first time and is over the size cap the next.
+    { gid: '7502', name: 'huge.bin', host: 'asana', download_url: '/files/huge.bin', view_url: null, permanent_url: 'https://app.asana.com/app/asana/-/get_asset?asset_id=7502', size: 10, created_at: '2026-05-04T12:00:00.000Z' }] };
+  const stub = await startAsanaStub(data);
+  process.env.ASANA_API_URL = stub.url;
+  try {
+    await service.saveAsanaToken(db, 'stub-token', members.owner);
+    // Picks: Pia (no email match) is Max Member here; Max (matched by email) is picked as Zed; Nora is Nobody.
+    const zed = (await q<{ id: string }>("SELECT id FROM pm.team_members WHERE email = 'zed@elsewhere.test'"))[0].id;
+    await q("INSERT INTO pm.team_members (name, email, role) VALUES ('Nora Here', 'nora@elsewhere.test', 'member')");
+    await q(`INSERT INTO pm.import_people (source, external_id, name, email, member_id, set_by) VALUES
+      ('asana', '9003', 'Pia Picked', 'pia@elsewhere.test', $1, $3), ('asana', '9001', 'Max Member', 'member@example.com', $2, $3), ('asana', '9004', 'Nora Nobody', 'nora@elsewhere.test', NULL, $3)`,
+      [members.member, zed, members.owner]);
+    await q(`INSERT INTO pm.webhook_endpoints (name, url, secret, events) VALUES ('Initiatives', 'https://hooks.example.com/i', 'whsec_test', $1)`,
+      [['initiative.created', 'initiative.updated', 'initiative.deleted']]);
+
+    // Run A: Platform alone (Moved lives there).
+    const runA = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P2] });
+    await drain(db, service, runA.id);
+    // Run B: Roadmap first, then Platform; a new task in both is made in Platform, its home.
+    const sharedRow = () => base('7121', 'Shared later', { memberships: [at(P2, 'Platform', S.build), at(P1, 'Roadmap', S.phase2)] });
+    data.tasks[P1].push(sharedRow());
+    data.tasks[P2].push(sharedRow());
+    const runB = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1, P2] });
+    await drain(db, service, runB.id);
+    const viewA = await service.importResults(db, runA.id);
+    const viewB = await service.importResults(db, runB.id);
+    check('finish: both runs finish with no failures', viewA.status === 'finished' && viewB.status === 'finished' && viewB.failure_count === 0, viewB);
+
+    const projectId = async (gid: string) => (await q<{ entity_id: string }>("SELECT entity_id FROM pm.import_sources WHERE external_id = $1 AND entity_type = 'project'", [gid]))[0]?.entity_id;
+    const roadmap = await projectId(P1);
+    const platform = await projectId(P2);
+    type Ini = { id: string; name: string; status: string; sort_order: number; owner_member_id: string | null; start_date: string | null; health: string | null; deleted_at: string | null };
+    const inis = async (project: string) => q<Ini>('SELECT id, name, status, sort_order, owner_member_id, start_date, health, deleted_at FROM pm.initiatives WHERE project_id = $1 ORDER BY sort_order, created_at', [project]);
+    const iniOf = async (sectionGid: string) => (await q<{ entity_id: string }>("SELECT entity_id FROM pm.import_sources WHERE external_id = $1 AND entity_type = 'initiative'", [sectionGid]))[0]?.entity_id ?? null;
+    const roadmapInis = await inis(roadmap);
+    check('initiatives: every other section is one, in Asana\'s order (same names kept apart); status words, priority, unnamed and due sections make none',
+      JSON.stringify(roadmapInis.map((i) => [i.name, i.sort_order])) === JSON.stringify([['Phase 2', 0], ['Phase 1', 1], ['Phase 1', 2], ['Empty phase', 3]])
+      && roadmapInis.every((i) => !i.owner_member_id && !i.start_date && !i.health), roadmapInis);
+    const statusOf = async (gid: string) => (await q<{ status: string }>('SELECT status FROM pm.initiatives WHERE id = $1', [await iniOf(gid)]))[0]?.status;
+    // Phase 2's open "Mu child" is a subtask here (it follows Mu), so only Alpha, completed, counts.
+    check('initiatives: done when it has tasks and Asana completed them all; open tasks or none at all is active; a subtask here does not count',
+      await statusOf('80') === 'done' && await statusOf('72') === 'active' && await statusOf('71') === 'done' && await statusOf('81') === 'active',
+      { phase1b: await statusOf('80'), phase1: await statusOf('72'), phase2: await statusOf('71'), empty: await statusOf('81') });
+
+    type T = { id: string; title: string; status: string; priority: string; project_id: string; parent_task_id: string | null; initiative_id: string | null; description: string; completed_at: string | null; tags: string[] };
+    const task = async (gid: string) => (await q<T>("SELECT t.id, t.title, t.status, t.priority, t.project_id, t.parent_task_id, t.initiative_id, t.description, t.completed_at, t.tags FROM pm.tasks t JOIN pm.import_sources s ON s.entity_id = t.id AND s.entity_type = 'task' WHERE s.external_id = $1", [gid]))[0];
+    const [alpha, gamma, delta, epsilon, zeta, eta, theta, iota, kappa, lambda, mu, muSub, muChild, rich, broken, moved, platformTask, shared] = await Promise.all(
+      ['7101', '7103', '7104', '7105', '7106', '7107', '7108', '7109', '7110', '7111', '7112', '7301', '7114', '7115', '7116', '7120', '7201', '7121'].map(task));
+    check('tasks: a section\'s tasks join its initiative, and section names are no tags', alpha?.initiative_id === await iniOf('71') && gamma?.initiative_id === await iniOf('72')
+      && mu?.initiative_id === await iniOf('80') && [alpha, gamma, mu, epsilon].every((x) => x?.tags.length === 0), { alpha, gamma, mu });
+    check('tasks: a done section is done (stamped now), a status section sets the status, a priority section the priority; none of them an initiative',
+      delta?.status === 'done' && !!delta.completed_at && !delta.initiative_id && epsilon?.status === 'in_review' && !epsilon.initiative_id
+      && zeta?.priority === 'high' && !zeta.initiative_id && kappa?.status === 'in_progress' && lambda?.status === 'backlog', { delta, epsilon, zeta, kappa, lambda });
+    check('tasks: unnamed (also in Spanish) and due-bucket sections make nothing', [eta, theta, iota].every((x) => x?.status === 'todo' && !x.initiative_id), { eta, theta, iota });
+    check('subtasks: follow their parent\'s initiative; one also in the project is a subtask, never a top-level copy', muSub?.parent_task_id === mu?.id && muSub?.initiative_id === mu?.initiative_id
+      && muChild?.parent_task_id === mu?.id && (await q("SELECT 1 FROM pm.tasks WHERE title = 'Mu child in the project'")).length === 1, { muSub, muChild });
+    check('home project: a task in several chosen projects is made once, in the first of its projects chosen, whatever order they run in, with that project\'s initiative',
+      shared?.project_id === platform && shared.initiative_id === await iniOf('91') && (await q("SELECT 1 FROM pm.tasks WHERE title = 'Shared later'")).length === 1
+      && shared.description.includes('Also in: Roadmap'), shared);
+    check('R1: a task already here in another project stays there, with that project\'s section and initiative, and nothing fails',
+      moved?.project_id === platform && moved.initiative_id === await iniOf('91') && (await q("SELECT 1 FROM pm.tasks WHERE title = 'Moved'")).length === 1 && platformTask?.initiative_id === await iniOf('91'), moved);
+    const wantRich = [
+      'Read [the spec](https://docs.example.com/spec)',
+      '- first',
+      '- second',
+      'Ask @Zed Outsider',
+      '',
+      'From Asana: [Open in Asana](https://app.asana.com/0/0/7115)',
+      'Start date: 2026-05-20',
+      'Due at: 14:30 (UTC)',
+      'Approval: changes requested',
+      'Type: Bug (Triaged)',
+      'Status: On track',
+      'Department: Ops',
+    ].join('\n');
+    check('description: formatting kept, then the details block in order (the priority field leaves it and sets the priority)', rich?.description === wantRich && rich.priority === 'high', { got: rich?.description, want: wantRich });
+    check('description: html that does not parse falls back to Asana\'s plain text', broken?.description.startsWith('a < b, said plainly\n\nFrom Asana:') === true, broken?.description);
+    const roadmapRow = (await q<{ description: string }>('SELECT description FROM pm.projects WHERE id = $1', [roadmap]))[0];
+    check('project: its notes keep their formatting too', roadmapRow?.description.startsWith('The roadmap: [plan](https://example.com/plan)') === true, roadmapRow);
+    const comment = (await q<{ user_id: string; text: string }>('SELECT user_id, text FROM pm.task_comments WHERE task_id = $1', [rich?.id]))[0];
+    check('comments: html kept as text, the picked author writes it, a mention names the member', comment?.user_id === members.member && comment.text === 'Done, see [the PR](https://example.com/pr/1) @Max Member', comment);
+    const assignee = async (id?: string) => (await q<{ member_id: string }>('SELECT member_id FROM pm.task_assignees WHERE task_id = $1', [id])).map((x) => x.member_id);
+    check('people: a pick beats email; Nobody matches nobody (email aside), and is not reported unmatched', JSON.stringify(await assignee(iota?.id)) === JSON.stringify([members.member])
+      && JSON.stringify(await assignee(kappa?.id)) === JSON.stringify([zed]) && (await assignee(lambda?.id)).length === 0
+      && !viewB.unmatched.some((p) => p.id === '9004'), { iota: await assignee(iota?.id), kappa: await assignee(kappa?.id), lambda: await assignee(lambda?.id), unmatched: viewB.unmatched });
+    const platformMembers = (await q<{ member_id: string }>('SELECT member_id FROM pm.project_members WHERE project_id = $1', [platform])).map((x) => x.member_id).sort();
+    check('project members: Asana members who match (pick or email) join; Nobody does not', JSON.stringify(platformMembers) === JSON.stringify([members.owner, members.member, zed].sort()), platformMembers);
+    const loud = await q("SELECT 1 FROM pm.activities WHERE entity_type = 'initiative'");
+    const hooks = await q("SELECT 1 FROM pm.webhook_events WHERE event_type LIKE 'initiative.%'");
+    check('quiet: making initiatives writes no activity lines or webhook events', loud.length === 0 && hooks.length === 0, { loud: loud.length, hooks: hooks.length });
+    check('counts: initiatives counted as added', viewB.counts.added.initiative === 4 && viewA.counts.added.initiative === 1, { a: viewA.counts, b: viewB.counts });
+    check('counts: a task already here and listed in two chosen projects counts once as already here', viewB.counts.present.task === 2, viewB.counts.present);
+    check('people: an unmatched Asana project member is listed with the run\'s unmatched people', viewA.unmatched.some((p) => p.id === '9005'), viewA.unmatched);
+    const lateFile = async () => (await q<{ id: string; kind: string; url: string | null; storage_path: string | null }>("SELECT f.id, f.kind, f.url, f.storage_path FROM pm.task_files f JOIN pm.import_sources s ON s.entity_id = f.id WHERE s.external_id = '7501'"))[0];
+    const lateBefore = await lateFile();
+    check('files: an Asana file that failed to download is a link for now, marked to try again', lateBefore?.kind === 'link' && lateBefore.url?.includes('asset_id=7501') === true
+      && (await q("SELECT 1 FROM pm.import_sources WHERE external_id = '7501' AND snapshot ->> 'retry_download' = 'true'")).length === 1, lateBefore);
+    data.files['late.pdf'] = Buffer.from('%PDF-1.4 late', 'binary');
+    data.files['huge.bin'] = Buffer.alloc(50 * 1024 * 1024 + 1);
+
+    // ── Re-runs ──────────────────────────────────────────────────────────
+    // Asana renames and reorders sections, adds one, completes Gamma, edits notes; here
+    // one initiative is renamed, one deleted, a description and an initiative changed.
+    const phase1 = (await iniOf('72'))!;
+    const empty = (await iniOf('81'))!;
+    await q("UPDATE pm.initiatives SET name = 'Our phase' WHERE id = $1", [phase1]);
+    await q('UPDATE pm.initiatives SET deleted_at = now() WHERE id = $1', [empty]);
+    await q("UPDATE pm.tasks SET description = 'Ours' WHERE id = $1", [kappa?.id]);
+    await q('UPDATE pm.tasks SET initiative_id = $2 WHERE id = $1', [alpha?.id, await iniOf('80')]);
+    // Older rows: Theta had no snapshot at all, Eta's is from before initiatives.
+    await q("UPDATE pm.import_sources SET snapshot = snapshot - 'initiative_id' WHERE external_id = '7107'");
+    await q("UPDATE pm.import_sources SET snapshot = NULL WHERE external_id = '7108'");
+    const sections1 = data.sections[P1];
+    sections1.splice(0, 2, { gid: '72', name: 'Phase 1 renamed' }, { gid: '71', name: 'Phase two' });
+    sections1.push({ gid: '84', name: 'Phase 3' });
+    const t = (gid: string) => data.tasks[P1].find((x) => x.gid === gid)!;
+    for (const done of [t('7103'), t('7120'), data.tasks[P2].find((x) => x.gid === '7120')!]) Object.assign(done, { completed: true, completed_at: '2026-05-05T10:00:00.000Z' });
+    Object.assign(t('7105'), { notes: 'Epsilon notes, edited in Asana' });
+    Object.assign(t('7110'), { notes: 'Kappa notes, edited in Asana' });
+    Object.assign(t('7107'), { memberships: r(S.phase2) });
+    Object.assign(t('7108'), { memberships: r(S.phase2) });
+    data.tasks[P1].push(base('7130', 'In the new phase', { memberships: r({ gid: '84', name: 'Phase 3' }) }), base('7131', 'In the deleted phase', { memberships: r(S.empty) }));
+    data.projectMembers![P1] = ['9001'];
+    const runC = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1, P2] });
+    await drain(db, service, runC.id);
+    const viewC = await service.importResults(db, runC.id);
+    const after = await inis(roadmap);
+    const byId = (id: string | null) => after.find((i) => i.id === id);
+    check('re-run: an initiative follows Asana\'s name and order unless renamed here; status follows too; a new section adds one',
+      byId(await iniOf('71'))?.name === 'Phase two' && byId(await iniOf('71'))?.sort_order === 1 && byId(phase1)?.name === 'Our phase' && byId(phase1)?.sort_order === 0
+      && byId(phase1)?.status === 'done' && byId(await iniOf('84'))?.name === 'Phase 3' && viewC.counts.added.initiative === 1
+      && viewC.counts.deleted.initiative === 1 && viewC.counts.present.initiative === 2 && viewC.counts.updated.initiative === 2, { after, counts: viewC.counts });
+    const newPhase = await task('7130');
+    const inDeleted = await task('7131');
+    check('re-run: an initiative deleted here stays deleted, and its new tasks get none; a new section\'s task joins its new initiative',
+      !!byId(empty)?.deleted_at && (await q("SELECT 1 FROM pm.initiatives WHERE name = 'Empty phase' AND deleted_at IS NULL")).length === 0
+      && !!inDeleted && !inDeleted.initiative_id && newPhase?.initiative_id === await iniOf('84'), { inDeleted, newPhase });
+    check('re-run: a description nobody changed here takes Asana\'s; one changed here keeps the change', (await task('7105'))?.description.startsWith('Epsilon notes, edited in Asana\n\n') === true
+      && (await task('7110'))?.description === 'Ours', { epsilon: (await task('7105'))?.description, kappa: (await task('7110'))?.description });
+    check('re-run: an initiative changed here keeps the change', (await task('7101'))?.initiative_id === await iniOf('80'));
+    check('R2: an older row with an empty initiative gets it filled (with or without a snapshot)', (await task('7107'))?.initiative_id === await iniOf('71') && (await task('7108'))?.initiative_id === await iniOf('71'),
+      { eta: await task('7107'), theta: await task('7108') });
+    const roadmapMembers = (await q<{ member_id: string }>('SELECT member_id FROM pm.project_members WHERE project_id = $1', [roadmap])).map((x) => x.member_id);
+    check('project members: a project already here gains its Asana members who match; nobody is removed', roadmapMembers.includes(zed) && roadmapMembers.includes(members.owner), roadmapMembers);
+    check('re-run: no failures', viewC.failure_count === 0, viewC.failures);
+    const lateAfter = await lateFile();
+    check('files: a re-run downloads a file that failed before; its link becomes the file, counted as updated', lateAfter?.id === lateBefore?.id && lateAfter?.kind === 'upload'
+      && !!lateAfter.storage_path && !lateAfter.url && viewC.counts.updated.file === 1, { lateAfter, counts: viewC.counts });
+    const hugeFile = (await q<{ kind: string; url: string | null }>("SELECT f.kind, f.url FROM pm.task_files f JOIN pm.import_sources s ON s.entity_id = f.id WHERE s.external_id = '7502'"))[0];
+    check('files: a retried download over the size cap stays a plain link and is not tried again', hugeFile?.kind === 'link' && hugeFile.url?.includes('asset_id=7502') === true
+      && (await q("SELECT 1 FROM pm.import_sources WHERE external_id = '7502' AND snapshot ->> 'retry_download' = 'true'")).length === 0, hugeFile);
+    // Emptied here: it stays empty on later runs.
+    await q('UPDATE pm.tasks SET initiative_id = NULL WHERE id = $1', [alpha?.id]);
+    const runD = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1] });
+    await drain(db, service, runD.id);
+    check('re-run: an initiative emptied here stays empty', (await task('7101'))?.initiative_id === null, await task('7101'));
+
+    // Initiative status counts only tasks placed in its project: a task in the section that lives in another project says nothing.
+    data.sections[P1].push({ gid: '85', name: 'Phase 4' }, { gid: '86', name: 'Phase 5' });
+    const elsewhere = (gid: string, name: string, section: { gid: string; name: string }, completed: boolean) => base(gid, name, {
+      memberships: [at(P2, 'Platform', S.build), at(P1, 'Roadmap', section)], completed, completed_at: completed ? '2026-05-06T10:00:00.000Z' : null,
+    });
+    for (const list of [data.tasks[P1], data.tasks[P2]]) list.push(elsewhere('7140', 'Done elsewhere', { gid: '85', name: 'Phase 4' }, true), elsewhere('7141', 'Open elsewhere', { gid: '86', name: 'Phase 5' }, false));
+    data.tasks[P1].push(base('7142', 'Done here', { memberships: r({ gid: '86', name: 'Phase 5' }), completed: true, completed_at: '2026-05-06T10:00:00.000Z' }));
+    const runE = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1, P2] });
+    await drain(db, service, runE.id);
+    check('initiatives: status counts only tasks placed in the project (none placed: active, never done; open ones elsewhere do not hold it open)',
+      await statusOf('85') === 'active' && await statusOf('86') === 'done' && (await task('7140'))?.project_id === platform,
+      { phase4: await statusOf('85'), phase5: await statusOf('86') });
+
+    // A task with no placement still takes its status from the Asana project being read.
+    const doingB = { gid: '92', name: 'In progress' };
+    data.sections[P2].push(doingB);
+    data.tasks[P1].push(base('7150', 'Moving on', { memberships: r(S.doing) }), base('7151', 'Later a subtask', { memberships: r(S.doing) }));
+    const runF = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1] });
+    await drain(db, service, runF.id);
+    const firstStatus = [(await task('7150'))?.status, (await task('7151'))?.status];
+    // In Asana: Moving on leaves Roadmap for Platform's In progress; Later a subtask goes under Gamma (still in Roadmap's In progress).
+    data.tasks[P1] = data.tasks[P1].filter((x) => x.gid !== '7150');
+    data.tasks[P2].push(base('7150', 'Moving on', { memberships: [at(P2, 'Platform', doingB)] }));
+    const subRow = base('7151', 'Later a subtask', { memberships: r(S.doing), parent: { gid: '7103', name: 'Gamma' } });
+    data.tasks[P1] = data.tasks[P1].map((x) => (x.gid === '7151' ? subRow : x.gid === '7103' ? { ...x, num_subtasks: 1 } : x));
+    data.subtasks['7103'] = [subRow];
+    const runG = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1, P2] });
+    await drain(db, service, runG.id);
+    const movingOn = await task('7150');
+    const laterSub = await task('7151');
+    check('re-run: a task moved to another Asana project keeps the status of the section it sits in there',
+      JSON.stringify(firstStatus) === JSON.stringify(['in_progress', 'in_progress']) && movingOn?.status === 'in_progress' && movingOn.project_id === roadmap, { firstStatus, movingOn });
+    check('re-run: a task imported at the top that is now a subtask keeps its section\'s status', laterSub?.status === 'in_progress', laterSub);
+  } finally {
+    await q("DELETE FROM pm.import_people WHERE source = 'asana'");
+    await stub.close();
+  }
 }
 
 main().catch((error) => {

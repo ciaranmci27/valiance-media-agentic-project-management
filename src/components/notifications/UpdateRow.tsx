@@ -7,6 +7,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { IconButton } from '@/components/ui/IconButton';
 import { formatAgo, formatFull } from '@/lib/time-format';
 import { notificationSender, notificationSenderLabel, type NotificationView } from '@/lib/notifications';
+import { previewText } from '@/lib/link-text';
 
 /** What a notice is about, as its icon: by category first, then the thing it hangs on. */
 function iconOf(n: NotificationView): LucideIcon {
@@ -55,7 +56,7 @@ export function UpdateRow({ notification, team, viewerId, onOpen, onDone, doneVi
   const Icon = iconOf(notification);
   const unread = unreadOverride ?? (!notification.is_read && !notification.done_at);
   const heading = title ?? notification.title;
-  const body = message === undefined ? notification.message : message;
+  const body = previewText(message === undefined ? notification.message : message);
   const sender = notificationSender(notification, team);
   return (
     <div className={`group flex items-start gap-3 transition-colors hover:bg-white/[0.03] ${compact ? 'px-3 py-2.5' : nested ? 'py-2.5 pl-[60px] pr-4 lg:pl-[64px] lg:pr-5' : 'px-4 py-3 lg:px-5'} ${unread ? 'bg-brand-500/[0.05]' : ''}`}>

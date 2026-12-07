@@ -1171,7 +1171,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                         </div>
                       </form>
                     ) : (
-                      <p className="text-sm text-zinc-300 mt-0.5 whitespace-pre-wrap break-words"><LinkedText text={comment.text} /></p>
+                      <div className="text-sm text-zinc-300 mt-0.5 whitespace-pre-wrap break-words"><LinkedText text={comment.text} /></div>
                     )}
                   </div>
                 </li>

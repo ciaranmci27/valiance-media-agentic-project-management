@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Download, ExternalLink, Pause, Play, Trash2 } from 'lucide-react';
 import { FlowShell, Stepper, StepPanel, StepFooter, type FlowStep } from '@/components/ui/Stepper';
@@ -14,18 +14,20 @@ import { StatStrip } from '@/components/ui/StatStrip';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { PasswordInput } from '@/components/ui/inputs/PasswordInput';
-import { Select } from '@/components/ui/Select';
+import { Select, type SelectOption } from '@/components/ui/Select';
+import { toast } from '@/components/ui/Toast';
 import { Bone } from '@/components/projects/TabLayout';
 import { AppKeyPointer } from '@/components/settings/SecretField';
-import { loadRead, useRead } from '@/lib/query-cache';
+import { loadRead, useRead, type Read } from '@/lib/query-cache';
 import { formatAgo } from '@/lib/time-format';
 import { ICONS } from '@/lib/icons';
 import {
   addedSentence, countTotal, IMPORT_TYPE_LABELS, jobDone,
   type AsanaPreview, type ImportJobView, type ImportStatus,
 } from '@/lib/import/asana/types';
+import { workSentence, type ImportPeople, type ImportPerson } from '@/lib/import/asana/people-types';
 import {
-  importAction, importStatusRead, jobRead, previewRead, removeAsanaToken, resultsCsvHref, saveAsanaToken, startAsanaImport,
+  importAction, importStatusRead, jobRead, peopleRead, pickImportPerson, previewRead, removeAsanaToken, resultsCsvHref, saveAsanaToken, startAsanaImport,
 } from './import-data';
 
 /**
@@ -46,6 +48,8 @@ const STEPS: readonly FlowStep[] = [
 ];
 const TOKEN_HELP = 'https://app.asana.com/0/my-apps';
 const PROJECTS_SHOWN = 24;
+/** What has no place here, said once where projects are chosen. */
+const NOT_IMPORTED = 'Not brought over: followers, likes, change history, status updates, portfolios, goals, forms and rules.';
 
 export function AsanaImportFlow() {
   const router = useRouter();
@@ -306,6 +310,7 @@ function ChooseStep({ workspaceId, onWorkspace, selected, onSelected, onBack, on
                   <ShowMore shown={shown} total={projects.length} onMore={() => setShown((n) => n + SHOW_MORE_STEP)} />
                 </div>
               )}
+              <p className="border-t border-white/[0.06] px-4 py-2.5 text-xs text-zinc-400">{NOT_IMPORTED}</p>
             </div>
           )}
           {projects.some((p) => p.imported === 'deleted') && (
@@ -321,6 +326,9 @@ function ChooseStep({ workspaceId, onWorkspace, selected, onSelected, onBack, on
 
 // ── People ───────────────────────────────────────────────────────────────
 
+const NOBODY = 'nobody';
+const PEOPLE_HELP = 'Matched by email automatically. Pick a teammate for anyone else, or leave them as Nobody: their tasks come in unassigned and their comments say who wrote them.';
+
 function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
   workspaceId: string | null;
   selected: Set<string>;
@@ -328,12 +336,12 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
   onStarted: (job: ImportJobView) => void;
 }) {
   const preview = usePreview(workspaceId);
+  const workspace = preview.data?.workspace ?? null;
+  const read = useMemo(() => (workspace ? peopleRead(workspace.id, [...selected]) : null), [workspace, selected]);
+  const people = useRead(read);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [shown, setShown] = useState(PROJECTS_SHOWN);
   const [restore, setRestore] = useState(false);
-  const people = useMemo(() => [...(preview.data?.people ?? [])].sort((a, b) => Number(!!a.member) - Number(!!b.member) || a.name.localeCompare(b.name)), [preview.data]);
-  const unmatched = people.filter((p) => !p.member).length;
 
   const start = async () => {
     const data = preview.data as AsanaPreview | undefined;
@@ -349,40 +357,11 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
   };
 
   return (
-    <StepPanel stepKey="people" title="Check who is who" description="People are matched by email. A match is assigned their tasks and keeps their comments. Nobody is invited or added to the app.">
-      {preview.loading ? <StepSkeleton /> : !preview.data ? (
-        <EmptyState variant="error" title="Could not read Asana" description="Asana did not answer. Try again in a moment." onRetry={preview.reload} />
-      ) : people.length === 0 ? (
-        <EmptyState framed title="No people to match" description="This Asana workspace lists nobody, so tasks come over unassigned." />
+    <StepPanel stepKey="people" title="Check who is who" description={PEOPLE_HELP}>
+      {preview.loading || (read && people.loading) ? <StepSkeleton /> : !workspace || people.failed || !people.data || !read ? (
+        <EmptyState variant="error" title="Could not read Asana" description="Asana did not answer. Try again in a moment." onRetry={workspace ? people.reload : preview.reload} />
       ) : (
-        <div className="space-y-3">
-          {unmatched > 0 && (
-            <p className="rounded-lg bg-amber-500/[0.1] px-3.5 py-2.5 text-sm text-zinc-200">
-              {unmatched === 1 ? '1 person has' : `${unmatched} people have`} no account here with the same email. Their tasks come over unassigned, and their comments say who wrote them. Add them in Team with the same email, before or after, and the next import moves their tasks and comments to them.
-            </p>
-          )}
-          <div className="glass-card overflow-hidden rounded-xl">
-            <ul className="divide-y divide-white/[0.06]" aria-label="Asana people">
-              {people.slice(0, shown).map((person) => (
-                <li key={person.id} className="flex items-center gap-3 px-4 py-3">
-                  <Avatar name={person.member?.name ?? person.name} id={person.member?.id ?? person.id} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm text-white">{person.name}</p>
-                    <p className="truncate text-[11px] text-zinc-500">{person.email ?? 'No email in Asana'}</p>
-                  </div>
-                  {person.member
-                    ? <Pill tone="good" dot>{person.member.name === person.name ? 'Matched' : `Matched to ${person.member.name}`}</Pill>
-                    : <Pill tone="waiting" dot>Not in the app</Pill>}
-                </li>
-              ))}
-            </ul>
-            {people.length > shown && (
-              <div className="border-t border-white/[0.06] px-4 py-2">
-                <ShowMore shown={shown} total={people.length} onMore={() => setShown((n) => n + SHOW_MORE_STEP)} />
-              </div>
-            )}
-          </div>
-        </div>
+        <PeoplePicker read={read} data={people.data} />
       )}
       <div className="mt-6 rounded-xl border border-white/[0.08] px-4 py-3">
         <Checkbox
@@ -392,8 +371,98 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
           description={<span className="text-xs text-zinc-400">Off: anything imported before and then deleted in this app stays deleted. On: it is imported again, in the projects you chose only. What you deleted stays in Trash.</span>}
         />
       </div>
-      <StepFooter onBack={onBack} onNext={() => void start()} nextLabel={`Import ${selected.size} ${selected.size === 1 ? 'project' : 'projects'}`} busy={busy} busyLabel="Starting" nextDisabled={!preview.data?.workspace} error={error} />
+      <StepFooter onBack={onBack} onNext={() => void start()} nextLabel={`Import ${selected.size} ${selected.size === 1 ? 'project' : 'projects'}`} busy={busy} busyLabel="Starting" nextDisabled={!workspace} error={error} />
     </StepPanel>
+  );
+}
+
+/**
+ * The people email matching misses, and anyone picked before, each with a
+ * teammate or Nobody. A pick saves at once, with Undo, and every later
+ * import uses it.
+ */
+function PeoplePicker({ read, data }: { read: Read<ImportPeople>; data: ImportPeople }) {
+  const [shown, setShown] = useState(PROJECTS_SHOWN);
+  const latest = useRef(data);
+  latest.current = data;
+  const options = useMemo<SelectOption[]>(() => [
+    { value: NOBODY, label: 'Nobody', detail: 'Unassigned; comments name them' },
+    ...data.members.map((m) => ({ value: m.id, label: m.name, detail: m.email, keywords: m.email })),
+  ], [data.members]);
+  const valueOf = (person: ImportPerson) => (person.pick ? person.pick.member?.id ?? NOBODY : person.email_match?.id ?? NOBODY);
+
+  const choose = async (person: ImportPerson, value: string) => {
+    if (value === valueOf(person)) return;
+    const memberId = value === NOBODY ? null : value;
+    const before = person.pick;
+    const name = memberId ? data.members.find((m) => m.id === memberId)?.name ?? 'them' : null;
+    try {
+      await pickImportPerson(read, latest.current, person.id, memberId);
+      toast('success', name ? `${person.name}'s work goes to ${name}` : `${person.name}'s work comes in unassigned`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void pickImportPerson(read, latest.current, person.id, before ? before.member?.id ?? null : undefined)
+              .catch((failure) => toast('error', failure instanceof Error ? failure.message : 'Not undone. Try again.'));
+          },
+        },
+      });
+    } catch (failure) {
+      toast('error', failure instanceof Error ? failure.message : 'Not saved. Try again.');
+    }
+  };
+
+  if (data.people.length === 0) {
+    return (
+      <EmptyState
+        framed
+        title="Everyone is matched"
+        description={data.matched
+          ? `${data.matched === 1 ? 'The 1 person' : `All ${data.matched} people`} with work in these projects ${data.matched === 1 ? 'matches' : 'match'} a teammate by email.`
+          : 'Nobody has work in these projects in Asana, so there is no one to match.'}
+      />
+    );
+  }
+
+  return (
+    <div className="glass-card overflow-hidden rounded-xl">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-3">
+        <span className="text-sm font-medium text-white">{data.people.length === 1 ? '1 person to check' : `${data.people.length} people to check`}</span>
+        {data.matched > 0 && <span className="text-xs text-zinc-400 tabular-nums">{data.matched === 1 ? '1 more matched by email' : `${data.matched} more matched by email`}</span>}
+      </div>
+      <ul className="divide-y divide-white/[0.06]" aria-label="Asana people">
+        {data.people.slice(0, shown).map((person) => {
+          const work = workSentence(person);
+          return (
+            <li key={person.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <Avatar name={person.name} id={person.id} size="sm" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm text-white">{person.name}</p>
+                <p className="truncate text-[11px] text-zinc-500 tabular-nums">{[person.email ?? 'No email in Asana', work].filter(Boolean).join(' · ')}</p>
+              </div>
+              <div className="w-full sm:w-60">
+                <Select
+                  ariaLabel={`Who ${person.name} is here`}
+                  size="sm"
+                  searchable={options.length > 8}
+                  value={valueOf(person)}
+                  onChange={(value) => void choose(person, value)}
+                  options={options}
+                />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {data.people.length > shown && (
+        <div className="border-t border-white/[0.06] px-4 py-2">
+          <ShowMore shown={shown} total={data.people.length} onMore={() => setShown((n) => n + SHOW_MORE_STEP)} />
+        </div>
+      )}
+      {!data.complete && (
+        <p className="border-t border-white/[0.06] px-4 py-2.5 text-xs text-zinc-400">Asana took too long to count every task, so counts are at least these.</p>
+      )}
+    </div>
   );
 }
 

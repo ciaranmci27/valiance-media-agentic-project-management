@@ -24,6 +24,10 @@ export interface StubData {
   attachments: Record<string, any[]>;
   /** Bytes served at /files/<name>. */
   files: Record<string, Buffer>;
+  /** Sections by project gid, in order; without, the sections its tasks sit in. */
+  sections?: Record<string, { gid: string; name: string }[]>;
+  /** Asana project members (user gids) by project gid. */
+  projectMembers?: Record<string, string[]>;
 }
 
 export interface Stub {
@@ -149,7 +153,29 @@ export async function startAsanaStub(data: StubData = sampleData(), port = 0): P
     let match: RegExpExecArray | null;
     if (path === '/users/me') return send(response, 200, { data: { ...data.me, workspaces: data.workspaces } });
     if (path === '/users') return paged(response, url, data.users);
+    if ((match = /^\/users\/(\d+)$/.exec(path))) {
+      const user = data.users.find((u) => u.gid === match![1]);
+      return user ? send(response, 200, { data: user }) : send(response, 404, { errors: [{ message: 'Not found' }] });
+    }
     if (path === '/projects') return paged(response, url, data.projects.map((p) => ({ gid: p.gid, name: p.name, archived: p.archived })));
+    if ((match = /^\/projects\/(\d+)\/sections$/.exec(path))) {
+      // Given ones, else the sections its tasks sit in, in the order met.
+      const given = data.sections?.[match[1]];
+      if (given) return paged(response, url, given);
+      const met = new Map<string, any>();
+      for (const task of data.tasks[match[1]] ?? []) {
+        for (const m of task.memberships ?? []) if (m.project?.gid === match[1] && m.section?.gid && !met.has(m.section.gid)) met.set(m.section.gid, { gid: m.section.gid, name: m.section.name });
+      }
+      return paged(response, url, [...met.values()]);
+    }
+    if ((match = /^\/projects\/(\d+)\/project_memberships$/.exec(path))) {
+      return paged(response, url, (data.projectMembers?.[match[1]] ?? []).map((gid) => ({ gid: `pm-${match![1]}-${gid}`, user: data.users.find((u) => u.gid === gid) ?? { gid } })));
+    }
+    if ((match = /^\/tasks\/(\d+)$/.exec(path))) {
+      const all = [...Object.values(data.tasks).flat(), ...Object.values(data.subtasks).flat()];
+      const task = all.find((t) => t.gid === match![1]);
+      return task ? send(response, 200, { data: task }) : send(response, 404, { errors: [{ message: 'Not found' }] });
+    }
     if ((match = /^\/projects\/(\d+)\/task_counts$/.exec(path))) {
       return send(response, 200, { data: { num_tasks: (data.tasks[match[1]] ?? []).length } });
     }

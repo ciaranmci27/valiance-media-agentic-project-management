@@ -7,9 +7,9 @@ import { clearSecret, readSecret, secretStatuses, SecretError, writeSecret } fro
 import { cleanFileName, cleanMime, cleanTaskLink, storeTaskFileBytes } from '@/lib/task-files/service';
 import { AsanaClient, AsanaError, AsanaRateLimited } from './client';
 import {
-  ATTACHMENT_FIELDS, commentRow, dependencyRow, downloadable, isComment, matchPerson, PROJECT_FIELDS, projectRow,
-  STORY_FIELDS, TASK_FIELDS, taskRow,
-  type AsanaAttachment, type AsanaProject, type AsanaStory, type AsanaTask, type PersonMatch,
+  ATTACHMENT_FIELDS, commentRow, dependencyRow, downloadable, homeProject, initiativeRows, isComment, matchPerson, PROJECT_FIELDS,
+  PROJECT_MEMBER_FIELDS, projectRow, SECTION_FIELDS, STORY_FIELDS, TASK_FIELDS, taskRow, taskSection,
+  type AsanaAttachment, type AsanaProject, type AsanaSection, type AsanaStory, type AsanaTask, type AsanaUserRef, type PersonMatch,
 } from './rows';
 import {
   addedSentence,
@@ -54,7 +54,7 @@ interface JobRow {
   workspace_name: string;
   selection: { id: string; name: string }[];
   people: PersonMatch[];
-  cursor: { project?: number; stage?: 'project' | 'tasks' | 'deps' | 'done'; offset?: string | null; done?: string[] };
+  cursor: Partial<Cursor>;
   restore_deleted: boolean;
   pending: ReturnType<typeof dependencyRow>[];
   counts: ImportCounts;
@@ -199,22 +199,60 @@ function asanaRefusal(error: unknown): never {
   throw error;
 }
 
-// ── People ───────────────────────────────────────────────────────────────
-
-async function members(service: SupabaseClient): Promise<{ id: string; name: string; email: string }[]> {
-  const { data, error } = await service.from('team_members').select('id, name, email, role, status').neq('role', 'agent');
-  if (error) throw error;
-  return ((data ?? []) as { id: string; name: string; email: string; role: string; status: string | null }[])
-    .filter((m) => (m.status ?? 'active') === 'active' && m.email);
+/** The workspace's time zone (the first Owner's), UTC when none or unknown. */
+async function workspaceZone(service: SupabaseClient): Promise<string> {
+  const { data, error } = await service.rpc('workspace_timezone');
+  const zone = !error && typeof data === 'string' && data ? data : 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return zone;
+  } catch {
+    return 'UTC';
+  }
 }
 
-/** Asana people matched to members by email (case aside). Nobody is invited or made. */
+// ── People ───────────────────────────────────────────────────────────────
+
+async function members(service: SupabaseClient): Promise<{ id: string; name: string; email: string | null }[]> {
+  const { data, error } = await service.from('team_members').select('id, name, email, role, status').neq('role', 'agent');
+  if (error) throw error;
+  return ((data ?? []) as { id: string; name: string; email: string | null; role: string; status: string | null }[])
+    .filter((m) => (m.status ?? 'active') === 'active');
+}
+
+/**
+ * The people picked in the import screen (pm.import_people): Asana user gid
+ * to the member, or null for Nobody. Read once per run. Empty on a database
+ * that does not have the table yet.
+ */
+async function personPicks(service: SupabaseClient): Promise<Map<string, string | null>> {
+  const { data, error } = await service.from('import_people').select('external_id, member_id').eq('source', 'asana');
+  if (error) {
+    const code = (error as { code?: string }).code;
+    if (code === '42P01' || code === 'PGRST205') return new Map();
+    throw error;
+  }
+  return new Map(((data ?? []) as { external_id: string; member_id: string | null }[]).map((row) => [row.external_id, row.member_id]));
+}
+
+/**
+ * Asana people matched to members: a pick wins (Nobody included), else the
+ * member with their email (case aside). Nobody is invited or made.
+ */
 async function matchPeople(service: SupabaseClient, users: { gid: string; name?: string | null; email?: string | null }[]): Promise<AsanaPreviewPerson[]> {
-  const byEmail = new Map((await members(service)).map((m) => [m.email.trim().toLowerCase(), m]));
+  const [team, picks] = await Promise.all([members(service), personPicks(service)]);
+  const byEmail = new Map(team.filter((m) => m.email).map((m) => [m.email!.trim().toLowerCase(), m]));
+  const byId = new Map(team.map((m) => [m.id, m]));
   return users.map((user) => {
     const email = user.email?.trim().toLowerCase() || null;
+    const name = user.name?.trim() || email || 'Someone';
+    if (picks.has(user.gid)) {
+      // A pick of someone no longer on the team matches nobody.
+      const picked = byId.get(picks.get(user.gid) ?? '');
+      return { id: user.gid, name, email, member: picked ? { id: picked.id, name: picked.name } : null, matched_by: 'pick' as const };
+    }
     const member = email ? byEmail.get(email) : undefined;
-    return { id: user.gid, name: user.name?.trim() || email || 'Someone', email, member: member ? { id: member.id, name: member.name } : null };
+    return { id: user.gid, name, email, member: member ? { id: member.id, name: member.name } : null, matched_by: member ? 'email' as const : null };
   });
 }
 
@@ -267,8 +305,8 @@ export async function previewAsana(service: SupabaseClient, workspaceId: string 
 
 async function importedProjects(service: SupabaseClient, gids: string[]): Promise<Map<string, 'yes' | 'deleted'>> {
   const out = new Map<string, 'yes' | 'deleted'>();
-  for (let i = 0; i < gids.length; i += 200) {
-    const slice = gids.slice(i, i + 200);
+  for (let i = 0; i < gids.length; i += ID_SLICE) {
+    const slice = gids.slice(i, i + ID_SLICE);
     const { data, error } = await service.from('import_sources').select('external_id, entity_id').eq('source', 'asana').eq('entity_type', 'project').in('external_id', slice);
     if (error) throw error;
     const rows = (data ?? []) as { external_id: string; entity_id: string }[];
@@ -329,7 +367,10 @@ export async function startAsanaImport(service: SupabaseClient, memberId: string
     workspace_id: input.workspace_id,
     workspace_name: workspaceName,
     selection,
-    people: people.map((p) => ({ id: p.id, name: p.name, email: p.email, member_id: p.member?.id ?? null })),
+    people: people.map((p): PersonMatch => ({
+      id: p.id, name: p.name, email: p.email, member_id: p.member?.id ?? null, member_name: p.member?.name ?? null,
+      ...(p.matched_by === 'pick' && !p.member ? { nobody: true } : {}),
+    })),
     cursor: { project: 0, stage: 'project', offset: null },
     progress: { projects_done: 0, projects_total: selection.length, project_name: selection[0]?.name ?? null, tasks_seen: 0 },
   }).select(JOB_COLUMNS).single();
@@ -405,7 +446,7 @@ export function resultsCsv(job: ImportJobView): string {
 // ── The run ──────────────────────────────────────────────────────────────
 
 type ApplyRow = { external_id: string; status: 'added' | 'updated' | 'present' | 'deleted' | 'again' | 'waiting' | 'failed'; entity_id: string | null; reason: string | null };
-type Kind = 'project' | 'task' | 'comment' | 'file' | 'dependency';
+type Kind = 'project' | 'initiative' | 'task' | 'comment' | 'file' | 'dependency';
 
 /**
  * One worker's hold on a run: its lease (every write names it, so a worker
@@ -420,14 +461,28 @@ interface Worker {
   /** Stop starting new work after this (ms since epoch). */
   deadline: number;
   progressed: boolean;
+  /** The workspace's time zone, for a task's due time. */
+  zone: string;
 }
 
 /** Thrown when the run stopped under the worker (paused, cancelled, or its lease taken over). */
 class Stopped extends Error {}
 
+/**
+ * Every string made safe for the database: half of an emoji (from Asana or
+ * from cutting text short) is not valid JSON there, and one such character
+ * refused a whole page of rows on every try.
+ */
+export function wellFormed(value: unknown): unknown {
+  if (typeof value === 'string') return value.toWellFormed();
+  if (Array.isArray(value)) return value.map(wellFormed);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wellFormed(item)]));
+  return value;
+}
+
 async function apply(worker: Worker, kind: Kind, rows: object[]): Promise<ApplyRow[]> {
   if (rows.length === 0) return [];
-  const { data, error } = await worker.service.rpc('import_apply', { p_job_id: worker.jobId, p_kind: kind, p_rows: rows, p_lease: worker.lease });
+  const { data, error } = await worker.service.rpc('import_apply', { p_job_id: worker.jobId, p_kind: kind, p_rows: wellFormed(rows), p_lease: worker.lease });
   if (error) throw error;
   const result = data as { stopped: boolean; rows: ApplyRow[] };
   if (result.stopped) throw new Stopped();
@@ -435,6 +490,13 @@ async function apply(worker: Worker, kind: Kind, rows: object[]): Promise<ApplyR
   if (result.rows.some((row) => row.status === 'added' || row.status === 'updated')) worker.progressed = true;
   return result.rows;
 }
+
+/**
+ * Met for the first time in this run (added, updated or already here): what
+ * the run's unmatched people are counted from, so a re-run lists everyone
+ * the imported work references, each item once.
+ */
+const firstMet = (status: ApplyRow['status'] | undefined) => status === 'added' || status === 'updated' || status === 'present';
 
 const kept = (row: ApplyRow | undefined) => !!row && (row.status === 'added' || row.status === 'updated' || row.status === 'present' || row.status === 'again');
 
@@ -470,14 +532,131 @@ async function save(worker: Worker, patch: Record<string, unknown>, progressed =
   if (progressed) worker.progressed = true;
 }
 
-type Cursor = { project: number; stage: 'project' | 'tasks' | 'deps' | 'done'; offset: string | null; done?: string[] };
+/**
+ * Where a run is: the project (by its place in the selection) and its
+ * stage (its own row and initiatives, its pages of tasks, then settling
+ * its initiatives' status), the page and the tasks done in it. sections:
+ * per Asana section of this project, whether it has tasks and whether one
+ * is open, gathered page by page (seeing a page twice changes nothing).
+ */
+type Cursor = { project: number; stage: 'project' | 'tasks' | 'settle' | 'deps' | 'done'; offset: string | null; done?: string[]; sections?: Record<string, [boolean, boolean]> };
 
 /** Tasks whose comments, files and dependencies are handled at once (Asana's reads run side by side). */
 const DETAIL_BATCH = 4;
 
+/** Asana answered that it cannot find this, or the token may not see it. */
+const gone = (error: unknown) => error instanceof AsanaError && [403, 404].includes(error.status);
+
+/** A project's sections in Asana's order; none when Asana will not say. */
+async function projectSections(client: AsanaClient, projectGid: string): Promise<AsanaSection[]> {
+  try {
+    return await client.all<AsanaSection>(`/projects/${projectGid}/sections`, { opt_fields: SECTION_FIELDS }, 1000);
+  } catch (error) {
+    if (!gone(error)) throw error;
+    return [];
+  }
+}
+
+/** A project's Asana members; none when Asana will not say (members are a nicety). */
+async function projectMembers(client: AsanaClient, projectGid: string): Promise<AsanaUserRef[]> {
+  try {
+    const rows = await client.all<{ user?: AsanaUserRef | null }>(`/projects/${projectGid}/project_memberships`, { opt_fields: PROJECT_MEMBER_FIELDS }, 2000);
+    return rows.map((row) => row.user).filter((user): user is AsanaUserRef => !!user?.gid);
+  } catch (error) {
+    if (error instanceof AsanaRateLimited || (error instanceof AsanaError && error.status === 401)) throw error;
+    if (error instanceof AsanaError) return [];
+    throw error;
+  }
+}
+
+/** A project's initiatives (one per section that makes one), and with flags their status. */
+async function applyInitiatives(worker: Worker, projectGid: string, sections: AsanaSection[], flags: Cursor['sections'] | null) {
+  try {
+    await apply(worker, 'initiative', initiativeRows(projectGid, sections, flags ?? null));
+  } catch (error) {
+    // A database from before initiatives were imported: the run goes on without them.
+    if ((error as { code?: string })?.code === '22023') return;
+    throw error;
+  }
+}
+
 /**
- * One step: a project's own row, or (part of) one page of its tasks. A page
- * is worked task by task, each task's comments, files and dependencies
+ * Reads rows by a list of ids, a slice at a time. The list travels in the
+ * request's address, and a long one (a task with hundreds of subtasks) is
+ * refused as "URI too long", which stalled a real import for good.
+ */
+export const ID_SLICE = 100;
+export async function readByIds<T>(ids: string[], read: (slice: string[]) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
+  const out: T[] = [];
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += ID_SLICE) {
+    const { data, error } = await read(unique.slice(i, i + ID_SLICE));
+    if (error) throw error;
+    out.push(...((data ?? []) as T[]));
+  }
+  return out;
+}
+
+/**
+ * Where the page's tasks already are, for those imported before: whether
+ * the task is still here, and the Asana project its project here came from
+ * (null when its project here was not imported from Asana).
+ */
+async function placedHere(service: SupabaseClient, gids: string[]): Promise<Map<string, { live: boolean; asanaProject: string | null }>> {
+  const out = new Map<string, { live: boolean; asanaProject: string | null }>();
+  if (gids.length === 0) return out;
+  const entries = await readByIds<{ external_id: string; entity_id: string }>(gids, (slice) =>
+    service.from('import_sources').select('external_id, entity_id').eq('source', 'asana').eq('entity_type', 'task').in('external_id', slice));
+  const byEntity = new Map(entries.map((row) => [row.entity_id, row.external_id]));
+  if (byEntity.size === 0) return out;
+  // includes-deleted: a task deleted here is answered as not live, so it is made again only on purpose.
+  const rows = await readByIds<{ id: string; project_id: string; deleted_at: string | null }>([...byEntity.keys()], (slice) =>
+    service.from('tasks').select('id, project_id, deleted_at').in('id', slice));
+  if (rows.length === 0) return out;
+  const projects = await readByIds<{ external_id: string; entity_id: string }>(rows.map((row) => row.project_id), (slice) =>
+    service.from('import_sources').select('external_id, entity_id').eq('source', 'asana').eq('entity_type', 'project').in('entity_id', slice));
+  const asanaOf = new Map(projects.map((row) => [row.entity_id, row.external_id]));
+  for (const row of rows) out.set(byEntity.get(row.id)!, { live: !row.deleted_at, asanaProject: asanaOf.get(row.project_id) ?? null });
+  return out;
+}
+
+/**
+ * For a task with an Asana parent: the highest of its ancestors that is
+ * imported already or sits in a chosen project (null: none, so the task
+ * stands on its own). A task under such an ancestor is always its subtask.
+ */
+async function rootOf(worker: Worker, task: AsanaTask, chosen: Set<string>, seen: Map<string, { parent: string | null; chosen: boolean }>): Promise<{ gid: string; imported: boolean } | null> {
+  let gid = task.parent?.gid ?? null;
+  const chain: { gid: string; chosen: boolean }[] = [];
+  for (let depth = 0; gid && depth < 6; depth++) {
+    let info = seen.get(gid);
+    if (!info) {
+      try {
+        const body = await worker.client.get<{ data: AsanaTask }>(`/tasks/${gid}`, { opt_fields: 'parent.name,memberships.project' });
+        info = { parent: body.data.parent?.gid ?? null, chosen: (body.data.memberships ?? []).some((m) => !!m.project?.gid && chosen.has(m.project.gid)) };
+      } catch (error) {
+        if (!gone(error)) throw error;
+        info = { parent: null, chosen: false };
+      }
+      seen.set(gid, info);
+    }
+    chain.push({ gid, chosen: info.chosen });
+    gid = info.parent;
+  }
+  if (chain.length === 0) return null;
+  const imported = new Set((await readByIds<{ external_id: string }>(chain.map((c) => c.gid), (slice) =>
+    worker.service.from('import_sources').select('external_id').eq('source', 'asana').eq('entity_type', 'task').in('external_id', slice))).map((row) => row.external_id));
+  for (let i = chain.length - 1; i >= 0; i--) {
+    if (imported.has(chain[i].gid)) return { gid: chain[i].gid, imported: true };
+    if (chain[i].chosen) return { gid: chain[i].gid, imported: false };
+  }
+  return null;
+}
+
+/**
+ * One step: a project's own row and initiatives, (part of) one page of its
+ * tasks, or settling its initiatives once its tasks are read. A page is
+ * worked task by task, each task's comments, files and dependencies
  * written as soon as they are read, and the page's position saved after
  * each batch, so a step that runs out of time stops between tasks and the
  * next call picks up at the next one. Answers 'more', or 'done' at the end.
@@ -491,6 +670,8 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
     return 'done';
   }
   const pick = job.selection[cursor.project];
+  const chosen = new Set(job.selection.map((p) => p.id));
+  const people = new Map(job.people.map((p) => [p.id, p]));
   const nextProject = (): Cursor => ({ project: cursor.project + 1, stage: cursor.project + 1 >= job.selection.length ? 'deps' : 'project', offset: null, done: [] });
 
   if (cursor.stage === 'project') {
@@ -498,7 +679,7 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
     try {
       project = (await client.get<{ data: AsanaProject }>(`/projects/${pick.id}`, { opt_fields: PROJECT_FIELDS })).data;
     } catch (error) {
-      if (!(error instanceof AsanaError) || ![403, 404].includes(error.status)) throw error;
+      if (!gone(error)) throw error;
       const fresh = await loadJob(worker.service, worker.jobId);
       await save(worker, {
         cursor: nextProject(),
@@ -509,14 +690,37 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
       });
       return 'more';
     }
-    const [row] = await apply(worker, 'project', [projectRow(project)]);
+    const members = await projectMembers(client, pick.id);
+    const [row] = await apply(worker, 'project', [projectRow(project, { people, members })]);
     progress.project_name = project.name ?? pick.name;
     if (!kept(row)) {
       // Deleted here (or not made): its tasks stay out too.
       await save(worker, { cursor: nextProject(), progress: { ...progress, projects_done: progress.projects_done + 1 }, message: null });
       return 'more';
     }
-    await save(worker, { cursor: { project: cursor.project, stage: 'tasks', offset: null, done: [] }, progress, message: null });
+    // Its Asana members nobody here matches are people the import references too.
+    const unmatchedMembers = new Map<string, ImportUnmatchedPerson>();
+    if (firstMet(row.status)) {
+      for (const ref of members) {
+        const person = matchPerson(people, ref);
+        if (!person || person.member_id || person.nobody) continue;
+        unmatchedMembers.set(person.id, { id: person.id, name: person.name, email: person.email, items: 0 });
+      }
+    }
+    // Its initiatives first, so its tasks can join them; their status is settled once every task is read.
+    await applyInitiatives(worker, pick.id, await projectSections(client, pick.id), null);
+    await save(worker, {
+      cursor: { project: cursor.project, stage: 'tasks', offset: null, done: [], sections: {} },
+      progress,
+      message: null,
+      ...(unmatchedMembers.size ? { unmatched: mergeUnmatched(job.unmatched ?? [], unmatchedMembers) } : {}),
+    });
+    return 'more';
+  }
+
+  if (cursor.stage === 'settle') {
+    await applyInitiatives(worker, pick.id, await projectSections(client, pick.id), cursor.sections ?? {});
+    await save(worker, { cursor: nextProject(), progress: { ...progress, projects_done: progress.projects_done + 1 }, message: null });
     return 'more';
   }
 
@@ -532,44 +736,84 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
     }
     throw error;
   }
-  const people = new Map(job.people.map((p) => [p.id, p]));
+
+  const placed = await placedHere(worker.service, page.data.map((task) => task.gid));
+  const ancestors = new Map<string, { parent: string | null; chosen: boolean }>();
+  const tops: { task: AsanaTask; projectGid: string; placementGid: string | null }[] = [];
   const subtasks: { task: AsanaTask; top: string; parentName: string | null }[] = [];
+  for (const task of page.data) {
+    if (task.parent?.gid) {
+      // A subtask in Asana that is also in this project: a subtask here too, never a top-level copy.
+      const root = await rootOf(worker, task, chosen, ancestors);
+      if (root) {
+        // Under an ancestor still to come in this run, it arrives with that ancestor's subtasks.
+        if (root.imported) subtasks.push({ task, top: root.gid, parentName: task.parent.gid !== root.gid ? task.parent.name ?? null : null });
+        continue;
+      }
+    }
+    const here = placed.get(task.gid);
+    if (here?.live) {
+      // Already here: it stays in its project, taking the section of the Asana project that project came from.
+      const placement = here.asanaProject && (task.memberships ?? []).some((m) => m.project?.gid === here.asanaProject) ? here.asanaProject : null;
+      tops.push({ task, projectGid: here.asanaProject ?? pick.id, placementGid: placement });
+      continue;
+    }
+    // New here: made once, in its home project (the first of its Asana projects that was chosen).
+    if (homeProject(task, chosen, pick.id) !== pick.id) continue;
+    tops.push({ task, projectGid: pick.id, placementGid: pick.id });
+  }
+
+  // Which sections have tasks placed in this project, and open ones, for their initiatives' status
+  // (a task living in another project, or a subtask here, says nothing about them).
+  const sections: Record<string, [boolean, boolean]> = { ...(cursor.sections ?? {}) };
+  for (const { task, placementGid } of tops) {
+    if (placementGid !== pick.id) continue;
+    const section = taskSection(task, pick.id);
+    if (!section) continue;
+    const [, open] = sections[section.gid] ?? [false, false];
+    sections[section.gid] = [true, open || !task.completed];
+  }
+
   const collect = async (task: AsanaTask, top: string, depth: number) => {
     if (!task.num_subtasks || depth > 4) return;
     let children: AsanaTask[] = [];
     try {
       children = await client.all<AsanaTask>(`/tasks/${task.gid}/subtasks`, { opt_fields: TASK_FIELDS }, 1000);
     } catch (error) {
-      if (!(error instanceof AsanaError) || ![403, 404].includes(error.status)) throw error;
+      if (!gone(error)) throw error;
     }
     for (const child of children) subtasks.push({ task: child, top, parentName: depth > 0 ? task.name ?? null : null });
     await Promise.all(children.map((child) => collect(child, top, depth + 1)));
   };
-  await Promise.all(page.data.map((task) => collect(task, task.gid, 0)));
+  const direct = subtasks.length;
+  await Promise.all([
+    ...tops.map(({ task }) => collect(task, task.gid, 0)),
+    ...subtasks.slice(0, direct).map(({ task, top }) => collect(task, top, 1)),
+  ]);
 
   const unmatched = new Map<string, ImportUnmatchedPerson>();
   const noteUnmatched = (ref: AsanaTask['assignee']) => {
     const person = matchPerson(people, ref);
-    if (!person || person.member_id) return;
+    if (!person || person.member_id || person.nobody) return;
     const before = unmatched.get(person.id);
     unmatched.set(person.id, { id: person.id, name: person.name, email: person.email, items: (before?.items ?? 0) + 1 });
   };
 
   // The tasks themselves: quick, and a second time adds nothing (again).
-  const topRows = await apply(worker, 'task', page.data.map((task) => taskRow(task, { projectGid: pick.id, parentGid: null, people })));
-  const subRows = await apply(worker, 'task', subtasks.map(({ task, top, parentName }) => taskRow(task, { projectGid: pick.id, parentGid: top, parentName, people })));
-  const all = [...page.data, ...subtasks.map((s) => s.task)];
+  const topRows = await apply(worker, 'task', tops.map(({ task, projectGid, placementGid }) => taskRow(task, { projectGid, placementGid, readingGid: pick.id, parentGid: null, people, zone: worker.zone })));
+  const subRows = await apply(worker, 'task', subtasks.map(({ task, top, parentName }) => taskRow(task, { projectGid: pick.id, parentGid: top, parentName, people, zone: worker.zone })));
+  const all = [...tops.map((t) => t.task), ...subtasks.map((s) => s.task)];
   const outcome = new Map([...topRows, ...subRows].map((row) => [row.external_id, row]));
-  for (const task of all) if (outcome.get(task.gid)?.status === 'added') noteUnmatched(task.assignee);
+  for (const task of all) if (firstMet(outcome.get(task.gid)?.status)) noteUnmatched(task.assignee);
 
   const done = new Set(cursor.done ?? []);
   const live = all.filter((task) => kept(outcome.get(task.gid)) && !done.has(task.gid));
   const taskProject = new Map<string, string>();
   const liveIds = live.map((t) => outcome.get(t.gid)!.entity_id!).filter(Boolean);
   if (liveIds.length) {
-    const { data, error } = await worker.service.from('tasks').select('id, project_id').in('id', liveIds).is('deleted_at', null);
-    if (error) throw error;
-    for (const row of (data ?? []) as { id: string; project_id: string }[]) taskProject.set(row.id, row.project_id);
+    const rows = await readByIds<{ id: string; project_id: string }>(liveIds, (slice) =>
+      worker.service.from('tasks').select('id, project_id').in('id', slice).is('deleted_at', null));
+    for (const row of rows) taskProject.set(row.id, row.project_id);
   }
 
   let unmatchedTotal = job.unmatched ?? [];
@@ -585,7 +829,7 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
   for (let i = 0; i < live.length; i += DETAIL_BATCH) {
     // Out of time: stop between tasks (after at least one, so every call gets somewhere).
     if (handled > 0 && Date.now() > worker.deadline) {
-      await flush({ cursor: { ...cursor, done: [...done] } });
+      await flush({ cursor: { ...cursor, done: [...done], sections } });
       return 'more';
     }
     const batch = live.slice(i, i + DETAIL_BATCH);
@@ -594,7 +838,7 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
     if (failed) throw failed.reason;
     if (settled.some((r) => r.status === 'rejected')) {
       // Out of time inside a task's files: this batch is picked up again next call (what it wrote is skipped then).
-      await flush({ cursor: { ...cursor, done: [...done] } });
+      await flush({ cursor: { ...cursor, done: [...done], sections } });
       return 'more';
     }
     const dependencyRows = batch.flatMap((task) => (task.dependencies ?? []).map((dep) => dependencyRow(task.gid, dep.gid)));
@@ -603,13 +847,17 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
     pending = [...pending.filter((p) => !waiting.has(p.external_id)), ...dependencyRows.filter((r) => waiting.has(r.external_id))].slice(0, 5000);
     for (const task of batch) done.add(task.gid);
     handled += batch.length;
-    await flush({ cursor: { ...cursor, done: [...done] } });
+    await flush({ cursor: { ...cursor, done: [...done], sections } });
   }
 
   const more = page.next !== null;
   progress.tasks_seen += all.length;
-  if (!more) progress.projects_done += 1;
-  await flush({ cursor: more ? { project: cursor.project, stage: 'tasks', offset: page.next, done: [] } : nextProject(), progress });
+  await flush({
+    cursor: more
+      ? { project: cursor.project, stage: 'tasks', offset: page.next, done: [], sections }
+      : { project: cursor.project, stage: 'settle', offset: null, done: [], sections },
+    progress,
+  });
   return 'more';
 }
 
@@ -629,50 +877,87 @@ async function details(worker: Worker, task: AsanaTask, entityId: string, taskPr
     return;
   }
   const comments = await apply(worker, 'comment', stories.filter(isComment).map((story) => commentRow(story, task.gid, people)));
-  const added = new Set(comments.filter((r) => r.status === 'added').map((r) => r.external_id));
-  for (const story of stories) if (added.has(story.gid)) noteUnmatched(story.created_by);
+  const met = new Set(comments.filter((r) => firstMet(r.status)).map((r) => r.external_id));
+  for (const story of stories) if (met.has(story.gid)) noteUnmatched(story.created_by);
 
   if (attachments.length === 0) return;
-  const { data, error } = await service.from('import_sources').select('external_id').eq('source', 'asana').in('external_id', attachments.map((a) => a.gid));
-  if (error) throw error;
-  const mapped = new Set(((data ?? []) as { external_id: string }[]).map((row) => row.external_id));
+  const mapped = new Map((await readByIds<{ external_id: string; snapshot: { retry_download?: boolean } | null }>(attachments.map((a) => a.gid), (slice) =>
+    service.from('import_sources').select('external_id, snapshot').eq('source', 'asana').in('external_id', slice))).map((row) => [row.external_id, row.snapshot]));
+  // Files already here are only counted (never fetched again), unless their download failed before.
+  const here: object[] = [];
+  const projectId = taskProject.get(entityId) ?? null;
   for (const attachment of attachments) {
-    if (mapped.has(attachment.gid)) continue;
+    const retry = mapped.has(attachment.gid) && mapped.get(attachment.gid)?.retry_download === true && downloadable(attachment) && !!projectId;
+    if (mapped.has(attachment.gid) && !retry) {
+      here.push({ external_id: attachment.gid, label: attachment.name ?? '', task_external_id: task.gid });
+      continue;
+    }
     // A download needs time to finish: past the deadline it waits for the next call (the task is not marked done).
     if (Date.now() > worker.deadline && worker.progressed) throw new OutOfTime();
-    const row = await fileRow(service, client, attachment, task.gid, taskProject.get(entityId) ?? null);
+    const got = retry ? await storedFile(service, client, attachment, task.gid, projectId!) : await fileRow(service, client, attachment, task.gid, projectId);
+    const row = got === 'too_large' ? null : got;
+    // A retry over the size cap: it stays a plain link, never fetched again.
+    if (retry && got === 'too_large') {
+      const { error } = await service.from('import_sources').update({ snapshot: {} }).eq('source', 'asana').eq('external_id', attachment.gid);
+      if (error) throw error;
+    }
+    // A retry that fails again: the link stays, counted as already here.
     if (row) await apply(worker, 'file', [row]);
+    else if (retry) here.push({ external_id: attachment.gid, label: attachment.name ?? '', task_external_id: task.gid });
   }
+  await apply(worker, 'file', here);
 }
 
 /** A task's files ran past the deadline: the step stops and the task is picked up again next call. */
 class OutOfTime extends Error {}
 
-/** An attachment as a row: its bytes copied when Asana holds them, otherwise a link to where it lives. */
-async function fileRow(service: SupabaseClient, client: AsanaClient, attachment: AsanaAttachment, taskGid: string, projectId: string | null) {
+function fileBase(attachment: AsanaAttachment, taskGid: string) {
   let name: string;
   try {
     name = cleanFileName(attachment.name || 'Attachment');
   } catch {
     name = 'Attachment';
   }
-  const base = { external_id: attachment.gid, label: name, task_external_id: taskGid, name, created_at: attachment.created_at ?? null };
+  return { external_id: attachment.gid, label: name, task_external_id: taskGid, name, created_at: attachment.created_at ?? null };
+}
+
+/**
+ * An Asana-held file's bytes copied into the task's files, as a row: null
+ * when they could not be fetched or stored, 'too_large' past the size cap.
+ */
+async function storedFile(service: SupabaseClient, client: AsanaClient, attachment: AsanaAttachment, taskGid: string, projectId: string) {
+  const base = fileBase(attachment, taskGid);
+  const got = await client.download(attachment.download_url!);
+  if (got === 'too_large') return 'too_large' as const;
+  if (!got || got.bytes.length === 0) return null;
+  const mime = cleanMime(got.contentType, base.name);
+  try {
+    const stored = await storeTaskFileBytes(service, projectId, got.bytes, mime, base.name);
+    return { ...base, count_as: 'file', kind: 'upload', storage_path: stored.path, sha256: stored.sha256, mime_type: mime, file_size: got.bytes.length };
+  } catch {
+    // Storage refused it.
+    return null;
+  }
+}
+
+/**
+ * An attachment as a row: its bytes copied when Asana holds them, otherwise
+ * a link to where it lives. An Asana-held file under the size cap that
+ * could not be copied is a link marked retry_download, so a later run tries
+ * again; one over the cap stays a link.
+ */
+async function fileRow(service: SupabaseClient, client: AsanaClient, attachment: AsanaAttachment, taskGid: string, projectId: string | null) {
+  const base = fileBase(attachment, taskGid);
+  let retry = false;
   if (downloadable(attachment) && projectId) {
-    const got = await client.download(attachment.download_url!);
-    if (got && got.bytes.length > 0) {
-      const mime = cleanMime(got.contentType, name);
-      try {
-        const stored = await storeTaskFileBytes(service, projectId, got.bytes, mime, name);
-        return { ...base, count_as: 'file', kind: 'upload', storage_path: stored.path, sha256: stored.sha256, mime_type: mime, file_size: got.bytes.length };
-      } catch {
-        // Storage refused it: fall back to a link below.
-      }
-    }
+    const stored = await storedFile(service, client, attachment, taskGid, projectId);
+    if (stored && stored !== 'too_large') return stored;
+    retry = stored === null;
   }
   const address = attachment.permanent_url || attachment.view_url || (downloadable(attachment) ? null : attachment.download_url);
   if (!address) return null;
   try {
-    return { ...base, count_as: 'link', kind: 'link', url: cleanTaskLink(address), mime_type: 'text/uri-list', file_size: 0 };
+    return { ...base, count_as: 'link', kind: 'link', url: cleanTaskLink(address), mime_type: 'text/uri-list', file_size: 0, ...(retry ? { retry_download: true } : {}) };
   } catch {
     return null;
   }
@@ -762,6 +1047,7 @@ export async function runImport(service: SupabaseClient, jobId: string, options:
     lease: leaseValue,
     deadline: started + budget,
     progressed: false,
+    zone: await workspaceZone(service),
     client: new AsanaClient({ token, fetchImpl: options.fetchImpl, sleep: options.sleep, deadline: started + budget, hardDeadline: started + budget + GRACE_MS }),
   };
   try {

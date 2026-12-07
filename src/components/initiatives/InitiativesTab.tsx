@@ -24,6 +24,7 @@ import { NeedsApprovalDrafts } from '@/components/templates/TemplateDraftCards';
 import { InitiativePanel } from './InitiativePanel';
 import { InitiativeProgressBar, InitiativeStatusPill, shortDay } from './InitiativeBits';
 import { clearTrashNotice, peekTrashNotice, restoreInitiative, writeError } from './initiative-actions';
+import { previewText } from '@/lib/link-text';
 
 export const initiativeHref = (projectId: string, initiativeId: string) =>
   `/projects/${encodeURIComponent(projectId)}/initiatives/${encodeURIComponent(initiativeId)}`;
@@ -223,7 +224,7 @@ function InitiativeCard({ initiative, progress, onWarm }: {
       </div>
 
       <p className="mt-1.5 text-xs lg:text-sm leading-relaxed text-zinc-400 line-clamp-2 break-words">
-        {initiative.description || <span className="text-zinc-500">No description</span>}
+        {previewText(initiative.description) || <span className="text-zinc-500">No description</span>}
       </p>
 
       <InitiativeProgressBar progress={progress} done={isDone} className="mt-4" />

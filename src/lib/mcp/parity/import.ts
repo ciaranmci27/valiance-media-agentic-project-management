@@ -3,7 +3,7 @@ import { routeTool, type PmTool } from '../core';
 import { id } from './shared';
 
 const asanaId = (what: string) => z.string().trim().regex(/^\d{1,40}$/, `${what} is an Asana id (digits)`);
-const NEVER = 'One way, and the app always wins: it adds what is missing and updates tasks (title, status, due date, assignee) and comments (author once matched, text) already here, each field only while it still holds what the import wrote, never one changed here. Nothing is removed, and anything imported and then deleted here stays deleted.';
+const NEVER = 'One way, and the app always wins: it adds what is missing and updates tasks (title, description, status, due date, assignee, initiative), comments (author once matched, text) and initiatives made from Asana sections (name, order, status) already here, each field only while it still holds what the import wrote, never one changed here. Sections become initiatives unless their name is a status or priority; people match by the pick made for them, else by email. Nothing is removed, and anything imported and then deleted here stays deleted.';
 
 /**
  * Import from Asana (Settings > Data): the same routes and permission
@@ -25,12 +25,44 @@ export const IMPORT_TOOLS: PmTool[] = [
   routeTool({
     name: 'preview_asana_import',
     lead: 'List the Asana projects and people the saved token sees.',
-    detail: 'workspace_id picks the Asana workspace (default the first). Answers workspaces, projects [{ id, name, archived, task_count, imported: no|yes|deleted }] and people [{ id, name, email, member }] (matched by email; nobody is invited). Changes nothing. 409 token_missing without a saved token.',
+    detail: 'workspace_id picks the Asana workspace (default the first). Answers workspaces, projects [{ id, name, archived, task_count, imported: no|yes|deleted }] and people [{ id, name, email, member, matched_by }] (matched by the pick made for them, else by email; nobody is invited). Changes nothing. 409 token_missing without a saved token.',
     input: z.object({ workspace_id: asanaId('workspace_id').optional() }).strict(),
     permission: 'data.import',
     method: 'GET',
     path: '/api/v1/imports/asana/sources',
     request: ({ workspace_id }) => ({ query: workspace_id ? { workspace_id } : {} }),
+  }),
+  routeTool({
+    name: 'list_asana_import_people',
+    lead: 'See who is who for the Asana projects about to be imported.',
+    detail: 'workspace_id and project_ids as for start_asana_import. Answers people [{ id, name, email, tasks, projects, last_import_items, email_match, pick: { member: { id, name } | null (Nobody), set_at } | null }]: everyone with work in those projects whom no teammate\'s email matches, then everyone picked before; matched (how many matched by email), complete (false: Asana\'s time ran out, counts are at least these) and members (who can be picked). Reads Asana only; changes nothing.',
+    input: z.object({ workspace_id: asanaId('workspace_id'), project_ids: z.array(asanaId('project_id')).min(1).max(500) }).strict(),
+    permission: 'data.import',
+    method: 'GET',
+    path: '/api/v1/imports/asana/people',
+    request: ({ workspace_id, project_ids }) => ({ query: { workspace_id, project_ids: project_ids.join(',') } }),
+  }),
+  routeTool({
+    name: 'set_asana_import_person',
+    lead: 'Choose who an Asana person is here, for every import.',
+    detail: 'person_id from list_asana_import_people. member_id a teammate (an active person, not an agent; 422 unknown_member otherwise), or null for Nobody: their tasks come in unassigned and their comments say who wrote them. A pick wins over email matching and is used by every later run, wherever the import\'s own values still stand. Nobody is invited. Answers { id, name, email, member, set_at }.',
+    input: z.object({ person_id: asanaId('person_id'), member_id: id('member_id').nullable() }).strict(),
+    permission: 'data.import',
+    method: 'PUT',
+    path: '/api/v1/imports/asana/people/{id}',
+    idempotent: true,
+    request: ({ person_id, member_id }) => ({ params: { id: person_id }, body: { member_id } }),
+  }),
+  routeTool({
+    name: 'clear_asana_import_person',
+    lead: "Drop an Asana person's pick, back to matching by email.",
+    detail: 'person_id from list_asana_import_people. Answers { id, cleared } (false when there was no pick).',
+    input: z.object({ person_id: asanaId('person_id') }).strict(),
+    permission: 'data.import',
+    method: 'DELETE',
+    path: '/api/v1/imports/asana/people/{id}',
+    idempotent: true,
+    request: ({ person_id }) => ({ params: { id: person_id } }),
   }),
   routeTool({
     name: 'start_asana_import',

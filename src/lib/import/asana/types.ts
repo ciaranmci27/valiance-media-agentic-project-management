@@ -3,11 +3,12 @@
  * types and words, shared by the routes, the MCP tools and the browser.
  */
 
-export const IMPORT_COUNT_TYPES = ['project', 'task', 'subtask', 'comment', 'file', 'link', 'dependency'] as const;
+export const IMPORT_COUNT_TYPES = ['project', 'initiative', 'task', 'subtask', 'comment', 'file', 'link', 'dependency'] as const;
 export type ImportCountType = typeof IMPORT_COUNT_TYPES[number];
 
 export const IMPORT_TYPE_LABELS: Record<ImportCountType, { one: string; many: string }> = {
   project: { one: 'project', many: 'projects' },
+  initiative: { one: 'initiative', many: 'initiatives' },
   task: { one: 'task', many: 'tasks' },
   subtask: { one: 'subtask', many: 'subtasks' },
   comment: { one: 'comment', many: 'comments' },
@@ -89,6 +90,8 @@ export interface AsanaPreviewPerson {
   name: string;
   email: string | null;
   member: { id: string; name: string } | null;
+  /** How they match: a person picked for them in the import screen, their email, or nobody. A pick of Nobody is 'pick' with member null. */
+  matched_by: 'pick' | 'email' | null;
 }
 
 export interface AsanaPreview {

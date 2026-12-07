@@ -7,6 +7,7 @@ import { sendSystemChatNotice } from '@/lib/chat/outbound';
 import { answerButtonsFor, recordAnswerMessage } from '@/lib/chat/answers';
 import { ChatProviderError } from '@/lib/chat/providers';
 import { safeNotificationLink } from '@/lib/notifications';
+import { previewText } from '@/lib/link-text';
 
 /**
  * The one server delivery point for notifications by email and chat
@@ -63,7 +64,7 @@ async function questionOf(service: SupabaseClient, notificationId: string): Prom
 
 /** The chat line: the notice's title and, when it adds anything, the first line of its message. */
 export function chatLine(title: string, message: string | null): string {
-  const first = (message ?? '').split('\n').map((line) => line.trim()).find(Boolean) ?? '';
+  const first = (previewText(message) ?? '').split('\n').map((line) => line.trim()).find(Boolean) ?? '';
   const line = first && !title.includes(first) ? `${title}: ${first}` : title;
   return line.length > 600 ? `${line.slice(0, 597)}...` : line;
 }
@@ -112,7 +113,7 @@ export async function deliverDueNotifications(
           await complete(item.delivery_id, 'skipped', 'No email address');
           continue;
         }
-        const { html, text } = buildNotificationEmail({ brand, title: item.title, message: item.message ?? '', link });
+        const { html, text } = buildNotificationEmail({ brand, title: item.title, message: previewText(item.message ?? ''), link });
         const sent = await mailer({ to: item.member_email, subject: item.title, html, text });
         if (sent.success) {
           run.sent.email += 1;

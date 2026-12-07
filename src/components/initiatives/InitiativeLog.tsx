@@ -300,9 +300,9 @@ function EntryItem({ entry, projectId, canLog, onOpenTask }: {
             </div>
             {entry.body && (
               <div className="mt-1.5">
-                <p className={`text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap break-words ${long && !expanded ? 'line-clamp-4' : ''}`}>
+                <div className={`text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap break-words ${long && !expanded ? 'line-clamp-4' : ''}`}>
                   <LinkedText text={entry.body} />
-                </p>
+                </div>
                 {long && (
                   <button
                     type="button"

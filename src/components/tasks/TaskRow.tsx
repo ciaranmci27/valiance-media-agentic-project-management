@@ -24,6 +24,7 @@ import { Checkbox } from '@/components/ui/inputs/Checkbox';
 import { isDateOverdue } from '@/lib/date-utils';
 import { formatCalendarDay } from '@/lib/time-format';
 import { hasPermission, canEditTask, canManageAllTasks, isModuleEnabled } from '@/lib/access-control';
+import { previewText } from '@/lib/link-text';
 
 /**
  * The ONE column template the list header and every row share. The old
@@ -48,9 +49,11 @@ interface TaskRowProps {
   onDelete?: (id: string) => void;
   selected?: boolean;
   onToggleSelect?: (id: string) => void;
+  /** Why a filter shows this row: some of its subtasks matched ("2 yours"). */
+  matchLabel?: string;
 }
 
-export function TaskRow({ task, onView, onDelete }: TaskRowProps) {
+export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
   const { team, tasks, getSubtasks, getTaskUpdate } = useApp();
   const warmTask = useTaskWarmer();
   const { teamMemberId, access } = useAuth();
@@ -130,7 +133,7 @@ export function TaskRow({ task, onView, onDelete }: TaskRowProps) {
           </div>
 
           {task.description && (
-            <p className="text-xs text-zinc-400 mt-1 line-clamp-1">{task.description}</p>
+            <p className="text-xs text-zinc-400 mt-1 line-clamp-1">{previewText(task.description)}</p>
           )}
 
           {initiativeName && !parent && (
@@ -185,6 +188,7 @@ export function TaskRow({ task, onView, onDelete }: TaskRowProps) {
               <span className="text-xs text-zinc-400 flex items-center gap-1">
                 <CheckSquare size={12} aria-hidden="true" />
                 {subtasks.done}/{subtasks.total}<span className="sr-only"> subtasks done</span>
+                {matchLabel && <span className="text-brand-300">· {matchLabel}</span>}
               </span>
             )}
 
@@ -256,7 +260,7 @@ export function TaskRow({ task, onView, onDelete }: TaskRowProps) {
 
 /* Desktop table row view. Every cell below maps 1:1, in order, onto
    LIST_GRID_COLS; add or remove a column there and here together. */
-export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelect }: TaskRowProps) {
+export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelect, matchLabel }: TaskRowProps) {
   const { team, tasks, getSubtasks, getTaskUpdate } = useApp();
   const warmTask = useTaskWarmer();
   const { teamMemberId, access } = useAuth();
@@ -368,6 +372,7 @@ export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelec
             <span className="flex items-center gap-1 text-xs text-zinc-500 flex-shrink-0 cursor-default">
               <CheckSquare size={12} aria-hidden="true" />
               {subtasks.done}/{subtasks.total}<span className="sr-only"> subtasks done</span>
+              {matchLabel && <span className="text-brand-300">· {matchLabel}</span>}
             </span>
           </Tooltip>
         )}

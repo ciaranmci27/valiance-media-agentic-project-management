@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback, useEffect, type ReactNode } from 'react';
 import { ChevronUp } from 'lucide-react';
 import { Task } from '@/lib/types';
-import { TaskCard } from '@/components/tasks/TaskCard';
+import { TaskCard, type SubtaskMatch } from '@/components/tasks/TaskCard';
 import { useFillHeight } from '@/lib/use-fill-height';
 
 // Edge auto-scroll: browsers do not reliably scroll styled inner containers
@@ -54,6 +54,8 @@ interface BoardViewProps {
   onDeleteTask?: (id: string) => void;
   onStatusChange?: (taskId: string, newStatus: Task['status'], targetIndex?: number) => void;
   onReorder?: (taskId: string, newSortOrder: number) => void;
+  /** Parents shown only because of matching subtasks, by parent id (a filtered board). */
+  subtaskMatches?: Map<string, SubtaskMatch>;
 }
 
 interface DropIndicator {
@@ -166,7 +168,7 @@ function ColumnFooter({
   );
 }
 
-export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onReorder }: BoardViewProps) {
+export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onReorder, subtaskMatches }: BoardViewProps) {
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
   const draggedTaskIdRef = useRef<string | null>(null);
@@ -313,12 +315,17 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
 
   useEffect(() => endDrag, [endDrag]);
 
-  // The cards a column shows: for Done, only what was finished this week.
+  // Done keeps only what was finished this week, and a parent a filter found
+  // through a subtask still open, which would otherwise hide in Archive.
+  const inDone = useCallback((t: Task) => finishedAt(t) >= archiveBefore || !!subtaskMatches?.get(t.id)?.anyOpen,
+    [archiveBefore, subtaskMatches]);
+
+  // The cards a column shows: for Done, only what inDone keeps there.
   const getColumnTasks = useCallback((columnId: string) => {
     return tasks
-      .filter(t => t.status === columnId && (columnId !== 'done' || finishedAt(t) >= archiveBefore))
+      .filter(t => t.status === columnId && (columnId !== 'done' || inDone(t)))
       .sort(bySortOrder);
-  }, [tasks, archiveBefore]);
+  }, [tasks, inDone]);
 
   // A drop position counts the cards Done shows, but the move places the task
   // among every done task: land before the same neighbour there, or at the end.
@@ -476,6 +483,7 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
             onView={onViewTask}
             onDelete={onDeleteTask}
             onMove={moveTask}
+            subtaskMatch={subtaskMatches?.get(task.id)}
           />
         </li>
       ))}
@@ -489,7 +497,7 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
   const backlogInvites = isDragging && !backlogOpen && draggedTask?.status !== 'backlog';
   // Most recently finished first: the order anyone looks for something by.
   const archiveTasks = tasks
-    .filter(t => t.status === 'done' && finishedAt(t) < archiveBefore)
+    .filter(t => t.status === 'done' && !inDone(t))
     .sort((a, b) => finishedAt(b) - finishedAt(a));
 
   return (

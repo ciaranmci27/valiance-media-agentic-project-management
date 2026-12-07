@@ -139,7 +139,8 @@ tag(2, 'change your own settings', 'PATCH /me/assistant', 'POST /me/assistant/me
 tag(3, "email {project}'s client", 'POST /projects/{id}/client-notifications');
 tag(3, "change {project}'s client portal", 'PUT /projects/{id}/portal', 'POST /projects/{id}/portal/updates', 'PATCH /projects/{id}/portal/updates/{updateId}',
   'POST /projects/{id}/portal/updates/{updateId}/attachments');
-tag(3, 'import data from another tool', 'POST /imports/asana/jobs', 'POST /imports/asana/jobs/{id}/cancel', 'POST /imports/asana/jobs/{id}/pause', 'POST /imports/asana/jobs/{id}/resume');
+tag(3, 'import data from another tool', 'POST /imports/asana/jobs', 'POST /imports/asana/jobs/{id}/cancel', 'POST /imports/asana/jobs/{id}/pause', 'POST /imports/asana/jobs/{id}/resume',
+  'PUT /imports/asana/people/{id}');
 
 // ── 4. Money ──────────────────────────────────────────────────────────────
 tag(4, "change {project}'s invoices", 'POST /projects/{id}/invoices', 'PATCH /projects/{id}/invoices/{invoiceId}', 'POST /projects/{id}/invoices/{invoiceId}/payments');

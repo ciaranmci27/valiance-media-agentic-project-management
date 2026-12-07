@@ -309,8 +309,8 @@ export const CORE_TABLES: string[] = [
   'oauth_clients', 'oauth_grants', 'oauth_codes', 'oauth_tokens', 'oauth_rate_limit_windows',
   // What the watchdog already did (agents offline, expired questions told, failing endpoints): server only.
   'watchdog_marks',
-  // Imports from other tools (Asana): each run and what it made, as projects and tasks are core.
-  'import_jobs', 'import_sources',
+  // Imports from other tools (Asana): each run, what it made, and the people matched by hand, as projects and tasks are core.
+  'import_jobs', 'import_sources', 'import_people',
 ];
 
 /** Core functions a signed-in member may call. */

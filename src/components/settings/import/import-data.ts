@@ -2,6 +2,7 @@
 
 import { setReadData, type Read } from '@/lib/query-cache';
 import type { AsanaPreview, ImportJobView, ImportStatus } from '@/lib/import/asana/types';
+import type { ImportPeople, ImportPick } from '@/lib/import/asana/people-types';
 
 /**
  * Import from Asana in the browser: one read per thing, through the shared
@@ -45,6 +46,39 @@ export function previewRead(workspaceId: string | null): Read<AsanaPreview> {
     ttlMs: 5 * 60_000,
     load: async () => parse<AsanaPreview>(await fetch(`${BASE}/sources${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ''}`, { cache: 'no-store' })),
   };
+}
+
+/** Who is who for the chosen projects. Picks change it here only, so it keeps while the step is open. */
+export function peopleRead(workspaceId: string, projectIds: string[]): Read<ImportPeople> {
+  const ids = [...projectIds].sort().join(',');
+  return {
+    key: `asana-import-people:${workspaceId}:${ids}`,
+    tables: [],
+    ttlMs: 5 * 60_000,
+    load: async () => parse<ImportPeople>(await fetch(`${BASE}/people?workspace_id=${encodeURIComponent(workspaceId)}&project_ids=${encodeURIComponent(ids)}`, { cache: 'no-store' })),
+  };
+}
+
+/**
+ * Picks a teammate (or Nobody, null) for one Asana person; undefined drops
+ * the pick, back to email matching. The list on screen changes at once and
+ * goes back if the server says no.
+ */
+export async function pickImportPerson(read: Read<ImportPeople>, current: ImportPeople, personId: string, memberId: string | null | undefined): Promise<void> {
+  const before = current.people.find((p) => p.id === personId)?.pick ?? null;
+  const chosen = memberId ? current.members.find((m) => m.id === memberId) : undefined;
+  const put = (pick: ImportPick | null) => setReadData(read, (data) => {
+    const base = data ?? current;
+    return { ...base, people: base.people.map((p) => (p.id === personId ? { ...p, pick } : p)) };
+  });
+  put(memberId === undefined ? null : { member: chosen ? { id: chosen.id, name: chosen.name } : null, set_at: new Date().toISOString() });
+  try {
+    if (memberId === undefined) await parse(await send(`/people/${personId}`, 'DELETE'));
+    else await parse(await send(`/people/${personId}`, 'PUT', { member_id: memberId }));
+  } catch (error) {
+    put(before);
+    throw error;
+  }
 }
 
 export function jobRead(id: string): Read<ImportJobView> {

@@ -11,7 +11,14 @@ import type { TimeSegment } from '@/lib/types';
 import { resolveProjectHourlyRate, TIME_ENTRY_SELECT, mapTimeEntryRow } from '@/lib/supabase/queries';
 import { assertTasksInProject, replaceEntryTaskLinks, withLiveTaskIds } from '@/lib/api/task-guards';
 import { apiKeyAllows, sanitizeTimeEntryForAccess } from '@/lib/api/access';
-import { APPROVED_ENTRY_LOCKED_MESSAGE, approvedEntryLocked, lockedApprovedFields } from '@/lib/time-entry-lock';
+import {
+  APPROVED_ENTRY_LOCKED_MESSAGE,
+  INVOICED_WORK_TYPE_LOCKED_MESSAGE,
+  approvedEntryLocked,
+  invoiceLocksWorkType,
+  lockedApprovedFields,
+  type EntryInvoiceAllocation,
+} from '@/lib/time-entry-lock';
 
 export const GET = withApi(async ({ supabase, params, access, teamMemberId, scopes }) => {
   const { id, entryId } = params as any;
@@ -79,8 +86,13 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
     }
   }
   if (patch.work_type && patch.work_type !== (before.work_type || 'client')) {
-    const { data: allocation } = await supabase.from('invoice_time_entry_allocations').select('id').eq('time_entry_id', entryId).limit(1).maybeSingle();
-    if (allocation) throw badRequest('Invoiced time entry work type is locked');
+    const { data: allocations, error: allocationError } = await supabase
+      .from('invoice_time_entry_allocations')
+      .select('project_invoices(status, deleted_at)')
+      .eq('time_entry_id', entryId)
+      .returns<EntryInvoiceAllocation[]>();
+    if (allocationError) throw allocationError;
+    if (invoiceLocksWorkType(allocations)) throw badRequest(INVOICED_WORK_TYPE_LOCKED_MESSAGE);
   }
   const taskIds: string[] | undefined = Array.isArray(patch.task_ids) ? (patch.task_ids as string[]) : undefined;
   delete patch.task_ids;

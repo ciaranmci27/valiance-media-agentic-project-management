@@ -13,6 +13,7 @@ import { parseDateOnly } from '@/lib/date-utils';
 import { appLocale } from '@/lib/region';
 import { CustomProjectBadges } from './CustomProjectBadges';
 import { HomeProjectPill } from './HomeProjectPill';
+import { previewText } from '@/lib/link-text';
 
 interface ProjectCardProps {
   project: Project;
@@ -81,7 +82,7 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
       </div>
 
       <p className="text-xs lg:text-sm text-zinc-400 mb-3 lg:mb-4 line-clamp-2">
-        {project.description || <span className="text-zinc-600 italic">No description</span>}
+        {previewText(project.description) || <span className="text-zinc-600 italic">No description</span>}
       </p>
 
       {/* Footer */}

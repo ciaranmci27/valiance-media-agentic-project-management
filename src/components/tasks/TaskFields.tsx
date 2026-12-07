@@ -141,7 +141,7 @@ export function DescriptionField({ value, onChange, canEdit }: { value: string; 
   if (draft === null) {
     if (!canEdit) {
       return text
-        ? <p className="text-sm text-zinc-300 whitespace-pre-wrap break-words leading-relaxed"><LinkedText text={value} /></p>
+        ? <div className="text-sm text-zinc-300 whitespace-pre-wrap break-words leading-relaxed"><LinkedText text={value} /></div>
         : <p className="text-sm text-zinc-500">No description.</p>;
     }
     if (!text) {
@@ -156,7 +156,7 @@ export function DescriptionField({ value, onChange, canEdit }: { value: string; 
     return (
       <div className="relative">
         <button type="button" onClick={() => setDraft(value)} className={`absolute inset-0 ${EDITABLE}`} aria-label="Description. Click to edit" />
-        <p className="pointer-events-none relative py-1 text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap break-words"><LinkedText text={value} /></p>
+        <div className="pointer-events-none relative py-1 text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap break-words"><LinkedText text={value} /></div>
       </div>
     );
   }

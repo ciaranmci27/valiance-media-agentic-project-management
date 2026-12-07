@@ -9,6 +9,23 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.100 (2026-12-07)
+
+### Added
+- **Asana sections come over as initiatives.** Each project's sections become its initiatives, in Asana's order, with a status from the tasks placed in them. Section names that only sort work (status, priority, due buckets, untitled) are left out.
+- **Match Asana people by hand.** The import has a People step listing everyone the workspace references (assignees, comment authors, members) with no matching email on Team: pick a member or Nobody. Choices are kept for later runs. API: `GET /api/v1/imports/asana/people`, `PUT` and `DELETE /api/v1/imports/asana/people/{id}`. MCP: `list_asana_import_people`, `set_asana_import_person`, `clear_asana_import_person`.
+- The Done screen lists what was not brought over, with the reason.
+
+### Changed
+- **The Asana import brings more over, formatted.** Descriptions and comments keep Asana's formatting and mentions, project members join the project, milestones, approvals, followers and custom fields land where they belong, dates in custom fields read as dates, and a task in several Asana projects is imported once and lives in one.
+- Large workspaces import reliably: tasks with hundreds of subtasks, emoji anywhere and failed file downloads (retried on the next run) no longer stop or skip anything, and the counts match Asana exactly.
+- **Links read as words.** A link in a description or comment shows its label, a bare address shows a short form with the full address on hover, and previews (cards, rows, notifications) show text instead of raw addresses.
+- **Subtasks stay inside their parent on the board and list.** A filter that matches only a subtask shows its parent with "2 subtasks match" (or "2 yours"). Moving a parent to Done happens at once, then offers to finish its open subtasks. A done parent with open subtasks says so and is not archived away.
+- A cancelled or trashed invoice no longer locks the work type of the time it held, so that time can be marked Internal work.
+
+### Database
+- 20261209000000_asana_import_finish.sql
+
 ## 2.0.99 (2026-12-06)
 
 ### Added

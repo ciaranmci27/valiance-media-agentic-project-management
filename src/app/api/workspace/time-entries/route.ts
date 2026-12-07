@@ -2,7 +2,14 @@ import { NextResponse } from 'next/server';
 import { fetchAllRows } from '@/lib/supabase/fetch-all';
 import { accessAllows, accessAllowsProject, requireSessionAccess, sanitizeTimeEntryForAccess } from '@/lib/api/access';
 import { fetchMemberBillingMultiplier, resolveProjectHourlyRate } from '@/lib/supabase/queries';
-import { APPROVED_ENTRY_LOCKED_MESSAGE, approvedEntryLocked, lockedApprovedFields } from '@/lib/time-entry-lock';
+import {
+  APPROVED_ENTRY_LOCKED_MESSAGE,
+  INVOICED_WORK_TYPE_LOCKED_MESSAGE,
+  approvedEntryLocked,
+  invoiceLocksWorkType,
+  lockedApprovedFields,
+  type EntryInvoiceAllocation,
+} from '@/lib/time-entry-lock';
 import { moveToTrash, postgrestList, TRASH_ERROR_STATUS, trashedProjectIds, TrashError } from '@/lib/supabase/trash';
 import { replaceEntryTaskLinks, withLiveTaskIds } from '@/lib/api/task-guards';
 
@@ -246,14 +253,13 @@ export async function PATCH(request: Request) {
   }
 
   if (body.work_type && body.work_type !== (existing.work_type || 'client')) {
-    const { data: allocation, error: allocationError } = await service
+    const { data: allocations, error: allocationError } = await service
       .from('invoice_time_entry_allocations')
-      .select('id')
+      .select('project_invoices(status, deleted_at)')
       .eq('time_entry_id', existing.id)
-      .limit(1)
-      .maybeSingle();
+      .returns<EntryInvoiceAllocation[]>();
     if (allocationError) return responseError(allocationError.message, 500);
-    if (allocation) return responseError('Invoiced time entry work type is locked', 409);
+    if (invoiceLocksWorkType(allocations)) return responseError(INVOICED_WORK_TYPE_LOCKED_MESSAGE, 409);
   }
 
   const patch: EntryPatch & { hourly_rate?: number } = {};
