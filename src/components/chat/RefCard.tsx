@@ -13,7 +13,7 @@ import { RefIcon, refKindWord } from './RefPicker';
  * project or initiative): icon, name, status, assignee, due date and a
  * chevron, 40px, the whole row a button. A task or initiative opens beside
  * the chat; a project opens its preview. Two or more records get no row:
- * the pills in the text are enough (DESIGN.md Rule 26).
+ * the ref links in the text are enough (where each opens: DESIGN.md Rule 1).
  */
 
 const STATUS: Record<string, { label: string; tone: PillTone }> = {

@@ -4,6 +4,7 @@ import * as appMessages from '@/app/api/v1/chat/app/messages/route';
 import * as appConversations from '@/app/api/v1/chat/app/conversations/route';
 import * as appConversation from '@/app/api/v1/chat/app/conversations/[id]/route';
 import * as appConversationRead from '@/app/api/v1/chat/app/conversations/[id]/read/route';
+import * as appConversationTopics from '@/app/api/v1/chat/app/conversations/[id]/topics/route';
 import * as appUnread from '@/app/api/v1/chat/app/unread/route';
 import * as appSearch from '@/app/api/v1/chat/app/search/route';
 import * as appSettings from '@/app/api/v1/chat/app/settings/route';
@@ -15,6 +16,7 @@ export const APP_CHAT_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, u
   '/api/v1/chat/app/conversations': appConversations,
   '/api/v1/chat/app/conversations/{id}': appConversation,
   '/api/v1/chat/app/conversations/{id}/read': appConversationRead,
+  '/api/v1/chat/app/conversations/{id}/topics': appConversationTopics,
   '/api/v1/chat/app/unread': appUnread,
   '/api/v1/chat/app/search': appSearch,
   '/api/v1/chat/app/settings': appSettings,

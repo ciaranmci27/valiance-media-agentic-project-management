@@ -1,6 +1,6 @@
 'use client';
 
-import type { ConnectionInfo, UpdateRun, UpdatesState } from '@/lib/updates/types';
+import { isRunMoving, type ConnectionInfo, type UpdateRun, type UpdatesState } from '@/lib/updates/types';
 import type { DatabaseUpdates } from '@/lib/updates/database';
 import { UPSTREAM_REPO } from '@/lib/updates/config';
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -141,17 +141,25 @@ export function useFixtureName(): string | null {
 }
 
 /**
- * "Now" for the update screens. It renders once more when a merged run's
- * deploy crosses its 30-minute deadline, so the page and the sidebar turn to
+ * "Now" for the update screens. While an update merges and checks it ticks
+ * each minute, so the time it has run (and "taking longer than usual") stays
+ * current between polls. It renders once more when a merged run's deploy
+ * crosses its 30-minute deadline, so the page and the sidebar turn to
  * "taking long" even though the poll has stopped and nothing else wakes them.
  */
-export function useDeployNow(run: UpdateRun | null | undefined): number {
-  const deadline = deployDeadline(run ?? null);
+export function useUpdateNow(state: UpdatesState | undefined): number {
+  const run = state?.run ?? null;
+  const moving = isRunMoving(run);
+  const deadline = deployDeadline(run);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (moving) {
+      const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+      return () => window.clearInterval(timer);
+    }
     if (deadline === null || now >= deadline) return;
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, deadline - Date.now()) + 50);
     return () => window.clearTimeout(timer);
-  }, [deadline, now]);
+  }, [moving, deadline, now]);
   return now;
 }

@@ -27,9 +27,9 @@ import { clearConnectionCache, PROBE_REF, PROBE_SECRET_NAME, readConnection } fr
 import { createGitHubClient, sealSecret, type FetchLike } from '../src/lib/updates/github';
 import { getUpdates, isSameOrigin, postApply, postPrepare, postSetup, type AuditEntry, type UpdatesDeps } from '../src/lib/updates/handlers';
 import { clearReleaseCache, parseReleaseNotes, pendingReleases, PRIVATE_RELEASES_MESSAGE, readReleases, toReleaseInfo, UPSTREAM_TOKEN_REFUSED_MESSAGE } from '../src/lib/updates/releases';
-import { canApply, deriveRun, parseHiddenSummary, parseResultMarker } from '../src/lib/updates/run';
+import { canApply, deriveRun, historyFromRuns, parseHiddenSummary, parseResultMarker, type RawRun } from '../src/lib/updates/run';
 import { canUpdate, compareVersions, parseVersion, REQUIRED_TOKEN_PERMISSIONS, type ReleaseInfo, type UpdateRun, type UpdatesState } from '../src/lib/updates/types';
-import { DEPLOY_WATCH_MS, deployDeadline, isDeployStalled, runProgress, runSteps, shouldPoll, updatePhase, updateSignal, type RunProgress } from '../src/components/settings/updates/update-phase';
+import { DEPLOY_WATCH_MS, STEP_TITLES, deployDeadline, elapsedWords, estimateWords, isDeployStalled, isPrepareStalled, prepareDeadline, runProgress, runSteps, shouldPoll, updatePhase, updateSignal, usualMinutes, type RunProgress } from '../src/components/settings/updates/update-phase';
 
 const APP = join(__dirname, '..');
 const TOKEN = 'github_pat_TEST_ONLY_never_real_0123456789';
@@ -823,6 +823,7 @@ async function routeCases() {
   check('get: a poll within a minute reuses the connected check', polled.connection?.status === 'connected'
     && !pollCalls.some((call) => probePaths.includes(call.path) || call.method !== 'GET'), pollCalls.map((c) => `${c.method} ${c.path}`));
   check('get: a poll reads the update run list once', pollCalls.filter((call) => call.path === R('/actions/workflows/core-update.yml/runs')).length === 1);
+  check('get: a ready update never reads the update history (nothing shows it)', !withRun.calls.some((call) => call.path === R('/actions/workflows/core-checks.yml/runs')));
   check('get: a ready poll costs at most 7 GitHub requests', polled.run?.stage === 'ready' && pollCalls.length <= 7, pollCalls.map((c) => `${c.path}${c.query}`));
   const refreshCalls = withRun.calls.length;
   await getUpdates(get('?refresh=1'), withRun.deps);
@@ -833,6 +834,21 @@ async function routeCases() {
   await getUpdates(get(), unconnected.deps);
   check('get: a connection that is not connected is never reused', unconnected.calls.slice(before).some((call) => call.path === R('/actions/secrets/PM_UPDATE_TOKEN')));
   check('get: the token never reaches the response', !JSON.stringify(withRunData).includes(TOKEN));
+
+  // How long updates take here: read while a release waits to be installed.
+  const historyWorld = harness({ routes: {
+    [`GET ${R('/actions/workflows/core-update.yml/runs')}`]: { body: { workflow_runs: [
+      { id: 60, display_title: 'Update to v1.0.0', status: 'completed', conclusion: 'success', created_at: '2026-11-10T10:00:00Z', updated_at: '2026-11-10T10:30:00Z' },
+    ] } },
+    [`GET ${R('/actions/workflows/core-checks.yml/runs')}`]: (url) => ({ body: { workflow_runs: url.searchParams.get('event') === 'pull_request' ? [
+      { id: 61, head_branch: 'update/1.0.0', status: 'completed', conclusion: 'success', created_at: '2026-11-10T10:31:00Z', updated_at: '2026-11-10T10:42:00Z' },
+    ] : [] } }),
+  } });
+  const historyData = (await json(await getUpdates(get(), historyWorld.deps))).body.data as UpdatesState;
+  check('get: with a release to install, the usual update time comes from the last update (start to checks passed)',
+    historyData.run === null && historyData.history?.usualMs === 42 * 60_000 && historyData.history.samples === 1, historyData.history);
+  const noHistory = (await json(await getUpdates(get(), harness().deps))).body.data as UpdatesState;
+  check('get: no finished update means no history', noHistory.history === null, noHistory.history);
 
   // Prepare.
   for (const [label, body] of [['bad version', { version: '1.4' }], ['no version', {}], ['not JSON', 'nope'], ['injection', { version: '1.4.0; rm -rf /' }]] as const) {
@@ -1257,6 +1273,38 @@ function phaseCases() {
   check('stalled: its mood and place', runProgress(late, now).mood === 'stalled' && runProgress(late, now).number === 4, runProgress(late, now));
   check('stalled: only a merged run stalls', !isDeployStalled(run({ stage: 'applying', updatedAt: minutesAgo(90) }), now) && deployDeadline(run({ stage: 'ready' })) === null);
 
+  // The merge and checks: honest words, and stalled only well past this install's usual time.
+  const usual40 = { usualMs: 40 * 60_000, samples: 3 };
+  check('words: step 1 says it merges and checks (one GitHub step does both)', STEP_TITLES.merge === 'Merge and check' && STEP_TITLES.checks === 'Check the pull request');
+  check('estimate: from this install\'s history', estimateWords(usual40) === 'Usually about 40 minutes, based on your last updates.', estimateWords(usual40));
+  check('estimate: one past update says so', estimateWords({ usualMs: 33 * 60_000, samples: 1 }) === 'Usually about 35 minutes, based on your last update.');
+  check('estimate: without history, the honest range', estimateWords(null) === 'Usually 20 to 45 minutes: every check runs on a copy first.' && estimateWords(undefined) === estimateWords(null));
+  check('estimate: minutes round to 5 from 10 up, whole minutes below', usualMinutes({ usualMs: 37.4 * 60_000, samples: 2 }) === 35 && usualMinutes({ usualMs: 6.4 * 60_000, samples: 2 }) === 6 && usualMinutes({ usualMs: 10_000, samples: 1 }) === 1);
+  const prepStarted = (minutes: number, patch: Partial<UpdateRun> = {}) => run({ stage: 'preparing', startedAt: minutesAgo(minutes), ...patch });
+  check('stall: 59 minutes in with no history is still working', steps(prepStarted(59)) === 'active,next,next,next' && !isPrepareStalled(prepStarted(59), null, now));
+  check('stall: 60 minutes in with no history is taking long', Object.values(runSteps(prepStarted(60), now, null)).join(',') === 'stalled,next,next,next' && runProgress(prepStarted(60), now, null).mood === 'stalled');
+  check('stall: never before 60 minutes, even when updates usually take 20', !isPrepareStalled(prepStarted(45), { usualMs: 20 * 60_000, samples: 3 }, now));
+  check('stall: 1.5 times a usual 50 minutes is 75', !isPrepareStalled(prepStarted(74), { usualMs: 50 * 60_000, samples: 3 }, now) && isPrepareStalled(prepStarted(75), { usualMs: 50 * 60_000, samples: 3 }, now));
+  check('stall: the deadline counts from the start', prepareDeadline(prepStarted(10), usual40) === now - 10 * 60_000 + 60 * 60_000);
+  check('stall: the pull request checks stall too', Object.values(runSteps(prepStarted(90, { checks: [running] }), now, usual40)).join(',') === 'done,stalled,next,next'
+    && Object.values(runSteps(prepStarted(90, { stage: 'ready', checks: [pass, running] }), now, usual40)).join(',') === 'done,stalled,next,next');
+  check('stall: no start time, no stall', prepareDeadline(run({ stage: 'preparing', startedAt: null }), usual40) === null);
+  check('stall: only a run still merging or checking', prepareDeadline(run({ stage: 'ready', checks: [pass], startedAt: minutesAgo(300) }), usual40) === null
+    && prepareDeadline(run({ stage: 'checks_failed', startedAt: minutesAgo(300) }), usual40) === null);
+  const stalledPrep = updatePhase(state({ history: usual40, run: prepStarted(70) }), now);
+  check('stall: the screen reads the install\'s history', stalledPrep.kind === 'running' && stalledPrep.progress.mood === 'stalled'
+    && updatePhase(state({ history: { usualMs: 50 * 60_000, samples: 3 }, run: prepStarted(70) }), now).kind === 'running'
+    && (updatePhase(state({ history: { usualMs: 50 * 60_000, samples: 3 }, run: prepStarted(70) }), now) as { progress: RunProgress }).progress.mood === 'working');
+  const prepSignal = updateSignal(state({ history: usual40, run: prepStarted(70) }), now);
+  check('stall: the sidebar says the update, not the deploy, is taking long', prepSignal?.tone === 'stalled' && prepSignal.label === 'Update to 1.5.0 is taking longer than usual, step 1 of 4', prepSignal);
+  check('stall: a stalled update is still followed', shouldPoll(state({ history: usual40, run: prepStarted(70) }), now));
+  check('elapsed: time so far and what is left', elapsedWords(prepStarted(12), usual40, now) === 'Running for 12 minutes, about 28 minutes left.', elapsedWords(prepStarted(12), usual40, now));
+  check('elapsed: just started', elapsedWords(prepStarted(0.5), usual40, now) === 'Started just now, about 40 minutes left.', elapsedWords(prepStarted(0.5), usual40, now));
+  check('elapsed: past the usual but not stalled', elapsedWords(prepStarted(45), usual40, now) === 'Running for 45 minutes, a little longer than the usual 40 minutes.', elapsedWords(prepStarted(45), usual40, now));
+  check('elapsed: stalled', elapsedWords(prepStarted(70), usual40, now) === 'Running for 70 minutes, well past the usual 40 minutes.', elapsedWords(prepStarted(70), usual40, now));
+  check('elapsed: without history, the range', elapsedWords(prepStarted(1), null, now) === 'Running for 1 minute. Updates usually take 20 to 45 minutes.', elapsedWords(prepStarted(1), null, now));
+  check('elapsed: no start time, nothing to say', elapsedWords(run({ stage: 'preparing', startedAt: null }), usual40, now) === null);
+
   // Which screen.
   check('screen: nothing newer is up to date', updatePhase(state({ current: '1.5.0', pending: [] }), now).kind === 'current');
   check('screen: the source install is never asked to update', updatePhase(state({ role: 'source' }), now).kind === 'current');
@@ -1299,7 +1347,44 @@ function phaseCases() {
   check('poll: merged and this app already runs that version stops', !polls(run({ stage: 'applied' }), { current: '1.5.0', pending: [] }));
 }
 
+// ---------------------------------------------------------------------------
+// How long an update takes here: core-update.yml's start to core-checks.yml
+// first passing on the update branch, the median of the newest five.
+
+function historyCases() {
+  const minute = 60_000;
+  const at = (minutes: number) => new Date(Date.parse('2026-11-01T00:00:00Z') + minutes * minute).toISOString();
+  const update = (id: number, version: string, start: number, fields: Partial<RawRun> = {}): RawRun => ({
+    id, display_title: `Update to v${version}`, status: 'completed', conclusion: 'success', created_at: at(start), updated_at: at(start + 30), ...fields,
+  });
+  const checks = (id: number, version: string, start: number, end: number, fields: Partial<RawRun> = {}): RawRun => ({
+    id, head_branch: `update/${version}`, status: 'completed', conclusion: 'success', created_at: at(start), updated_at: at(end), ...fields,
+  });
+  check('history: none without a finished update', historyFromRuns([], []) === null);
+  check('history: an update whose checks never passed is not a sample',
+    historyFromRuns([update(1, '1.0.0', 0)], [checks(2, '1.0.0', 31, 45, { conclusion: 'failure' })]) === null);
+  check('history: one update runs from its start to its checks passing',
+    JSON.stringify(historyFromRuns([update(1, '1.0.0', 0)], [checks(2, '1.0.0', 31, 45)])) === JSON.stringify({ usualMs: 45 * minute, samples: 1 }));
+  check('history: a failed or still-running update is not a sample', historyFromRuns([
+    update(1, '1.0.0', 0, { conclusion: 'failure' }), update(3, '1.1.0', 100, { status: 'in_progress', conclusion: null }),
+  ], [checks(2, '1.0.0', 31, 45), checks(4, '1.1.0', 131, 145)]) === null);
+  check('history: checks from an earlier try of the same version do not count', historyFromRuns(
+    [update(5, '1.0.0', 200)], [checks(2, '1.0.0', 31, 45), checks(6, '1.0.0', 231, 250)],
+  )?.usualMs === 50 * minute);
+  check('history: the first pass after the start counts, not a later re-run', historyFromRuns(
+    [update(5, '1.0.0', 0)], [checks(7, '1.0.0', 90, 95), checks(6, '1.0.0', 31, 40)],
+  )?.usualMs === 40 * minute);
+  check('history: a run left waiting for hours is not how long an update takes',
+    historyFromRuns([update(1, '1.0.0', 0)], [checks(2, '1.0.0', 31, 7 * 60)]) === null);
+  // Six updates: the newest five count (the 200-minute one is the oldest), median 40.
+  const many = [[1, 30], [2, 40], [3, 35], [4, 60], [5, 45], [0, 200]].map(([n, took]) => ({ n, took, start: 1000 * (n + 1) }));
+  const median = historyFromRuns(many.map(({ n, start }) => update(n + 10, `1.${n}.0`, start)), many.map(({ n, start, took }) => checks(n + 20, `1.${n}.0`, start + 1, start + took)));
+  check('history: the median of the newest five', median?.usualMs === 40 * minute && median.samples === 5, median);
+  check('history: an even count takes the middle two', historyFromRuns([update(1, '1.0.0', 0), update(2, '1.1.0', 100)], [checks(3, '1.0.0', 1, 30), checks(4, '1.1.0', 101, 140)])?.usualMs === 35 * minute);
+}
+
 async function main() {
+  historyCases();
   notesCases();
   versionCases();
   await releaseListCases();

@@ -123,6 +123,19 @@ export interface UpdatesState {
   run: UpdateRun | null;
   /** Whether deploys update the database, and what has not landed. Null when it could not be read. */
   database: DatabaseUpdates | null;
+  /**
+   * How long this install's recent updates took, from Update now to ready to
+   * apply. Read only while it is shown (a release to install, or an update
+   * under way); null or missing without a finished update to go by.
+   */
+  history?: UpdateHistory | null;
+}
+
+export interface UpdateHistory {
+  /** The median, in ms, of the newest finished updates (at most HISTORY_SAMPLES). */
+  usualMs: number;
+  /** How many finished updates it is based on. */
+  samples: number;
 }
 
 /**
@@ -157,4 +170,11 @@ export function compareVersions(a: string, b: string): number {
     if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) < (pb[i] ?? 0) ? -1 : 1;
   }
   return 0;
+}
+
+/** A run still moving on GitHub: preparing, applying, or ready with a check still running. */
+export function isRunMoving(run: UpdateRun | null): boolean {
+  if (!run) return false;
+  if (run.stage === 'preparing' || run.stage === 'applying') return true;
+  return run.stage === 'ready' && run.checks.some((check) => check.state === 'running');
 }

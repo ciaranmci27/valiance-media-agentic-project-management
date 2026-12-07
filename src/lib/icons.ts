@@ -8,7 +8,7 @@
 import {
   ArrowDownToLine, Bell, BookOpen, Bot, CalendarClock, CheckSquare, CircleArrowUp, Clock, CornerUpLeft, FileText, FolderKanban, Gift,
   Hand, Inbox, KeyRound, LayoutTemplate, Mail, Megaphone, MessagesSquare, MoreHorizontal, Paperclip, Receipt, RefreshCw, Repeat,
-  RotateCcw, Settings, Target, Trash2, Undo2, UserCircle, Users, Video, Webhook, Zap,
+  RotateCcw, Settings, Target, Trash2, Undo2, Unplug, UserCircle, Users, Video, Webhook, Zap,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -70,6 +70,8 @@ export const ICONS = {
   importData: ArrowDownToLine,
   /** A guide that explains how part of the app works (/guides/<slug>). */
   guide: BookOpen,
+  /** An agent that cannot answer until it is reconnected (never connected, key expired, stopped responding): chat's can't-connect state. */
+  notConnected: Unplug,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconMeaning = keyof typeof ICONS;
@@ -111,4 +113,5 @@ export const ICON_MEANINGS: Record<IconMeaning, string> = {
   more: 'More actions',
   importData: 'Import data',
   guide: 'Guide',
+  notConnected: "Can't connect (an agent to reconnect)",
 };

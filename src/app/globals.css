@@ -1297,6 +1297,7 @@ a.bg-brand-500 {
 :root {
   --z-sticky: 20; /* sticky headers, SelectionBar, SaveBar on a screen */
   --z-fab: 30; /* the floating Ask button */
+  --z-dock: 35; /* the Ask panel docked beside the page (1280px and up) */
   --z-nav: 40; /* the phone sidebar drawer and its scrim */
   --z-panel: 50; /* PanelRoot: every side panel, one backdrop */
   --z-dialog: 60; /* Modal, ConfirmDialog, file and invoice previews */
@@ -1351,7 +1352,57 @@ a.bg-brand-500 {
 /* Toasts stack above the bottom bars and the button (AskButton sets
    --fab-clear, its size plus a gap, while it shows), never under them. */
 .toast-stack {
+  /* Left of the docked Ask panel while it is open (--ask-dock, set by AskPanel). */
+  right: calc(1rem + var(--ask-dock, 0px));
   bottom: calc(1rem + var(--bottom-inset, 0px) + var(--fab-clear, 0px) + env(safe-area-inset-bottom));
+}
+
+/* Side panels (TaskPanelShell) and the Ask panel docked beside the page
+   share one width and one motion: they slide in with transform only while
+   their contents fade in, 220ms on the app's ease-out. Reduced motion: they
+   are simply there. The page behind an overlay panel gets a light dim, never
+   a blur (PanelRoot). */
+:root {
+  --panel-width: 480px;
+  --panel-motion: 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes panel-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+/* The contents' fade has no specificity (:where), so a child's own
+   animation (a SaveBar sliding up) always wins. */
+.panel-in {
+  animation: panel-in var(--panel-motion);
+}
+:where(.panel-in > *) {
+  animation: fadeIn var(--panel-motion);
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-in,
+  :where(.panel-in > *) {
+    animation: none;
+  }
+}
+/* The docked Ask panel (1280px and up, AskPanel.tsx). The main column gives
+   up the panel's width (--ask-dock, set on <html> while docked), so nothing
+   is covered. It eases over in the same beat as the panel's slide, so the
+   page's right edge travels with the panel instead of jumping; on close the
+   attribute goes with the width, so the page takes its room straight back. */
+.app-main {
+  padding-right: var(--ask-dock, 0px);
+}
+html[data-ask-docked] .app-main {
+  transition: padding-right var(--panel-motion);
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-ask-docked] .app-main {
+    transition: none;
+  }
 }
 
 /* In-app chat: the agent's typing bubble, as in iMessage: three even dots

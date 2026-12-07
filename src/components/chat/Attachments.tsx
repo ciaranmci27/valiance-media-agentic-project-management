@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { forwardRef, useRef, useState } from 'react';
 import { Download, Upload, X } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { invalidateTables } from '@/lib/query-cache';
@@ -13,8 +13,8 @@ import { APP_CHAT_FILE_ACCEPT, APP_CHAT_FILE_MAX_BYTES, APP_CHAT_FILES_MAX, show
 import { addChatFiles, removeChatFile, retryChatFile, useChatTray, type TrayFile } from '@/lib/chat/app-files-client';
 
 /**
- * Files in a chat, on screen: the paperclip and the native picker, pasting
- * and dropping files onto the conversation, the tray of files waiting above
+ * Files in a chat, on screen: the native picker (Attach a file in the
+ * composer's + menu), pasting and dropping files onto the conversation, the tray of files waiting above
  * the message box (each uploading as it is added, with Remove, and Retry
  * when it failed), and a message's files in the thread (photos as a grid
  * that opens the preview with previous and next, other files one row each,
@@ -22,39 +22,28 @@ import { addChatFiles, removeChatFile, retryChatFile, useChatTray, type TrayFile
  */
 
 const MAX_MB = APP_CHAT_FILE_MAX_BYTES / (1024 * 1024);
-const Paperclip = ICONS.files;
 const Retry = ICONS.retry;
 
 // ── Adding files ─────────────────────────────────────────────────────────
 
-/** The paperclip: opens the device's file picker (images, PDFs, text, office documents, CSV, zip). */
-export function AttachButton({ agentId, disabled = false }: { agentId: string | null; disabled?: boolean }) {
-  const input = useRef<HTMLInputElement>(null);
+/** The hidden file field behind the composer's Attach a file (the + menu clicks it). */
+export const AttachInput = forwardRef<HTMLInputElement, { agentId: string | null }>(function AttachInput({ agentId }, ref) {
   return (
-    <>
-      <IconButton
-        icon={<Paperclip />}
-        label="Attach files"
-        className="h-9 w-9"
-        disabled={disabled || !agentId}
-        onClick={() => input.current?.click()}
-      />
-      <input
-        ref={input}
-        type="file"
-        multiple
-        accept={APP_CHAT_FILE_ACCEPT}
-        className="sr-only"
-        tabIndex={-1}
-        aria-hidden="true"
-        onChange={(event) => {
-          if (agentId && event.target.files?.length) addChatFiles(agentId, Array.from(event.target.files));
-          event.target.value = '';
-        }}
-      />
-    </>
+    <input
+      ref={ref}
+      type="file"
+      multiple
+      accept={APP_CHAT_FILE_ACCEPT}
+      className="sr-only"
+      tabIndex={-1}
+      aria-hidden="true"
+      onChange={(event) => {
+        if (agentId && event.target.files?.length) addChatFiles(agentId, Array.from(event.target.files));
+        event.target.value = '';
+      }}
+    />
   );
-}
+});
 
 /**
  * The conversation as a place to drop files: while files from outside the

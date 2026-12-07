@@ -36,7 +36,9 @@ function caretPoint(box: HTMLTextAreaElement, position: number): { left: number;
   return point;
 }
 
-export function useRefMenu({ text, caret, composing, refs, agentId, box, holder }: {
+export function useRefMenu({ text, caret, composing, refs, agentId, box, holder, newTopic = false }: {
+  /** New topic is offered in the / menu (something was said since the last topic started). */
+  newTopic?: boolean;
   text: string;
   caret: number;
   composing: boolean;
@@ -71,7 +73,7 @@ export function useRefMenu({ text, caret, composing, refs, agentId, box, holder 
     return () => window.clearTimeout(timer);
   }, [menu, query, agentId]);
   const options = useMemo(() => (found?.items ?? []).filter((item) => !refs.some((ref) => sameRef(ref, item))), [found, refs]);
-  const actions = useMemo(() => (slash ? slashMatches(slash.query) : []), [slash]);
+  const actions = useMemo(() => (slash ? slashMatches(slash.query, { newTopic }) : []), [slash, newTopic]);
   const count = menu === 'mention' ? options.length : menu === 'slash' ? actions.length : 0;
   // A closed menu opens again for the next @ or /, never for the one closed.
   if (triggerStart === null && dismissedAt !== null) setDismissedAt(null);

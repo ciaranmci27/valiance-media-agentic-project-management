@@ -4,6 +4,7 @@ import { instanceIdSchema } from '@/lib/agent-runs';
 import { ApiError, badRequest, notFound } from '@/lib/api/errors';
 import { MAX_LEASE_MINUTES } from '@/lib/api/claims';
 import { attachmentViews } from './messages';
+import { summaryInTopic, topicContext } from './topics';
 
 /**
  * Chat claims (20261127002000_agent_runtime.sql): a lease on one chat
@@ -196,7 +197,7 @@ export const CONVERSATION_MESSAGES_DEFAULT = 50;
 export const CONVERSATION_MESSAGES_MAX = 200;
 
 const CONVERSATION_COLUMNS = 'id, connection_id, conversation_id, thread_key, holder_agent_id, holder_instance, claimed_at, claim_expires_at, summary, summary_updated_at, summary_by, created_at, last_message_at';
-const ROW_COLUMNS = 'id, direction, status, conversation_id, thread_id, external_message_id, member_id, agent_id, is_request, is_direct, text, created_at, attachments, reply_to_id, chat_conversation_id, claim_instance, claimed_at, claim_expires_at';
+const ROW_COLUMNS = 'id, direction, status, conversation_id, thread_id, external_message_id, member_id, agent_id, is_request, is_direct, text, created_at, attachments, reply_to_id, chat_conversation_id, claim_instance, claimed_at, claim_expires_at, dedupe_key';
 
 /**
  * One conversation for an agent that has a message routed to it there: its
@@ -230,7 +231,18 @@ export async function getChatConversation(service: SupabaseClient, agentId: stri
   const inThread = (row: Row) => (row.chat_conversation_id ? row.chat_conversation_id === id
     : threadKeyOf({ ...row, is_direct: row.is_direct ?? (direct ? true : null) }, company) === c.thread_key);
   const visible = (row: Row) => !company || row.agent_id === agentId;
-  const picked = all.filter((row) => inThread(row) && visible(row)).slice(0, Math.min(Math.max(limit, 1), CONVERSATION_MESSAGES_MAX)).reverse();
+  // The person's current topic: a DM (personal, or a company DM) is one person's, and a new topic there starts the agent fresh.
+  const inScope = all.filter((row) => inThread(row) && visible(row));
+  const person = company && !direct ? null : (inScope.find((row) => row.direction === 'inbound' && row.member_id)?.member_id as string | undefined) ?? null;
+  const topic = await topicContext(service, {
+    memberId: person, agentId, rows: inScope, columns: ROW_COLUMNS, keep: (row) => inThread(row) && visible(row),
+    scoped: (query) => {
+      const narrowed = query.eq('connection_id', c.connection_id).eq('conversation_id', c.conversation_id);
+      return company ? narrowed.eq('agent_id', agentId) : narrowed;
+    },
+  });
+  const newest = topic.rows.slice(0, Math.min(Math.max(limit, 1), CONVERSATION_MESSAGES_MAX));
+  const picked = [...newest, ...topic.carried].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || String(a.id).localeCompare(String(b.id)));
   const people = [...new Set(picked.map((row) => row.member_id).filter(Boolean))] as string[];
   const names = new Map<string, string>();
   if (people.length) {
@@ -246,10 +258,13 @@ export async function getChatConversation(service: SupabaseClient, agentId: stri
     conversation_id: c.conversation_id as string,
     thread_id: c.thread_key || null,
     claim: held ? { ...held, agent_name: await nameOf(service, held.agent_id) } : null,
-    summary: (c.summary as string | null) ?? null,
+    // A summary written before the topic started is the old topic's: not handed on.
+    summary: summaryInTopic(c, topic.cutoff) ? (c.summary as string | null) ?? null : null,
     summary_updated_at: (c.summary_updated_at as string | null) ?? null,
-    summary_by: (c.summary_by as string | null) ?? null,
+    summary_by: summaryInTopic(c, topic.cutoff) ? (c.summary_by as string | null) ?? null : null,
     last_message_at: c.last_message_at as string,
+    // Where the person's current topic starts (null: never): messages before it are left out, except what is still open or pointed at.
+    topic_started_at: topic.cutoff,
     messages: picked.map((row) => ({
       id: row.id as string,
       direction: row.direction as 'inbound' | 'outbound',

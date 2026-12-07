@@ -2,8 +2,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { hasPermission, type AccessContext } from '@/lib/access-control';
 import { accessAllows, accessAllowsEntity, accessAllowsProject, resolveMemberAccess } from '@/lib/api/access';
 import { afterResponse } from '@/lib/api/after-response';
-import { gateAgentWork, loadAgentAccess, memberMayUseAgent, missingHierarchy } from '@/lib/api/agent-access';
-import { findPersonalAgent, missingAssistantSchema, readAssistantSettings, readPreferences, statesOf } from '@/lib/api/assistant';
+import { gateAgentWork, loadAgentAccess, memberManagesAgent, memberMayUseAgent, missingHierarchy } from '@/lib/api/agent-access';
+import { alertOf, assistantFixer, findPersonalAgent, missingAssistantSchema, notifyAssistantBroken, readAssistantSettings, readPreferences, statesOf } from '@/lib/api/assistant';
+import { ASSISTANT_SERVICE_HREF, type AssistantStatus } from '@/lib/assistant';
 import type { AiBudgetStop } from '@/lib/api/ai-budgets';
 import { extendStep } from '@/lib/ai-budgets';
 import { ApiError, forbidden, notFound } from '@/lib/api/errors';
@@ -20,8 +21,9 @@ import { taskPath } from '@/lib/task-path';
 import {
   APP_CHAT_AWAY_HOURLY_LIMIT, APP_CHAT_AWAY_MS, APP_CHAT_DEFAULT_EXAMPLES, APP_CHAT_PAGE, APP_CHAT_PROVIDER, APP_CHAT_REF_KINDS, APP_CHAT_REF_NAME_MAX, APP_CHAT_WORDS, APP_TYPING_LASTS_SECONDS,
   type AppChatAgent, type AppChatBudgetWait, type AppChatAroundPage, type AppChatContext, type AppChatRef, type AppChatRefInput, type AppChatRefItem, type AppChatRefKind, type AppChatMessageView, type AppChatSearchResult, type AppChatSendInput, type AppChatSettingsView,
-  type AppChatSummary, type AppChatThread, type AppChatThreadSince, noticeParts,
+  type AppChatSummary, type AppChatThread, type AppChatThreadSince, type AppChatTopic, type AppChatTopics, type AppChatTopicStart, type AppChatUnavailable, type AppChatUnavailableReason, noticeParts, unavailableReason,
 } from './app-chat';
+import { isTopicDivider, readContextResetAt, startTopic, APP_TOPIC_MARK } from './topics';
 import { chatPlainText, excerptInMessageWords, previewWords, quoteExcerpt, readStoredQuotes, refIdsIn, type StoredChatQuote } from './plain-text';
 
 /**
@@ -270,6 +272,14 @@ async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'a
   for (const entry of rows.filter((item) => item.kind === 'assistant')) {
     tones.set(entry.row.id, (await readPreferences(service, entry.row.id).catch(() => null))?.avatar_tone ?? null);
   }
+  // Only for agents that cannot answer until reconnected (rare): who fixes each, as this reader reads it.
+  const unavailable = new Map<string, AppChatUnavailable>();
+  await Promise.all(rows.map(async ({ row, kind }) => {
+    const status = states.get(row.id);
+    const reason = unavailableReason(status);
+    if (!reason || !status) return;
+    unavailable.set(row.id, await unavailableFor(service, row, kind, reason, status, reader));
+  }));
   return rows.map(({ row, kind }) => {
     const status = states.get(row.id);
     const state = appState(status);
@@ -287,8 +297,30 @@ async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'a
         : state.state === 'ready' && quiet.has(row.id) ? { state: 'not_responding' as const, state_words: 'Not responding' }
           : state),
       budget,
+      unavailable: unavailable.get(row.id) ?? null,
     };
   });
+}
+
+/**
+ * Who fixes an agent that cannot answer, for this reader. Their own
+ * assistant: the same rule as the line in their chat apps (assistantFixer):
+ * they fix it in AI > Setup when nobody else could be told, else its admins
+ * are told (once a day, after the response) so "Your admin has been told"
+ * is true. A company agent: whoever manages it fixes it on its page.
+ */
+async function unavailableFor(service: SupabaseClient, row: Row, kind: 'assistant' | 'company', reason: AppChatUnavailableReason, status: AssistantStatus, reader: AppChatPerson): Promise<AppChatUnavailable> {
+  if (kind === 'assistant') {
+    const fixer = await assistantFixer(service, row.id, { id: reader.id, role: reader.access.role });
+    const alert = alertOf(status);
+    if (fixer === 'admin' && alert) {
+      afterResponse('tell admins an assistant cannot answer', async () =>
+        notifyAssistantBroken(service, { id: row.id, name: row.name ?? 'Assistant' }, { id: reader.id, name: await personName(service, reader.id) }, alert));
+    }
+    return fixer === 'settings' ? { reason, fixer: 'you', fix_href: ASSISTANT_SERVICE_HREF } : { reason, fixer: 'admin', fix_href: null };
+  }
+  const manages = hasPermission(reader.access, 'agents.manage') || await memberManagesAgent(service, row.id, reader.id);
+  return manages ? { reason, fixer: 'you', fix_href: `/ai/agents/${row.id}` } : { reason, fixer: 'admin', fix_href: null };
 }
 
 const roleWords = (role: unknown): string | null => {
@@ -427,6 +459,7 @@ function presentMessage(row: Row, connections: Map<string, { provider: string; k
     // The text as stored (the contract); a line the app said also carries where it points as link, which the app shows instead of the path.
     text: row.text ?? '',
     ...(notice ? { link: noticeParts(row.text ?? '').link } : {}),
+    ...(notice && isTopicDivider(row) ? { topic: true } : {}),
     at: row.created_at,
     provider: connections.get(row.connection_id)?.provider ?? 'unknown',
     status,
@@ -1350,11 +1383,59 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
     await deliverHeldChat(service, target.row.id);
   }
 
+  // Can't connect (agent.unavailable): the conversation already says so in one place, so no line joins the history.
+  if (unavailableReason(status)) quiet = null;
   const row = await record({ status: 'pending' });
   await deliver(service, row.id, target.row.id, modules.has('webhooks'), { legacy: kind === 'personal', request: true });
   if (quiet) await appNotice(service, at(row), quiet, `quiet:${person.id}:${target.row.id}:${spell}`);
   const { data: fresh } = await service.from('chat_messages').select(columns).eq('id', row.id).maybeSingle();
   return { message: presentMessage((fresh as Row | null) ?? row, connections), delivery: 'sent', notice: quiet };
+}
+
+// ── Topics ───────────────────────────────────────────────────────────────
+
+/**
+ * The person starts a new topic with an agent (lib/chat/topics.ts): the
+ * agent starts fresh from here on every channel. Any agent of theirs they
+ * may write to, or once wrote to (history stays theirs). Nothing said since
+ * the last topic started: nothing changes (started false).
+ */
+export async function startAppChatTopic(service: SupabaseClient, person: AppChatPerson, agentId: string): Promise<AppChatTopicStart> {
+  assertAppPerson(person);
+  const target = await agentFor(service, person.id, agentId);
+  const result = await startTopic(service, { memberId: person.id, agent: { id: target.row.id, name: target.row.name ?? '' }, kind: target.kind === 'assistant' ? 'personal' : 'company' });
+  const connections = result.divider ? await allConnections(service) : null;
+  return { started: result.started, started_at: result.at, message: result.divider && connections ? presentMessage(result.divider, connections) : null };
+}
+
+/** At most this many topics are listed (the newest). */
+const TOPICS_LISTED = 30;
+
+/** The topics of a person's conversation with an agent, newest first, each with the first message after it. */
+export async function listAppChatTopics(service: SupabaseClient, person: AppChatPerson, agentId: string): Promise<AppChatTopics> {
+  assertAppPerson(person);
+  if (!UUID.test(agentId)) throw notFound('Agent');
+  const [{ data, error }, connections, current] = await Promise.all([
+    service.from('chat_messages').select('id, created_at').eq('member_id', person.id).eq('agent_id', agentId)
+      .like('dedupe_key', `${APP_TOPIC_MARK}%`).order('created_at', { ascending: false }).limit(TOPICS_LISTED),
+    allConnections(service),
+    readContextResetAt(service, person.id, agentId),
+  ]);
+  if (error) fail(error);
+  const dividers = (data ?? []) as Row[];
+  const columns = await rowColumns(service);
+  const topics: AppChatTopic[] = await Promise.all(dividers.map(async (divider) => {
+    // The first message of the timeline after the divider (another divider ends it).
+    const { data: next, error: nextError } = await service.from('chat_messages').select(columns).eq('member_id', person.id).eq('agent_id', agentId)
+      .gt('created_at', divider.created_at).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(10);
+    if (nextError) fail(nextError);
+    const rows = (next ?? []) as Row[];
+    const direct = await directRequestsOf(service, rows, connections);
+    const first = rows.find((row) => inTimeline(row, connections, direct) && !(isNotice(row) && !isTopicDivider(row)));
+    const view = first && !isTopicDivider(first) ? presentMessage(first, connections) : null;
+    return { id: divider.id as string, at: divider.created_at as string, first: view ? { id: view.id, from: view.from, text: previewWords(view).slice(0, 200), at: view.at } : null };
+  }));
+  return { topics, current_started_at: current };
 }
 
 // ── Settings and away ────────────────────────────────────────────────────

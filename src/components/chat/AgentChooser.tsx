@@ -2,13 +2,22 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeftRight, CheckSquare, ChevronRight, FolderKanban, Search, X } from 'lucide-react';
-import { contextLabel, plainPreview, type AppChatAgent, type AppChatContext, type AppChatSummary } from '@/lib/chat/app-chat';
+import { useRouter } from 'next/navigation';
+import { CheckSquare, ChevronDown, ChevronRight, FolderKanban, Search, X } from 'lucide-react';
+import { contextLabel, plainPreview, type AppChatAgent, type AppChatContext, type AppChatSettingsView, type AppChatSummary } from '@/lib/chat/app-chat';
+import { loadRead, setReadData, useRead } from '@/lib/query-cache';
+import { appChatSettingsRead } from '@/lib/reads';
+import { workspaceApi } from '@/lib/agent-workspace';
+import { AI_SECTION_HREFS } from '@/lib/ai-home';
+import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { toast } from '@/components/ui/Toast';
 import { formatAgo } from '@/lib/time-format';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { GroupLabel } from '@/components/ui/GroupLabel';
+import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { ICONS } from '@/lib/icons';
-import { agentLine, chatPresence } from './chat-ui';
+import { agentLine, agentRole, chatPresence } from './chat-ui';
 
 /**
  * Who to ask, as the Ask panel's first screen: your assistant first (or a
@@ -16,7 +25,7 @@ import { agentLine, chatPresence } from './chat-ui';
  * face, name, what it does, how it is, the last message with it and a dot
  * for answers you have not read. Arrow keys move, Enter opens. Shown when
  * Ask opens with no conversation this session, from a task's Ask AI, and
- * from the conversation header's Switch.
+ * from the conversation header (the agent's name is the switcher).
  */
 export function AgentChooser({ chats, selected, context, onClearContext, onPick }: {
   chats: AppChatSummary[];
@@ -111,7 +120,7 @@ function ChooserRow({ chat, current, onPick }: { chat: AppChatSummary; current: 
         data-agent={agent.id}
         onClick={() => onPick(agent.id)}
         aria-current={current ? 'true' : undefined}
-        className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors focus:outline-none focus-visible:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 sm:px-5 ${current ? 'bg-white/[0.05]' : 'hover:bg-white/[0.04]'}`}
+        className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors focus:outline-none focus-visible:bg-white/[0.08] sm:px-5 ${current ? 'bg-white/[0.05] shadow-none! backdrop-blur-none!' : 'hover:bg-white/[0.04]'}`}
       >
         <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="md" {...chatPresence(agent)} />
         <span className="min-w-0 flex-1">
@@ -153,7 +162,7 @@ export function ChatPreview({ chat, className }: { chat: AppChatSummary; classNa
   );
 }
 
-/** Inside a conversation, the panel's title: who you are talking to, and a clear way to switch. */
+/** Inside a conversation, the panel's title: the agent's name is the switcher ("Alexa" with a chevron opens the chooser), its role under it. */
 export function AgentSwitcher({ agent, headingId, onSwitch, othersUnread }: {
   agent: AppChatAgent | null;
   headingId: string;
@@ -161,26 +170,92 @@ export function AgentSwitcher({ agent, headingId, onSwitch, othersUnread }: {
   othersUnread: boolean;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onSwitch}
-      aria-label={agent ? `${agent.name}. Switch to another agent` : 'Switch agent'}
-      className="group -ml-1.5 flex min-w-0 max-w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-white/[0.05] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-    >
+    <div className="flex min-w-0 flex-1 items-center gap-2.5">
       {agent ? (
         <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
       ) : (
         <span className="h-7 w-7 flex-shrink-0 animate-pulse rounded-full bg-white/[0.06]" aria-hidden="true" />
       )}
-      <span className="min-w-0">
-        <span id={headingId} className="block truncate text-base font-semibold leading-snug text-white">{agent?.name ?? 'Ask'}</span>
-        {agent && <span className="block truncate text-xs text-zinc-400">{agentLine(agent)}</span>}
+      <span className="flex min-w-0 flex-1 flex-col items-start">
+        <button
+          type="button"
+          onClick={onSwitch}
+          aria-label={agent ? `${agent.name}. Switch to another agent${othersUnread ? ', another agent has unread answers' : ''}` : 'Switch agent'}
+          className="group -mx-1 flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 text-left transition-colors hover:bg-white/[0.05] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        >
+          <span id={headingId} className="truncate text-base font-semibold leading-snug text-white">{agent?.name ?? 'Ask'}</span>
+          <span className="relative inline-flex flex-shrink-0">
+            <ChevronDown size={16} aria-hidden="true" className="text-zinc-400 transition-colors group-hover:text-zinc-100" />
+            {othersUnread && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-brand-400 ring-2 ring-[var(--color-surface-raised)]" aria-hidden="true" />}
+          </span>
+        </button>
+        {agent && <span className="max-w-full truncate text-xs text-zinc-400">{agentRole(agent)}</span>}
       </span>
-      <span className="relative ml-1 inline-flex flex-shrink-0 items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-300 ring-1 ring-inset ring-white/[0.08] transition-colors group-hover:bg-white/[0.09] group-hover:text-white">
-        <ArrowLeftRight size={11} aria-hidden="true" />
-        Switch
-        {othersUnread && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-brand-400 ring-2 ring-[var(--color-surface-raised)]" aria-label="Unread answers from another agent" />}
-      </span>
-    </button>
+    </div>
+  );
+}
+
+/**
+ * The More menu's away setting: "Answers to Telegram when away", a check
+ * item that saves at once (shown on, put back with a toast if saving fails).
+ * With no chat app linked it reads "Get answers on Telegram" and goes to
+ * Chat accounts. Null until the setting has loaded.
+ */
+export function useAwayAction(): RowAction | null {
+  const router = useRouter();
+  const { data: settings } = useRead(appChatSettingsRead);
+  const saving = useRef(false);
+  if (!settings) return null;
+  const channel = settings.away_channel;
+  if (!channel) {
+    return {
+      label: 'Get answers on Telegram',
+      icon: <ProviderLogo provider="telegram" size="sm" decorative />,
+      divider: true,
+      onClick: () => router.push(AI_SECTION_HREFS['chat-accounts']),
+    };
+  }
+  const on = settings.away_forward;
+  return {
+    label: `Answers to ${channel.label} when away`,
+    description: 'After a minute away. Only the answer, never your message.',
+    icon: <ProviderLogo provider={channel.provider} size="sm" decorative />,
+    divider: true,
+    checked: on,
+    onClick: () => {
+      if (saving.current) return;
+      saving.current = true;
+      const put = (value: boolean) => setReadData(appChatSettingsRead, (current) => ({ ...(current ?? settings), away_forward: value }));
+      put(!on);
+      workspaceApi<AppChatSettingsView>('/api/workspace/app-chat/settings', { method: 'PATCH', body: { away_forward: !on } })
+        .then(() => loadRead(appChatSettingsRead, { force: true }).catch(() => {}))
+        .catch((error) => {
+          put(on);
+          toast('error', error instanceof Error ? error.message : 'Could not save');
+        })
+        .finally(() => { saving.current = false; });
+    },
+  };
+}
+
+/**
+ * A conversation header's More menu (the horizontal dots, the same
+ * RowActionsMenu as the message box's +): Search this conversation,
+ * Open or Exit full screen, then the away setting (`useAwayAction`).
+ * The header keeps at most two buttons: this and Close (the Ask panel),
+ * or this alone (AI > Chats).
+ */
+export function ChatHeaderMenu({ actions }: { actions: RowAction[] }) {
+  const Icon = ICONS.more;
+  if (!actions.length) return null;
+  return (
+    <Tooltip content="More" position="bottom">
+      <RowActionsMenu
+        actions={actions}
+        label="More for this conversation"
+        icon={<Icon size={18} aria-hidden="true" />}
+        triggerClassName="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center p-0!"
+      />
+    </Tooltip>
   );
 }

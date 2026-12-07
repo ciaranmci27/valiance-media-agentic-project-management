@@ -9,6 +9,7 @@ import { assertChatLease, ensureConversation, messageLease } from './claims';
 import { clearWorkingAfter } from './working';
 import { APP_CHAT_PROVIDER } from './app-chat';
 import { composeQuotedText, readStoredQuotes } from './plain-text';
+import { topicContext } from './topics';
 
 /**
  * What an agent does with chat: reads the messages routed to it (the poll,
@@ -34,7 +35,7 @@ import { composeQuotedText, readStoredQuotes } from './plain-text';
 type Row = Record<string, any>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LEGACY_COLUMNS = 'id, connection_id, direction, status, conversation_id, thread_id, external_message_id, external_user_id, member_id, identity_id, agent_id, text, created_at';
+const LEGACY_COLUMNS = 'id, connection_id, direction, status, conversation_id, thread_id, external_message_id, external_user_id, dedupe_key, member_id, identity_id, agent_id, text, created_at';
 const COMPANY_COLUMNS = `${LEGACY_COLUMNS}, is_request, is_direct, route`;
 const MEDIA_COLUMNS = `${COMPANY_COLUMNS}, attachments, reply_to_id`;
 /** With the conversation and the lease (20261127002000). */
@@ -281,7 +282,18 @@ async function threadBefore(service: SupabaseClient, message: Row, kind: ChatCon
   const keep = kind === 'company'
     ? (row: Row) => row.agent_id === message.agent_id
     : (row: Row) => row.direction === 'outbound' || row.member_id === message.member_id;
-  return rows.filter(keep).slice(0, THREAD_CONTEXT).reverse()
+  // A DM is one person's: their current topic decides what came before (a company channel is everyone's, so it never resets).
+  const direct = kind === 'personal' || message.is_direct === true;
+  const topic = await topicContext(service, {
+    memberId: direct ? message.member_id : null, agentId: message.agent_id, rows: rows.filter(keep), columns: QUOTE_COLUMNS, keep, answering: { id: message.id, created_at: message.created_at },
+    scoped: (query) => {
+      let narrowed = query.eq('connection_id', message.connection_id).eq('conversation_id', message.conversation_id);
+      narrowed = message.thread_id ? narrowed.eq('thread_id', message.thread_id) : narrowed.is('thread_id', null);
+      return kind === 'company' ? narrowed.eq('agent_id', message.agent_id) : narrowed;
+    },
+  });
+  return [...topic.rows.slice(0, THREAD_CONTEXT), ...topic.carried].filter((row) => row.id !== message.id && Date.parse(row.created_at) <= Date.parse(message.created_at))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || String(a.id).localeCompare(String(b.id)))
     .map((row) => ({ id: row.id, direction: row.direction, text: composeQuotedText(row), created_at: row.created_at, ...(kind === 'company' ? { is_request: row.is_request !== false } : {}) }));
 }
 

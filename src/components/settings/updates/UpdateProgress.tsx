@@ -2,13 +2,13 @@
 
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, CircleArrowUp, CircleCheck, CircleX, Clock, Database, GitMerge, Hand, Loader2, OctagonAlert, RotateCw, X } from 'lucide-react';
-import { canUpdate, type ConnectionInfo, type UpdateCheck, type UpdateRun } from '@/lib/updates/types';
+import { canUpdate, type ConnectionInfo, type UpdateCheck, type UpdateHistory, type UpdateRun } from '@/lib/updates/types';
 import type { DatabaseUpdates } from '@/lib/updates/database';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
-import { STEP_ORDER, STEP_TITLES, type RunProgress, type StepKey, type StepStatus } from './update-phase';
+import { STEP_ORDER, STEP_TITLES, elapsedWords, type RunProgress, type StepKey, type StepStatus } from './update-phase';
 import { UPDATING_DOCS_URL } from './updates-data';
 import { CheckButton, CopyCode, ExternalButton, ExternalLinkText, Mono, TechDetails, agoWords } from './parts';
 import { ConnectionBlocker } from './ConnectionBlocker';
@@ -54,12 +54,14 @@ function databaseConfirm(database: DatabaseUpdates | null): string {
 function liveSummary(run: UpdateRun, progress: RunProgress): string {
   const step = `Step ${progress.number} of ${progress.total}, ${STEP_TITLES[progress.current]}`;
   switch (run.stage) {
-    case 'preparing': return `${step}: running.`;
+    case 'preparing': return progress.mood === 'stalled' ? `${step}: taking longer than usual.` : `${step}: running.`;
     case 'conflict': return `${step}: stopped. Your changes and the update touch the same files.`;
     case 'no_shared_history': return `${step}: stopped. Your repository does not share the app's history.`;
     case 'failed': return `${step}: stopped before it finished.`;
     case 'checks_failed': return `${step}: some checks failed.`;
-    case 'ready': return run.checks.some((check) => check.state === 'running') ? `${step}: running.` : `${step}: checks passed, ready to apply.`;
+    case 'ready': return run.checks.some((check) => check.state === 'running')
+      ? (progress.mood === 'stalled' ? `${step}: taking longer than usual.` : `${step}: running.`)
+      : `${step}: checks passed, ready to apply.`;
     case 'waiting_approval': return `${step}: waiting for an approval on GitHub.`;
     case 'applying': return `${step}: applying.`;
     case 'applied': return progress.mood === 'stalled'
@@ -72,7 +74,11 @@ function liveSummary(run: UpdateRun, progress: RunProgress): string {
 function headline(run: UpdateRun, progress: RunProgress): { title: ReactNode; icon: typeof CircleArrowUp } {
   const v = <span className="font-mono">{run.version}</span>;
   if (progress.mood === 'failed') return { title: <>The update to {v} stopped</>, icon: OctagonAlert };
-  if (progress.mood === 'stalled') return { title: <>{v} is taking long to go live</>, icon: Clock };
+  if (progress.mood === 'stalled') {
+    return run.stage === 'applied'
+      ? { title: <>{v} is taking long to go live</>, icon: Clock }
+      : { title: <>Updating to {v} is taking longer than usual</>, icon: Clock };
+  }
   if (run.stage === 'waiting_approval') return { title: <>{v} is waiting for an approval</>, icon: Hand };
   if (progress.mood === 'turn') return { title: <>{v} is ready to apply</>, icon: GitMerge };
   if (run.stage === 'applied') return { title: <>{v} is going live</>, icon: CircleArrowUp };
@@ -198,6 +204,8 @@ export function UpdateProgress({
   database,
   connection,
   current,
+  history,
+  now,
   finishing,
   onFinish,
   busy,
@@ -217,6 +225,10 @@ export function UpdateProgress({
   connection: ConnectionInfo | null;
   /** The version this app runs now (the deploy has not landed while it is older than the run's). */
   current: string;
+  /** This install's usual update time, for how long is left; null without one. */
+  history: UpdateHistory | null;
+  /** The screen's clock (it ticks while the update moves). */
+  now: number;
   finishing: boolean;
   onFinish: () => void;
   busy: 'prepare' | 'apply' | null;
@@ -239,11 +251,11 @@ export function UpdateProgress({
 
   const description = progress.mood === 'failed'
     ? <>Stopped at step {progress.number} of {progress.total}, {STEP_TITLES[progress.current].toLowerCase()}. Your live app is unchanged.</>
-    : progress.mood === 'stalled'
+    : progress.mood === 'stalled' && run.stage === 'applied'
       ? <>Step {progress.number} of {progress.total}. Merged {agoWords(run.updatedAt)}, and this app still runs <Mono>{current}</Mono>.</>
       : run.stage === 'applied'
         ? <>Step {progress.number} of {progress.total}. Merged {agoWords(run.updatedAt)}; your host is deploying it.</>
-      : <>Step {progress.number} of {progress.total}{startedAgo && progress.mood === 'working' ? `, started ${startedAgo}` : ''}. {progress.mood === 'turn' ? 'Nothing is live until you apply.' : 'You can leave this page; it carries on without you.'}</>;
+      : <>Step {progress.number} of {progress.total}{startedAgo && progress.mood !== 'turn' ? `, started ${startedAgo}` : ''}. {progress.mood === 'turn' ? 'Nothing is live until you apply.' : 'You can leave this page; it carries on without you.'}</>;
 
   const errorLine = (action: 'prepare' | 'apply') => (error?.action === action ? (
     <OutcomeLine
@@ -260,6 +272,19 @@ export function UpdateProgress({
   ));
 
   const watch = run.workflowRunUrl ? <p className="text-xs"><ExternalLinkText href={run.workflowRunUrl}>Watch it on GitHub</ExternalLinkText></p> : null;
+  const elapsed = elapsedWords(run, history, now);
+  /** How long the merge and checks have run, and, when they are well past the usual, what to look at. */
+  const timing = (
+    <>
+      {elapsed && <p className="text-xs text-zinc-300">{elapsed}</p>}
+      {progress.mood === 'stalled' && (
+        <Quiet>
+          GitHub may be short of runners, or a step may be stuck. Look at it on GitHub: a run that is still moving
+          usually finishes; one that is stuck can be cancelled there, then update again.
+        </Quiet>
+      )}
+    </>
+  );
 
   /** What is happening now, by step and stage. */
   const panel = (() => {
@@ -309,7 +334,11 @@ export function UpdateProgress({
         }
         return (
           <>
-            <Quiet>GitHub is merging <Mono>{run.version}</Mono> into a copy of your code. Your live app doesn&apos;t change.</Quiet>
+            <Quiet>
+              GitHub merges <Mono>{run.version}</Mono> into a copy of your code, then type-checks it and runs every test on
+              it. Your live app doesn&apos;t change.
+            </Quiet>
+            {timing}
             {watch}
           </>
         );
@@ -349,8 +378,10 @@ export function UpdateProgress({
         }
         return (
           <>
-            <Quiet>The app checks the update on a copy first, so nothing live changes. This takes a few minutes.</Quiet>
+            <Quiet>The update passed its checks on a copy. GitHub now runs them again on its pull request; nothing live changes.</Quiet>
             {run.checks.length > 0 && <CheckList checks={run.checks} />}
+            {timing}
+            {progress.mood === 'stalled' && run.pullRequestUrl && <p className="text-xs"><ExternalLinkText href={run.pullRequestUrl}>{prLabel(run)}</ExternalLinkText></p>}
           </>
         );
       case 'apply':

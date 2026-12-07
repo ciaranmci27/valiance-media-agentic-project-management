@@ -11,8 +11,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { readConnection, UPDATE_SECRET_NAME, UPDATE_WORKFLOW_FILE, installRole, type ConnectionContext, type UpdatesEnv } from './connection';
 import { GitHubError, repoPath, sealSecret, withGetMemo, type FetchLike, type GitHubClient } from './github';
 import { pendingReleases, readReleases } from './releases';
-import { canApply, deriveRun, runTitle, versionToFollow } from './run';
-import { canUpdate, parseVersion, type ConnectionInfo, type ReleaseInfo, type UpdateRun, type UpdatesState } from './types';
+import { canApply, deriveRun, readUpdateHistory, runTitle, versionToFollow } from './run';
+import { canUpdate, isRunMoving, parseVersion, type ConnectionInfo, type ReleaseInfo, type UpdateHistory, type UpdateRun, type UpdatesState } from './types';
 import { databaseUpdates, type DatabaseEnv, type DatabaseUpdates } from './database';
 
 export type AuthResult =
@@ -151,9 +151,10 @@ export async function getUpdates(request: NextRequest, deps: UpdatesDeps): Promi
   const pending = pendingReleases(list.releases, current);
 
   let run: UpdateRun | null = null;
+  let history: UpdateHistory | null = null;
   if (connection?.client && connection.repo && connection.defaultBranch && RUN_READABLE.has(connection.info.status)) {
+    const gh = withGetMemo(connection.client);
     try {
-      const gh = withGetMemo(connection.client);
       const version = await versionToFollow(gh, connection.repo, pending);
       if (version) {
         run = await deriveRun(gh, connection.repo, version, {
@@ -164,6 +165,15 @@ export async function getUpdates(request: NextRequest, deps: UpdatesDeps): Promi
       }
     } catch (error) {
       console.error('[updates] reading the update run failed:', error instanceof Error ? error.message : 'unknown error');
+    }
+    // How long updates take here, only while the screen shows it: a release
+    // to install, or an update still moving (Settings > Updates, update-phase.ts).
+    if (pending.length && (!run || isRunMoving(run))) {
+      try {
+        history = await readUpdateHistory(gh, connection.repo);
+      } catch (error) {
+        console.error('[updates] reading the update history failed:', error instanceof Error ? error.message : 'unknown error');
+      }
     }
   }
 
@@ -177,6 +187,7 @@ export async function getUpdates(request: NextRequest, deps: UpdatesDeps): Promi
     connection: connection?.info ?? null,
     run,
     database,
+    history,
   };
   return NextResponse.json({ data: state });
 }

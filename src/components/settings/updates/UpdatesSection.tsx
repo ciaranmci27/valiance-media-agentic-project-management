@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import type { Outcome } from '@/components/settings/workspace/OutcomeLine';
-import { finishSetup, refreshUpdates, saveDatabaseUpdates, startRun, updatesRead, useDeployNow, useFixtureName, useUpdatesPoll } from './updates-data';
+import { finishSetup, refreshUpdates, saveDatabaseUpdates, startRun, updatesRead, useUpdateNow, useFixtureName, useUpdatesPoll } from './updates-data';
 import { shouldPoll, updatePhase } from './update-phase';
 import { UPDATE_FIXTURES } from './fixtures';
 import { CurrentCard } from './CurrentCard';
@@ -66,8 +66,8 @@ export function UpdatesSection() {
   const fixture = fixtureName ? UPDATE_FIXTURES[fixtureName] ?? null : null;
   const state: UpdatesState | undefined = fixture ?? read.data;
   // The app's one poll (shared with the sidebar), while the update moves or deploys.
-  // Ticks once when a merged run's deploy crosses its deadline, so step 4 turns to "taking long".
-  const now = useDeployNow(state?.run);
+  // Ticks each minute while an update moves, and once when a merged run's deploy crosses its deadline.
+  const now = useUpdateNow(state);
   useUpdatesPoll(!fixtureName && shouldPoll(state, now));
   const phase = state ? updatePhase(state, now) : null;
 
@@ -184,6 +184,8 @@ export function UpdatesSection() {
             database={state.database}
             connection={connection}
             current={state.current}
+            history={state.history ?? null}
+            now={now}
             finishing={finishing}
             onFinish={() => void finish()}
             busy={busy}

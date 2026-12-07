@@ -9,11 +9,17 @@
  *   control it would hide (not a card it sits inside) makes it fade.
  * - Task-shaped links are recognised in all three forms, others are not.
  * - openLink navigates when no peek host is mounted.
+ * - The docked Ask panel's width stays between 360 and 640px, what a browser
+ *   remembered is read safely, and the handle's keys resize it the right way.
+ * - While the Ask panel shows, a task goes to its own page (an address one
+ *   replacing its entry), a task already in the peek moves there when asked,
+ *   initiatives still peek, and closing the panel gives tasks back to the peek.
  *
  *   npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-panel-stack.ts
  */
 import {
-  createScrollLock, fabProbePoints, hidesControl, layoutPanels, openLink, setPanelNavigator, taskIdFromHref,
+  ASK_DOCK_DEFAULT, ASK_DOCK_MAX, ASK_DOCK_MIN, askDockKeyWidth, clampAskDock, parseAskDock,
+  closeRecord, createScrollLock, fabProbePoints, hidesControl, layoutPanels, openLink, openRecord, openTask, openTaskFromUrl, setAskTaskRoute, setPanelNavigator, taskIdFromHref,
   type StackEntry,
 } from '../src/lib/panels';
 import { panelFocusTarget, trapTarget } from '../src/components/ui/panel-stack';
@@ -133,6 +139,49 @@ check('link: a malformed id is not a task', taskIdFromHref('/tasks/not-an-id') =
   check('trap: focus outside the panels (the page, body) comes back in', trapTarget(items, 'body', false, false) === 'title' && trapTarget(items, 'body', true, false) === 'comment');
   check('trap: Tab between controls is left to the browser', trapTarget(items, 'menu', false, true) === null && trapTarget(items, 'close', true, true) === null);
   check('trap: nothing to focus, nothing done', trapTarget([], 'body', false, false) === null);
+}
+
+// ── The docked Ask panel ────────────────────────────────────────────────
+
+check('dock: a width inside the range is kept, rounded', clampAskDock(480.4) === 480);
+check('dock: dragged past either end it stops at 360 or 640', clampAskDock(200) === ASK_DOCK_MIN && clampAskDock(1200) === ASK_DOCK_MAX);
+check('dock: an unreadable width is the default', clampAskDock(Number.NaN) === ASK_DOCK_DEFAULT);
+check('dock: nothing remembered is closed at the default width', same(parseAskDock(null), { open: false, width: ASK_DOCK_DEFAULT }));
+check('dock: a remembered open panel and width come back', same(parseAskDock('{"open":true,"width":520}'), { open: true, width: 520 }));
+check('dock: a remembered width out of range is clamped', parseAskDock('{"open":true,"width":9000}').width === ASK_DOCK_MAX);
+check('dock: broken or odd storage falls back safely', same(parseAskDock('not json'), { open: false, width: ASK_DOCK_DEFAULT })
+  && same(parseAskDock('{"open":"yes","width":"wide"}'), { open: false, width: ASK_DOCK_DEFAULT }));
+check('dock: Left widens and Right narrows (the handle is on the left edge)', askDockKeyWidth(420, 'ArrowLeft') === 436 && askDockKeyWidth(420, 'ArrowRight') === 404);
+check('dock: Shift takes bigger steps, still inside the range', askDockKeyWidth(420, 'ArrowLeft', true) === 484 && askDockKeyWidth(620, 'ArrowLeft', true) === ASK_DOCK_MAX);
+check('dock: Home and End go to the narrowest and widest', askDockKeyWidth(500, 'Home') === ASK_DOCK_MIN && askDockKeyWidth(500, 'End') === ASK_DOCK_MAX);
+check('dock: other keys leave the width alone', askDockKeyWidth(420, 'Enter') === null);
+
+// ── Tasks while the Ask panel shows ─────────────────────────────────────
+
+{
+  const routed: [string, boolean][] = [];
+  const route = (id: string, fromUrl: boolean) => { routed.push([id, fromUrl]); };
+  closeRecord();
+  const undo = setAskTaskRoute(route);
+  openTask('t1');
+  openTaskFromUrl('t2');
+  openRecord({ kind: 'initiative', id: 'i1' });
+  check('ask route: a task opened goes to its page, one from the address replaces it', same(routed, [['t1', false], ['t2', true]]));
+  undo();
+  closeRecord();
+  openTask('t3');
+  check('ask route: once the panel closes, tasks open in the peek again', routed.length === 2);
+  // A task already in the peek when the docked panel opens moves to its page.
+  const moved: [string, boolean][] = [];
+  const undoMoved = setAskTaskRoute((id, fromUrl) => { moved.push([id, fromUrl]); }, { takeOpen: true });
+  check('ask route: the open task moves to its page when the docked panel opens', same(moved, [['t3', true]]));
+  undoMoved();
+  openTask('t4');
+  const left: string[] = [];
+  const undoLeft = setAskTaskRoute((id) => { left.push(id); });
+  check('ask route: without takeOpen (the overlay), the open task stays in the peek', left.length === 0);
+  undoLeft();
+  closeRecord();
 }
 
 if (failures.length) {

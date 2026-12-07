@@ -2674,7 +2674,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_chat_conversation',
     lead: 'Read a chat conversation: its messages, lease and summary.',
-    detail: 'conversation_id is a message\'s chat_conversation_id (a DM, or a thread in a channel). Answers its messages oldest first (the newest limit, 1 to 200, default 50; a company conversation shows what was routed to you and your answers), claim (who holds it, which worker, until when) and summary (the running summary its agents keep). 404 for a conversation with nothing routed to you.',
+    detail: 'conversation_id is a message\'s chat_conversation_id (a DM, or a thread in a channel). Answers its messages oldest first (the newest limit, 1 to 200, default 50; a company conversation shows what was routed to you and your answers), claim (who holds it, which worker, until when) and summary (the running summary its agents keep). When the person started a new topic in a DM, it starts at topic_started_at, plus what is still open from before and what a reply or quote points at; an older summary reads null. 404 for a conversation with nothing routed to you.',
     input: z.object({ conversation_id: id('conversation_id'), limit: z.number().int().min(1).max(200).optional() }).strict(),
     permission: 'notifications.manage_own',
     agentsOnly: true,

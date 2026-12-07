@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { MoreHorizontal } from 'lucide-react';
+import { Check, MoreHorizontal } from 'lucide-react';
 
 export interface RowAction {
   label: string;
@@ -11,6 +11,13 @@ export interface RowAction {
   variant?: 'default' | 'danger' | 'success';
   /** Draw a separator above this action, to group related actions. */
   divider?: boolean;
+  /**
+   * A setting that turns on and off (role menuitemcheckbox): a check on the
+   * right when on, and choosing it keeps the menu open so the change shows.
+   */
+  checked?: boolean;
+  /** One short line under the label, in smaller grey text. */
+  description?: string;
 }
 
 interface RowActionsMenuProps {
@@ -29,34 +36,62 @@ const MENU_WIDTH = 176;
  * A "..." trigger that opens a dropdown menu rendered through a portal, so it
  * never gets clipped by a table's overflow container. Used for per-row actions
  * (edit / delete / convert, etc.).
+ * Keyboard: opening moves focus to the first item; Up and Down move between
+ * items (wrapping), Home and End go to the first and last; Escape or Tab
+ * closes it and returns focus to the trigger, as choosing an item does.
+ * A checkbox item (`checked`) toggles on Enter, Space or a click and keeps
+ * the menu open.
  */
 export function RowActionsMenu({ actions, label = 'Row actions', triggerClassName = '', icon }: RowActionsMenuProps) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  const estHeight = actions.length * 40 + actions.filter(a => a.divider).length * 9 + 8;
+  const estHeight = actions.length * 40 + actions.filter(a => a.divider).length * 9 + actions.filter(a => a.description).length * 32 + 8;
 
   const updatePosition = useCallback(() => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
+    // The menu's real size once drawn (a description can make it wider than the minimum).
+    const height = menuRef.current?.offsetHeight || estHeight;
+    const width = menuRef.current?.offsetWidth || MENU_WIDTH;
     const spaceBelow = window.innerHeight - rect.bottom;
-    const openAbove = spaceBelow < estHeight && rect.top > estHeight;
+    const openAbove = spaceBelow < height && rect.top > height;
     setPos({
-      top: openAbove ? rect.top - estHeight - 4 : rect.bottom + 4,
-      left: Math.max(8, rect.right - MENU_WIDTH),
+      top: openAbove ? rect.top - height - 4 : rect.bottom + 4,
+      left: Math.max(8, rect.right - width),
     });
   }, [estHeight]);
 
   useEffect(() => {
     if (!open) return;
     updatePosition();
+    const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? [])];
+    items()[0]?.focus({ preventScroll: true });
     const onScroll = () => updatePosition();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key === 'Escape' || e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+      const list = items();
+      if (list.length === 0) return;
+      const at = list.indexOf(document.activeElement as HTMLElement);
+      let next: number;
+      switch (e.key) {
+        case 'ArrowDown': next = at < 0 ? 0 : (at + 1) % list.length; break;
+        case 'ArrowUp': next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length; break;
+        case 'Home': next = 0; break;
+        case 'End': next = list.length - 1; break;
+        default: return;
+      }
+      e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus();
+      list[next].focus({ preventScroll: true });
     };
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', onScroll, true);
@@ -99,8 +134,10 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(false); }}
           />
           <div
+            ref={menuRef}
             data-row-actions=""
             role="menu"
+            aria-label={label}
             className="fixed z-(--z-popover) bg-surface-overlay rounded-lg shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] border border-white/10 py-1 animate-scaleIn origin-top-right"
             style={{ top: pos.top, left: pos.left, minWidth: MENU_WIDTH }}
           >
@@ -109,17 +146,28 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
               <button
                 key={action.label}
                 type="button"
-                role="menuitem"
+                role={action.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                aria-checked={action.checked}
+                tabIndex={-1}
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  setOpen(false);
+                  if (action.checked === undefined) {
+                    setOpen(false);
+                    triggerRef.current?.focus();
+                  }
                   action.onClick();
                 }}
-                className={`w-full flex items-center gap-2 px-3 py-2 text-sm transition-colors ${variantClass(action.variant)}`}
+                className={`w-full flex gap-2 px-3 py-2 text-left text-sm transition-colors focus:outline-none focus-visible:bg-white/[0.06] ${action.description ? 'items-start' : 'items-center'} ${variantClass(action.variant)}`}
               >
-                {action.icon}
-                {action.label}
+                {action.icon && <span className={`flex flex-shrink-0 ${action.description ? 'h-5 items-center' : ''}`}>{action.icon}</span>}
+                <span className="min-w-0 flex-1">
+                  {action.label}
+                  {action.description && <span className="mt-0.5 block max-w-56 text-xs text-zinc-400">{action.description}</span>}
+                </span>
+                {action.checked !== undefined && (
+                  <Check size={14} aria-hidden="true" className={`flex-shrink-0 text-brand-400 ${action.description ? 'mt-[3px]' : ''} ${action.checked ? '' : 'invisible'}`} />
+                )}
               </button>,
             ])}
           </div>

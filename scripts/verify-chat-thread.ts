@@ -24,11 +24,12 @@
  *
  *   npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-chat-thread.ts
  */
-import type { AppChatMessageView, AppChatRefItem, AppChatThread, AppChatThreadSince } from '../src/lib/chat/app-chat';
+import type { AppChatAgent, AppChatMessageView, AppChatRefItem, AppChatThread, AppChatThreadSince } from '../src/lib/chat/app-chat';
 import {
   findMatches, findQuoteRange, firstUnreadId, foldForSearch, joinPages, mergeHits, mergeSince, recordOfHref, searchLoaded, searchStatus, sendFailure, singleRecord, splitQuote, unreadOpenTop,
 } from '../src/lib/chat/chat-ui';
 import { wholeMessageExcerpt } from '../src/lib/chat/compose';
+import { awayLine } from '../src/components/chat/chat-ui';
 import { chatPlainText, excerptInMessage, excerptInMessageWords, ownWords } from '../src/lib/chat/plain-text';
 
 let passed = 0;
@@ -267,6 +268,21 @@ check('a refused message (4xx) is edited or removed, never retried as is', sendF
   check('the opening scroll waits for the settled read too', thread.includes('opening: !!thread && settled') && scroll.includes('if (el && opening && openedFor.current !== resetKey)'));
 }
 
+// ── The away setting lives in the More menu of both conversation headers ──
+
+{
+  const { readFileSync } = require('node:fs') as typeof import('node:fs');
+  const { join } = require('node:path') as typeof import('node:path');
+  const read = (...parts: string[]) => readFileSync(join(__dirname, '..', 'src', 'components', ...parts), 'utf8');
+  const page = read('chat', 'ChatsPage.tsx');
+  const panel = read('chat', 'AskPanel.tsx');
+  const menu = read('ui', 'RowActionsMenu.tsx');
+  check('the Chats page and the Ask panel both put the away setting last in the More menu', [page, panel].every((file) => file.includes('const away = useAwayAction();') && file.includes('...(away ? [away] : []),')));
+  check('the Chats page search row has no settings popover', !page.includes('<Popover') && !page.includes('Settings2'));
+  check('a check item is a menuitemcheckbox with aria-checked, and choosing it keeps the menu open', menu.includes("role={action.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}")
+    && menu.includes('aria-checked={action.checked}') && /if \(action\.checked === undefined\) \{\s*setOpen\(false\);/.test(menu) && menu.includes('[role="menuitemcheckbox"]'));
+}
+
 // ── Older pasted quotes ────────────────────────────────────────────────
 
 const nested = splitQuote('> > see these files\n> and this\nMy words');
@@ -283,6 +299,21 @@ async function refusedFiles() {
   const taken = takeChatFiles('agent-files');
   check('a refused message\'s uploaded files go back in the tray and leave with the next message', added === 2
     && taken?.files.map((f) => `${f.upload_id}:${f.name}`).join() === `${upload(1)}:brief.pdf,${upload(2)}:shot.png`, { added, taken });
+}
+
+// The line above the message box while an agent cannot answer names how it is, in the agent lists' words.
+{
+  const away = (state: AppChatAgent['state'], state_words: string | null) => awayLine({ name: 'Ashley', state, state_words });
+  check('away line: paused, on hold, offline and getting ready each say so', away('paused', 'Paused') === "Ashley is paused. It gets your message when it's back."
+    && away('on_hold', 'On hold') === "Ashley is on hold. It gets your message when it's back."
+    && away('offline', "Can't answer right now") === "Ashley is offline. It gets your message when it's back."
+    && away('offline', 'Getting ready') === "Ashley is getting ready. It gets your message when it's back."
+    && away('not_responding', 'Not responding') === "Ashley is not responding. It gets your message when it's back.");
+  check('away line: a used-up AI budget and a host that is down read as sentences', away('on_hold', 'AI budget used up') === "Ashley's AI budget is used up. It gets your message when it's back."
+    && away('on_hold', "Can't answer right now") === "Ashley can't answer right now. It gets your message when it's back.");
+  check('away line: a used-up AI budget says the server\'s line (who was told) once, so the row under the message is Extend alone',
+    awayLine({ name: 'Ashley', state: 'on_hold', state_words: 'AI budget used up', budget: { line: "This month's AI budget is used up. Olivia has been told." } })
+      === "This month's AI budget is used up. Olivia has been told. It gets your message when it's back.");
 }
 
 void readLayer().then(refusedFiles).then(() => {

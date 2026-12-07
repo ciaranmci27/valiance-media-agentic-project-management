@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { Markdown } from '@/components/ui/Markdown';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
-import { digestNotes } from './update-phase';
+import { digestNotes, estimateWords } from './update-phase';
 import { CheckButton, CopyCode, Mono, TechDetails, checkedLabel } from './parts';
 import { ConnectionBlocker } from './ConnectionBlocker';
 
@@ -121,7 +121,7 @@ export function AvailableCard({
               {busy ? 'Starting' : 'Update now'}
             </Button>
             <p className="text-xs text-zinc-400">
-              {allowed ? 'About 5 minutes. Your live app changes only when you apply it.' : 'Unlocks once GitHub is connected.'}
+              {allowed ? `${estimateWords(state.history)} Your live app changes only when you apply it.` : 'Unlocks once GitHub is connected.'}
             </p>
           </div>
           <div className="flex items-center gap-2 sm:justify-end">

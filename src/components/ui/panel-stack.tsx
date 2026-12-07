@@ -30,6 +30,10 @@ import { layoutPanels, lockPageScroll, PANEL_DOCK_PX, type PanelKind, type Panel
  *   first control); Tab stays inside the visible panels; on close focus returns to
  *   the element that opened it, else to the panel now on top.
  * - `closeTopPanel()` closes the top panel from anywhere.
+ * - The Ask panel docked beside the page (from 1280px, `[data-ask-dock]`,
+ *   AskPanel.tsx) is not in the stack: the root starts left of it
+ *   (`--ask-dock` on `<html>`), so a record opens beside it, Tab moves
+ *   between the two, and Escape with focus in the dock is the dock's own.
  * - `<PanelDock />` is the docked peek slot (AI > Chats); `useDockSlot()`
  *   returns it while mounted and the viewport is at least 1280px, else null
  *   (render into the overlay stack instead).
@@ -206,6 +210,9 @@ export function trapTarget<T>(items: readonly T[], active: T | null, shift: bool
   return active === last ? first : null;
 }
 
+/** The Ask panel docked beside the page (AskPanel.tsx): outside the stack, never inert, part of the Tab loop. */
+const ASK_DOCK = '[data-ask-dock]';
+
 /** The page's own chrome, made inert behind open panels: its main column and the sidebar. */
 const PAGE_BEHIND = 'main, aside';
 
@@ -228,6 +235,8 @@ export function PanelRoot() {
       if ([...document.querySelectorAll('[aria-modal="true"]')].some((el) => el !== root)) return;
       const layout = layoutPanels(entries, window.innerWidth);
       const active = document.activeElement;
+      // Focus in the docked Ask panel: its own Escape handler closes it.
+      if (active?.closest(ASK_DOCK)) return;
       const focused = entries.find((entry) => layout.visible.includes(entry.id) && !!active && !!entry.slot?.contains(active));
       event.preventDefault();
       (focused ?? entries[entries.length - 1]).onClose();
@@ -246,10 +255,14 @@ export function PanelRoot() {
       if (event.key !== 'Tab' || event.defaultPrevented || !root) return;
       // A dialog over the stack keeps its own trap.
       if ([...document.querySelectorAll('[aria-modal="true"]')].some((el) => el !== root)) return;
-      const items = [...root.querySelectorAll<HTMLElement>(TABBABLE)]
+      // The docked Ask panel sits beside the open panels, so it is part of the loop (it comes first, on the left).
+      const dockEl = document.querySelector<HTMLElement>(ASK_DOCK);
+      const scopes = dockEl ? [dockEl, root] : [root];
+      const items = scopes.flatMap((scope) => [...scope.querySelectorAll<HTMLElement>(TABBABLE)])
         .filter((el) => !el.closest('[inert]') && el.getClientRects().length > 0);
       const active = document.activeElement as HTMLElement | null;
-      const target = trapTarget(items, active, event.shiftKey, !!active && root.contains(active));
+      const inside = !!active && scopes.some((scope) => scope.contains(active));
+      const target = trapTarget(items, active, event.shiftKey, inside);
       if (target) { event.preventDefault(); target.focus(); }
     };
     document.addEventListener('keydown', onKey);
@@ -283,8 +296,11 @@ export function PanelRoot() {
       aria-modal="true"
       aria-labelledby={top.labelledBy}
       className="fixed inset-0 z-(--z-panel)"
+      // Starts left of the docked Ask panel, so the chat stays visible and usable beside a record.
+      style={{ right: 'var(--ask-dock, 0px)' }}
     >
-      <div className="absolute inset-0 bg-black/40 animate-fadeIn" onClick={() => closeTopPanel()} />
+      {/* A light dim, never a blur: the page stays readable behind a side panel. */}
+      <div className="absolute inset-0 bg-black/25 animate-fadeIn" onClick={() => closeTopPanel()} />
       <div className="pointer-events-none absolute inset-0 flex justify-end">
         {list.map((entry) => {
           const shown = layout.visible.includes(entry.id);

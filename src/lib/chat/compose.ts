@@ -52,7 +52,7 @@ export function withoutTrigger(text: string, start: number, caret: number): { te
 // ── Quick actions ────────────────────────────────────────────────────────
 
 export interface SlashAction {
-  id: 'summarize' | 'create_task' | 'reminder' | 'next';
+  id: 'summarize' | 'create_task' | 'reminder' | 'next' | 'new_topic';
   label: string;
   /** The words put in the box, editable before sending. */
   words: (about: string | null) => string;
@@ -65,13 +65,31 @@ export const SLASH_ACTIONS: readonly SlashAction[] = [
   { id: 'create_task', label: 'Create a task from this', words: (about) => (about ? `Create a task from ${about}: ` : 'Create a task: '), wantsPage: true },
   { id: 'reminder', label: 'Set a reminder', words: () => 'Remind me to ', wantsPage: true },
   { id: 'next', label: 'What should I work on next', words: () => 'What should I work on next?', wantsPage: false },
+  // Not words to send: starts a new topic (the agent starts fresh). The same as typing /new and sending it.
+  { id: 'new_topic', label: 'New topic', words: () => '', wantsPage: false },
 ];
 
-/** The quick actions matching what follows the /, in their order. */
-export function slashMatches(query: string): SlashAction[] {
+/** The quick actions matching what follows the /, in their order. New topic only while one can start (something was said since the last). /new names it first. */
+export function slashMatches(query: string, options: { newTopic?: boolean } = {}): SlashAction[] {
   const q = query.trim().toLowerCase();
-  if (!q) return [...SLASH_ACTIONS];
-  return SLASH_ACTIONS.filter((action) => action.label.toLowerCase().split(/\s+/).some((word) => word.startsWith(q)) || action.label.toLowerCase().includes(q));
+  const offered = SLASH_ACTIONS.filter((action) => action.id !== 'new_topic' || options.newTopic);
+  if (!q) return offered;
+  const found = offered.filter((action) => action.label.toLowerCase().split(/\s+/).some((word) => word.startsWith(q)) || action.label.toLowerCase().includes(q));
+  return 'new'.startsWith(q) ? [...found.filter((action) => action.id === 'new_topic'), ...found.filter((action) => action.id !== 'new_topic')] : found;
+}
+
+/** "/new" sent alone: a new topic, never a message (Telegram may add the bot's name: /new@acme_bot). The app, the API and every chat app read it the same. */
+export function isNewTopicCommand(text: string): boolean {
+  return /^\/new(@[A-Za-z0-9_.-]+)?$/i.test(text.trim());
+}
+
+/**
+ * In a personal DM on a chat app: /new, or a message that is exactly "new
+ * topic" (any case, an optional full stop), since Slack keeps anything
+ * starting with / for its own commands.
+ */
+export function isNewTopicMessage(text: string): boolean {
+  return isNewTopicCommand(text) || /^new topic\.?$/i.test(text.trim());
 }
 
 // ── Quotes ───────────────────────────────────────────────────────────────
@@ -158,12 +176,14 @@ export function arrowMove(key: string, field: { start: number; end: number; leng
 
 // ── Long answers ─────────────────────────────────────────────────────────
 
-/** A bubble taller than this folds, with a fade and Show more. */
-export const COLLAPSE_AT_PX = 480;
-/** How tall a folded bubble stays. */
+/** A folded message is never shorter than this, however small the thread. */
 export const COLLAPSED_PX = 320;
-/** Fold only when it saves real room: a bubble just over the line shows whole. */
-export const shouldCollapse = (height: number) => height > COLLAPSE_AT_PX;
+/** A fold that would hide this much or less is not worth a Show more: the message shows whole. */
+export const FOLD_SLACK_PX = 120;
+/** How tall a long message folds to: 60% of the thread's full height (composer included), never under COLLAPSED_PX. */
+export const foldHeight = (visible: number) => Math.max(COLLAPSED_PX, Math.round(visible * 0.6));
+/** A message folds, with a fade and Show more, only when the fold would hide more than FOLD_SLACK_PX of it. */
+export const shouldCollapse = (height: number, visible: number) => height > foldHeight(visible) + FOLD_SLACK_PX;
 
 // ── Drafts ───────────────────────────────────────────────────────────────
 

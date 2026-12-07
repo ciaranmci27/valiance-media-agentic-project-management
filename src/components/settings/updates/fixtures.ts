@@ -91,6 +91,8 @@ const run = (patch: Partial<UpdateRun>): UpdateRun => ({
   ...patch,
 });
 
+const HISTORY: UpdatesState['history'] = { usualMs: 38 * 60_000, samples: 4 };
+
 const passed = [
   { name: 'Type-check', state: 'pass' as const, detail: null },
   { name: 'Core check', state: 'pass' as const, detail: null },
@@ -120,7 +122,12 @@ export const UPDATE_FIXTURES: Record<string, UpdatesState> = {
   secret_missing: notConnected('secret_missing', 'Connected. One last step: finish setup.'),
   available: base,
   available_one: { ...base, current: '1.4.1', pending: [R150] },
+  // This install's last updates took about 40 minutes (history), or it has none yet (the plain range).
+  available_history: { ...base, history: HISTORY },
   preparing: { ...base, run: run({ stage: 'preparing' }) },
+  preparing_history: { ...base, history: HISTORY, run: run({ stage: 'preparing', startedAt: iso(14) }) },
+  // 70 minutes in with a usual 40: well past 1.5 times the usual, so the merge and checks read as taking long.
+  preparing_stalled: { ...base, history: HISTORY, run: run({ stage: 'preparing', startedAt: iso(70) }) },
   checks_running: { ...base, run: run({ stage: 'preparing', checks: [passed[0], { name: 'Core check', state: 'running', detail: null }, { name: 'Tests', state: 'running', detail: null }] }) },
   conflict: { ...base, run: run({ stage: 'conflict', conflictFiles: ['src/components/layout/Sidebar.tsx', 'src/app/(protected)/dashboard/page.tsx'] }) },
   no_shared_history: { ...base, run: run({ stage: 'no_shared_history' }) },

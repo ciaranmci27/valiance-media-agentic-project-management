@@ -38,6 +38,8 @@ export function Tooltip({
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const hideTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const triggerRef = useRef<HTMLElement>(null);
+  /** Pressed since the pointer came in: focus from that press shows nothing. */
+  const pressedRef = useRef(false);
   const tooltipRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -191,10 +193,13 @@ export function Tooltip({
     </div>
   ) : null;
 
+  // A press acts on the trigger: the hint goes (and the focus that follows
+  // the press does not bring it back), so it never covers what it opens.
   const triggerProps = {
     onMouseEnter: showTooltip,
-    onMouseLeave: hideTooltip,
-    onFocus: showTooltip,
+    onMouseLeave: () => { pressedRef.current = false; hideTooltip(); },
+    onPointerDown: () => { pressedRef.current = true; hideTooltip(); },
+    onFocus: () => { if (!pressedRef.current) showTooltip(); },
     onBlur: hideTooltip,
   };
   const portal = mounted && tooltipContent && createPortal(tooltipContent, document.body);

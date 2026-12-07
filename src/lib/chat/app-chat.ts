@@ -190,6 +190,41 @@ export interface AppChatAgent {
   state_words: string | null;
   /** On hold because an AI budget that covers it is used up this month: what the wait line says and whether the reader may extend it. Null otherwise. */
   budget?: AppChatBudgetWait | null;
+  /**
+   * It cannot answer until someone reconnects it (never connected, its key
+   * ran out, or the service that runs it stopped reporting): the app shows
+   * that instead of a message box. Null while messages would only wait
+   * (paused, on hold, budget used up, getting ready, not responding).
+   */
+  unavailable?: AppChatUnavailable | null;
+}
+
+/** Why an agent cannot answer until it is reconnected. */
+export type AppChatUnavailableReason = 'not_connected' | 'key_lapsed' | 'not_reporting';
+
+/** An agent that cannot answer until it is reconnected, as the reader sees it. */
+export interface AppChatUnavailable {
+  reason: AppChatUnavailableReason;
+  /** you: the reader can fix it themselves (at fix_href); admin: someone else fixes it. */
+  fixer: 'you' | 'admin';
+  /** Where the reader fixes it (fixer you), or null. */
+  fix_href: string | null;
+}
+
+/**
+ * Which can't-connect reason a state is, or null when messages only wait:
+ * broken (no key, key lapsed, host silent), or on hold with its host silent.
+ * A used-up AI budget stays a wait (it has its own Extend), host or not.
+ */
+export function unavailableReason(status: { state: string; reason?: string | null; hostDown?: boolean; budget?: unknown } | null | undefined): AppChatUnavailableReason | null {
+  if (!status) return null;
+  if (status.state === 'broken') {
+    if (status.reason === 'no_key') return 'not_connected';
+    if (status.reason === 'key_lapsed') return 'key_lapsed';
+    return 'not_reporting';
+  }
+  if (status.state === 'on_hold' && status.hostDown && !status.budget && status.reason !== 'budget_used_up') return 'not_reporting';
+  return null;
 }
 
 /**
@@ -245,6 +280,8 @@ export interface AppChatMessageView {
   quotes: AppChatQuoteView[];
   /** For a line the app said: where it points in the app ({ label, path }), the path on the text's last line; the app shows this link in its place. */
   link?: { label: string; path: string } | null;
+  /** For a line the app said: true when it is a new topic's divider (the agent starts fresh from here). */
+  topic?: boolean;
   /** For an answer: the message it answers. */
   reply_to: string | null;
   /** The sender's own id, when it sent one: an optimistic message is matched to its saved copy by it. */
@@ -303,6 +340,44 @@ export interface AppChatSearchResult {
 export interface AppChatSearchHit {
   agent: Pick<AppChatAgent, 'id' | 'name' | 'avatar' | 'avatar_tone' | 'kind'>;
   message: Pick<AppChatMessageView, 'id' | 'from' | 'text' | 'at' | 'provider'>;
+}
+
+/** A new topic started in a conversation, as Jump to topic lists it. */
+export interface AppChatTopic {
+  /** The divider's message id. */
+  id: string;
+  at: string;
+  /** The first message after it (yours or the agent's), or null while nothing was said yet. */
+  first: Pick<AppChatMessageView, 'id' | 'from' | 'text' | 'at'> | null;
+}
+
+/** GET /conversations/{agentId}/topics: the topics, newest first, and where the current one starts. */
+export interface AppChatTopics {
+  topics: AppChatTopic[];
+  current_started_at: string | null;
+}
+
+/** POST /conversations/{agentId}/topics: whether a topic started (false: nothing was said since the last one), where it starts, and its divider. */
+export interface AppChatTopicStart {
+  started: boolean;
+  started_at: string | null;
+  message: AppChatMessageView | null;
+}
+
+/** A conversation quiet this long offers "New topic?" above the message box (never started on its own). */
+export const APP_CHAT_TOPIC_QUIET_MS = 7 * 24 * 3600_000;
+
+/** Whether to offer a new topic: the newest message is older than the quiet spell, and it is not already a topic's divider. */
+export function offerNewTopic(messages: readonly Pick<AppChatMessageView, 'at' | 'topic'>[], now: number): boolean {
+  const last = messages[messages.length - 1];
+  if (!last || last.topic) return false;
+  return now - Date.parse(last.at) >= APP_CHAT_TOPIC_QUIET_MS;
+}
+
+/** Whether a new topic would start now: something was said since the newest divider (or ever). */
+export function topicHasMessages(messages: readonly Pick<AppChatMessageView, 'topic'>[]): boolean {
+  const last = messages[messages.length - 1];
+  return !!last && !last.topic;
 }
 
 export interface AppChatSettingsView {

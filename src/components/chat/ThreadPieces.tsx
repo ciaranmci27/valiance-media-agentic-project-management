@@ -3,11 +3,13 @@
 import { formatDay } from '@/lib/time-format';
 import { noticeParts, type AppChatAgent, type AppChatMessageView } from '@/lib/chat/app-chat';
 import { openLink } from '@/lib/panels';
-import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { GroupLabel } from '@/components/ui/GroupLabel';
-import { chatPresence } from './chat-ui';
+import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ICONS } from '@/lib/icons';
+import { unavailableWords } from './chat-ui';
 
-/** The conversation's quiet pieces around the bubbles (ChatThread): the loading shape, day labels, the New divider, lines the app said, the first look at an agent. */
+/** The conversation's quiet pieces around the messages (ChatThread): the loading shape, day labels, the New divider, lines the app said, the first look at an agent. */
 
 export function ThreadSkeleton() {
   return (
@@ -73,27 +75,19 @@ export function AppLine({ message }: { message: AppChatMessageView }) {
   );
 }
 
-/** The first look at an agent: who it is and three ways to start (the first about the page's task or project, when one is set). */
-export function AgentIntro({ agent, examples, onPick }: { agent: AppChatAgent; examples: string[]; onPick: (text: string) => void }) {
+/** The first look at an agent: one question and up to three ways to start as chips (the first about the page's task or project, when one is set). The header above already shows who it is and how it is, so no avatar repeats it here. */
+export function AgentIntro({ person, examples, onPick }: { agent: AppChatAgent; /** The signed-in person's first name. */ person: string | null; examples: string[]; onPick: (text: string) => void }) {
   return (
     <div className="flex min-h-full flex-col items-center justify-center px-2 py-8 text-center">
-      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="lg" {...chatPresence(agent)} />
-      <h3 className="mt-3 text-base font-semibold text-white">{agent.name}</h3>
-      <p className="mt-0.5 text-xs text-zinc-400">{agent.role ?? (agent.kind === 'assistant' ? 'Your assistant' : 'Company AI')}{agent.state_words ? ` · ${agent.state_words}` : ''}</p>
-      <p className="mt-3 max-w-xs text-sm text-zinc-400">
-        {agent.kind === 'assistant'
-          ? 'Ask about your work, or have it remember and remind. It answers right here.'
-          : `Ask ${agent.name} anything it can help with. It answers right here, for you.`}
-      </p>
-      <p className="mt-1 max-w-xs text-xs text-zinc-500">Type @ to point at a task, project or person, or / for quick actions.</p>
+      <h3 className="text-base font-semibold text-white">{person ? `Hi ${person}, what can I help with?` : 'What can I help with?'}</h3>
       {examples.length > 0 && (
-        <ul className="mt-5 w-full max-w-sm space-y-2">
-          {examples.slice(0, 3).map((example) => (
-            <li key={example}>
+        <ul className="mt-4 flex max-w-md flex-wrap justify-center gap-2" aria-label="Ways to start">
+          {examples.slice(0, 3).map((example, index) => (
+            <li key={example} className="chat-chip-in" style={{ '--chip-index': index } as React.CSSProperties}>
               <button
                 type="button"
                 onClick={() => onPick(example)}
-                className="w-full rounded-xl bg-white/[0.03] px-3.5 py-2.5 text-left text-sm text-zinc-300 ring-1 ring-inset ring-white/[0.07] transition-colors hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                className="rounded-full bg-white/[0.04] px-3 py-1.5 text-left text-xs text-zinc-300 ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-white/[0.08] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               >
                 {example}
               </button>
@@ -101,6 +95,51 @@ export function AgentIntro({ agent, examples, onPick }: { agent: AppChatAgent; e
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/**
+ * An agent that cannot answer until it is reconnected, in place of the
+ * conversation (the one empty state pattern): why, who fixes it, the fix
+ * when the reader can, and Show past messages when there are some.
+ */
+export function UnavailableState({ agent, hasHistory, onShowPast }: { agent: AppChatAgent; hasHistory: boolean; onShowPast: () => void }) {
+  const words = unavailableWords(agent);
+  if (!words) return null;
+  const Icon = ICONS.notConnected;
+  return (
+    <div className="flex min-h-full items-center justify-center animate-fadeIn">
+      <EmptyState
+        icon={<Icon />}
+        title={words.title}
+        description={words.description}
+        action={(words.action || hasHistory) ? (
+          <div className="flex flex-col items-center gap-2">
+            {words.action && <Button size="sm" href={words.action.href}>{words.action.label}</Button>}
+            {hasHistory && <Button variant="ghost" size="sm" onClick={onShowPast}>Show past messages</Button>}
+          </div>
+        ) : undefined}
+      />
+    </div>
+  );
+}
+
+/**
+ * The same can't-connect state while past messages show (read only): one
+ * row where the message box was, with the heading, the fix when the reader
+ * can, and Hide (back to the centered state). Still the only place that says it.
+ */
+export function UnavailableBar({ agent, onHide }: { agent: AppChatAgent; onHide: () => void }) {
+  const words = unavailableWords(agent);
+  if (!words) return null;
+  const Icon = ICONS.notConnected;
+  return (
+    <div role="status" className="flex flex-shrink-0 items-center gap-3 border-t border-white/[0.06] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 animate-fadeIn">
+      <Icon size={16} aria-hidden="true" className="flex-shrink-0 text-zinc-400" />
+      <p className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-200">{words.title}</p>
+      {words.action && <Button size="sm" href={words.action.href}>{words.action.label}</Button>}
+      <Button variant="ghost" size="sm" onClick={onHide}>Hide</Button>
     </div>
   );
 }

@@ -5,6 +5,8 @@ import { ArrowDown } from 'lucide-react';
 import { useRead } from '@/lib/query-cache';
 import { appChatThreadRead, useOpenQuestions } from '@/lib/reads';
 import { useAuth } from '@/lib/auth-context';
+import { useApp } from '@/lib/store';
+import { firstName } from '@/components/team/profile/format';
 import { workspaceApi } from '@/lib/agent-workspace';
 import {
   APP_CHAT_SEEN_EVERY_MS, groupChatMessages,
@@ -19,15 +21,17 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { IconButton } from '@/components/ui/IconButton';
 import { Composer, type ChatPrefill, type ComposerHandle } from './Composer';
 import { copyText } from './ChatMarkdown';
-import { AttachButton, AttachTray, ChatDropZone } from './Attachments';
+import { AttachInput, AttachTray, ChatDropZone } from './Attachments';
 import { addChatFiles, restoreChatFiles, takeChatFiles, trayStatus, useChatTray } from '@/lib/chat/app-files-client';
 import { itemKey, MessageGroup, quotable, type BubbleActions, type ThreadItem } from './MessageBubble';
 import { ensureHighlightStyles, highlightsSupported, rangesIn, ThreadSearch } from './ThreadSearch';
 import { SelectionQuote } from './SelectionQuote';
 import { useThreadScroll } from './useThreadScroll';
 import { useLiveRefs } from './useLiveRefs';
-import { AgentIntro, AppLine, DayLabel, NewDivider, ThreadSkeleton } from './ThreadPieces';
+import { AgentIntro, AppLine, DayLabel, NewDivider, ThreadSkeleton, UnavailableBar, UnavailableState } from './ThreadPieces';
+import { unavailableWords } from './chat-ui';
 import { ThreadWait } from './ThreadWait';
+import { NewTopicChip, TopicDivider, useNewTopic } from './Topics';
 import './chat.css';
 
 /**
@@ -39,13 +43,17 @@ import './chat.css';
  *
  * - Opening: with answers unread far up, at the first of them under a New
  *   divider (kept until the conversation is left); else at the bottom.
- * - Refs: records an answer names are pills in its words; nothing clicked
+ * - Refs: records an answer names are links in its words; nothing clicked
  *   here navigates away (a task opens beside the chat).
  * - Quotes: select words in a message to quote them (SelectionQuote), or
- *   Quote a whole message (hover bar, long press, Q on a focused message);
+ *   Quote a whole message (its hover row, long press, Q on a focused message);
  *   a sent quote jumps to its source and lights up the words.
  * - Search: Ctrl/Cmd+F while focus is in the conversation (ThreadSearch);
- *   pressing it again in the search field is the browser's own find.
+ *   pressing it again in the search field is the browser's own find. With
+ *   nothing typed it lists the topics (Jump to topic).
+ * - Topics (Topics.tsx): /new or New topic in the / menu starts one; its
+ *   divider sits in the thread; after a week of silence a quiet "New topic?"
+ *   waits above the message box.
  * - Keyboard: the message list is one tab stop; arrows move by message,
  *   Home and End to the oldest loaded and the newest, C copies, Q quotes,
  *   Enter or M reaches its actions, Escape returns to the message box.
@@ -57,7 +65,7 @@ import './chat.css';
 const NO_REFS: ReadonlyMap<string, Readonly<Record<string, AppChatRefItem>>> = new Map();
 const isFind = (event: React.KeyboardEvent | KeyboardEvent) => (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f';
 
-export function ChatThread({ agentId, agentHint, context, pageContext, onClearContext, prefill = null, onPrefillUsed, autoFocus = false, searchOpen = false, onSearchOpen, onSearchClose }: {
+export function ChatThread({ agentId, agentHint, context, pageContext, onClearContext, prefill = null, onPrefillUsed, autoFocus = false, searchOpen = false, onSearchOpen, onSearchClose, onScreen = true }: {
   agentId: string;
   /** The agent as the list already knows it, to paint the header and empty state before the thread loads. */
   agentHint?: AppChatAgent | null;
@@ -75,13 +83,21 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   /** Ctrl/Cmd+F asked for search; without it the thread opens its own. */
   onSearchOpen?: () => void;
   onSearchClose?: () => void;
+  /** False while the Ask panel is put away with its state kept (a task opened from it on a small screen): nothing is marked read or seen then. */
+  onScreen?: boolean;
 }) {
   const { teamMemberId } = useAuth();
-  const { data: thread, loading, failed, reload, settled } = useRead(appChatThreadRead(agentId));
+  const { team } = useApp();
+  const me = team.find((member) => member.id === teamMemberId);
+  const person = me ? firstName(me.name) : null;
+  // While the agent cannot answer until reconnected, its state changes refresh the thread too (see below).
+  const [watchAgent, setWatchAgent] = useState(false);
+  const { data: thread, loading, failed, reload, settled } = useRead(appChatThreadRead(agentId, watchAgent));
   const outbox = useOutbox(agentId);
   const agent = thread?.agent ?? agentHint ?? null;
   const agentName = agent?.name ?? null;
   const composer = useRef<ComposerHandle>(null);
+  const attachInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
 
   // ── What is loaded: the newest page (the shared read), older pages before it, or a far stretch on its own.
@@ -351,13 +367,13 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   const unread = !!newestAnswerAt && (!readAt || newestAnswerAt > readAt);
   useEffect(() => {
     // Only when something new is unread: marking read is itself a change live sync hears.
-    if (!loaded || windowed || document.visibilityState !== 'visible') return;
+    if (!loaded || windowed || !onScreen || document.visibilityState !== 'visible') return;
     if (unread) void markAppChatRead(agentId);
-  }, [agentId, loaded, unread, windowed]);
+  }, [agentId, loaded, unread, windowed, onScreen]);
   const unreadRef = useRef(unread);
   useLayoutEffect(() => { unreadRef.current = unread; }, [unread]);
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !onScreen) return;
     // On screen: a heartbeat kept out of live sync, so answers stay here instead of also going to the person's chat app.
     const visible = () => document.visibilityState === 'visible';
     if (visible() && !unreadRef.current) void markAppChatRead(agentId, true);
@@ -365,7 +381,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     const onVisible = () => { if (visible()) void markAppChatRead(agentId, true); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
-  }, [agentId, loaded]);
+  }, [agentId, loaded, onScreen]);
 
   // ── Working: the clock lives in ThreadWait; the thread hears only the kind.
   const [waitKind, setWaitKind] = useState<AppChatWait['kind'] | null>(null);
@@ -390,6 +406,11 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     return null;
   }, [items]);
   const tabbable = focusId && items.some((m) => m.id === focusId) ? focusId : newestSaved;
+  // The newest answer: on a touch screen its row (who, when, Copy, Quote) stays shown.
+  const newestAnswer = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].from === 'agent') return items[i].id;
+    return null;
+  }, [items]);
   const onListKey = (event: React.KeyboardEvent<HTMLOListElement>) => {
     const target = event.target as HTMLElement;
     if (!target.matches('[data-bubble]')) return;
@@ -424,6 +445,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   };
 
   // ── The composer.
+  const { canStart: canStartTopic, start: startTopic } = useNewTopic(agentId);
   const [composerRefs, setComposerRefs] = useState<AppChatRef[]>([]);
   const trayFiles = useChatTray(agentId);
   const trayState = trayStatus(trayFiles);
@@ -432,10 +454,27 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   const initialRef = useMemo<AppChatRef | null>(() => (context ? { ...context, agent_can_open: true } : null), [context]);
   const about = composerRefs.find((ref) => ref.kind === 'task' || ref.kind === 'project') ?? null;
 
+  // ── Can't connect (agent.unavailable): no message box, and the conversation gives way to why and who fixes it.
+  // Past messages show on request, or for a search; the agent's state is live, so it switches back on its own.
+  const down = agent ? unavailableWords(agent) : null;
+  const [pastFor, setPastFor] = useState<string | null>(null);
+  const showPast = pastFor === agentId;
+  const hideHistory = !!down && !showPast && !searching;
+  if (!!down !== watchAgent) setWatchAgent(!!down);
+  // Read once more so the cache entry carries the wider tables: from then on live sync brings the change.
+  useEffect(() => { if (watchAgent) reload(); }, [watchAgent, reload]);
+  // Shown again (Show past messages, or the agent is back): at the newest, as on opening; a search places itself.
+  const wasHidden = useRef(hideHistory);
+  useLayoutEffect(() => {
+    if (wasHidden.current && !hideHistory && !searching) scrollToBottom();
+    wasHidden.current = hideHistory;
+  }, [hideHistory, searching, scrollToBottom]);
+
   return (
-    <ChatDropZone agentId={agent?.id ?? null} agentName={agentName} className="relative flex h-full min-h-0 flex-col">
+    <ChatDropZone agentId={down ? null : agent?.id ?? null} agentName={agentName} className="relative flex h-full min-h-0 flex-col">
       <div
         ref={root}
+        data-chat-thread=""
         className="relative flex h-full min-h-0 flex-col"
         onKeyDown={(event) => {
           if (!isFind(event)) return;
@@ -454,15 +493,16 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
           role="log"
           aria-live="off"
           aria-label={agent ? `Conversation with ${agent.name}` : 'Conversation'}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2 pt-3 sm:px-5"
+          className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2 pt-3 sm:px-5 ${hideHistory ? 'hidden' : ''}`}
         >
           {loading && outbox.length === 0 && <ThreadSkeleton />}
           {failed && !thread && (
             <EmptyState variant="error" compact title="This conversation did not load" description="Check your connection and try again." onRetry={reload} />
           )}
-          {empty && agent && (
+          {empty && agent && !down && (
             <AgentIntro
               agent={agent}
+              person={person}
               examples={about ? [`What's the latest on "${about.name}"?`, ...(thread?.examples ?? [])] : thread?.examples ?? []}
               onPick={(text) => composer.current?.sendNow(text)}
             />
@@ -474,7 +514,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
           )}
           <ol
             ref={content}
-            className="space-y-3"
+            className="space-y-2"
             aria-label="Messages"
             onKeyDown={onListKey}
             onFocus={(event) => {
@@ -487,7 +527,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
                 {group.day && <DayLabel day={group.day} />}
                 {newId && group.messages[0]?.id === newId && <NewDivider />}
                 {group.from === 'app'
-                  ? <AppLine message={group.messages[0]} />
+                  ? group.messages[0].topic ? <TopicDivider message={group.messages[0]} agentName={agentName} /> : <AppLine message={group.messages[0]} />
                   : (
                     <MessageGroup
                       from={group.from}
@@ -499,12 +539,13 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
                       tabbable={group.messages.some((m) => m.id === tabbable) ? tabbable : null}
                       current={group.messages.some((m) => m.id === current) ? current : null}
                       flash={group.messages.some((m) => m.id === flash) ? flash : null}
+                      pinned={group.messages.some((m) => m.id === newestAnswer) ? newestAnswer : null}
                     />
                   )}
               </li>
             ))}
           </ol>
-          {!windowed && agent && (
+          {!windowed && agent && !down && (
             <ThreadWait agent={agent} items={items} workingUntil={thread?.working_until ?? null} onKind={setWaitKind} onRetry={retry} />
           )}
           {windowed && (
@@ -513,10 +554,15 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
             </div>
           )}
         </div>
+        {hideHistory && agent && (
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-5">
+            <UnavailableState agent={agent} hasHistory={items.length > 0 || hasMore} onShowPast={() => setPastFor(agentId)} />
+          </div>
+        )}
         <p className="sr-only" role="status" aria-live="polite">{announce}</p>
-        <SelectionQuote container={root} scroller={scroller} agentName={agentName ?? 'Agent'} onQuote={actions.addQuote} />
+        {!down && <SelectionQuote container={root} scroller={scroller} agentName={agentName ?? 'Agent'} onQuote={actions.addQuote} />}
 
-        {(farUp || unseen > 0) && (
+        {!hideHistory && (farUp || unseen > 0) && (
           <div className="pointer-events-none absolute right-4 sm:right-5" style={{ bottom: 'calc(var(--composer-height, 96px) + 12px)' }}>
             <span className="pointer-events-auto relative inline-flex rounded-full bg-surface-overlay shadow-[var(--shadow-overlay)] ring-1 ring-inset ring-white/[0.08]">
               <IconButton icon={<ArrowDown />} label={unseen > 0 ? `Jump to latest, ${unseen} new` : 'Jump to latest'} tooltipPosition="left" onClick={jumpToLatest} className="rounded-full" />
@@ -525,38 +571,49 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
           </div>
         )}
 
-        <Composer
-          ref={composer}
-          agent={agent}
-          memberId={teamMemberId}
-          away={waitKind === 'away' || items[items.length - 1]?.from === 'app'}
-          initialRef={initialRef}
-          pageRef={pageRef}
-          onClearContext={onClearContext}
-          prefill={prefill}
-          onPrefillUsed={onPrefillUsed}
-          onRefsChange={setComposerRefs}
-          onArrowUpEmpty={() => {
-            const bubbles = scroller.current?.querySelectorAll<HTMLElement>('[data-message-id]:not([data-pending]) [data-bubble]');
-            const last = bubbles?.[bubbles.length - 1];
-            if (!last) return;
-            last.focus();
-            last.scrollIntoView({ block: 'nearest' });
-          }}
-          autoFocus={autoFocus}
-          tray={<AttachTray agentId={agent?.id ?? null} />}
-          attach={<AttachButton agentId={agent?.id ?? null} />}
-          files={{ count: trayFiles.length, ready: trayState.ready, blocked: trayState.uploading || trayState.failed }}
-          onFiles={(files) => { if (agent) addChatFiles(agent.id, files, { pasted: true }); }}
-          onSend={({ text, refs, quotes }) => {
-            // Every file is uploaded (Send waits otherwise): they go with this message and leave the tray.
-            const attached = takeChatFiles(agentId);
-            if (!attached) return;
-            if (windowed) jumpToLatest();
-            sendAppChat(agentId, text, null, { refs, quotes, ...attached });
-            requestAnimationFrame(() => scrollToBottom(true));
-          }}
-        />
+        {down ? (
+          // Past messages, read only: the same state, folded to one row where the message box was.
+          !hideHistory && agent && (
+            <UnavailableBar agent={agent} onHide={() => { setPastFor(null); if (searching) closeSearch(); }} />
+          )
+        ) : (
+          <>
+            {!windowed && !loading && <NewTopicChip agentId={agentId} items={items} />}
+            <Composer
+              ref={composer}
+              onNewTopic={canStartTopic ? () => { if (windowed) jumpToLatest(); void startTopic(); requestAnimationFrame(() => scrollToBottom(true)); } : undefined}
+              agent={agent}
+              memberId={teamMemberId}
+              initialRef={initialRef}
+              pageRef={pageRef}
+              onClearContext={onClearContext}
+              prefill={prefill}
+              onPrefillUsed={onPrefillUsed}
+              onRefsChange={setComposerRefs}
+              onArrowUpEmpty={() => {
+                const bubbles = scroller.current?.querySelectorAll<HTMLElement>('[data-message-id]:not([data-pending]) [data-bubble]');
+                const last = bubbles?.[bubbles.length - 1];
+                if (!last) return;
+                last.focus();
+                last.scrollIntoView({ block: 'nearest' });
+              }}
+              autoFocus={autoFocus}
+              tray={<AttachTray agentId={agent?.id ?? null} />}
+              attach={<AttachInput ref={attachInput} agentId={agent?.id ?? null} />}
+              onAttach={agent ? () => attachInput.current?.click() : undefined}
+              files={{ count: trayFiles.length, ready: trayState.ready, blocked: trayState.uploading || trayState.failed }}
+              onFiles={(files) => { if (agent) addChatFiles(agent.id, files, { pasted: true }); }}
+              onSend={({ text, refs, quotes }) => {
+                // Every file is uploaded (Send waits otherwise): they go with this message and leave the tray.
+                const attached = takeChatFiles(agentId);
+                if (!attached) return;
+                if (windowed) jumpToLatest();
+                sendAppChat(agentId, text, null, { refs, quotes, ...attached });
+                requestAnimationFrame(() => scrollToBottom(true));
+              }}
+            />
+          </>
+        )}
       </div>
     </ChatDropZone>
   );

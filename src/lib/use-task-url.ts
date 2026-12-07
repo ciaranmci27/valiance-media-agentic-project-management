@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { closeTask, openTask, type RecordRef } from '@/lib/panels';
+import { closeTask, openTask, openTaskFromUrl, type RecordRef } from '@/lib/panels';
 
 /**
  * Opening a task from anywhere: the one record peek host in the shell
@@ -61,7 +61,7 @@ export function useTaskUrlSync(record: RecordRef | null, urlTask: string | null)
   // The URL moved: the peek follows.
   useEffect(() => {
     if (!inUrl) pushed.current = null;
-    if (inUrl) openTask(inUrl);
+    if (inUrl) openTaskFromUrl(inUrl);
     else closeTask();
   }, [inUrl]);
 

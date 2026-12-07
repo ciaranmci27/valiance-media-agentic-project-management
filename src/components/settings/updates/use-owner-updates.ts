@@ -5,7 +5,7 @@ import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import { UPDATE_FIXTURES } from './fixtures';
 import { shouldPoll, updateSignal, type UpdateSignal } from './update-phase';
-import { updatesRead, useDeployNow, useFixtureName, useUpdatesPoll } from './updates-data';
+import { updatesRead, useUpdateNow, useFixtureName, useUpdatesPoll } from './updates-data';
 
 /**
  * The update mark for the app's chrome (the sidebar, the Settings menu):
@@ -23,7 +23,7 @@ export function useOwnerUpdateSignal(): UpdateSignal | null {
   const fixture = isOwner && fixtureName ? UPDATE_FIXTURES[fixtureName] : undefined;
   const { data } = useRead(isOwner && !isDemoMode && !fixtureName ? updatesRead : null);
   const state = fixture ?? (isOwner && !isDemoMode ? data : undefined);
-  const now = useDeployNow(state?.run);
+  const now = useUpdateNow(state);
   useUpdatesPoll(!fixtureName && shouldPoll(state, now));
   return state?.role === 'install' ? updateSignal(state, now) : null;
 }

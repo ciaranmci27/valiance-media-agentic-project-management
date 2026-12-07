@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Activity, ArrowUpRight, Bell, Copy, FileText, FolderKanban, KeyRound, LayoutGrid, List, CalendarDays, Moon, PanelRight, Pencil,
-  Settings as SettingsIcon, Sun, Trash2, CheckCircle2, Clock, AlertTriangle,
+  Settings as SettingsIcon, Sun, Trash2, CheckCircle2, Clock, AlertTriangle, X,
 } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { MessageFiles } from '@/components/chat/Attachments';
@@ -21,6 +21,10 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { UnavailableBar, UnavailableState } from '@/components/chat/ThreadPieces';
+import { ChatHeaderMenu } from '@/components/chat/AgentChooser';
+import type { AppChatAgent } from '@/lib/chat/app-chat';
+import { openAsk } from '@/lib/chat/app-chat-client';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { toast } from '@/components/ui/Toast';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -678,10 +682,15 @@ function IconBlock() {
   );
 }
 
+/** A sample assistant for the chat's can't-connect state. */
+const DESIGN_CHAT_AGENT: AppChatAgent = {
+  id: 'design-agent', name: 'Ashley', avatar: null, avatar_tone: null, kind: 'assistant', role: 'Your assistant', state: 'offline', state_words: "Can't answer right now", budget: null,
+};
+
 function EmptyBlock() {
   const [retrying, setRetrying] = useState(false);
   return (
-    <Block title="Empty states" components="EmptyState" rule="Rule 5">
+    <Block title="Empty states" components="EmptyState, UnavailableState (chat)" rule="Rule 5">
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="glass-card rounded-xl">
           <EmptyState icon={<FileText />} title="No templates yet" description="Templates you save show up here." action={<Button size="sm">New template</Button>} />
@@ -699,7 +708,46 @@ function EmptyBlock() {
           />
         </div>
       </div>
+      {/* Chat with an agent that cannot answer until reconnected: in place of the conversation, no message box. */}
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <div className="glass-card rounded-xl">
+          <UnavailableState agent={{ ...DESIGN_CHAT_AGENT, unavailable: { reason: 'not_connected', fixer: 'you', fix_href: '/design' } }} hasHistory={false} onShowPast={() => {}} />
+        </div>
+        <div className="glass-card rounded-xl">
+          <UnavailableState agent={{ ...DESIGN_CHAT_AGENT, unavailable: { reason: 'key_lapsed', fixer: 'admin', fix_href: null } }} hasHistory onShowPast={() => toast('info', 'Past messages show, read only')} />
+        </div>
+      </div>
+      {/* The same state with past messages open (read only): folded to one row where the message box was. Still the only place it is said. */}
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <div className="glass-card overflow-hidden rounded-xl">
+          <UnavailableBar agent={{ ...DESIGN_CHAT_AGENT, unavailable: { reason: 'not_connected', fixer: 'you', fix_href: '/design' } }} onHide={() => toast('info', 'Back to the centered state')} />
+        </div>
+        <DesignChatHeader />
+      </div>
     </Block>
+  );
+}
+
+/** A conversation header: at most two buttons, More (Search, Open full screen, then the away setting as a check item) and Close. */
+function DesignChatHeader() {
+  const [away, setAway] = useState(true);
+  return (
+    <div className="glass-card flex items-center gap-3 rounded-xl px-4 py-3">
+      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">Conversation header</span>
+      <ChatHeaderMenu actions={[
+        { label: 'Search', onClick: () => toast('info', 'Search opens') },
+        { label: 'Open full screen', onClick: () => toast('info', 'Opens AI > Chats') },
+        {
+          label: 'Answers to Telegram when away',
+          description: 'After a minute away. Only the answer, never your message.',
+          icon: <ProviderLogo provider="telegram" size="sm" decorative />,
+          divider: true,
+          checked: away,
+          onClick: () => setAway((value) => !value),
+        },
+      ]} />
+      <IconButton icon={<X />} label="Close" tooltipPosition="bottom" onClick={() => {}} />
+    </div>
   );
 }
 
@@ -1031,25 +1079,31 @@ function FormBlock() {
   );
 }
 
-/** The chat patterns: the hover action bar, the long-press action sheet, the drag-to-close sheet, and what a message points at. */
+/** The chat patterns: the hover action bar, the long-press action sheet, the drag-to-close sheet, the chat docked beside the page, and what a message points at. */
 function ChatBlock() {
   const [sheet, setSheet] = useState(false);
   const [panel, setPanel] = useState(false);
   const actions = messageActions({ onCopy: () => toast('success', 'Message copied'), onQuote: () => toast('info', 'Quoted in the message box') });
   const text = 'The redirects are fixed on staging. Want me to open a task for the production switch?';
   return (
-    <Block title="Chat" components="HoverActions, ActionSheet, TaskPanelShell sheet, RefChip, RefCard" rule="Rules 21, 22 and 23">
+    <Block title="Chat" components="HoverActions, ActionSheet, TaskPanelShell sheet, AskDock, RefChip, RefCard" rule="Rules 21 to 24">
       <CardRow>
         <Card fill title="A message and its actions" icon={<ICONS.chats />}>
           <div className="space-y-4">
-            <div className="group/bubble flex items-center gap-2">
-              <div tabIndex={0} className="max-w-[80%] rounded-2xl rounded-bl-md bg-white/[0.05] px-3.5 py-2 text-sm text-zinc-200 ring-1 ring-inset ring-white/[0.07] outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{text}</div>
-              <HoverActions actions={actions} mine={false} />
+            <div className="group/msg flex flex-col">
+              <div tabIndex={0} className="rounded-md text-sm leading-relaxed text-zinc-200 outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{text}</div>
+              <div className="flex h-7 items-center gap-1.5 text-[11px] text-zinc-500 opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100">
+                <span className="font-medium text-zinc-400">Nova</span>
+                <span className="tabular-nums">2:14 PM</span>
+                <HoverActions actions={actions} />
+              </div>
             </div>
-            <p className="text-xs text-zinc-400">Hover or tab to the message for Copy and Quote. On a phone, press and hold it instead.</p>
+            <p className="text-xs text-zinc-400">Hover or tab to the message for who, when, Copy and Quote. On a phone, tap it, or press and hold for the sheet.</p>
+            <p className="text-xs text-zinc-400">From 1280px the chat docks beside the page: the page makes room, drag its left edge to resize. Narrower it opens over the page.</p>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={() => setSheet(true)}>Open the action sheet</Button>
               <Button size="sm" variant="secondary" onClick={() => setPanel(true)}>Open a sheet</Button>
+              <Button size="sm" variant="secondary" onClick={() => openAsk()}>Open the chat</Button>
             </div>
           </div>
         </Card>
@@ -1093,11 +1147,11 @@ function ChatFilesBlock() {
     { index: 3, kind: 'document', name: 'quarterly-hours-report-final.csv', mime_type: 'text/csv', size: 2048, url: null },
   ];
   return (
-    <Block title="Files in chat" components="AttachButton, AttachTray, ChatDropZone, MessageFiles, FilePreviewModal" rule="Rules 11 and 13">
+    <Block title="Files in chat" components="AttachInput, AttachTray, ChatDropZone, MessageFiles, FilePreviewModal" rule="Rules 11 and 13">
       <div className="glass-card space-y-3 rounded-xl p-4 lg:p-5">
         <MessageFiles messageId={null} files={files} mine />
         <p className="text-xs text-zinc-400">
-          Attach with the paperclip, paste an image, or drop files on the conversation (it says &quot;Drop to attach to Nova&quot;). Each file uploads as it is added, in a tray above the message box with Remove, and Retry when it failed; Send waits for them. SVG, HTML and HEIC are always downloads.
+          Attach a file from the message box&apos;s + menu, paste an image, or drop files on the conversation (it says &quot;Drop to attach to Nova&quot;). Each file uploads as it is added, in a tray above the message box with Remove, and Retry when it failed; Send waits for them. SVG, HTML and HEIC are always downloads.
         </p>
       </div>
     </Block>

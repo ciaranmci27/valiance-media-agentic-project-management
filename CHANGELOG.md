@@ -9,6 +9,22 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.102 (2026-12-07)
+
+### Added
+- **New topic** in a chat with an agent (the chat's More menu, or `/new`; "new topic" or `/new` in a personal DM on Telegram, Slack or Discord): a divider marks it, and the agent reads only what follows plus anything still open from before. History is never deleted, and search can jump to any topic. `POST` and `GET /api/v1/chat/app/conversations/{id}/topics`, with the MCP tools `start_app_chat_topic` and `list_app_chat_topics`.
+- On wide screens the chat docks beside the page and the page slides over to make room. With the chat open, a task opens on its own page instead of a second side view.
+- A chat with an agent that can't connect says why and how to fix it, in one place, instead of taking messages.
+
+### Changed
+- The chat reads like a modern chat: replies without bubbles, plain task links, details on hover, and one message box you can click anywhere in. Its header keeps two buttons, with New topic, Search, full screen and the Telegram away setting in its More menu.
+- Settings > Updates says how long an update usually takes, from this install's own recent updates (20 to 45 minutes before it has any), shows time so far and time left, and only says an update is stuck well past its usual time.
+- `npm run test:core` runs the suites side by side (`PM_TEST_JOBS` sets how many), runs every suite even after a failure, and names each one that failed. `npm run test:core -- test:<name>` reruns chosen suites. The full list is `test:core:suites`.
+- Side sheets share one width and a light dim, with no blur. A tooltip hides when its button is pressed.
+
+### Database
+- `20261210000000_chat_topics.sql`
+
 ## 2.0.101 (2026-12-07)
 
 ### Changed

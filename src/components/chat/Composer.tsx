@@ -1,20 +1,22 @@
 'use client';
 
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, AtSign } from 'lucide-react';
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ArrowUp, AtSign, Paperclip, Plus, Slash } from 'lucide-react';
 import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, type AppChatAgent, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
 import { chatMessageFrom, checkChatRefs, goneChatQuotes } from '@/lib/chat/app-chat-client';
 import {
-  DRAFT_SAVE_MS, addQuoteDraft, quoteDraftKey, arrowMove, clearDraft, draftKey, enterAction, readDraft, sendCheck, wholeMessageExcerpt, withoutTrigger, writeDraft,
+  DRAFT_SAVE_MS, addQuoteDraft, quoteDraftKey, arrowMove, clearDraft, draftKey, enterAction, isNewTopicCommand, readDraft, sendCheck, wholeMessageExcerpt, withoutTrigger, writeDraft,
   type AppChatQuoteDraft, type QuoteDraft, type SlashAction,
 } from '@/lib/chat/compose';
 import { Button } from '@/components/ui/Button';
-import { IconButton } from '@/components/ui/IconButton';
+import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
+import { fieldChrome } from '@/components/ui/inputs/_shared';
 import { Popover } from '@/components/ui/Popover';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { RefChip, RefPicker, SlashList, SuggestedChip } from './RefPicker';
 import { QuoteDrafts } from './QuoteDrafts';
+import { awayLine } from './chat-ui';
 import { CompositionWatcher, sameRef, useRefMenu } from './useRefMenu';
 
 /**
@@ -30,9 +32,17 @@ import { CompositionWatcher, sameRef, useRefMenu } from './useRefMenu';
  * field and Shift+Enter starts a line; on a touch screen Enter starts a line
  * and Send sends. Tab and the arrows at a field's edge move between fields.
  *
- * Files: `tray` renders above the box (the attachments tray), `attach` beside
- * it (the paperclip), and `onFiles` hears files pasted or dropped on the
- * composer; without it, both stay the browser's own. `files` says where the
+ * One rounded box: the text field on top, and a row inside it with + (Attach
+ * a file, Mention, Quick action), what the message is about (its chips and
+ * the page's Add chip), and Send on the right. The field grows with the text
+ * up to 176px. When the agent cannot answer now, one quiet line above the
+ * box says how it is (awayLine: Paused, On hold, Offline...), the only place
+ * the conversation says it.
+ *
+ * Files: `tray` renders above the box (the attachments tray), `attach` is the
+ * hidden file field and `onAttach` opens it (the + menu's Attach a file), and
+ * `onFiles` hears files pasted or dropped on the composer; without it, both
+ * stay the browser's own. `files` says where the
  * tray stands: a message may be files alone, and Send waits while any
  * upload runs or failed. A draft keeps only how many files there were,
  * never the files, and says so when it comes back without them.
@@ -89,13 +99,23 @@ const touchScreen = () => typeof window !== 'undefined' && !!window.matchMedia?.
 const QUOTE_UNDO_MS = 5000;
 
 const FULL_LINE = `Up to ${APP_CHAT_QUOTES_MAX} quotes per message`;
+/** Says what the box can do, so nothing else has to. */
+const PLACEHOLDER = 'Ask anything · @ to mention · / for actions';
+/** A phone has no room for the hints; the + menu offers both. */
+const SHORT_PLACEHOLDER = 'Ask anything';
+const NARROW = '(max-width: 479px)';
+const narrowSubscribe = (change: () => void) => {
+  const query = window.matchMedia(NARROW);
+  query.addEventListener('change', change);
+  return () => query.removeEventListener('change', change);
+};
+const isNarrow = () => window.matchMedia(NARROW).matches;
+const notNarrow = () => false;
 
 export const Composer = forwardRef<ComposerHandle, {
   agent: AppChatAgent | null;
   /** The signed-in person, for the draft's key. */
   memberId: string | null;
-  /** The thread already says the agent is away (the line under your message, or the app's own notice). */
-  away: boolean;
   /** Added with the next message from the start (the conversation was opened from it: Ask AI). */
   initialRef?: AppChatRef | null;
   /** The page on screen, offered as a dashed chip. */
@@ -113,13 +133,17 @@ export const Composer = forwardRef<ComposerHandle, {
   tray?: ReactNode;
   /** Files pasted or dropped on the composer. */
   onFiles?: (files: File[]) => void;
-  /** Beside the box: the paperclip. */
+  /** The hidden file field the + menu's Attach a file opens (onAttach). */
   attach?: ReactNode;
+  onAttach?: () => void;
   /** The tray now: files in it, how many are uploaded, and whether any is uploading or failed. */
   files?: { count: number; ready: number; blocked: boolean };
   /** ArrowUp in an empty box with no quotes: focus moves up into the conversation (its newest message). */
   onArrowUpEmpty?: () => void;
-}>(function Composer({ agent, memberId, away, initialRef = null, pageRef = null, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, files, onArrowUpEmpty }, handle) {
+  /** Starts a new topic (/new, or New topic in the / menu); left out while the topic is still empty, so /new does nothing. */
+  onNewTopic?: () => void;
+}>(function Composer({ agent, memberId, initialRef = null, pageRef = null, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, onAttach, files, onArrowUpEmpty, onNewTopic }, handle) {
+  const narrow = useSyncExternalStore(narrowSubscribe, isNarrow, notNarrow);
   const agentId = agent?.id ?? null;
   const key = memberId && agentId ? draftKey(memberId, agentId) : null;
   const [text, setText] = useState('');
@@ -233,7 +257,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const [caret, setCaret] = useState(0);
   const [composing, setComposing] = useState(false);
   const { anchor, mention, slash, triggerStart, menu, active, setActive, setDismissedAt, query, found, options, actions, count, full, menuWidth } = useRefMenu({
-    text, caret, composing, refs, agentId, box, holder,
+    text, caret, composing, refs, agentId, box, holder, newTopic: !!onNewTopic,
   });
 
   const place = (next: string, nextCaret: number) => {
@@ -257,6 +281,13 @@ export const Composer = forwardRef<ComposerHandle, {
   };
   const pickAction = (action: SlashAction) => {
     if (!slash) return;
+    if (action.id === 'new_topic') {
+      // Not words: the /word typed goes, and the topic starts.
+      const next = withoutTrigger(text, 0, caret);
+      place(next.text.replace(/^\s+/, ''), 0);
+      onNewTopic?.();
+      return;
+    }
     const about = refs.find((ref) => ref.kind === 'task' || ref.kind === 'project') ?? (action.wantsPage ? suggestion : null);
     if (action.wantsPage && suggestion && !refs.some((ref) => ref.kind === 'task' || ref.kind === 'project')) addRef(suggestion);
     const words = action.words(about ? `"${about.name}"` : null);
@@ -286,6 +317,15 @@ export const Composer = forwardRef<ComposerHandle, {
 
   const send = () => {
     if (!agent || files?.blocked) return;
+    // /new sent alone starts a new topic (with nothing said since the last one, nothing happens); it is never a message.
+    if (isNewTopicCommand(trimmed) && !quotes.length && !(files?.count ?? 0)) {
+      onNewTopic?.();
+      setText('');
+      setCaret(0);
+      if (key) clearDraft(storage(), key);
+      box.current?.focus();
+      return;
+    }
     if (!check.ok) {
       if (check.problem === 'quote_needs_reply') {
         setQuoteLine(check.words);
@@ -455,7 +495,22 @@ export const Composer = forwardRef<ComposerHandle, {
   };
   const syncCaret = () => { const el = box.current; if (el) setCaret(el.selectionStart ?? el.value.length); };
 
-  const quiet = agent && !away && agent.state !== 'ready' && agent.state !== 'working' ? agent.state_words : null;
+  // Paused, on hold, getting ready or offline: said once, here.
+  const quiet = !!agent && agent.state !== 'ready' && agent.state !== 'working';
+  const insertMention = () => {
+    const el = box.current;
+    const at = el?.selectionStart ?? text.length;
+    const needsSpace = at > 0 && !/\s/.test(text[at - 1] ?? '');
+    const insert = `${needsSpace ? ' ' : ''}@`;
+    place(text.slice(0, at) + insert + text.slice(at), at + insert.length);
+  };
+  const more: RowAction[] = [
+    ...(onAttach ? [{ label: 'Attach a file', icon: <Paperclip size={14} aria-hidden="true" className="text-zinc-400" />, onClick: onAttach }] : []),
+    ...(full ? [] : [{ label: 'Mention', icon: <AtSign size={14} aria-hidden="true" className="text-zinc-400" />, onClick: insertMention }]),
+    // A quick action starts the message: / goes first and its menu opens (what is written stays after the action's words).
+    ...(text.startsWith('/') ? [] : [{ label: 'Quick action', icon: <Slash size={14} aria-hidden="true" className="text-zinc-400" />, onClick: () => place(`/${text}`, 1) }]),
+  ];
+  const canSend = !(check.problem === 'empty' || tooLong || !agent || !!files?.blocked);
   const takeFiles = (list: FileList | null | undefined) => {
     const files = list ? [...list] : [];
     if (!onFiles || !files.length) return false;
@@ -507,13 +562,7 @@ export const Composer = forwardRef<ComposerHandle, {
         </p>
       )}
       {tray}
-      {(refs.length > 0 || suggestion || quiet) && (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5" aria-label="What your message is about">
-          {refs.map((ref) => <RefChip key={`${ref.kind}:${ref.id}`} item={ref} agentName={agent?.name ?? null} onRemove={() => removeRef(ref)} />)}
-          {suggestion && <SuggestedChip item={suggestion} onAdd={() => addRef(suggestion)} />}
-          {quiet && agent && <span className="text-xs text-zinc-400">{agent.name}: {quiet.toLowerCase()}. It gets your message when it&apos;s back.</span>}
-        </div>
-      )}
+      {quiet && agent && <p className="mb-2 px-1 text-xs text-zinc-400">{awayLine(agent)}</p>}
       <QuoteDrafts
         quotes={quotes}
         onNote={(index, note) => setQuotes((current) => current.map((quote, i) => (i === index ? { ...quote, note } : quote)))}
@@ -522,12 +571,24 @@ export const Composer = forwardRef<ComposerHandle, {
         fieldRef={(index, el) => { quoteFields.current[index] = el; }}
       />
       {quoteLine && <p className="mb-2 text-xs text-zinc-400" role="status">{quoteLine}</p>}
-      <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); send(); }}>
+      <form
+        className={`flex cursor-text flex-col ${fieldChrome(tooLong ? "too long" : undefined)} rounded-2xl!`}
+        onSubmit={(event) => { event.preventDefault(); send(); }}
+        // Any click on the box's empty space (beside the + or Send, the padding) puts the caret in the
+        // message, at the end; clicks on its controls and fields keep doing their own thing.
+        onClick={(event) => {
+          const field = box.current;
+          if (!field || (event.target as HTMLElement).closest('button, a, input, textarea, select, [role="button"], [role="menuitem"], [contenteditable="true"]')) return;
+          if (window.getSelection()?.toString()) return;
+          field.focus();
+          field.setSelectionRange(field.value.length, field.value.length);
+        }}
+      >
         {attach}
         <Textarea
           ref={box}
           aria-label={agent ? `Message ${agent.name}` : 'Message'}
-          placeholder={agent ? `Message ${agent.name}` : 'Message'}
+          placeholder={narrow ? SHORT_PLACEHOLDER : PLACEHOLDER}
           role="combobox"
           aria-expanded={!!menu}
           aria-controls={menu ? listId : undefined}
@@ -541,38 +602,31 @@ export const Composer = forwardRef<ComposerHandle, {
           rows={1}
           autoResize
           maxHeight={176}
-          className="min-w-0 flex-1"
-          // 16px on a phone, so Safari never zooms into the box.
-          // One line of placeholder, cut with an ellipsis (a long agent name on a phone).
-          inputClassName="max-sm:text-base placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap"
+          className="min-w-0 [&>p]:px-3.5 [&>p]:pb-1"
+          // The box draws the border; the field is bare inside it. 16px on a phone, so Safari never zooms into it.
+          // One line of placeholder, cut with an ellipsis on a narrow screen.
+          inputClassName="border-0! bg-transparent! ring-0! rounded-none! px-3.5! pt-3! pb-1! motion-safe:transition-[height] motion-safe:duration-150 max-sm:text-base placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap"
           error={tooLong ? (quotes.length ? `At most ${APP_CHAT_TEXT_MAX} characters with the replies to quotes` : `At most ${APP_CHAT_TEXT_MAX} characters`) : undefined}
         />
-        <IconButton
-          icon={<AtSign />}
-          label="Mention a task, project or person"
-          className="mb-0.5"
-          disabled={full}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
-            const el = box.current;
-            const at = el?.selectionStart ?? text.length;
-            const needsSpace = at > 0 && !/\s/.test(text[at - 1] ?? '');
-            const insert = `${needsSpace ? ' ' : ''}@`;
-            place(text.slice(0, at) + insert + text.slice(at), at + insert.length);
-          }}
-        />
-        <Button
-          type="submit"
-          variant="primary"
-          aria-label="Send"
-          disabled={check.problem === 'empty' || tooLong || !agent || !!files?.blocked}
-          className="h-9 w-9 flex-shrink-0 px-0!"
-          // Pressing Send never takes focus from the field, so a phone keeps its keyboard up between messages.
-          onPointerDown={(event) => event.preventDefault()}
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          <ArrowUp size={16} aria-hidden="true" />
-        </Button>
+        <div className="flex min-w-0 items-end gap-1.5 px-2 pb-2">
+          <RowActionsMenu actions={more} label="Add to your message" icon={<Plus size={16} aria-hidden="true" />} triggerClassName="flex-shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-0.5" aria-label="What your message is about">
+            {refs.map((ref) => <RefChip key={`${ref.kind}:${ref.id}`} item={ref} agentName={agent?.name ?? null} onRemove={() => removeRef(ref)} />)}
+            {suggestion && <SuggestedChip item={suggestion} onAdd={() => addRef(suggestion)} />}
+          </div>
+          <Button
+            type="submit"
+            variant="primary"
+            aria-label="Send"
+            disabled={!canSend}
+            className="h-8 w-8 flex-shrink-0 rounded-full! px-0! transition-[opacity,background-color,box-shadow] duration-200 ease-out"
+            // Pressing Send never takes focus from the field, so a phone keeps its keyboard up between messages.
+            onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            <ArrowUp size={16} aria-hidden="true" />
+          </Button>
+        </div>
       </form>
       <CompositionWatcher target={box} onChange={setComposing} onSelect={syncCaret} />
       <Popover

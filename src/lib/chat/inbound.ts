@@ -16,6 +16,7 @@ import { connectionKind, openCredentials, loadConnection } from './connections';
 import { chatAdapter, type ChatAdapter, type ChatCredentials, type ParsedInbound } from './providers';
 import { CHAT_WORDS, QUIET_WORDS } from './types';
 import { assistantMessagePayload, chatMessagePayload } from './messages';
+import { isNewTopicCommand, isNewTopicMessage, startTopic } from './topics';
 
 /**
  * A chat provider's request to /api/chat/inbound/{connection_id}, end to end:
@@ -380,6 +381,8 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
 
   const agent = await findPersonalAgent(service, member.id);
   if (!agent) return unrouted(known, CHAT_WORDS.noAssistant);
+  // /new or "new topic": a new topic with their assistant, on every channel.
+  if (isNewTopicMessage(parsed.text)) return newTopicFromChat(service, member.id, { id: agent.id, name: agent.name }, 'personal');
   const status = (await statesOf(service, [agent])).get(agent.id)!;
   const alert = alertOf(status);
   const fixer = alert ? await assistantFixer(service, agent.id, { id: member.id, role: member.role }) : 'admin';
@@ -423,6 +426,22 @@ async function handlePersonal(service: SupabaseClient, ctx: Ctx, parsed: Message
   await tellAdmins();
   await noticeOnce(service, { ...quiet, replyToId: id });
   return result;
+}
+
+/**
+ * /new (or "new topic", which Slack lets through) sent alone in a person's own DM: a new topic with that agent
+ * (lib/chat/topics.ts). The command itself is never recorded or passed on;
+ * the divider posted to this DM (and their other ones) is the answer. With
+ * nothing said since the current topic started, nothing happens at all.
+ */
+async function newTopicFromChat(service: SupabaseClient, memberId: string, agent: { id: string; name: string }, kind: 'personal' | 'company'): Promise<InboundResult> {
+  try {
+    const result = await startTopic(service, { memberId, agent, kind });
+    return done(result.started ? { status: 'topic_started', started_at: result.at } : { status: 'ignored', reason: 'topic_empty' });
+  } catch (error) {
+    if (error instanceof ApiError && (error.details as Record<string, unknown> | undefined)?.reason === 'migration_pending') return done({ status: 'ignored', reason: 'migration_pending' });
+    throw error;
+  }
 }
 
 // ── The company bot ───────────────────────────────────────────────────────
@@ -516,6 +535,8 @@ async function companyAgents(service: SupabaseClient, connectionId: string): Pro
 
 async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message, appUrl: string): Promise<InboundResult> {
   const { connection } = ctx;
+  // A channel is everyone's: /new there starts nothing, and is not passed on as a request or context.
+  if (!parsed.direct && isNewTopicCommand(parsed.text)) return done({ status: 'ignored', reason: 'new_topic_dm_only' });
   // Slack sends a channel mention twice (app_mention and message, each with
   // its own event id): the message itself is recorded once. This check saves
   // the work; when both arrive at once, the unique index on the provider
@@ -561,6 +582,10 @@ async function handleCompany(service: SupabaseClient, ctx: Ctx, parsed: Message,
   if (!modules.has('agents')) return unrouted({}, decision.kind === 'request' ? CHAT_WORDS.agentsOff : null);
 
   const sender = await senderOf(service, ctx, parsed);
+  // /new or "new topic" in a DM from a linked person: a new topic with the agent the DM goes to.
+  if (parsed.direct && isNewTopicMessage(parsed.text) && sender.person && decision.kind === 'request' && decision.agent) {
+    return newTopicFromChat(service, sender.person.id, { id: decision.agent.id, name: decision.agent.name }, 'company');
+  }
 
   // Context: recorded for the mapped agent so it knows what was said, never
   // a request. A stranger's keeps the provider id and no member.

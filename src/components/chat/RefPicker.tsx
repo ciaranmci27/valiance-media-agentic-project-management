@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Layers, Plus, X } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Layers, MessageSquarePlus, Plus, X } from 'lucide-react';
 import type { AppChatRef, AppChatRefItem, AppChatRefKind } from '@/lib/chat/app-chat';
 import type { SlashAction } from '@/lib/chat/compose';
 import { ICONS } from '@/lib/icons';
@@ -143,6 +143,7 @@ const SLASH_ICONS: Record<SlashAction['id'], ReactNode> = {
   create_task: <ICONS.task size={13} aria-hidden="true" />,
   reminder: <CalendarClock size={13} aria-hidden="true" />,
   next: <ICONS.needsYou size={13} aria-hidden="true" />,
+  new_topic: <MessageSquarePlus size={13} aria-hidden="true" />,
 };
 
 export function SlashList({ listId, actions, active, onPick, onHover }: {

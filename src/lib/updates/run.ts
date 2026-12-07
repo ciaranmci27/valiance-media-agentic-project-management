@@ -11,7 +11,7 @@
  */
 import { refPath, UPDATE_WORKFLOW_FILE } from './connection';
 import { GitHubError, repoPath, safeUrl, type GitHubClient } from './github';
-import type { ReleaseInfo, UpdateCheck, UpdateRun, UpdateStage } from './types';
+import type { ReleaseInfo, UpdateCheck, UpdateHistory, UpdateRun, UpdateStage } from './types';
 
 /** The checks workflow whose success on the head commit Apply requires. */
 export const CHECKS_WORKFLOW_PATH = '.github/workflows/core-checks.yml';
@@ -28,7 +28,7 @@ export const CHECKS_NEVER_RAN_MESSAGE = `The checks never started on the update.
 export const updateBranch = (version: string) => `update/${version}`;
 export const runTitle = (version: string) => `Update to v${version}`;
 
-interface RawRun {
+export interface RawRun {
   id: number;
   name?: string;
   path?: string;
@@ -37,6 +37,7 @@ interface RawRun {
   status?: string | null;
   conclusion?: string | null;
   html_url?: string;
+  head_branch?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -284,11 +285,16 @@ export interface DeriveRunOptions {
   now?: () => Date;
 }
 
-/** The newest workflow run for a version, newest first by creation. */
-async function latestRun(gh: GitHubClient, repo: string, titles: Set<string>): Promise<RawRun | null> {
-  const runs = await optional(async () => (await gh.request<{ workflow_runs?: RawRun[] }>(
+/** core-update.yml's newest runs (one read, shared through withGetMemo by everything that needs them). */
+async function updateRuns(gh: GitHubClient, repo: string): Promise<RawRun[]> {
+  return optional(async () => (await gh.request<{ workflow_runs?: RawRun[] }>(
     repoPath(repo, `/actions/workflows/${UPDATE_WORKFLOW_FILE}/runs?event=workflow_dispatch&per_page=50`),
   )).data?.workflow_runs ?? [], [] as RawRun[]);
+}
+
+/** The newest workflow run for a version, newest first by creation. */
+async function latestRun(gh: GitHubClient, repo: string, titles: Set<string>): Promise<RawRun | null> {
+  const runs = await updateRuns(gh, repo);
   return runs
     .filter((run) => titles.has(run.display_title ?? ''))
     .sort((a, b) => time(b.created_at) - time(a.created_at) || b.id - a.id)[0] ?? null;
@@ -388,6 +394,50 @@ export async function deriveRun(gh: GitHubClient, repo: string, version: string,
   if (onHead?.core !== 'passed' || checks.some((check) => check.state === 'running')) return { ...next, stage: 'preparing' };
   if (detail?.mergeable_state === 'blocked') return { ...next, stage: 'waiting_approval' };
   return { ...next, stage: 'ready' };
+}
+
+/** How many finished updates the usual duration is taken from, newest first. */
+export const HISTORY_SAMPLES = 5;
+/** A duration longer than this is a run left waiting (an approval, a re-run days later), not how long an update takes. */
+const HISTORY_MAX_MS = 6 * 60 * 60_000;
+
+/**
+ * How long this install's recent updates took, from Update now (the
+ * core-update run starting) to ready to apply (core-checks.yml first passing
+ * on that update's branch afterwards): the median of the newest
+ * HISTORY_SAMPLES. Null with no finished update to go by. Pure.
+ */
+export function historyFromRuns(updates: RawRun[], checks: RawRun[]): UpdateHistory | null {
+  const durations: number[] = [];
+  const finished = updates
+    .filter((run) => run.status === 'completed' && run.conclusion === 'success' && /^Update to v\d+\.\d+\.\d+$/.test(run.display_title ?? ''))
+    .sort((a, b) => time(b.created_at) - time(a.created_at));
+  for (const run of finished) {
+    const branch = updateBranch((run.display_title ?? '').slice('Update to v'.length));
+    const start = time(run.created_at);
+    const passed = checks
+      .filter((check) => check.head_branch === branch && check.status === 'completed' && check.conclusion === 'success' && time(check.created_at) >= start)
+      .sort((a, b) => time(a.created_at) - time(b.created_at))[0];
+    const duration = passed ? time(passed.updated_at) - start : 0;
+    if (start && duration > 0 && duration <= HISTORY_MAX_MS) durations.push(duration);
+    if (durations.length === HISTORY_SAMPLES) break;
+  }
+  if (!durations.length) return null;
+  const sorted = [...durations].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const usualMs = sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+  return { usualMs, samples: durations.length };
+}
+
+/** This install's update history, from the same core-update run list the run is read from, plus core-checks.yml's pull request runs. */
+export async function readUpdateHistory(gh: GitHubClient, repo: string): Promise<UpdateHistory | null> {
+  const [updates, checks] = await Promise.all([
+    updateRuns(gh, repo),
+    optional(async () => (await gh.request<{ workflow_runs?: RawRun[] }>(
+      repoPath(repo, `/actions/workflows/${CHECKS_WORKFLOW_PATH.split('/').pop()}/runs?event=pull_request&per_page=100`),
+    )).data?.workflow_runs ?? [], [] as RawRun[]),
+  ]);
+  return historyFromRuns(updates, checks);
 }
 
 /** Apply merges only a ready update with at least one check seen and every check passed. */

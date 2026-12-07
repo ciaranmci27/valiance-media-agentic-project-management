@@ -82,7 +82,7 @@ tag(1, 'record its own run', 'POST /agents/runs', 'PATCH /agents/runs/{id}', 'PO
 tag(1, 'ask a question', 'POST /questions', 'POST /approvals', 'POST /questions/{id}/answer', 'POST /questions/{id}/cancel');
 tag(1, 'handle a chat message', 'POST /chat/messages/{id}/claim', 'POST /chat/messages/{id}/extend', 'POST /chat/messages/{id}/release', 'POST /chat/messages/{id}/handled',
   'POST /chat/conversations/{id}/claim', 'POST /chat/conversations/{id}/extend', 'POST /chat/conversations/{id}/release', 'POST /chat/conversations/{id}/typing',
-  'POST /assistant/messages/{id}/handled', 'POST /chat/app/conversations/{id}/read');
+  'POST /assistant/messages/{id}/handled', 'POST /chat/app/conversations/{id}/read', 'POST /chat/app/conversations/{id}/topics');
 // Minting a pass to act for the person who just wrote to it (and dropping it) is how an agent answers
 // that person; its own checks (agents.act_for, a recent message) bound it, and every write made with it is gated.
 tag(1, 'act for the person who wrote to it', 'POST /delegations', 'DELETE /delegations/{id}');
@@ -213,7 +213,7 @@ const PEOPLE_ONLY = new Set([
   'DELETE /me/inboxes/{id}', 'DELETE /projects/{id}/email-addresses/{addressId}', 'DELETE /projects/{id}/email-domains/{domainId}',
   'DELETE /projects/{id}/email-senders/{senderId}', 'PATCH /chat/app/settings', 'PATCH /me/assistant', 'PATCH /projects/{id}/email-addresses/{addressId}',
   'POST /agents/{id}/autonomy/hint/dismiss', 'POST /agents/{id}/autonomy/request', 'POST /agents/{id}/restore', 'POST /agents/{id}/retire',
-  'POST /chat/app/conversations/{id}/read', 'POST /chat/app/messages', 'POST /chat/app/uploads', 'POST /inbox/inboxes/{id}/members/me',
+  'POST /chat/app/conversations/{id}/read', 'POST /chat/app/conversations/{id}/topics', 'POST /chat/app/messages', 'POST /chat/app/uploads', 'POST /inbox/inboxes/{id}/members/me',
   'POST /inbox/plan-items/{id}/accept', 'POST /inbox/plan-items/{id}/dismiss', 'POST /inbox/plan-items/{id}/restore', 'POST /inbox/plan-items/{id}/undo',
   'POST /inbox/plans/{id}/undo', 'POST /inbox/reply-points/{id}/resolve', 'POST /inbox/threads/{threadId}/add-all', 'POST /inbox/threads/{threadId}/agent-work',
   'POST /inbox/threads/{threadId}/agent-work/restore', 'POST /inbox/threads/{threadId}/answer', 'POST /inbox/threads/{threadId}/confirm-sender',

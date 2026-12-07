@@ -32,7 +32,7 @@ import type { PanelKind } from '@/lib/panels';
  */
 const SHEET_CLOSE_PX = 120;
 
-export function TaskPanelShell({ labelledBy, header, footer, after, onClose, sheet = false, kind = 'record', name, mode = 'overlay', children }: {
+export function TaskPanelShell({ labelledBy, header, footer, after, onClose, sheet = false, kind = 'record', name, mode = 'overlay', dockClassName = 'w-(--panel-width) flex-shrink-0', children }: {
   labelledBy: string;
   header: ReactNode;
   footer?: ReactNode;
@@ -42,6 +42,8 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
   kind?: PanelKind;
   name?: string;
   mode?: 'overlay' | 'docked';
+  /** The docked region's width: the side panel width by default; the docked Ask panel fills its resizable frame. */
+  dockClassName?: string;
   children: ReactNode;
 }) {
   const panel = usePanel({ kind, labelledBy, name, onClose, enabled: mode === 'overlay' });
@@ -104,7 +106,7 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
 
   if (mode === 'docked') {
     return (
-      <section role="complementary" aria-labelledby={labelledBy} className="flex h-full w-[480px] flex-shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-surface-raised">
+      <section role="complementary" aria-labelledby={labelledBy} className={`flex h-full ${dockClassName} flex-col overflow-hidden border-l border-white/[0.06] bg-surface-raised`}>
         {header}
         <div className="flex-1 overflow-y-auto">{children}</div>
         {footer}
@@ -115,7 +117,7 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
   if (!slot) return null;
 
   const asSheet = sheet && small;
-  const width = panel.paired && kind === 'chat' ? 'sm:w-[420px]' : 'sm:w-[480px]';
+  const width = panel.paired && kind === 'chat' ? 'sm:w-[420px]' : 'sm:w-(--panel-width)';
   const sheetFrame = asSheet && viewport ? { position: 'fixed' as const, left: 0, right: 0, top: viewport.top + 8, height: viewport.height - 8 } : undefined;
   const back = panel.back ? (
     <button
@@ -133,7 +135,7 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
     <>
       <div
         ref={dialogRef}
-        className={`relative flex w-full flex-col overflow-hidden bg-surface-raised shadow-2xl sm:border-l sm:border-white/[0.08] ${width} ${asSheet ? 'animate-sheetIn mt-2 rounded-t-2xl' : 'h-full animate-slideIn'}`}
+        className={`relative flex w-full flex-col overflow-hidden bg-surface-raised shadow-2xl sm:border-l sm:border-white/[0.08] ${width} ${asSheet ? 'animate-sheetIn mt-2 rounded-t-2xl' : 'h-full panel-in'}`}
         style={{ ...sheetFrame, ...(drag ? { transform: `translateY(${drag}px)`, transition: 'none' } : asSheet ? { transition: 'transform 0.2s ease-out' } : null) }}
       >
         {grab ? (
@@ -150,17 +152,6 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
       {after}
 
       <style jsx>{`
-        @keyframes slideIn {
-          from {
-            transform: translateX(100%);
-          }
-          to {
-            transform: translateX(0);
-          }
-        }
-        .animate-slideIn {
-          animation: slideIn 0.25s ease-out;
-        }
         @keyframes sheetIn {
           from {
             transform: translateY(100%);
@@ -173,7 +164,6 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
           animation: sheetIn 0.28s cubic-bezier(0.22, 1, 0.36, 1);
         }
         @media (prefers-reduced-motion: reduce) {
-          .animate-slideIn,
           .animate-sheetIn {
             animation: none;
           }

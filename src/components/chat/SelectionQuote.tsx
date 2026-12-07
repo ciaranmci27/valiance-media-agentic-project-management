@@ -4,23 +4,26 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Quote } from 'lucide-react';
 import { quoteExcerpt } from '@/lib/chat/plain-text';
 import type { AppChatQuoteDraft } from '@/lib/chat/compose';
+import { Tooltip } from '@/components/ui/Tooltip';
 
 /**
- * Select words in a message to quote them (DESIGN.md Rule 25): while the
+ * Select words in a message to quote them (Quote, DESIGN.md Rule 21): while the
  * selection lies inside one message's own words, a small Quote button (the
- * overlay surface, IconButton height, with its key, Q) floats just above the
- * end of it, inside the thread. Click it or press Q (no modifier, not typing
- * in a field): the words become a quote bubble above the message box, its
- * reply field focused. No button for a selection across two messages, inside
+ * overlay surface, solid on hover too, so it stays readable over the
+ * selection; IconButton height) grows in just above the end of it, inside
+ * the thread. Click it or press Q (no modifier, not typing in a field): the
+ * words become a quote bubble above the message box, its reply field
+ * focused. The key is named to screen readers (aria-keyshortcuts) and in the
+ * button's tooltip after a moment, never on the button itself. No button for a selection across two messages, inside
  * a quote block, on a line the app said or on a message still sending.
  *
  * The excerpt is what the person read, as the server compares it: a ref
- * pill counts as its words as written (data-plain), the Copy button of a
+ * link counts as its words as written (data-plain), the Copy button of a
  * code block and words only a screen reader hears are left out, and blocks
  * are kept apart by line breaks.
  */
 
-const BUTTON_W = 96;
+const BUTTON_W = 80;
 const BUTTON_H = 32;
 
 /** The quotable words of a selection in a message, as plain text (whitespace collapsed, cut at the excerpt limit). */
@@ -111,18 +114,22 @@ export function SelectionQuote({ container, scroller, agentName, onQuote }: {
 
   if (!spot) return null;
   return (
-    <button
-      type="button"
-      onMouseDown={(event) => event.preventDefault()}
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={quote}
-      aria-label="Quote the selected words (Q)"
-      className="animate-fadeIn absolute z-10 inline-flex h-8 items-center gap-1.5 rounded-lg bg-surface-overlay px-2.5 text-xs font-medium text-zinc-100 shadow-[var(--shadow-overlay)] ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-white/[0.1] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-      style={{ left: spot.left, top: spot.top }}
-    >
-      <Quote size={13} aria-hidden="true" className="text-zinc-400" />
-      Quote
-      <kbd className="font-sans text-[11px] text-zinc-400">Q</kbd>
-    </button>
+    <div className="chat-quote-in absolute z-10" style={{ left: spot.left, top: spot.top }}>
+      <Tooltip content={<span className="inline-flex items-center gap-2">Quote the selected words <kbd className="font-sans text-zinc-400">Q</kbd></span>} delay={700}>
+        <button
+          type="button"
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={quote}
+          aria-label="Quote the selected words"
+          aria-keyshortcuts="Q"
+          // The overlay surface stays under the hover tint, so the button never turns see-through over the selection.
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-surface-overlay px-2.5 text-xs font-medium text-zinc-100 shadow-[var(--shadow-overlay)] ring-1 ring-inset ring-white/[0.1] transition-colors hover:bg-[linear-gradient(rgba(var(--ink),0.07),rgba(var(--ink),0.07))] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        >
+          <Quote size={13} aria-hidden="true" className="text-zinc-400" />
+          Quote
+        </button>
+      </Tooltip>
+    </div>
   );
 }

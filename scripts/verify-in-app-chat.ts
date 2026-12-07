@@ -692,7 +692,8 @@ async function main() {
       compose.arrowMove('ArrowUp', { start: 0, end: 0, length: 5 }) === 'prev' && compose.arrowMove('ArrowUp', { start: 2, end: 2, length: 5 }) === null
       && compose.arrowMove('ArrowDown', { start: 5, end: 5, length: 5 }) === 'next' && compose.arrowMove('ArrowDown', { start: 0, end: 5, length: 5 }) === null
       && compose.arrowMove('ArrowUp', { start: 0, end: 0, length: 0 }) === 'prev');
-    check('collapse: an answer folds only past 480px', !compose.shouldCollapse(480) && compose.shouldCollapse(481) && compose.COLLAPSED_PX < compose.COLLAPSE_AT_PX);
+    check('collapse: an answer folds to 60% of the thread, never under 320px, and only when that hides more than 120px', compose.foldHeight(1000) === 600 && !compose.shouldCollapse(720, 1000) && compose.shouldCollapse(721, 1000)
+      && compose.foldHeight(400) === 320 && !compose.shouldCollapse(440, 400) && compose.shouldCollapse(441, 400));
     const memory = new Map<string, string>();
     const store = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => { memory.set(k, v); }, removeItem: (k: string) => { memory.delete(k); } };
     const dk = compose.draftKey('m1', 'a1');
@@ -747,6 +748,91 @@ async function main() {
       // The wait registered just before the send: without the wake it hears nothing until the first probe, 2 s later.
       && (heard.body?.data ?? []).length === 1 && heard.body?.meta?.wait?.waited_ms < 1800, { latency, heard: heard.body?.meta, count: heard.body?.data?.length });
     console.log(`in-app-chat: send to feed (long-poll) ${latency} ms`);
+
+    // ── Can't connect: no message box, why and who fixes it (agent.unavailable) ──
+    const { unavailableReason } = await import('../src/lib/chat/app-chat');
+    const { unavailableWords } = await import('../src/components/chat/chat-ui');
+    check('unavailable: broken no_key, key_lapsed and offline, and on hold with its host silent, are the three reasons',
+      unavailableReason({ state: 'broken', reason: 'no_key' }) === 'not_connected' && unavailableReason({ state: 'broken', reason: 'key_lapsed' }) === 'key_lapsed'
+      && unavailableReason({ state: 'broken', reason: 'offline' }) === 'not_reporting' && unavailableReason({ state: 'on_hold', reason: 'agent_paused', hostDown: true }) === 'not_reporting');
+    check('unavailable: messages that only wait keep it null (paused, on hold, budget used up even with its host silent, getting ready, working)',
+      [{ state: 'paused', reason: null }, { state: 'on_hold', reason: 'agent_paused' }, { state: 'on_hold', reason: 'paused_by_admin' }, { state: 'on_hold', reason: 'budget_used_up', hostDown: true },
+        { state: 'getting_ready', reason: null }, { state: 'working', reason: null }, undefined].every((status) => unavailableReason(status) === null));
+    const wordsFor = (kind: 'assistant' | 'company', unavailable: Loose) => unavailableWords({ name: 'Ashley', kind, unavailable });
+    const youFix = wordsFor('assistant', { reason: 'not_connected', fixer: 'you', fix_href: '/ai?tab=setup' });
+    const adminFix = wordsFor('assistant', { reason: 'key_lapsed', fixer: 'admin', fix_href: null });
+    check('unavailable words: a heading per reason; the fix and its button when the reader fixes it, else that the admin was told',
+      youFix?.title === "Ashley isn't connected" && youFix.description === 'Connect it in AI > Setup and it can start answering.' && youFix.action?.label === 'Open AI setup' && youFix.action.href === '/ai?tab=setup'
+      && adminFix?.title === "Ashley's key expired" && adminFix.description === "Your admin has been told. You can chat again once it's back." && adminFix.action === null
+      && wordsFor('company', { reason: 'not_reporting', fixer: 'admin', fix_href: null })?.title === 'Ashley stopped responding'
+      && wordsFor('company', { reason: 'not_reporting', fixer: 'you', fix_href: '/ai/agents/x' })?.action?.label === 'Open Ashley'
+      && !('footer' in youFix) && unavailableWords({ name: 'Ashley', kind: 'assistant', unavailable: null }) === null, { youFix, adminFix });
+
+    const companyAgent = async (name: string) => {
+      const id = (await s.q<{ id: string }>("INSERT INTO pm.team_members (name, email, role, created_at) VALUES ($1, $2, 'agent', now() - interval '2 hours') RETURNING id", [name, `${name.toLowerCase().replace(/\s+/g, '')}@example.com`]))[0].id;
+      await s.q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'agents.act_for', 'api', 'allow') ON CONFLICT DO NOTHING", [id]);
+      return id;
+    };
+    const addKey = async (memberId: string, state: 'live' | 'revoked') => {
+      const secret = `pk_live_${randomUUID().replace(/-/g, '')}`;
+      await s.q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, revoked_at)
+        VALUES ('Key', 'pk_live', $1, $2, $3, 'scoped', $4)`, [createHash('sha256').update(secret).digest('hex'), memberId, AGENT_SCOPES, state === 'revoked' ? new Date().toISOString() : null]);
+      return secret;
+    };
+    const ghost = await companyAgent('Ghost Bot');
+    const lapsed = await companyAgent('Lapsed Bot');
+    await addKey(lapsed, 'revoked');
+    const silent = await companyAgent('Silent Bot');
+    await addKey(silent, 'live');
+    await s.q("INSERT INTO pm.agent_health (member_id, container, reported_at, expected_interval_seconds) VALUES ($1, 'silent', now() - interval '1 day', 60)", [silent]);
+    // Paused Bot (on hold) with its host silent too: resuming alone will not bring it back.
+    await s.q("INSERT INTO pm.agent_health (member_id, container, reported_at, expected_interval_seconds) VALUES ($1, 'paused', now() - interval '1 day', 60) ON CONFLICT (member_id) DO UPDATE SET reported_at = now() - interval '1 day', expected_interval_seconds = 60", [s.paused]);
+    const listFor = async (apiKey: string) => {
+      const answer = await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', apiKey);
+      return new Map<string, Loose>((answer.body?.data?.chats ?? []).map((chat: Loose) => [chat.agent.id, chat.agent]));
+    };
+    const anaSees = await listFor(s.keys.ana);
+    check('unavailable (company, read by someone who does not manage it): never connected, key lapsed and stopped reporting, each with fixer admin and no link',
+      JSON.stringify(anaSees.get(ghost)?.unavailable) === JSON.stringify({ reason: 'not_connected', fixer: 'admin', fix_href: null })
+      && JSON.stringify(anaSees.get(lapsed)?.unavailable) === JSON.stringify({ reason: 'key_lapsed', fixer: 'admin', fix_href: null })
+      && JSON.stringify(anaSees.get(silent)?.unavailable) === JSON.stringify({ reason: 'not_reporting', fixer: 'admin', fix_href: null })
+      && anaSees.get(s.paused)?.unavailable?.reason === 'not_reporting',
+      { ghost: anaSees.get(ghost), lapsed: anaSees.get(lapsed), silent: anaSees.get(silent), paused: anaSees.get(s.paused) });
+    check('unavailable: agents that answer or only wait keep it null (ready, on hold with a live host)', anaSees.get(s.finance)?.unavailable === null
+      && anaSees.has(s.finance) && anaSees.get(s.nova)?.unavailable === null, { finance: anaSees.get(s.finance), nova: anaSees.get(s.nova) });
+    await s.q("UPDATE pm.agent_health SET reported_at = now() WHERE member_id = $1", [s.paused]);
+    const pausedLive = (await listFor(s.keys.ana)).get(s.paused);
+    check('unavailable: on hold with its host reporting is a wait (null), as before', pausedLive?.state === 'on_hold' && pausedLive?.unavailable === null, pausedLive);
+
+    // Someone who manages the agent (here an agent owner) fixes it on its page.
+    await s.q('INSERT INTO pm.agent_owners (agent_id, member_id) VALUES ($1, $2)', [ghost, s.ana]);
+    const owned = (await listFor(s.keys.ana)).get(ghost);
+    check('unavailable (company, read by its manager): fixer you, fixed on its page', JSON.stringify(owned?.unavailable) === JSON.stringify({ reason: 'not_connected', fixer: 'you', fix_href: `/ai/agents/${ghost}` }), owned);
+
+    // Ana's own assistant loses its key: her admin fixes it, and is told (the notification), so the words are true.
+    await s.q('UPDATE pm.api_keys SET revoked_at = now() WHERE team_member_id = $1', [s.nova]);
+    const novaDown = await thread(s.keys.ana, s.nova);
+    await sleep(200);
+    const told = await s.q("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_type = 'member' AND entity_id = $1", [s.nova]);
+    check('unavailable (own assistant, someone else administers it): key lapsed, fixer admin, and the admin is told',
+      JSON.stringify(novaDown.body?.data?.agent?.unavailable) === JSON.stringify({ reason: 'key_lapsed', fixer: 'admin', fix_href: null }) && told[0].n >= 1, { agent: novaDown.body?.data?.agent, told });
+    // A message sent anyway (over the API): the conversation's one can't-connect state already says why, so no app line joins the history.
+    const appLines = async () => (await thread(s.keys.ana, s.nova)).body?.data?.messages?.filter((m: Loose) => m.from === 'app').length ?? 0;
+    const linesBefore = await appLines();
+    const toDown = await send(s.keys.ana, { agent_id: s.nova, text: 'Are you there?' });
+    const linesAfter = await appLines();
+    check('unavailable: a message to an agent that cannot connect adds no "can\'t answer right now" line (notice null, no new app line)',
+      toDown.status === 201 && toDown.body?.data?.notice === null && linesAfter === linesBefore, { toDown: toDown.body, linesBefore, linesAfter });
+    // An Owner's own assistant, never connected: nobody else to tell, they fix it in AI > Setup.
+    const olivia = (await s.q<{ id: string }>("SELECT id FROM pm.team_members WHERE role = 'owner' LIMIT 1"))[0].id;
+    const oliviaKey = `pk_live_${randomUUID().replace(/-/g, '')}`;
+    await s.q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions) VALUES ('Key', 'pk_live', $1, $2, $3, 'scoped')`, [createHash('sha256').update(oliviaKey).digest('hex'), olivia, PERSON_SCOPES]);
+    await s.q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [olivia, PERSON_SCOPES]);
+    const oliviaAssistant = (await s.q<{ id: string }>("INSERT INTO pm.team_members (name, email, role, delegate_of, assistant_template, created_at) VALUES ('Ashley', 'ashley@example.com', 'agent', $1, 'personal-assistant', now() - interval '2 hours') RETURNING id", [olivia]))[0].id;
+    const oliviaSees = (await listFor(oliviaKey)).get(oliviaAssistant);
+    const { ASSISTANT_SERVICE_HREF } = await import('../src/lib/assistant');
+    check('unavailable (own assistant, the reader is the Owner): not connected, fixer you, fixed in AI > Setup',
+      JSON.stringify(oliviaSees?.unavailable) === JSON.stringify({ reason: 'not_connected', fixer: 'you', fix_href: ASSISTANT_SERVICE_HREF }), oliviaSees);
   } finally {
     await server.close();
     await db.close();

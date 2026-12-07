@@ -10,13 +10,14 @@ import { aiBudgetMonth } from '@/lib/ai-budgets';
 import { budgetWaitView } from '@/lib/ai-budgets-ui';
 import { useAuth } from '@/lib/auth-context';
 import { chatPresence } from './chat-ui';
-import { BUBBLE_AGENT, type ThreadItem } from './MessageBubble';
+import type { ThreadItem } from './MessageBubble';
 
 /**
- * Under your newest message, how it stands: the agent's typing bubble from
- * Send until the answer lands, or one plain line when it cannot answer now.
+ * Under your newest message, how it stands: the agent's typing dots from
+ * Send until the answer lands, a line when it could not answer, or Extend
+ * for a used-up AI budget. Away says nothing here: the composer says it once.
  * Owns the clock, so its ticks never redraw the thread; tells the thread
- * the kind (the composer's away hint, keeping the bottom in view).
+ * the kind (onKind), so it keeps the bottom in view as the row changes.
  */
 export function ThreadWait({ agent, items, workingUntil: until, onKind, onRetry }: {
   agent: AppChatAgent;
@@ -66,27 +67,20 @@ export function ThreadWait({ agent, items, workingUntil: until, onKind, onRetry 
   return leaving ? <TypingBubble agent={agent} claimed={false} leaving /> : null;
 }
 
-/** The agent's typing bubble: fades and grows in, and fades out when it goes. */
+/** The agent's typing dots beside its avatar, where its answer will start: fade and grow in, and fade out when they go. */
 function TypingBubble({ agent, claimed, leaving = false }: { agent: AppChatAgent; claimed: boolean; leaving?: boolean }) {
   return (
-    <div className={`${leaving ? 'chat-typing-out' : 'chat-typing-in'} mt-3 flex items-end gap-2`}>
+    <div className={`${leaving ? 'chat-typing-out' : 'chat-typing-in'} mt-2 flex items-center gap-3`}>
       <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" />
-      <div className={`inline-flex h-9 items-center gap-[5px] rounded-2xl rounded-bl-md px-3.5 ${BUBBLE_AGENT}`} aria-hidden="true">
-        <span className="chat-dot h-2 w-2 rounded-full bg-zinc-400" />
-        <span className="chat-dot h-2 w-2 rounded-full bg-zinc-400" />
-        <span className="chat-dot h-2 w-2 rounded-full bg-zinc-400" />
+      <div className="inline-flex h-7 items-center gap-[5px]" aria-hidden="true">
+        <span className="chat-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
+        <span className="chat-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
+        <span className="chat-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
       </div>
       <span className="sr-only" role="status" aria-live="polite">{leaving ? '' : claimed ? `${agent.name} is working on it` : `${agent.name} has your message`}</span>
     </div>
   );
 }
-
-const AWAY_WORDS: Record<Exclude<Extract<AppChatWait, { kind: 'away' }>['why'], 'budget'>, string> = {
-  paused: 'is paused right now',
-  on_hold: 'is on hold right now',
-  getting_ready: 'is getting ready',
-  offline: 'is offline right now',
-};
 
 function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatWait; onRetry: () => void }) {
   const viewerId = useAuth().teamMemberId || null;
@@ -100,10 +94,10 @@ function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatW
     );
   }
   if (wait.kind === 'away' && wait.why === 'budget') {
-    // This month's AI budget is used up: the server's line ("<Name> has been told."), and
-    // Extend for someone who may (a manager). Everyone can still write: it answers once extended.
-    // show_line false: the app's own line right above already says it, so Extend stands alone.
-    const view = budgetWaitView(wait.budget, viewerId, wait.show_line);
+    // This month's AI budget is used up: the line above the message box says so once (awayLine,
+    // with who was told), so this row is Extend alone, for someone who may (a manager).
+    // Everyone can still write: it answers once extended.
+    const view = budgetWaitView(wait.budget, viewerId, false);
     if (!view.line && !view.extend) return null;
     return (
       <div className="animate-fadeIn mt-3 flex flex-wrap items-center gap-2" role="status">
@@ -115,15 +109,7 @@ function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatW
       </div>
     );
   }
-  if (wait.kind === 'away') {
-    return (
-      <div className="animate-fadeIn mt-3 flex items-center gap-2" role="status">
-        <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" {...chatPresence(agent)} />
-        <p className="min-w-0 text-xs leading-relaxed text-zinc-400">
-          {agent.name} {AWAY_WORDS[wait.why]}. It will answer when it&apos;s back.
-        </p>
-      </div>
-    );
-  }
+  // Away: the line above the message box says it once (Composer); nothing here repeats it.
+  if (wait.kind === 'away') return null;
   return <TypingBubble agent={agent} claimed={wait.claimed} />;
 }

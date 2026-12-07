@@ -1,8 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Maximize2, Search } from 'lucide-react';
+import type { RowAction } from '@/components/ui/RowActionsMenu';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -12,7 +14,9 @@ import { appChatsRead } from '@/lib/reads';
 import type { AppChatContext } from '@/lib/chat/app-chat';
 import { OPEN_ASK_EVENT, type OpenAskDetail } from '@/lib/chat/app-chat-client';
 import { isAskShortcut } from '@/lib/chat/app-chat';
-import { taskIdFromHref } from '@/lib/panels';
+import {
+  ASK_DOCK_DEFAULT, ASK_DOCK_MAX, ASK_DOCK_MIN, ASK_DOCK_PX, askDockKeyWidth, clampAskDock, parseAskDock, setAskTaskRoute, taskIdFromHref,
+} from '@/lib/panels';
 import { taskPath } from '@/lib/task-path';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { closeTopPanel } from '@/components/ui/panel-stack';
@@ -20,8 +24,9 @@ import { PanelHeader } from '@/components/ui/PanelHeader';
 import { IconButton } from '@/components/ui/IconButton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ICONS } from '@/lib/icons';
-import { AgentChooser, AgentSwitcher } from './AgentChooser';
+import { AgentChooser, AgentSwitcher, ChatHeaderMenu, useAwayAction } from './AgentChooser';
 import { ChatThread } from './ChatThread';
+import { useNewTopicAction } from './Topics';
 import type { ChatPrefill } from './Composer';
 
 /** The agent last talked to, per browser (AI > Chats opens it on a wide screen). */
@@ -37,21 +42,57 @@ const writeLast = (id: string) => {
 /** A Mac (Cmd+J) or not (Alt+J). */
 export const isMacPlatform = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
+/** The page on screen, with its query (where Exit full screen comes back to). */
+const currentPath = () => `${window.location.pathname}${window.location.search}`;
+
+/** Whether a media query matches, live. */
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [query]);
+  return matches;
+}
+/** Under 640px, where the Ask panel is a full-height sheet. */
+const PHONE_QUERY = '(max-width: 639px)';
+/** From 1280px, where the Ask panel docks beside the page. */
+const DOCK_QUERY = `(min-width: ${ASK_DOCK_PX}px)`;
+
+/** Whether the panel was open and how wide it is docked, per browser (a reload on a wide screen reopens it docked). */
+const DOCK_KEY = 'pm.ask.dock';
+const readDock = () => { try { return parseAskDock(window.localStorage.getItem(DOCK_KEY)); } catch { return parseAskDock(null); } };
+const writeDock = (patch: { open?: boolean; width?: number }) => {
+  try { window.localStorage.setItem(DOCK_KEY, JSON.stringify({ ...readDock(), ...patch })); } catch { /* private mode */ }
+};
+
+/** Where the panel shows: docked beside the page, over it, or put away with its state kept. */
+type AskMode = 'docked' | 'overlay' | 'parked';
+
 /** Whether the Ask panel is open, for the Ask button's unread dot. */
 export const ASK_STATE_EVENT = 'pm:ask-state';
 
 /**
- * The Ask panel: in-app chat over whatever page is open, the one side panel
- * (TaskPanelShell, full screen under 640px). Opened by the sidebar's Ask
+ * The Ask panel: in-app chat beside whatever page is open. From 1280px it is
+ * docked: the page gives up its width (no backdrop, the page stays usable),
+ * resizable from 360 to 640px, and it stays open across pages and reloads.
+ * Narrower it is the one side panel over the page (TaskPanelShell, full
+ * screen under 640px). Opened by the sidebar's Ask
  * button, Cmd+J (Alt+J off a Mac), or a task's Ask AI (openAsk). With no
  * conversation this session, and from Ask AI, it opens on the agent chooser;
- * otherwise on the conversation, whose title is the agent with Switch (back
- * to the chooser). Opened from a task or project it carries "About: <name>"
- * (removable) with the next message. "Open full chat" goes to AI > Chats.
- * Mounted once in the app shell. It is a 'chat' panel in the panel stack:
- * a record opened from it (or the task it was opened from) shows beside it
- * from 1024px, or over it with a back control narrower; opening something
- * never closes it. With it open, Cmd+J (Alt+J) moves focus to its message
+ * otherwise on the conversation, whose title is the agent's name as the
+ * switcher (back to the chooser). Opened from a task or project it carries "About: <name>"
+ * (removable) with the next message. The header holds two buttons: More
+ * (Search, Open full screen: AI > Chats) and Close.
+ * Mounted once in the app shell, so moving between pages never remounts it;
+ * its page context follows the page. While it shows, a task opens as its own
+ * page (/tasks/<id>) beside the chat, never as a second side panel; under
+ * 1280px that also puts the chat away with its state kept (thread, scroll,
+ * draft), so reopening is instant. Overlay, it is a 'chat' panel in the panel
+ * stack. With it open, Cmd+J (Alt+J) moves focus to its message
  * box, and pressed again from there closes it.
  */
 export function AskHost() {
@@ -68,6 +109,17 @@ export function AskHost() {
   const [pageContext, setPageContext] = useState<AppChatContext | null>(null);
   // Words to put in the box (openAsk's text): used once, by the conversation that opens next.
   const [prefill, setPrefill] = useState<ChatPrefill | null>(null);
+  // Put away after a task opened from it on a small screen: still mounted, so it reopens exactly where it was.
+  const [parked, setParked] = useState(false);
+  // Reopened by a reload (docked): no slide in and no focus taken from the page.
+  const [restored, setRestored] = useState(false);
+  const wide = useMedia(DOCK_QUERY);
+  const [dockWidth, setDockWidth] = useState(ASK_DOCK_DEFAULT);
+  const router = useRouter();
+  const onChatsPage = pathname.startsWith('/ai/chat');
+  // The page the panel last took its context from: moving to another page updates it.
+  const routeKey = `${pathname}?${searchParams.toString()}`;
+  const contextFrom = useRef<string | null>(null);
 
   /** What the page on screen is about: the open task, else the project. */
   const routeContext = useCallback((): AppChatContext | null => {
@@ -82,8 +134,12 @@ export function AskHost() {
     return project ? { kind: 'project', id: project.id, name: project.name, path: `/projects/${project.id}` } : null;
   }, [pathname, searchParams, allTasks, getProject]);
 
-  const show = useCallback((detail: OpenAskDetail = {}) => {
+  const show = useCallback((detail: OpenAskDetail = {}, fromReload = false) => {
     if (!enabled) return;
+    contextFrom.current = routeKey;
+    setRestored(fromReload);
+    setParked(false);
+    writeDock({ open: true });
     // Opened from a task or project (Ask AI): it is already added. Otherwise the page on screen is offered.
     const given = detail.context;
     const task = given?.kind === 'task' ? allTasks.find((t) => t.id === given.id) : null;
@@ -103,7 +159,49 @@ export function AskHost() {
       setChoosing(!session);
     }
     setOpen(true);
-  }, [enabled, routeContext, allTasks]);
+  }, [enabled, routeContext, allTasks, routeKey]);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setParked(false);
+    setPrefill(null);
+    writeDock({ open: false });
+  }, []);
+
+  // Once per load: the remembered width, and the panel reopened docked if it was open (wide screens only).
+  const restoreDone = useRef(false);
+  useEffect(() => {
+    if (!enabled || restoreDone.current) return;
+    restoreDone.current = true;
+    const saved = readDock();
+    setDockWidth(saved.width);
+    if (saved.open && window.matchMedia(DOCK_QUERY).matches && !window.location.pathname.startsWith('/ai/chat')) show({}, true);
+  }, [enabled, show]);
+
+  // Another page: the chat's page context follows it ("about this page").
+  useEffect(() => {
+    if (!open || contextFrom.current === routeKey) return;
+    contextFrom.current = routeKey;
+    setPageContext(routeContext());
+  }, [open, routeKey, routeContext]);
+
+  // While it shows, a task opens as its page beside the chat; on a small screen the chat steps aside, state kept.
+  const showing = open && !onChatsPage;
+  useEffect(() => {
+    if (!showing) return;
+    return setAskTaskRoute((taskId, fromUrl) => {
+      const href = `/tasks/${taskId}`;
+      if (fromUrl) router.replace(href);
+      else router.push(href);
+      if (!window.matchMedia(DOCK_QUERY).matches) { setOpen(false); setParked(true); }
+    }, { takeOpen: wide });
+  }, [showing, wide, router]);
+
+  const resize = useCallback((width: number) => {
+    const next = clampAskDock(width);
+    setDockWidth(next);
+    writeDock({ width: next });
+  }, []);
 
   useEffect(() => {
     const onOpen = (event: Event) => show((event as CustomEvent<OpenAskDetail>).detail ?? {});
@@ -113,21 +211,27 @@ export function AskHost() {
       event.preventDefault();
       if (!open) { show(); return; }
       // Open: focus the message box, unless focus is already in the chat.
-      const slot = document.querySelector<HTMLElement>('[data-panel-slot="chat"]');
-      if (!slot || slot.contains(document.activeElement)) { setOpen(false); return; }
+      const slot = document.querySelector<HTMLElement>('[data-ask-dock], [data-panel-slot="chat"]');
+      if (!slot || slot.contains(document.activeElement)) { close(); return; }
       if (slot.closest('[inert]') || slot.hasAttribute('inert')) closeTopPanel();
       requestAnimationFrame(() => slot.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus());
     };
     window.addEventListener(OPEN_ASK_EVENT, onOpen);
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener(OPEN_ASK_EVENT, onOpen); window.removeEventListener('keydown', onKey); };
-  }, [show, enabled, open, pathname]);
+  }, [show, close, enabled, open, pathname]);
 
   useEffect(() => { window.dispatchEvent(new CustomEvent(ASK_STATE_EVENT, { detail: { open } })); }, [open]);
 
-  if (!open) return null;
+  if (!enabled || (!open && !parked)) return null;
+  // On AI > Chats the page is the chat: the panel stays put away there.
+  const mode: AskMode = !open || onChatsPage ? 'parked' : wide ? 'docked' : 'overlay';
   return (
     <AskPanel
+      mode={mode}
+      dockWidth={dockWidth}
+      onResize={resize}
+      restored={restored}
       agentId={agentId}
       choosing={choosing}
       onChoose={() => setChoosing(true)}
@@ -137,12 +241,12 @@ export function AskHost() {
       onClearContext={() => setContext(null)}
       prefill={prefill}
       onPrefillUsed={() => setPrefill(null)}
-      onClose={() => { setOpen(false); setPrefill(null); }}
+      onClose={close}
     />
   );
 }
 
-function AskPanel({ agentId, choosing, onChoose, onAgent, context, pageContext, onClearContext, prefill, onPrefillUsed, onClose }: {
+function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onChoose, onAgent, context, pageContext, onClearContext, prefill, onPrefillUsed, onClose }: {
   agentId: string | null;
   choosing: boolean;
   onChoose: () => void;
@@ -153,6 +257,10 @@ function AskPanel({ agentId, choosing, onChoose, onAgent, context, pageContext, 
   prefill: ChatPrefill | null;
   onPrefillUsed: () => void;
   onClose: () => void;
+  mode: AskMode;
+  dockWidth: number;
+  onResize: (width: number) => void;
+  restored: boolean;
 }) {
   const router = useRouter();
   const { data: chats, loading, failed, reload } = useRead(appChatsRead(false));
@@ -170,83 +278,267 @@ function AskPanel({ agentId, choosing, onChoose, onAgent, context, pageContext, 
   // Search belongs to one conversation: switching closes it.
   const [searchFor, setSearchFor] = useState<string | null>(null);
   const searching = !showChooser && !!chosen && searchFor === chosen;
+  // On a phone the sheet already fills the screen: no Open full screen there.
+  const phone = useMedia(PHONE_QUERY);
+  const away = useAwayAction();
+  // The header's More menu (at most two buttons: More and Close). Ctrl/Cmd+F still opens search from the conversation.
+  const newTopic = useNewTopicAction(showChooser ? null : chosen, !!hint?.unavailable);
+  const moreActions: RowAction[] = chosen ? [
+    ...(newTopic ? [newTopic] : []),
+    { label: searching ? 'Close search' : 'Search', icon: <Search size={14} aria-hidden="true" className="text-zinc-400" />, onClick: () => setSearchFor(searching ? null : chosen) },
+    ...(phone ? [] : [{
+      label: 'Open full screen',
+      icon: <Maximize2 size={14} aria-hidden="true" className="text-zinc-400" />,
+      // Exit full screen on AI > Chats brings it back here, over the page it was opened from.
+      onClick: () => { onClose(); router.push(`/ai/chat?agent=${chosen}&from=${encodeURIComponent(currentPath())}`); },
+    }]),
+    ...(away ? [away] : []),
+  ] : [];
+
+  const header = (
+    <div className="border-b border-white/[0.06]">
+      <PanelHeader
+        id={headingId}
+        title={showChooser ? 'Who do you want to ask?' : <AgentSwitcher agent={hint} headingId={headingId} onSwitch={onChoose} othersUnread={othersUnread} />}
+        actions={(
+          <>
+            {showChooser && chosen && (
+              <IconButton icon={<ArrowLeft />} label={`Back to ${hint?.name ?? 'the conversation'}`} tooltipPosition="bottom" onClick={() => onAgent(chosen)} />
+            )}
+            {!showChooser && chosen && <ChatHeaderMenu actions={moreActions} />}
+          </>
+        )}
+        onClose={onClose}
+      />
+    </div>
+  );
+
+  // The conversation renders into one element that moves between the docked
+  // frame, the overlay and nowhere (put away), so switching never remounts it:
+  // the thread, its scroll, the draft and quotes all stay.
+  const [bodyEl] = useState(() => {
+    const el = document.createElement('div');
+    el.style.display = 'contents';
+    return el;
+  });
+  const scrolls = useRef(new Map<Element, number>());
+  useEffect(() => {
+    const remember = (event: Event) => { if (event.target instanceof Element) scrolls.current.set(event.target, event.target.scrollTop); };
+    bodyEl.addEventListener('scroll', remember, true);
+    return () => bodyEl.removeEventListener('scroll', remember, true);
+  }, [bodyEl]);
+  // Shown in a frame again: the scroll where it was.
+  const placeBody = useCallback((slot: HTMLDivElement | null) => {
+    if (!slot) return;
+    slot.appendChild(bodyEl);
+    for (const [el, top] of scrolls.current) if (el.isConnected) el.scrollTop = top;
+  }, [bodyEl]);
+  // Coming back from put away: the message box takes focus.
+  const wasParked = useRef(mode === 'parked');
+  useEffect(() => {
+    const back = wasParked.current && mode !== 'parked';
+    wasParked.current = mode === 'parked';
+    if (!back) return;
+    const frame = requestAnimationFrame(() => bodyEl.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [mode, bodyEl]);
+
+  const content = (
+    <>
+    {!showChooser && chosen ? (
+      <ChatThread
+        key={chosen}
+        agentId={chosen}
+        agentHint={hint}
+        context={context}
+        pageContext={pageContext}
+        onClearContext={onClearContext}
+        prefill={prefill}
+        onPrefillUsed={onPrefillUsed}
+        searchOpen={searching}
+        onSearchOpen={() => setSearchFor(chosen)}
+        onSearchClose={() => setSearchFor(null)}
+        autoFocus={!restored}
+        onScreen={mode !== 'parked'}
+      />
+    ) : loading && !chats ? (
+      <div className="space-y-1 p-3" aria-hidden="true">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="flex items-center gap-3 px-2 py-2.5">
+            <div className="h-10 w-10 animate-pulse rounded-full bg-white/[0.06]" />
+            <div className="flex-1 space-y-1.5">
+              <div className="h-3.5 w-28 animate-pulse rounded bg-white/[0.06]" />
+              <div className="h-3 w-40 animate-pulse rounded bg-white/[0.05]" />
+            </div>
+          </div>
+        ))}
+      </div>
+    ) : failed && !chats ? (
+      <EmptyState variant="error" title="Your chats did not load" description="Check your connection and try again." onRetry={reload} className="m-5" />
+    ) : list.length === 0 ? (
+      <EmptyState
+        icon={<ICONS.agent />}
+        title="No AI to ask yet"
+        description="Once you have an assistant, or a company agent is shared with you, you can ask it here."
+        className="m-5"
+      />
+    ) : (
+      <AgentChooser chats={list} selected={agentId} context={context} onClearContext={onClearContext} onPick={onAgent} />
+    )}
+    </>
+  );
 
   return (
-    <TaskPanelShell
-      labelledBy={headingId}
-      onClose={onClose}
-      kind="chat"
-      name={showChooser ? 'Who do you want to ask?' : `Chat with ${hint?.name ?? 'AI'}`}
-      sheet
-      header={(
-        <div className="border-b border-white/[0.06]">
-          <PanelHeader
-            id={headingId}
-            title={showChooser ? 'Who do you want to ask?' : <AgentSwitcher agent={hint} headingId={headingId} onSwitch={onChoose} othersUnread={othersUnread} />}
-            actions={(
-              <>
-                {showChooser && chosen && (
-                  <IconButton icon={<ArrowLeft />} label={`Back to ${hint?.name ?? 'the conversation'}`} tooltipPosition="bottom" onClick={() => onAgent(chosen)} />
-                )}
-                {!showChooser && chosen && (
-                  <IconButton icon={<Search />} label="Search this conversation" tooltipPosition="bottom" active={searching} onClick={() => setSearchFor(searching ? null : chosen)} />
-                )}
-                {!showChooser && chosen && (
-                  <IconButton
-                    icon={<Maximize2 />}
-                    // On a phone the sheet already fills the screen.
-                    className="max-sm:hidden"
-                    label="Open full chat"
-                    tooltipPosition="bottom"
-                    onClick={() => { onClose(); router.push(`/ai/chat?agent=${chosen}`); }}
-                  />
-                )}
-              </>
-            )}
-            onClose={onClose}
-          />
-        </div>
+    <>
+      {createPortal(content, bodyEl)}
+      {mode === 'docked' && (
+        <AskDock width={dockWidth} onResize={onResize} onClose={onClose} animate={!restored}>
+          <TaskPanelShell labelledBy={headingId} onClose={onClose} mode="docked" dockClassName="w-full" header={header}>
+            <div ref={placeBody} className="contents" />
+          </TaskPanelShell>
+        </AskDock>
       )}
+      {mode === 'overlay' && (
+        <TaskPanelShell
+          labelledBy={headingId}
+          onClose={onClose}
+          kind="chat"
+          name={showChooser ? 'Who do you want to ask?' : `Chat with ${hint?.name ?? 'AI'}`}
+          sheet
+          header={header}
+        >
+          <div ref={placeBody} className="contents" />
+        </TaskPanelShell>
+      )}
+    </>
+  );
+}
+
+/**
+ * The frame of the docked Ask panel (1280px and up): fixed to the right
+ * edge, above the page's own bars and below panels and dialogs. While it is
+ * mounted the page's main column gives up its width (`--ask-dock` on
+ * <html>), easing over in step with the panel's slide. A thin
+ * handle on its left edge resizes it (drag, or Left and Right on the focused
+ * handle; double-click resets it); the page takes the new room when the drag
+ * ends. Escape closes it
+ * only while focus is inside; closing gives focus back to what opened it.
+ */
+function AskDock({ width, onResize, onClose, animate: animateIn, children }: {
+  width: number;
+  onResize: (width: number) => void;
+  onClose: () => void;
+  animate: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Decided as it opens: a later change never slides it in again.
+  const [animate] = useState(animateIn);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const shown = dragWidth ?? width;
+  // The latest width, so quick key presses each build on the one before.
+  const widthRef = useRef(width);
+  useLayoutEffect(() => { widthRef.current = width; }, [width]);
+  // Where a press on the handle started: it becomes a drag only once it moves, so a click or double-click never resizes.
+  const pressX = useRef<number | null>(null);
+
+  // The page makes room for the panel (and again after a resize), easing over in step with the slide
+  // (data-ask-docked turns the ease on); on close both go at once, so the page takes its width straight back.
+  useLayoutEffect(() => {
+    const html = document.documentElement;
+    html.style.setProperty('--ask-dock', `${width}px`);
+    html.setAttribute('data-ask-docked', '');
+    return () => { html.style.removeProperty('--ask-dock'); html.removeAttribute('data-ask-docked'); };
+  }, [width]);
+
+  // Escape closes it only while focus is inside; anything inside that handled Escape first (a menu, search) wins.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!ref.current?.contains(document.activeElement)) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  // Closing with focus inside hands it back to what opened the panel.
+  useEffect(() => {
+    const el = ref.current;
+    const opener = document.activeElement instanceof HTMLElement && !el?.contains(document.activeElement) ? document.activeElement : null;
+    let inside = false;
+    const track = () => { inside = !!el?.contains(document.activeElement); };
+    const left = () => requestAnimationFrame(track);
+    el?.addEventListener('focusin', track);
+    el?.addEventListener('focusout', left);
+    return () => {
+      el?.removeEventListener('focusin', track);
+      el?.removeEventListener('focusout', left);
+      if (!inside) return;
+      requestAnimationFrame(() => {
+        const now = document.activeElement;
+        if (now && now !== document.body && now.isConnected) return;
+        if (opener?.isConnected && opener !== document.body && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+
+  const widthAt = (clientX: number) => clampAskDock(document.documentElement.clientWidth - clientX);
+  const handle = {
+    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      pressX.current = event.clientX;
+    },
+    onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => {
+      if (pressX.current === null) return;
+      if (dragWidth === null && Math.abs(event.clientX - pressX.current) < 3) return;
+      setDragWidth(widthAt(event.clientX));
+    },
+    onPointerUp: () => {
+      pressX.current = null;
+      if (dragWidth === null) return;
+      onResize(dragWidth);
+      setDragWidth(null);
+    },
+    onPointerCancel: () => { pressX.current = null; setDragWidth(null); },
+    onDoubleClick: () => onResize(ASK_DOCK_DEFAULT),
+    onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
+      const next = askDockKeyWidth(widthRef.current, event.key, event.shiftKey);
+      if (next === null) return;
+      event.preventDefault();
+      widthRef.current = next;
+      onResize(next);
+    },
+  };
+
+  return (
+    <div
+      ref={ref}
+      data-ask-dock=""
+      className={`fixed inset-y-0 right-0 z-(--z-dock) flex ${animate ? 'panel-in' : ''}`}
+      style={{ width: shown }}
     >
-      {!showChooser && chosen ? (
-        <ChatThread
-          key={chosen}
-          agentId={chosen}
-          agentHint={hint}
-          context={context}
-          pageContext={pageContext}
-          onClearContext={onClearContext}
-          prefill={prefill}
-          onPrefillUsed={onPrefillUsed}
-          searchOpen={searching}
-          onSearchOpen={() => setSearchFor(chosen)}
-          onSearchClose={() => setSearchFor(null)}
-          autoFocus
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the chat"
+        aria-valuenow={shown}
+        aria-valuemin={ASK_DOCK_MIN}
+        aria-valuemax={ASK_DOCK_MAX}
+        aria-valuetext={`${shown} pixels wide`}
+        tabIndex={0}
+        {...handle}
+        className="group absolute inset-y-0 -left-1 z-[1] w-2 cursor-col-resize touch-none outline-none"
+      >
+        <span
+          aria-hidden="true"
+          className={`absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 transition-colors group-hover:bg-brand-500/50 group-focus-visible:bg-brand-500 ${dragWidth !== null ? 'bg-brand-500' : ''}`}
         />
-      ) : loading && !chats ? (
-        <div className="space-y-1 p-3" aria-hidden="true">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="flex items-center gap-3 px-2 py-2.5">
-              <div className="h-10 w-10 animate-pulse rounded-full bg-white/[0.06]" />
-              <div className="flex-1 space-y-1.5">
-                <div className="h-3.5 w-28 animate-pulse rounded bg-white/[0.06]" />
-                <div className="h-3 w-40 animate-pulse rounded bg-white/[0.05]" />
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : failed && !chats ? (
-        <EmptyState variant="error" title="Your chats did not load" description="Check your connection and try again." onRetry={reload} className="m-5" />
-      ) : list.length === 0 ? (
-        <EmptyState
-          icon={<ICONS.agent />}
-          title="No AI to ask yet"
-          description="Once you have an assistant, or a company agent is shared with you, you can ask it here."
-          className="m-5"
-        />
-      ) : (
-        <AgentChooser chats={list} selected={agentId} context={context} onClearContext={onClearContext} onPick={onAgent} />
-      )}
-    </TaskPanelShell>
+      </div>
+      {children}
+    </div>
   );
 }

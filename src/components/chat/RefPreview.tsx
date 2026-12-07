@@ -15,8 +15,8 @@ import { RefIcon, refKindWord } from './RefPicker';
 import { refStatus } from './RefCard';
 
 /**
- * A record named in a conversation, previewed (DESIGN.md Rule 26): on hover
- * or keyboard focus of its pill, and as the popover a project or person
+ * A record named in a conversation, previewed (where it opens: DESIGN.md
+ * Rule 1): on hover or keyboard focus of its ref link, and as the popover a project or person
  * opens with (they have no side panel). Kind and name, status, project,
  * assignee, due date, and one line of actions: Open (a task or initiative
  * opens beside the chat, never navigating away), or Open project / Open

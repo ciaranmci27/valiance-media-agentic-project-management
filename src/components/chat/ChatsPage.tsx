@@ -2,31 +2,31 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Search, Settings2 } from 'lucide-react';
-import { useRead, loadRead, warmRead } from '@/lib/query-cache';
-import { appChatSettingsRead, appChatThreadRead, appChatsOpenAgent, appChatsRead } from '@/lib/reads';
+import { ArrowLeft, Minimize2, Search } from 'lucide-react';
+import { useRead, warmRead } from '@/lib/query-cache';
+import { appChatThreadRead, appChatsOpenAgent, appChatsRead } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { formatAgo } from '@/lib/time-format';
 import { chatProviderLabel } from '@/lib/chat/types';
-import { plainPreview, type AppChatSearchHit, type AppChatSettingsView, type AppChatSummary } from '@/lib/chat/app-chat';
+import { plainPreview, type AppChatSearchHit, type AppChatSummary } from '@/lib/chat/app-chat';
 import { Header } from '@/components/layout/Header';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { IconButton } from '@/components/ui/IconButton';
-import { Popover } from '@/components/ui/Popover';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { TextInput } from '@/components/ui/inputs/TextInput';
-import { Toggle } from '@/components/ui/Toggle';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { PanelDock, useDockSlot } from '@/components/ui/panel-stack';
 import { closeRecord } from '@/lib/panels';
-import { toast } from '@/components/ui/Toast';
 import { ICONS } from '@/lib/icons';
 import { ChatThread } from './ChatThread';
-import { ChatPreview } from './AgentChooser';
-import { agentLine, chatPresence } from './chat-ui';
-import { isMacPlatform, readLast } from './AskPanel';
+import { ChatHeaderMenu, ChatPreview, useAwayAction } from './AgentChooser';
+import type { RowAction } from '@/components/ui/RowActionsMenu';
+import { openAsk } from '@/lib/chat/app-chat-client';
+import { useNewTopicAction } from './Topics';
+import { agentLine, agentRole, chatPresence } from './chat-ui';
+import { readLast } from './AskPanel';
 
 /**
  * AI > Chats (/ai/chat): every conversation with an agent in one place. The
@@ -107,7 +107,22 @@ export function ChatsPage() {
   const docked = useDocked();
   const rail = docked && wide;
   const conversation = useRef<HTMLElement>(null);
-  const [mac] = useState(() => isMacPlatform());
+  // Opened full screen from the Ask panel (?from=, a path in this app): Exit full screen goes back there with the panel open.
+  const fromParam = searchParams.get('from');
+  const from = fromParam && fromParam.startsWith('/') && !fromParam.startsWith('//') && !fromParam.startsWith('/ai/chat') ? fromParam : null;
+  const away = useAwayAction();
+  // The header's More menu, its only button. Ctrl/Cmd+F opens search as before.
+  const newTopic = useNewTopicAction(open, !!openAgent?.unavailable);
+  const moreActions: RowAction[] = [
+    ...(newTopic ? [newTopic] : []),
+    { label: searchingThread ? 'Close search' : 'Search', icon: <Search size={14} aria-hidden="true" className="text-zinc-400" />, onClick: () => setSearchingThread((value) => !value) },
+    ...(from && open ? [{
+      label: 'Exit full screen',
+      icon: <Minimize2 size={14} aria-hidden="true" className="text-zinc-400" />,
+      onClick: () => { router.push(from); openAsk({ agentId: open }); },
+    }] : []),
+    ...(away ? [away] : []),
+  ];
 
   // Ctrl/Cmd+F with nothing focused (the page body) searches the open conversation; focus inside it is the thread's own.
   useEffect(() => {
@@ -174,7 +189,6 @@ export function ChatsPage() {
                 size="sm"
                 className="min-w-0 flex-1"
               />
-              <AwaySettings />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {hits !== null ? (
@@ -204,11 +218,9 @@ export function ChatsPage() {
                       <span className="flex flex-shrink-0">{/* The avatar aligns itself to the top; this box keeps it centred in the header. */}<AgentAvatar id={openAgent.id} name={openAgent.name} src={openAgent.avatar} tone={openAgent.avatar_tone} size="sm" {...chatPresence(openAgent)} /></span>
                       <div className="min-w-0 flex-1">
                         <h2 className="truncate text-base font-semibold leading-snug text-white">{openAgent.name}</h2>
-                        <p className="truncate text-xs text-zinc-400">{agentLine(openAgent)}</p>
+                        <p className="truncate text-xs text-zinc-400">{agentRole(openAgent)}</p>
                       </div>
-                      <Tooltip content={<span className="inline-flex items-center gap-2">Search this conversation <kbd className="font-sans text-zinc-400">{mac ? '⌘F' : 'Ctrl F'}</kbd></span>} position="bottom">
-                        <IconButton icon={<Search />} label="Search this conversation" tooltip={false} aria-keyshortcuts={mac ? 'Meta+F' : 'Control+F'} active={searchingThread} onClick={() => setSearchingThread((value) => !value)} />
-                      </Tooltip>
+                      <ChatHeaderMenu actions={moreActions} />
                     </>
                   ) : (
                     <div className="flex flex-1 items-center gap-3" aria-hidden="true">
@@ -226,7 +238,7 @@ export function ChatsPage() {
             ) : null}
           </section>
           {/* A task or initiative opened from the conversation, docked beside it (1280px and up). */}
-          <PanelDock className="flex w-[480px] flex-shrink-0 flex-col border-l border-white/[0.06]" />
+          <PanelDock className="flex w-(--panel-width) flex-shrink-0 flex-col border-l border-white/[0.06]" />
         </div>
       </div>
     </div>
@@ -255,7 +267,7 @@ function RailItem({ chat, active, onOpen }: { chat: AppChatSummary; active: bool
         onClick={onOpen}
         aria-current={active ? 'true' : undefined}
         aria-label={unread ? `${agent.name}, ${unread} unread` : agent.name}
-        className={`relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${active ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'}`}
+        className={`relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${active ? 'bg-white/[0.08] shadow-none! backdrop-blur-none!' : 'hover:bg-white/[0.04]'}`}
       >
         <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="md" {...chatPresence(agent)} />
         {unread > 0 && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand-400 ring-2 ring-surface-overlay" aria-hidden="true" />}
@@ -272,7 +284,7 @@ function ChatRow({ chat, active, onOpen }: { chat: AppChatSummary; active: boole
         type="button"
         onClick={onOpen}
         aria-current={active ? 'true' : undefined}
-        className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors focus:outline-none focus-visible:bg-white/[0.06] ${active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'}`}
+        className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors focus:outline-none focus-visible:bg-white/[0.06] ${active ? 'bg-white/[0.06] shadow-none! backdrop-blur-none!' : 'hover:bg-white/[0.03]'}`}
       >
         <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="md" {...chatPresence(agent)} />
         <span className="min-w-0 flex-1">
@@ -333,48 +345,5 @@ function ListSkeleton() {
         </div>
       ))}
     </div>
-  );
-}
-
-/** "Also send answers to my Telegram when I'm away": a switch that saves at once. */
-function AwaySettings() {
-  const anchor = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const { data: settings } = useRead(open ? appChatSettingsRead : null);
-  const [saving, setSaving] = useState(false);
-  const channel = settings?.away_channel ?? null;
-  const toggle = async (on: boolean) => {
-    setSaving(true);
-    try {
-      await workspaceApi<AppChatSettingsView>('/api/workspace/app-chat/settings', { method: 'PATCH', body: { away_forward: on } });
-      await loadRead(appChatSettingsRead, { force: true });
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : 'Could not save');
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <>
-      <IconButton ref={anchor} size="sm" icon={<Settings2 />} label="Chat settings" onClick={() => setOpen((value) => !value)} aria-expanded={open} />
-      <Popover anchorRef={anchor} open={open} onClose={() => setOpen(false)} width={300} className="rounded-lg border border-white/10 bg-surface-overlay p-4 shadow-[var(--shadow-overlay)]">
-        {settings ? (
-          <div className="flex items-start gap-3">
-            {channel && <ProviderLogo provider={channel.provider} size="md" decorative className="mt-0.5" />}
-            <Toggle
-              checked={settings.away_forward}
-              onChange={(on) => void toggle(on)}
-              disabled={saving || !channel}
-              label={channel ? `Also send answers to my ${channel.label} when I'm away` : 'Also send answers to my chat app when I\'m away'}
-              description={channel
-                ? 'When you haven\'t had the chat open for a minute. Only the answer goes, never what you wrote.'
-                : 'Link Telegram, Slack or Discord in AI > Your assistant first.'}
-            />
-          </div>
-        ) : (
-          <div className="h-10 animate-pulse rounded bg-white/[0.05]" aria-hidden="true" />
-        )}
-      </Popover>
-    </>
   );
 }

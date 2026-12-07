@@ -8,10 +8,11 @@ import { plainPreview } from '@/lib/chat/app-chat';
 
 /**
  * What you can do with one message:
- * - On a pointer screen, a small bar inside the bubble's top corner on hover
- *   or keyboard focus (the hover action bar): Copy (its Markdown as written)
- *   and Quote (the whole message). Part of it: select the words (SelectionQuote).
- * - On a touch screen, a long press on the bubble opens an action sheet from
+ * - In the quiet row under the message (MessageBubble's MetaRow), shown on
+ *   hover or keyboard focus: Copy (its Markdown as written) and Quote (the
+ *   whole message). Part of it: select the words (SelectionQuote). On a touch
+ *   screen the row shows on the newest answer, and on any other when tapped.
+ * - On a touch screen, a long press on the message opens an action sheet from
  *   the bottom with the same actions, then Quote part (the message in a
  *   reader sheet where the phone's own selection works), and Cancel.
  */
@@ -32,15 +33,10 @@ export function messageActions({ onCopy, onQuote, onQuotePart }: { onCopy: () =>
   ];
 }
 
-/** The hover action bar: inside the bubble's top corner (never over the bubble above), hidden until the bubble is hovered or holds focus; never on touch screens. Quote part stays in the long-press sheet. */
-export function HoverActions({ actions, mine }: { actions: MessageAction[]; mine: boolean }) {
+/** The message's actions as small icon buttons, in its meta row (which shows and hides them). Quote part stays in the long-press sheet. */
+export function HoverActions({ actions }: { actions: MessageAction[] }) {
   return (
-    <div
-      role="toolbar"
-      aria-label="Message actions"
-      data-message-actions=""
-      className={`pointer-events-none absolute top-1 z-10 flex items-center gap-0.5 rounded-lg bg-surface-overlay/90 p-0.5 opacity-0 shadow-[var(--shadow-overlay)] ring-1 ring-inset ring-white/[0.08] transition-opacity duration-150 group-hover/bubble:pointer-events-auto group-hover/bubble:opacity-100 group-focus-within/bubble:pointer-events-auto group-focus-within/bubble:opacity-100 [@media(hover:none)]:hidden ${mine ? 'left-1' : 'right-1'}`}
-    >
+    <div role="toolbar" aria-label="Message actions" data-message-actions="" className="flex items-center">
       {actions.filter((action) => action.id !== 'quote-part').map((action) => (
         <IconButton key={action.id} size="sm" icon={action.icon as React.ReactElement<{ size?: number }>} label={action.label} onClick={action.run} />
       ))}

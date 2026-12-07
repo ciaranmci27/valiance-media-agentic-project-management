@@ -39470,6 +39470,8 @@ CREATE TABLE IF NOT EXISTS pm.chat_timelines (
   -- The agent shows it is working until then (its typing call).
   typing_until timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now(),
+  -- Where the current topic starts (20261210000000_chat_topics.sql).
+  context_reset_at timestamptz,
   PRIMARY KEY (member_id, agent_id)
 );
 
@@ -44288,3 +44290,15 @@ $$;
 
 REVOKE ALL ON FUNCTION pm.import_apply(uuid, text, jsonb, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION pm.import_apply(uuid, text, jsonb, uuid) TO service_role;
+
+-- ============================================================
+-- CHAT TOPICS (20261210000000_chat_topics.sql)
+-- Where a person's current topic with an agent starts: the agent's chat
+-- history starts there, plus what is still open from before.
+-- ============================================================
+
+ALTER TABLE pm.chat_timelines
+  ADD COLUMN IF NOT EXISTS context_reset_at timestamptz;
+
+COMMENT ON COLUMN pm.chat_timelines.context_reset_at IS
+  'Where the current topic starts (the person started a new one): the agent''s chat history starts here, plus what is still open from before. Null: never.';

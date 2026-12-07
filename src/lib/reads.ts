@@ -2031,11 +2031,13 @@ const appChatFullAt = new Map<string, number>();
  * never redraws the thread. Read whole again when more than a page changed
  * (has_gap) or the page is half an hour old.
  */
-export function appChatThreadRead(agentId: string): Read<AppChatThread> {
+export function appChatThreadRead(agentId: string, watchAgent = false): Read<AppChatThread> {
   const url = `/api/workspace/app-chat/conversations/${agentId}`;
   const read: Read<AppChatThread> = {
     key: `app-chat:${agentId}`,
-    tables: APP_CHAT_TABLES,
+    // watchAgent: while the agent cannot answer until reconnected, its health reports and member row
+    // refresh the thread too, so the conversation comes back the moment it does (only then: they change often).
+    tables: watchAgent ? [...APP_CHAT_TABLES, 'team_members', 'agent_health'] : APP_CHAT_TABLES,
     ttlMs: 30_000,
     load: async () => {
       const whole = async () => {

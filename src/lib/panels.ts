@@ -33,6 +33,55 @@ export const PANEL_PHONE_PX = 640;
 /** The Chats page's docked peek starts at this width. */
 export const PANEL_DOCK_PX = 1280;
 
+/** The Ask panel docks beside the page from this width (no backdrop; the page makes room). */
+export const ASK_DOCK_PX = 1280;
+/** The docked Ask panel's width: its default, and the range the resize handle allows. */
+export const ASK_DOCK_DEFAULT = 420;
+export const ASK_DOCK_MIN = 360;
+export const ASK_DOCK_MAX = 640;
+/** One arrow press on the resize handle (Shift for a bigger step). */
+export const ASK_DOCK_STEP = 16;
+
+/** A docked width kept inside the allowed range, in whole pixels (anything unreadable is the default). */
+export function clampAskDock(width: number): number {
+  if (!Number.isFinite(width)) return ASK_DOCK_DEFAULT;
+  return Math.round(Math.min(ASK_DOCK_MAX, Math.max(ASK_DOCK_MIN, width)));
+}
+
+export interface AskDockPrefs {
+  /** The panel was open when last seen, so a reload on a wide screen reopens it docked. */
+  open: boolean;
+  width: number;
+}
+
+/** What this browser remembered about the docked panel; anything missing or broken falls back to closed at the default width. */
+export function parseAskDock(raw: string | null): AskDockPrefs {
+  try {
+    const saved = raw ? JSON.parse(raw) as Partial<AskDockPrefs> : null;
+    return {
+      open: saved?.open === true,
+      width: typeof saved?.width === 'number' ? clampAskDock(saved.width) : ASK_DOCK_DEFAULT,
+    };
+  } catch {
+    return { open: false, width: ASK_DOCK_DEFAULT };
+  }
+}
+
+/**
+ * The width after a key on the resize handle. The handle is on the panel's
+ * left edge, so Left makes it wider and Right narrower; Home and End jump to
+ * the narrowest and widest (the handle's aria-valuemin and aria-valuemax).
+ * Null for any other key.
+ */
+export function askDockKeyWidth(width: number, key: string, shift = false): number | null {
+  const step = shift ? ASK_DOCK_STEP * 4 : ASK_DOCK_STEP;
+  if (key === 'ArrowLeft') return clampAskDock(width + step);
+  if (key === 'ArrowRight') return clampAskDock(width - step);
+  if (key === 'Home') return ASK_DOCK_MIN;
+  if (key === 'End') return ASK_DOCK_MAX;
+  return null;
+}
+
 export interface PanelLayout {
   mode: 'wide' | 'narrow' | 'phone';
   /** The panels on screen, left to right. Every other panel stays mounted, hidden. */
@@ -142,8 +191,40 @@ const listeners = new Set<() => void>();
 const emit = () => { for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
-/** Opens a task or initiative in the record peek (replacing the one open). */
-export function openRecord(ref: RecordRef) {
+/**
+ * While the Ask panel is open, a task never opens as a second side view: the
+ * page goes to the task's own page (/tasks/<id>) and the chat stays beside it.
+ * The Ask host registers how (`setAskTaskRoute`); `fromUrl` is a task that
+ * came in the address (?task=, a reload or Back), which replaces that entry so
+ * Back never lands on it again.
+ */
+type AskTaskRoute = (taskId: string, fromUrl: boolean) => void;
+let askTaskRoute: AskTaskRoute | null = null;
+
+/**
+ * Sends task opens to the task's page while the Ask panel shows. With
+ * `takeOpen`, a task already open in the peek moves to its page too (the chat
+ * docked beside the page, so two side views never show). Returns the undo.
+ */
+export function setAskTaskRoute(route: AskTaskRoute, { takeOpen = false } = {}): () => void {
+  askTaskRoute = route;
+  if (takeOpen && current?.kind === 'task') {
+    const id = current.id;
+    // Quietly: the address change that follows closes the peek, so its own history step never races the navigation.
+    current = null;
+    route(id, true);
+  }
+  return () => { if (askTaskRoute === route) askTaskRoute = null; };
+}
+
+/** Opens a task or initiative in the record peek (replacing the one open); a task goes to its page while the Ask panel shows. */
+export function openRecord(ref: RecordRef, { fromUrl = false }: { fromUrl?: boolean } = {}) {
+  if (ref.kind === 'task' && askTaskRoute) {
+    // Quietly, as above: the navigation's address change closes any peek still showing.
+    current = null;
+    askTaskRoute(ref.id, fromUrl);
+    return;
+  }
   if (current && current.kind === ref.kind && current.id === ref.id) return;
   current = { ...ref };
   emit();
@@ -155,6 +236,8 @@ export function closeRecord() {
   emit();
 }
 export const openTask = (id: string) => openRecord({ kind: 'task', id });
+/** A task the address asked for (?task=): the peek, or with the Ask panel open, its page in place of that entry. */
+export const openTaskFromUrl = (id: string) => openRecord({ kind: 'task', id }, { fromUrl: true });
 export const closeTask = () => { if (current?.kind === 'task') closeRecord(); };
 
 /** The record asked for, for the one host that renders it. Mounting this marks a host as present (openLink relies on it). */

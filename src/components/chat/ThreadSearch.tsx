@@ -8,6 +8,7 @@ import { findMatches, foldForSearch, mergeHits, searchLoaded, searchStatus, type
 import { IconButton } from '@/components/ui/IconButton';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import type { ThreadItem } from './MessageBubble';
+import { TopicList } from './Topics';
 
 /**
  * Search in one conversation (Ctrl/Cmd+F while the chat has focus, or the
@@ -21,6 +22,7 @@ import type { ThreadItem } from './MessageBubble';
  * loaded messages are lit with the CSS Custom Highlight API (no DOM
  * changes): every one as chat-match, the current message's as chat-current.
  * Pressing Ctrl/Cmd+F again in the field is the browser's own find.
+ * While nothing is typed, Jump to topic lists the conversation's topics.
  */
 
 const SERVER_AFTER_MS = 200;
@@ -127,27 +129,31 @@ export function ThreadSearch({ agentId, items, scroller, onReveal, onCurrent, on
 
   const status = searchStatus({ query, index: Math.max(index, 0), hits: hits.length, total: serverHits ? server!.total : null, pending: searching && !serverHits });
   return (
-    <div data-thread-search="" className="flex flex-shrink-0 items-center gap-1.5 border-b border-white/[0.06] px-3 py-2 sm:px-4">
-      <TextInput
-        aria-label="Search this conversation"
-        placeholder="Search this conversation"
-        value={query}
-        onChange={setQuery}
-        leftIcon={Search}
-        size="sm"
-        autoFocus
-        className="min-w-0 flex-1"
-        inputClassName="max-sm:text-base"
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') { event.preventDefault(); go(event.shiftKey ? -1 : 1); }
-          if (event.key === 'Escape') { event.preventDefault(); onClose(); }
-        }}
-      />
-      <span className="min-w-[4.5rem] text-right text-[11px] tabular-nums text-zinc-400" role="status" aria-live="polite">{status}</span>
-      <IconButton size="sm" icon={<ChevronUp />} label="Older match" disabled={hits.length < 2} onClick={() => go(1)} />
-      <IconButton size="sm" icon={<ChevronDown />} label="Newer match" disabled={hits.length < 2} onClick={() => go(-1)} />
-      <IconButton size="sm" icon={<X />} label="Close search" onClick={onClose} />
-    </div>
+    <>
+      <div data-thread-search="" className="flex flex-shrink-0 items-center gap-1.5 border-b border-white/[0.06] px-3 py-2 sm:px-4">
+        <TextInput
+          aria-label="Search this conversation"
+          placeholder="Search messages"
+          value={query}
+          onChange={setQuery}
+          leftIcon={Search}
+          size="sm"
+          autoFocus
+          className="min-w-0 flex-1"
+          inputClassName="max-sm:text-base"
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') { event.preventDefault(); go(event.shiftKey ? -1 : 1); }
+            if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+          }}
+        />
+        <span className="min-w-[4.5rem] text-right text-[11px] tabular-nums text-zinc-400" role="status" aria-live="polite">{status}</span>
+        <IconButton size="sm" icon={<ChevronUp />} label="Older match" disabled={hits.length < 2} onClick={() => go(1)} />
+        <IconButton size="sm" icon={<ChevronDown />} label="Newer match" disabled={hits.length < 2} onClick={() => go(-1)} />
+        <IconButton size="sm" icon={<X />} label="Close search" onClick={onClose} />
+      </div>
+      {/* Nothing typed yet: Jump to topic, each topic by when it started and what was said first. */}
+      {!searching && <TopicList agentId={agentId} onPick={(id) => onReveal(id)} />}
+    </>
   );
 }
 

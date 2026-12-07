@@ -6,7 +6,7 @@ import { cancel, dismissFailure, enqueue, outboxEntries, registerOutboxKind, ret
 import { appChatThreadRead, appChatUnreadRead, appChatsRead, APP_CHAT_TABLES } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { excerptInMessageWords } from './plain-text';
-import type { AppChatContext, AppChatMessageView, AppChatQuoteView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread } from './app-chat';
+import type { AppChatContext, AppChatMessageView, AppChatQuoteView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread, AppChatTopicStart, AppChatTopics } from './app-chat';
 import type { AppChatFileInput, AppChatFileView } from './app-files-shared';
 
 /**
@@ -176,6 +176,20 @@ export async function markAppChatRead(agentId: string, seenOnly = false): Promis
   } catch {
     // Read state is a convenience: the next refresh puts it right.
   }
+}
+
+// ── Topics ───────────────────────────────────────────────────────────────
+
+/** Starts a new topic with the agent: its divider shows at once (live sync brings the rest). Throws when the server refuses. */
+export async function startAppChatTopic(agentId: string): Promise<AppChatTopicStart> {
+  const result = await workspaceApi<AppChatTopicStart>(`/api/workspace/app-chat/conversations/${agentId}/topics`, { method: 'POST', body: {} });
+  if (result.message) placeSaved(agentId, result.message);
+  return result;
+}
+
+/** The conversation's topics, newest first (Jump to topic). */
+export function listAppChatTopics(agentId: string): Promise<AppChatTopics> {
+  return workspaceApi<AppChatTopics>(`/api/workspace/app-chat/conversations/${agentId}/topics`);
 }
 
 // ── Things to point at ───────────────────────────────────────────────────
