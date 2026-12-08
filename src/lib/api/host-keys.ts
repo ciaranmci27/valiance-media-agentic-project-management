@@ -53,7 +53,7 @@ function allAssistantsPending(): ApiError {
 }
 
 /** A host key's own settings: the agents listed, and whether it serves every assistant (false before 20261204900000) and every runtime-hosted company agent (false before 20261205100000). */
-async function hostKeyBinding(db: SupabaseClient, apiKeyId: string): Promise<{ listed: string[]; allAssistants: boolean; allRuntimeAgents: boolean }> {
+export async function hostKeyBinding(db: SupabaseClient, apiKeyId: string): Promise<{ listed: string[]; allAssistants: boolean; allRuntimeAgents: boolean }> {
   let { data, error } = await db.from('api_keys').select('host_agent_ids, host_all_assistants, host_all_runtime_agents').eq('id', apiKeyId).maybeSingle();
   if (error && missingAllRuntime(error) && !/host_agent_ids|host_all_assistants/.test(error.message ?? '')) {
     ({ data, error } = await db.from('api_keys').select('host_agent_ids, host_all_assistants').eq('id', apiKeyId).maybeSingle());

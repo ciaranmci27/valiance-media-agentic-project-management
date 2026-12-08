@@ -259,6 +259,31 @@ async function main() {
     const runnerRow = relisted.body.data.find((a: Loose) => a.id === runner);
     check('list: a collected agent no longer needs a key and lists its live keys', runnerRow?.needs_key === false && runnerRow?.keys.length >= 1, runnerRow);
 
+    // Company agents only: with all_assistants off, an assistant another host runs is never listed, collected or taken over.
+    await q('UPDATE pm.api_keys SET host_all_assistants = false WHERE id = $1', [aiId]);
+    const companyOnly = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    const companyIds = (companyOnly.body.data ?? []).map((a: Loose) => a.id);
+    check('company only: the list leaves out assistants and keeps runtime company agents', companyOnly.status === 200 && !companyIds.includes(assistant) && companyIds.includes(runner), companyOnly.body);
+    const liveBefore = await q<Loose>('SELECT id FROM pm.api_keys WHERE team_member_id = $1 AND revoked_at IS NULL', [assistant]);
+    const assistantTakeover = await call(rotateRoute.POST, 'POST', `/api/v1/ai-server/agents/${assistant}/key/rotate`, { id: assistant }, ai, { overlap_hours: 0 });
+    const assistantTakeoverByBody = await collect(assistant, { rotate: true, overlap_hours: 0 });
+    const liveAfter = await q<Loose>('SELECT id FROM pm.api_keys WHERE team_member_id = $1 AND revoked_at IS NULL', [assistant]);
+    check('company only: an assistant\'s live key is never rotated away (404), by either route', assistantTakeover.status === 404 && assistantTakeoverByBody.status === 404
+      && liveBefore.length >= 1 && JSON.stringify(liveAfter) === JSON.stringify(liveBefore), { assistantTakeover: assistantTakeover.body, assistantTakeoverByBody: assistantTakeoverByBody.body, liveBefore, liveAfter });
+    const runnerStill = await collect(runner);
+    check('company only: a runtime company agent is still served (409 key_exists, not 404)', runnerStill.status === 409 && reason(runnerStill) === 'key_exists', runnerStill.body);
+    await q('UPDATE pm.api_keys SET host_all_runtime_agents = false WHERE id = $1', [aiId]);
+    // An assistant ticked on the key by name is served, as the feed and leases serve it.
+    await q('UPDATE pm.api_keys SET host_agent_ids = $2 WHERE id = $1', [aiId, [assistant]]);
+    const ticked = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    const tickedCollect = await collect(assistant);
+    check('company only: an assistant ticked by name is listed and served (409 key_exists, not 404)', ticked.status === 200 && ticked.body.data.some((a: Loose) => a.id === assistant)
+      && tickedCollect.status === 409 && reason(tickedCollect) === 'key_exists', { ticked: ticked.body, tickedCollect: tickedCollect.body });
+    await q("UPDATE pm.api_keys SET host_agent_ids = '{}' WHERE id = $1", [aiId]);
+    const noCompany = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+    check('company off too: nothing is listed', noCompany.status === 200 && noCompany.body.data.length === 0, noCompany.body);
+    await q('UPDATE pm.api_keys SET host_all_assistants = true, host_all_runtime_agents = true WHERE id = $1', [aiId]);
+
     await new Promise((resolve) => setTimeout(resolve, 300));
     const audit = await q("SELECT 1 FROM pm.api_audit_log WHERE endpoint = $1", [`/api/v1/ai-server/agents/${runner}/key`]);
     check('collect: audited', audit.length >= 1, audit);
@@ -524,6 +549,14 @@ async function main() {
     check('files: ChatGPT login needs no API key line, and adds the login command', !/_API_KEY=/.test(codexEnv) && runtimeCommands('codex').includes('docker compose exec runtime runtime login'), codexEnv);
     check('files: compose.yml is the v1 contract with no secret in it', compose.includes('image: ghcr.io/example/agent-runtime:2.0.78') && compose.includes('env_file: .env')
       && compose.includes('runtime-data:/data') && compose.includes('restart: unless-stopped') && compose.includes('"runtime", "health"') && !compose.includes(ai), compose);
+
+    // Replace key on a company-only key: the new key runs exactly what the old one ran.
+    const companyOnlyKey = await makeAiServerKey(service, ownerAccess, owner);
+    await q('UPDATE pm.api_keys SET host_all_assistants = false WHERE id = $1', [companyOnlyKey.key.id]);
+    const replacement = await makeAiServerKey(service, ownerAccess, owner, { replaceKeyId: companyOnlyKey.key.id as string });
+    const [kept] = await q<Loose>('SELECT host_all_assistants, host_all_runtime_agents, host_agent_ids FROM pm.api_keys WHERE id = $1', [replacement.key.id]);
+    check('replace: a company-only key stays company-only (assistants are not turned back on)', kept?.host_all_assistants === false && kept?.host_all_runtime_agents === true
+      && Array.isArray(kept?.host_agent_ids) && kept.host_agent_ids.length === 0, kept);
   } finally {
     await server.close();
     await db.close();

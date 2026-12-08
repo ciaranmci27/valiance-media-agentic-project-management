@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.115 (2026-12-08)
+
+### Changed
+
+- An AI server key respects its own "every assistant" and "every company agent on the AI server" settings. With assistants turned off on it (`PUT /api/v1/api-keys/{id}/agents` with `all_assistants: false`, or MCP `set_host_key_agents`), `GET /api/v1/ai-server/agents` leaves assistants out and collecting or rotating an assistant's key answers 404. A server that runs company agents only never takes over an assistant's key held by another host. An assistant ticked by name on the key is still run, and Replace key keeps these settings.
+
 ## 2.0.114 (2026-12-08)
 
 ### Added

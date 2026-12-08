@@ -17,6 +17,7 @@ import { revokeKeyTree } from './key-revoke';
 import { rotateApiKey, ROTATION_OVERLAP_MAX_HOURS } from './key-rotate';
 import { readBackupSummary } from './ai-server-backups';
 import { readAssistantSettings } from './assistant';
+import { hostKeyBinding } from './host-keys';
 import { claimAssistantKey } from './personal-agents';
 import { readAll } from './read-all';
 import { agentsPauseState } from './workspace-controls';
@@ -127,8 +128,15 @@ export async function makeAiServerKey(service: SupabaseClient, access: AccessCon
   const taken = new Set(((names ?? []) as Row[]).map((row) => String(row.name).toLowerCase()));
   let name = 'AI server key';
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = `AI server key ${n}`;
+  // A replacement runs exactly what the old key ran: a company-only server stays company-only.
+  const runs = options.replaceKeyId !== undefined ? await hostKeyBinding(service, options.replaceKeyId) : null;
   const made = await insertApiKey(service, { name, memberId, createdBy: memberId, createdByKeyId: null, scopes, permissions: 'scoped', expiresAt: null });
-  const { error } = await service.from('api_keys').update({ ai_server: true, host_all_assistants: true, host_all_runtime_agents: true, host_agent_ids: [] }).eq('id', made.key.id);
+  const { error } = await service.from('api_keys').update({
+    ai_server: true,
+    host_all_assistants: runs ? runs.allAssistants : true,
+    host_all_runtime_agents: runs ? runs.allRuntimeAgents : true,
+    host_agent_ids: runs ? runs.listed : [],
+  }).eq('id', made.key.id);
   if (error) {
     await service.from('api_keys').update({ revoked_at: new Date().toISOString() }).eq('id', made.key.id);
     fail(error);
@@ -172,13 +180,35 @@ const AGENT_COLUMNS = 'id, name, role, status, delegate_of, assistant_template, 
  * Every agent the AI server runs: each personal agent while assistants are
  * on (none while they are off), and each company agent set to run on it.
  */
-async function runtimeAgentRows(service: SupabaseClient): Promise<Row[]> {
-  const assistantsOn = (await readAssistantSettings(service)).enabled;
+/**
+ * What an AI server key runs: assistants while host_all_assistants is on,
+ * company agents set to run on the AI server while host_all_runtime_agents
+ * is on. Both start on; an Owner turns assistants off for a server that runs
+ * company agents only (PUT /api/v1/api-keys/{id}/agents all_assistants:
+ * false), so it never takes over an assistant another host runs.
+ */
+interface AiServerServes { assistants: boolean; company: boolean; listed: string[] }
+
+async function keyServes(service: SupabaseClient, keyIds: string[]): Promise<AiServerServes> {
+  const bindings = await Promise.all(keyIds.map((id) => hostKeyBinding(service, id)));
+  return { assistants: bindings.some((b) => b.allAssistants), company: bindings.some((b) => b.allRuntimeAgents), listed: [...new Set(bindings.flatMap((b) => b.listed))] };
+}
+
+/** Whether a key runs this agent: its all-assistants or all-runtime-agents setting, or an assistant ticked on it by name (as the feed and leases serve it). */
+function servesAgent(serves: AiServerServes, agent: Row): boolean {
+  return agent.delegate_of ? serves.assistants || serves.listed.includes(agent.id) : serves.company;
+}
+
+async function runtimeAgentRows(service: SupabaseClient, serves: AiServerServes): Promise<Row[]> {
+  const assistantsOn = (serves.assistants || serves.listed.length > 0) && (await readAssistantSettings(service)).enabled;
   const [personal, company] = await Promise.all([
     assistantsOn
       ? readAll<Row>((from, to) => service.from('team_members').select(AGENT_COLUMNS).eq('role', 'agent').not('delegate_of', 'is', null).order('id').range(from, to))
+        .then((rows) => rows.filter((row) => servesAgent(serves, row)))
       : Promise.resolve([] as Row[]),
-    readAll<Row>((from, to) => service.from('team_members').select(AGENT_COLUMNS).eq('role', 'agent').is('delegate_of', null).eq('runtime_hosted', true).order('id').range(from, to)),
+    serves.company
+      ? readAll<Row>((from, to) => service.from('team_members').select(AGENT_COLUMNS).eq('role', 'agent').is('delegate_of', null).eq('runtime_hosted', true).order('id').range(from, to))
+      : Promise.resolve([] as Row[]),
   ]).catch((error) => fail(error));
   return [...personal, ...company];
 }
@@ -250,7 +280,7 @@ export async function listAiServerAgents(
 ): Promise<{ rows: AiServerAgent[]; total: number }> {
   requireAgentsEnabled(caller.access);
   await requireAiServerKey(service, caller.apiKeyId);
-  const agents = await presentAgents(service, await runtimeAgentRows(service));
+  const agents = await presentAgents(service, await runtimeAgentRows(service, await keyServes(service, [caller.apiKeyId])));
   const shown = (filters.needsKey ? agents.filter((agent) => agent.needs_key) : agents)
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   return { rows: shown.slice(filters.offset, filters.offset + filters.limit), total: shown.length };
@@ -286,6 +316,9 @@ export async function collectAiServerAgentKey(service: SupabaseClient, caller: A
   if (error) fail(error);
   const agent = data as Row | null;
   if (!agent || agent.role !== 'agent' || (!agent.delegate_of && agent.runtime_hosted !== true)) throw notFound('Agent');
+  // An agent this key does not run reads as missing, rotate included: a server for company agents never takes over an assistant.
+  const serves = await keyServes(service, [caller.apiKeyId]);
+  if (!servesAgent(serves, agent)) throw notFound('Agent');
   if (agent.retired_at) throw new ApiError(422, 'VALIDATION_ERROR', `${agent.name} is retired`, { reason: 'agent_retired' });
   if (agent.delegate_of && !(await readAssistantSettings(service)).enabled) {
     throw new ApiError(423, 'ASSISTANTS_OFF', 'Assistants are off: an Owner turns them on in AI > Setup', { reason: 'assistants_off' });
@@ -530,7 +563,7 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
     service.from('ai_server_heartbeats').select('*').in('api_key_id', ids),
     // The down alert (pm.ai_server_watch). Before the migration there is none: no outage.
     service.from('watchdog_marks').select('subject_id, since').eq('kind', 'ai_server_down').in('subject_id', ids),
-    runtimeAgentRows(service).then((rows) => presentAgents(service, rows)),
+    keyServes(service, ids).then((serves) => runtimeAgentRows(service, serves)).then((rows) => presentAgents(service, rows)),
     readAll<Row>((from, to) => service.from('api_keys').select('team_member_id, expires_at, revoked_at').in('created_by_key_id', ids).is('revoked_at', null).order('id').range(from, to))
       .catch(() => [] as Row[]),
   ]);
