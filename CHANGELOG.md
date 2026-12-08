@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.121 (2026-12-08)
+
+### Added
+
+- Agent runtime: `"pm": false` in a custom slot's `agent.yaml` runs that agent's turns without the app's MCP server, for an agent that works only through its own servers and plugins. Its rules then say it works through its setup's tools. Chat, schedules and their delivery still go through the app, run by the runtime. Left out, nothing changes.
+
 ## 2.0.120 (2026-12-08)
 
 ### Added

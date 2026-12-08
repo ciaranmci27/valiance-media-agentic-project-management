@@ -302,6 +302,7 @@ Write it as JSON. JSON is also valid YAML, and the runtime parses it as JSON onl
 
 - **Secrets:** a header or env value whose name looks secret (key, token, secret, password, authorization) must be exactly one `${VAR}` reference, nothing around it. Put any prefix in the variable: here the slot's [`secrets.env`](#secretsenv) holds `GITHUB_AUTH=Bearer <token>`. Never write the value itself. A variable in the server's `.env` works too, but every agent's turns see it: keep an agent's secrets in its slot.
 - **Server names:** lowercase letters, digits, `-` and `_`, starting with a letter. `pm` is the app's.
+- **Without the app's server:** `"pm": false` leaves the app's MCP server (`pm`) out of this agent's turns, and its rules say it works only through its setup's tools. Use it for an agent that works in another system through its own servers and plugins (a bookkeeper on an accounting app): fewer tools, so fewer calls per turn. Chat (claims, replies, typing), schedules and their delivery still go through the app, run by the runtime itself. Left out, or `true`, the app's server is there.
 - **Toolsets:** only `memory`, `session_search`, `skills`, `todo`, `vision` and `web`. Anything else (`files`, `terminal`, code execution) is refused: a hosted agent works through the app's tools and its own MCP servers, never the machine.
 
 ### plugins/
