@@ -387,6 +387,39 @@ async function main() {
     const handRow = (movedList.body.data ?? []).find((a: Loose) => a.id === handHosted);
     const handKeyLive = (await q<Loose>('SELECT revoked_at FROM pm.api_keys WHERE id = $1', [handKeyId]))[0];
     check('move: it is listed now, and its hand-made key keeps working until the Owner revokes it', !!handRow && handRow.keys.some((k: Loose) => k.id === handKeyId) && handKeyLive.revoked_at === null, { handRow, handKeyLive });
+    // An agent whose live key carries more than the AI server key: moving it widens the AI server key, so the runtime's takeover rotate works.
+    const wade = await agentRow('Wade', {});
+    const aiScopesBefore = new Set<string>((await q<Loose>('SELECT scopes FROM pm.api_keys WHERE id = $1', [aiId]))[0].scopes);
+    const neverScopes = new Set<string>(AI_SERVER_KEY_NEVER);
+    const extra = [...API_ENDPOINT_PERMISSION_SET].filter((s) => !aiScopesBefore.has(s) && !neverScopes.has(s) && accessAllows(ownerAccess, s as never, 'api')).sort().slice(0, 2);
+    const wadeKey = await key(wade, ['tasks.read', ...extra]);
+    const wadeKeyId = keyRows.get(wadeKey)!;
+    await q('UPDATE pm.api_keys SET scopes = array_append(scopes, $2) WHERE id = $1', [wadeKeyId, 'team.manage']);
+    const ontoWade = await patch(wade, ownerKey, { runtime_hosted: true });
+    const aiScopesAfter = (await q<Loose>('SELECT scopes FROM pm.api_keys WHERE id = $1', [aiId]))[0].scopes as string[];
+    const [wadeRow] = await q<Loose>('SELECT runtime_key_scopes FROM pm.team_members WHERE id = $1', [wade]);
+    check('move: the AI server key gains the moved agent\'s scopes, never an admin power, and its runtime_key_scopes are its key\'s', ontoWade.status === 200 && extra.length === 2
+      && extra.every((s) => aiScopesAfter.includes(s)) && !aiScopesAfter.includes('team.manage') && [...aiScopesBefore].every((s) => aiScopesAfter.includes(s))
+      && JSON.stringify(wadeRow.runtime_key_scopes) === JSON.stringify(['tasks.read', ...extra, 'team.manage'].sort()), { extra, aiScopesAfter, wadeRow, ontoWade: ontoWade.body });
+    await q('UPDATE pm.api_keys SET scopes = array_remove(scopes, $2) WHERE id = $1', [wadeKeyId, 'team.manage']);
+    const takeOver = await call(rotateRoute.POST, 'POST', `/api/v1/ai-server/agents/${wade}/key/rotate`, { id: wade }, ai, { overlap_hours: 0 });
+    check('move: the runtime takes over its live key with every scope it had', takeOver.status === 201 && takeOver.body.data.replaced_key_id === wadeKeyId
+      && ['tasks.read', ...extra].every((s) => (takeOver.body.data.key?.scopes ?? []).includes(s)), takeOver.body);
+    // Moved off, given a broader hand-made key, moved back: the stored runtime_key_scopes are not the limit.
+    await patch(wade, ownerKey, { runtime_hosted: false });
+    const aiNow = new Set<string>((await q<Loose>('SELECT scopes FROM pm.api_keys WHERE id = $1', [aiId]))[0].scopes);
+    const more = [...API_ENDPOINT_PERMISSION_SET].filter((s) => !aiNow.has(s) && !neverScopes.has(s) && accessAllows(ownerAccess, s as never, 'api')).sort().slice(0, 1);
+    const wideKey = await key(wade, ['tasks.read', ...extra, ...more]);
+    const wideKeyId = keyRows.get(wideKey)!;
+    const backOn = await patch(wade, ownerKey, { runtime_hosted: true });
+    const backTakeOver = await call(rotateRoute.POST, 'POST', `/api/v1/ai-server/agents/${wade}/key/rotate`, { id: wade }, ai, { overlap_hours: 0 });
+    check('move: back on with a broader key than its stored scopes, the takeover still works', backOn.status === 200 && more.length === 1
+      && backTakeOver.status === 201 && backTakeOver.body.data.replaced_key_id === wideKeyId && (backTakeOver.body.data.key?.scopes ?? []).includes(more[0]), backTakeOver.body);
+    // A move that failed half way (the AI server key not widened) is repaired by sending runtime_hosted: true again.
+    await q('UPDATE pm.api_keys SET scopes = array_remove(scopes, $2) WHERE id = $1', [aiId, more[0]]);
+    const resent = await patch(wade, ownerKey, { runtime_hosted: true });
+    const repaired = (await q<Loose>('SELECT scopes FROM pm.api_keys WHERE id = $1', [aiId]))[0].scopes as string[];
+    check('move: sending runtime_hosted: true again restores what the AI server key needs', resent.status === 200 && repaired.includes(more[0]), repaired);
     const offAgain = await patch(handHosted, ownerKey, { runtime_hosted: false });
     const afterOff = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
     const offCollect = await collect(handHosted);

@@ -1,5 +1,6 @@
 import { agentLimitsRow, applyNewAgentLimits, loadLimitState, setAgentLimits } from './agent-limits';
 import { insertAuditRows } from './audit';
+import { fitAiServerKeysTo } from './ai-server';
 import { currentAuditVia } from './request-context';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { randomBytes } from 'node:crypto';
@@ -609,6 +610,9 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
   // Moved off the AI server: the keys it collected for this agent stop now (its hand-made keys stay).
   let revokedKeyIds: string[] | undefined;
   if (body.runtime_hosted === false && before.runtime_hosted === true) revokedKeyIds = await revokeAiServerCollected(service, agentId);
+  // On it: the AI server keys can rotate the key it holds now (fitAiServerKeysTo). Every time, not only on the move:
+  // it only adds what is missing, so sending runtime_hosted: true again repairs a move that failed half way.
+  if (body.runtime_hosted === true) await fitAiServerKeysTo(service, caller.access, caller.memberId, agentId);
   const limitsBefore = body.limits !== undefined ? await agentLimitsRow(service, agentId) : undefined;
   const limits = body.limits !== undefined ? await setAgentLimits(service, agentId, body.limits, caller.memberId) : undefined;
   return {

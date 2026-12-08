@@ -17,6 +17,7 @@ import { revokeKeyTree } from './key-revoke';
 import { rotateApiKey, ROTATION_OVERLAP_MAX_HOURS } from './key-rotate';
 import { readBackupSummary } from './ai-server-backups';
 import { readAssistantSettings } from './assistant';
+import { currentApiKeyId, currentAuditVia } from './request-context';
 import { hostKeyBinding } from './host-keys';
 import { claimAssistantKey } from './personal-agents';
 import { readAll } from './read-all';
@@ -150,6 +151,60 @@ export async function makeAiServerKey(service: SupabaseClient, access: AccessCon
     ? await revokeKeyTree(service, options.replaceKeyId, { memberId, apiKeyId: null, endpoint: '/api/workspace/ai-server/key', via: 'app' })
     : undefined;
   return { key: made.key as unknown as Row, secret: made.secret, scopes, ...(revoked ? { revoked_key_ids: revoked } : {}) };
+}
+
+/**
+ * An Owner moves a company agent onto the AI server (runtime_hosted): the
+ * AI server keys that run company agents learn to grant what the agent's key
+ * carries. A key's scopes are fixed when it is made, so without this the
+ * runtime's first rotate of the agent's live key is refused (a key grants
+ * only scopes it holds) and the agent is left offline. The agent's
+ * runtime_key_scopes gain its newest live key's scopes, so a key collected
+ * later carries the same. Every live AI server key learns them (a key that
+ * runs no company agents today may be switched to later). Each added scope
+ * is one the Owner holds on the API and never an admin power
+ * (AI_SERVER_KEY_NEVER), as when the key was made. Safe to run again: it
+ * only adds what is missing. Answers the agent's scopes and each key widened.
+ */
+export async function fitAiServerKeysTo(service: SupabaseClient, access: AccessContext, memberId: string, agentId: string): Promise<{ scopes: string[]; widened: Array<{ key_id: string; added: string[] }> }> {
+  requireOwner(access, 'moves an agent onto the AI server');
+  const { data: agent, error: agentError } = await service.from('team_members').select('runtime_key_scopes').eq('id', agentId).maybeSingle();
+  if (agentError) fail(agentError);
+  const stored = Array.isArray((agent as Row | null)?.runtime_key_scopes) ? (agent as Row).runtime_key_scopes as string[] : null;
+  const { data: keys, error: keysError } = await service.from('api_keys').select('scopes, created_at, expires_at, revoked_at').eq('team_member_id', agentId).is('revoked_at', null)
+    .order('created_at', { ascending: false });
+  if (keysError) fail(keysError);
+  const newest = ((keys ?? []) as Row[]).filter(liveKey)[0];
+  // No live key: nothing to take over; the AI server collects a fresh one with its runtime_key_scopes (else the template's).
+  if (!newest) return { scopes: stored ?? [], widened: [] };
+  const scopes = [...new Set([...(stored ?? []), ...((newest.scopes ?? []) as string[])])].sort();
+  if (JSON.stringify(scopes) !== JSON.stringify([...(stored ?? [])].sort())) {
+    const { error: saveError } = await service.from('team_members').update({ runtime_key_scopes: scopes }).eq('id', agentId);
+    if (saveError) fail(saveError);
+  }
+  const never = new Set<string>(AI_SERVER_KEY_NEVER);
+  const grantable = scopes.filter((scope) => !never.has(scope) && API_ENDPOINT_PERMISSION_SET.has(scope as PermissionKey) && accessAllows(access, scope as PermissionKey, 'api'));
+  const { data: servers, error: serversError } = await service.from('api_keys').select('id, scopes, revoked_at, expires_at')
+    .eq('ai_server', true).is('revoked_at', null);
+  if (serversError) fail(serversError);
+  const widened: Array<{ key_id: string; added: string[] }> = [];
+  const apiKeyId = currentApiKeyId();
+  const via = apiKeyId ? currentAuditVia() : 'app';
+  for (const server of ((servers ?? []) as Row[]).filter(liveKey)) {
+    const held = new Set<string>((server.scopes ?? []) as string[]);
+    const added = grantable.filter((scope) => !held.has(scope));
+    if (added.length === 0) continue;
+    const next = [...held, ...added].sort();
+    const { error } = await service.from('api_keys').update({ scopes: next }).eq('id', server.id);
+    if (error) fail(error);
+    widened.push({ key_id: server.id as string, added });
+    const { error: auditError } = await insertAuditRows(service, {
+      method: 'PATCH', endpoint: `/api/v1/agents/${agentId}`, entity_type: 'api_key', entity_id: server.id, team_member_id: memberId, api_key_id: apiKeyId,
+      request_body: { runtime_hosted: true, ai_server_key_added_scopes: added }, after_snapshot: { scopes: next }, status_code: 200, via,
+    });
+    if (auditError) console.error('[ai-server] widen audit write failed', auditError);
+  }
+  return { scopes, widened };
 }
 
 // ── The agents it runs ──────────────────────────────────────────────────

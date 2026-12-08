@@ -29,6 +29,8 @@ What it never does:
 
 What it runs: every assistant (`host_all_assistants`) and every company agent set to run on the AI server (`host_all_runtime_agents`), both on when it is made. For a server that runs company agents only, while assistants run somewhere else, an Owner turns assistants off on it before the runtime starts: `PUT /api/v1/api-keys/{id}/agents` with `{"agent_ids": [], "all_assistants": false}` (MCP `set_host_key_agents`). Then the agent list leaves assistants out, and collecting or rotating an assistant's key is `404`, so the runtime never takes over a key another host holds. The same goes for company agents with `all_runtime_agents: false`. An assistant ticked by name in `agent_ids` is still run. Replace key keeps these settings. Turning assistants off on a key that already collected their keys does not revoke those keys: revoke each on the assistant's Access tab, or let the host that runs it take it over.
 
+Moving a company agent onto the AI server (`runtime_hosted: true`) that already holds a key: the runtime takes that key over with a rotate, and a key grants only scopes it holds. So the move adds the agent's key scopes to every live AI server key (only scopes the Owner holds on the API, never the admin powers above), and adds them to the agent's `runtime_key_scopes`, so a key collected later carries the same. Sending `runtime_hosted: true` again adds anything still missing. A key that carries one of those admin powers cannot be taken over: make the agent a key without them first.
+
 Revoking it revokes every key it collected. Making it is app only: the key is a secret that never passes through an agent, so there is no MCP tool for it.
 
 ## What a runtime does, step by step

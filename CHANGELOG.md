@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.117 (2026-12-08)
+
+### Changed
+
+- Moving a company agent that already has a key onto the AI server (`runtime_hosted: true` on `PATCH /api/v1/agents/{id}`, `update_agent`, or its Settings page) adds that key's scopes to every live AI server key, within what the Owner holds and never an admin power, and to the agent's key scopes. Sending `runtime_hosted: true` again adds anything still missing. Before, the runtime's first rotate of the agent's key was refused (`403 scope_escalation`) and the agent stayed offline.
+
 ## 2.0.116 (2026-12-08)
 
 ### Added
