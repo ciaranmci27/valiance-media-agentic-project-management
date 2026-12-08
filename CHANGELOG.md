@@ -9,6 +9,16 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.119 (2026-12-08)
+
+### Changed
+
+- Agent runtime: a company agent's key that the AI server takes over now records the AI server key as its maker, so moving the agent off the AI server (or revoking the AI server key) revokes it too. Before, a taken-over key stayed live after the move and had to be revoked by hand.
+
+### Database
+
+- `20261212400000_ai_server_takeover_lineage.sql`
+
 ## 2.0.118 (2026-12-08)
 
 ### Added

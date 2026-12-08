@@ -85,6 +85,9 @@ async function migrationChecks() {
   await old.query("INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions) VALUES ('Prev key', 'pk_live', 'h2', $1, '{tasks.read}', 'scoped')", [member]);
   const plain = await old.query("UPDATE pm.api_keys SET revoked_at = now() WHERE key_hash = 'h2' AND revoked_at IS NULL");
   check('upgrade: the previous release still makes and revokes keys', plain.affectedRows === 1);
+  // An install upgrading in order then runs the later migration that redefines pm.rotate_api_key (it now calls
+  // pm.rotate_api_key_with_lineage), as schema.sql ends with it.
+  await old.exec(readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261212400000_ai_server_takeover_lineage.sql'), 'utf8'));
   // The same copy of schema.sql both sides, read once (other work may be appending to the file).
   const fresh = await createFullSchemaDatabase({ schemaSql: SCHEMA_SQL });
   const diff = diffSnapshots(await pmSnapshot(fresh), await pmSnapshot(old));

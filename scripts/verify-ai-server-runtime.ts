@@ -405,8 +405,12 @@ async function main() {
     const takeOver = await call(rotateRoute.POST, 'POST', `/api/v1/ai-server/agents/${wade}/key/rotate`, { id: wade }, ai, { overlap_hours: 0 });
     check('move: the runtime takes over its live key with every scope it had', takeOver.status === 201 && takeOver.body.data.replaced_key_id === wadeKeyId
       && ['tasks.read', ...extra].every((s) => (takeOver.body.data.key?.scopes ?? []).includes(s)), takeOver.body);
+    const [takenRow] = await q<Loose>('SELECT created_by_key_id FROM pm.api_keys WHERE id = $1', [takeOver.body.data?.key?.id]);
+    check('move: the taken-over key is the AI server key\'s now (created_by_key_id)', takenRow?.created_by_key_id === aiId, takenRow);
     // Moved off, given a broader hand-made key, moved back: the stored runtime_key_scopes are not the limit.
-    await patch(wade, ownerKey, { runtime_hosted: false });
+    const offWade = await patch(wade, ownerKey, { runtime_hosted: false });
+    const [takenAfterOff] = await q<Loose>('SELECT revoked_at FROM pm.api_keys WHERE id = $1', [takeOver.body.data?.key?.id]);
+    check('move: moved off, the key the AI server took over is revoked', offWade.status === 200 && !!takenAfterOff?.revoked_at, takenAfterOff);
     const aiNow = new Set<string>((await q<Loose>('SELECT scopes FROM pm.api_keys WHERE id = $1', [aiId]))[0].scopes);
     const more = [...API_ENDPOINT_PERMISSION_SET].filter((s) => !aiNow.has(s) && !neverScopes.has(s) && accessAllows(ownerAccess, s as never, 'api')).sort().slice(0, 1);
     const wideKey = await key(wade, ['tasks.read', ...extra, ...more]);

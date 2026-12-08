@@ -121,13 +121,16 @@ export async function rotateApiKey(
   await revokeRotatedKeys(service);
   const secret = generateApiKey();
   const expiresAt = await rotatedKeyExpiry(service, { team_member_id: old.team_member_id, created_at: old.created_at, expires_at: old.expires_at }, actor.granter.access);
-  const { data: newId, error: rotateError } = await service.rpc('rotate_api_key', {
+  // The AI server key rotating a company agent's key: the successor is its own from now on (a takeover
+  // of a hand-made key included), so revoking the AI server key or moving the agent off revokes it.
+  const { data: newId, error: rotateError } = await service.rpc(options.aiServerAgent ? 'rotate_api_key_with_lineage' : 'rotate_api_key', {
     p_key_id: keyId,
     p_key_prefix: secret.slice(0, 15),
     p_key_hash: await hashApiKey(secret),
     p_created_by: caller.memberId,
     p_expires_at: expiresAt,
     p_overlap_seconds: Math.round(overlapHours * 3600),
+    ...(options.aiServerAgent ? { p_created_by_key_id: actor.apiKeyId } : {}),
   });
   if (missingFunction(rotateError)) throw migrationPending();
   if (rotateError) {
