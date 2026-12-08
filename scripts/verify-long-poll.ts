@@ -21,6 +21,9 @@
  * - A wait ends early and empty when the caller aborts, and on shutdown.
  * - Permissions: chat, questions and runs only the caller's own; agent
  *   events only on projects it reads; a type it may not read is 403.
+ * - task.assigned (20261212100000_task_assigned_feed.sql): opt in; an agent
+ *   added to a task's assignees by any writer hears it once, with who did it;
+ *   people, someone already on it and a task in Trash add nothing.
  * - Chat wait, handled twice, and REST and MCP agree.
  *
  *   npm run -s test:long-poll
@@ -38,6 +41,7 @@ import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
 import { FEED_HOST_PERMISSION, FEED_PERMISSIONS, FEED_TYPE_PERMISSIONS, LONG_POLL } from '../src/lib/event-feed-contract';
 
 const MIGRATION = '20261127001100_event_feed.sql';
+const ASSIGNED_MIGRATION = '20261212100000_task_assigned_feed.sql';
 const MIGRATIONS_DIR = join(__dirname, '..', 'supabase', 'migrations');
 const MIGRATION_SQL = readFileSync(join(MIGRATIONS_DIR, MIGRATION), 'utf8').replace(/\r\n/g, '\n');
 const SCHEMA_SQL = readFileSync(SCHEMA_PATH, 'utf8').replace(/\r\n/g, '\n');
@@ -64,6 +68,13 @@ async function migrationChecks() {
   const next = SCHEMA_SQL.indexOf('\n-- ============================================================\n-- ', at + BANNER.length);
   check('schema.sql: its section is the migration, word for word', at > 0 && SCHEMA_SQL.slice(at + BANNER.length, next < 0 ? undefined : next) === MIGRATION_SQL);
   check('migration: no em or en dash', !MIGRATION_SQL.includes(String.fromCharCode(0x2013)) && !MIGRATION_SQL.includes(String.fromCharCode(0x2014)));
+  const assignedSql = readFileSync(join(MIGRATIONS_DIR, ASSIGNED_MIGRATION), 'utf8').replace(/\r\n/g, '\n');
+  const assignedBanner = `\n-- ============================================================\n-- TASK ASSIGNED FEED (${ASSIGNED_MIGRATION})\n-- ============================================================\n`;
+  const assignedAt = SCHEMA_SQL.indexOf(assignedBanner);
+  const assignedNext = SCHEMA_SQL.indexOf('\n-- ============================================================\n-- ', assignedAt + assignedBanner.length);
+  check('schema.sql: the task.assigned section is its migration, word for word, with no dash',
+    assignedAt > 0 && SCHEMA_SQL.slice(assignedAt + assignedBanner.length, assignedNext < 0 ? undefined : assignedNext) === assignedSql
+    && !assignedSql.includes(String.fromCharCode(0x2013)) && !assignedSql.includes(String.fromCharCode(0x2014)));
   const later = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql') && f > MIGRATION);
   check('migration: every later migration has its own section after this one', later.every((f) => SCHEMA_SQL.indexOf(`(${f})`, at + BANNER.length) > 0), later);
 
@@ -341,6 +352,39 @@ async function main() {
       && JSON.stringify(refused.body.error.details.types) === JSON.stringify(['chat.message', 'agent_event.created']), refused.body);
     const noKey = await events(s.keys.owner, '?types=nope');
     check('permissions: an unknown type is 400', noKey.status === 400 && reason(noKey) === 'invalid_types', noKey.body);
+
+    // --- task.assigned: a task given to an agent (opt in) ----------------------------------------
+    const tasksRoute = await import('../src/app/api/v1/tasks/[id]/route');
+    const assignFrom = (await events(s.keys.builder)).body.meta.next_cursor;
+    const plannerAssignFrom = (await events(s.keys.planner)).body.meta.next_cursor;
+    const task = (await s.q<{ id: string }>("INSERT INTO pm.tasks (project_id, title) VALUES ($1, 'Wire the feed') RETURNING id", [s.apex]))[0].id;
+    const assign = (ids: string[]) => call(tasksRoute.PATCH, 'PATCH', `/api/v1/tasks/${task}`, s.keys.owner, { params: { id: task }, body: { assignee_ids: ids } });
+    const assignedOnce = await assign([s.builder, s.morgan]);
+    const assignedTwice = await assign([s.builder, s.morgan]);
+    await s.q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [task, s.builder]);
+    const builderDefault = await events(s.keys.builder, `?since=${assignFrom}`);
+    check('task.assigned: opt in, never in the default list', builderDefault.status === 200 && !builderDefault.body.meta.types.includes('task.assigned')
+      && builderDefault.body.data.every((e: Loose) => e.type !== 'task.assigned'), builderDefault.body);
+    const builderAssigned = await events(s.keys.builder, `?since=${assignFrom}&types=task.assigned`);
+    const got = builderAssigned.body.data ?? [];
+    check('task.assigned: the agent added to a task hears it once (saving the same assignees again adds nothing), with the task, who did it and where to read it',
+      assignedOnce.status === 200 && assignedTwice.status === 200 && got.length === 1 && got[0].type === 'task.assigned'
+      && got[0].agent_id === s.builder && got[0].project_id === s.apex && got[0].subject.type === 'task' && got[0].subject.id === task
+      && got[0].data.task?.id === task && got[0].data.task?.project_id === s.apex && got[0].data.actor_id === s.owner
+      && got[0].read?.path === `/api/v1/tasks/${task}`, { assignedOnce: assignedOnce.body, got });
+    const toPeople = Number((await s.q<{ n: number }>("SELECT count(*)::int AS n FROM pm.event_feed WHERE event_type = 'task.assigned' AND member_id = $1", [s.morgan]))[0].n);
+    check('task.assigned: a person added to a task is never routed here', toPeople === 0, toPeople);
+    const reassigned = await assign([s.planner]);
+    const plannerAssigned = await events(s.keys.planner, `?since=${plannerAssignFrom}&types=task.assigned`);
+    check('task.assigned: a reassign wakes the agent it goes to, and only it', reassigned.status === 200
+      && (plannerAssigned.body.data ?? []).length === 1 && plannerAssigned.body.data[0].subject.id === task
+      && (await events(s.keys.builder, `?since=${assignFrom}&types=task.assigned`)).body.data.length === 1, plannerAssigned.body);
+    const trashedTask = (await s.q<{ id: string }>("INSERT INTO pm.tasks (project_id, title, deleted_at) VALUES ($1, 'Old', now()) RETURNING id", [s.apex]))[0].id;
+    await s.q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [trashedTask, s.planner]);
+    const inTrash = Number((await s.q<{ n: number }>("SELECT count(*)::int AS n FROM pm.event_feed WHERE event_type = 'task.assigned' AND subject_id = $1", [trashedTask]))[0].n);
+    check('task.assigned: a task in Trash wakes nobody', inTrash === 0, inTrash);
+    const runnerAssigned = await events(s.keys.runner, '?types=task.assigned');
+    check('task.assigned: needs tasks.read (403 type_not_allowed without it)', runnerAssigned.status === 403 && reason(runnerAssigned) === 'type_not_allowed', runnerAssigned.body);
 
     // --- REST and MCP agree --------------------------------------------------------------------
     const restPage = await events(s.keys.builder, `?since=${cursor}&limit=50`);

@@ -22,18 +22,19 @@ export const LONG_POLL = {
   leaseGraceSeconds: 10,
 };
 
-export const FEED_TYPES = ['chat.message', 'chat.stop', 'question.answered', 'question.cancelled', 'question.expired', 'run.updated', 'agent_event.created'] as const;
+export const FEED_TYPES = ['chat.message', 'chat.stop', 'question.answered', 'question.cancelled', 'question.expired', 'run.updated', 'task.assigned', 'agent_event.created'] as const;
 export type FeedType = (typeof FEED_TYPES)[number];
 
 /** Read by member (routed to the caller); agent_event.created is read by project and is opt in. */
-export const FEED_MEMBER_TYPES: readonly FeedType[] = ['chat.message', 'chat.stop', 'question.answered', 'question.cancelled', 'question.expired', 'run.updated'];
+export const FEED_MEMBER_TYPES: readonly FeedType[] = ['chat.message', 'chat.stop', 'question.answered', 'question.cancelled', 'question.expired', 'run.updated', 'task.assigned'];
 
 /**
  * Types read only when asked for by name (types=...), never in the default
- * list: chat.stop (a person stopped an answer its worker is on), so a
- * harness built before it never meets a type it does not know.
+ * list, so a harness built before them never meets a type it does not know:
+ * chat.stop (a person stopped an answer its worker is on) and task.assigned
+ * (a task was given to the agent).
  */
-export const FEED_OPT_IN_TYPES: readonly FeedType[] = ['chat.stop'];
+export const FEED_OPT_IN_TYPES: readonly FeedType[] = ['chat.stop', 'task.assigned'];
 
 /** What each type needs, on key and member: the permission of the read it extends. */
 export const FEED_TYPE_PERMISSIONS: Record<FeedType, PermissionKey[]> = {
@@ -43,6 +44,7 @@ export const FEED_TYPE_PERMISSIONS: Record<FeedType, PermissionKey[]> = {
   'question.cancelled': ['tasks.read', 'questions.ask'],
   'question.expired': ['tasks.read', 'questions.ask'],
   'run.updated': ['agent_activity.write', 'tasks.read', 'agents.manage'],
+  'task.assigned': ['tasks.read'],
   'agent_event.created': ['audit.read'],
 };
 

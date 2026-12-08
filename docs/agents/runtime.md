@@ -75,6 +75,8 @@ Store each agent's key on the runtime's own disk. Never log it.
 
 `GET /api/v1/events` with the AI server key: one long-poll (`wait=25`) that sees events for every agent it runs, `chat.message` included. Store `meta.next_cursor` and pass it back as `since`. `agents=<ids>` narrows it to some of them. Details: [Long-poll](events-and-webhooks.md#long-poll-no-public-address).
 
+To wake agents for their work too, ask for `question.answered` and `question.cancelled` (a question the agent asked was closed) and `task.assigned` (opt in: a task was given to the agent; skip it when `data.actor_id` is the agent itself), for example `types=chat.message,chat.stop,question.answered,question.cancelled,task.assigned`. An app that does not know a type yet answers `400 invalid_types` naming it: ask again without it.
+
 ### 4. Claim, extend, release
 
 Before working on something, lease it for the agent with the AI server key and `agent_id`:
@@ -249,10 +251,11 @@ Each agent has a slot on the data volume, `/data/agents/<agent_id>/`. The runtim
 
 | Path | What goes there |
 |---|---|
-| `agent.yaml` | Extra MCP servers and toolsets for this agent |
+| `agent.yaml` | Extra MCP servers, toolsets and [schedules](#schedules-and-work-wakes) for this agent |
 | `instructions.md` | Added after the context pack's instructions |
 | `plugins/<name>/` | Its own Hermes plugins: typed tools and hooks |
 | `skills/<name>/SKILL.md` | Its own Hermes skills |
+| `schedules.json`, `state/` | Written by the runtime: the schedules' run ledger, and the gates' own state. Both are in backups |
 
 ### agent.yaml
 
@@ -311,6 +314,56 @@ docker compose exec runtime sh -c 'HERMES_HOME=/data/hermes/profiles/<agent_id> 
 - `plugins list`: each slot plugin shows `enabled  user`. This is the config only.
 - `tools list`: under "Plugin toolsets (cron)", each toolset your plugins registered shows `enabled`. A plugin that failed to import (a syntax error, a missing package) registers nothing, so its toolset is missing here. A toolset listed as on can still be off for the turn when it is one the runtime keeps off (see above).
 - `skills list`: each slot skill shows with source `local`.
+
+### Schedules and work wakes
+
+An agent's real work is mostly scheduled or set off by work events, not chat. The runtime runs both beside chat, in the same profile, with the agent's own key.
+
+**Schedules** go in `agent.yaml`:
+
+```json
+{
+  "toolsets": ["todo"],
+  "schedules": [
+    {
+      "id": "morning-digest",
+      "cron": "0 7 * * 1-5",
+      "tz": "America/Phoenix",
+      "prompt": "Write the morning digest: what changed overnight on my projects, and what needs me today.",
+      "instructions": "digest/INSTRUCTIONS.md",
+      "gate": "scripts/digest-gate.py",
+      "deliver": {"person_id": "6f1c2a8e-0000-4000-8000-000000000001"}
+    },
+    {"id": "nightly-tidy", "cron": "30 2 * * *", "prompt": "Close stale questions.", "enabled": false}
+  ]
+}
+```
+
+| Field | Needed | What it is |
+|---|---|---|
+| `id` | Yes | `a-z`, `0-9` and `-`, at most 48, unique for the agent |
+| `cron` | Yes | Five fields: minute, hour, day of month, month, day of week (`*`, ranges, steps, lists and names such as `mon`) |
+| `tz` | No | An IANA time zone. Default: the workspace's (its first Owner's), else UTC |
+| `prompt` | Yes | What the turn is asked to do |
+| `instructions` | No | A file in the slot used for this schedule's turns in place of `instructions.md` |
+| `gate` | No | A script in the slot run first (below) |
+| `deliver` | No | `"none"` (the default) or `{"person_id": "<id>"}`: the reply is posted to that person in chat |
+| `enabled` | No | `false` pauses it without deleting it |
+
+A mistake in a schedule (an unknown field, a bad cron or zone, a file outside the slot) refuses the slot like any other slot error, and the log says which schedule and field.
+
+- **On time, once.** The runtime checks every 30 seconds. `schedules.json` in the slot records each schedule's last run before the turn starts, so a restart never runs it twice. A run missed by under an hour (the server was down, or busy) runs once; older ones are skipped and logged. A new or re-enabled schedule starts from the next run. Across daylight saving time, a run in the skipped hour runs once just after the jump, and one in the repeated hour runs once.
+- **The gate** runs with Python (or directly when it is executable), in the slot, for at most 30 seconds. Its environment holds only the agent's own key (`PM_API_KEY`), the API base (`PM_BASE_URL`), `PM_AGENT_ID` and `STATE_DIR` (the slot's `state/`, kept across restarts and in backups): never the AI server key, a model key or another agent's key. It prints nothing: no turn. It prints something: that is added to the prompt. It fails or runs too long: no turn, and the log says why. Its stderr goes to the runtime log.
+- **The turn** has its own session, `cron:<id>:<UTC minute>` (for example `cron:morning-digest:2026-12-07T14:00Z`), and no chat history. Plugins see that session id as `session_id` in their hooks and tool handlers, so a plugin can tell its schedules apart.
+- **Delivery.** With `deliver.person_id`, the reply goes to that person through `POST /api/v1/chat/messages` with the agent's own key, so the chat rules apply: a personal assistant reaches only its own person, and a company agent needs `chat.notify` to message someone unasked. A reply that is empty or exactly `[SILENT]` sends nothing; say so in the prompt when a run may have nothing worth sending.
+
+**Work wakes.** The runtime also listens for `question.answered` and `question.cancelled` (a question the agent asked) and `task.assigned` (a task given to the agent by someone else) on the host feed. Each runs one work turn in the session `work:<task id>`; its prompt names the task (id and title) and, for a question, the question and its answer. Wakes for the same task that arrive while its turn waits or runs are folded into one follow-up turn. Nothing is posted anywhere: the agent works through its tools. A wake is fast, not durable: one queued or running while the runtime restarts is not run again, so an agent that must never miss assigned work also checks for it on a schedule (as chat has its minute sweep).
+
+**Order.** Chat always comes first. Scheduled and work turns count against `CHAT_WORKERS` and always leave one worker free for chat; with `CHAT_WORKERS=1` they wait until no chat is being answered. A chat that arrives while one runs never waits for it. Each agent runs one scheduled or work turn at a time.
+
+**Telemetry.** Each turn reports its spend (`usage.recorded`) and a `turn.completed` (outcome `work`, or `idle` for a silent reply) or `turn.failed`, so it shows in the agent's runs and analytics. A scheduled turn is `origin: scheduled`, `trigger: schedule`, `job_name` its id; a work wake is `origin: directed`, `trigger: direct`, `job_name: wake`.
+
+The log shows each run: `docker compose logs runtime | grep -E "cron:|work:|schedule"`.
 
 ### A personal assistant's memory
 

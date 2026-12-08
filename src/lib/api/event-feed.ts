@@ -24,6 +24,10 @@ import type { FeedPosition } from './long-poll';
  * - question.answered, question.cancelled, question.expired: questions it
  *   asked (tasks.read or questions.ask, as GET /api/v1/questions);
  * - run.updated: its own runs (as GET /api/v1/agents/runs);
+ * - task.assigned: a task given to the caller (an agent added to its
+ *   assignees, by anyone, delegate_task included; opt in only,
+ *   types=task.assigned; tasks.read). actor_id says who did it, so an agent
+ *   skips what it did itself;
  * - agent_event.created: agent events on projects it can read (audit.read,
  *   as GET /api/v1/agent-activities). Opt in only, never a default.
  *
@@ -169,6 +173,8 @@ function present(row: Row): FeedEvent {
     read = { method: 'GET', path: `/api/v1/questions/${row.subject_id}` };
   } else if (row.type === 'run.updated') {
     read = { method: 'GET', path: `/api/v1/agents/runs/${row.subject_id}` };
+  } else if (row.type === 'task.assigned') {
+    read = { method: 'GET', path: `/api/v1/tasks/${row.subject_id}` };
   } else if (row.type === 'agent_event.created') {
     data.event = row.agent_event;
   }

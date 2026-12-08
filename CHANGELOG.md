@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.107 (2026-12-08)
+
+### Added
+
+- `task.assigned` on the event feed (`GET /api/v1/events`, opt in with `types=task.assigned`): a task given to an agent, by anyone and any route (delegate_task and reassign included), reaches that agent with the task's ids and who did it.
+- The standard agent runtime runs an agent's own schedules (`schedules` in its custom slot's `agent.yaml`: cron, time zone, prompt, an optional gate script and instructions file, where the reply goes, on or off) and wakes it for assigned tasks and answered or cancelled questions. See the runtime guide.
+
+### Database
+
+- 20261212100000_task_assigned_feed.sql
+
 ## 2.0.106 (2026-12-08)
 
 ### Changed

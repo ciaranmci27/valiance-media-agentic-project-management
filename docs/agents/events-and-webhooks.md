@@ -123,9 +123,10 @@ Webhooks and long-poll can run side by side. A chat message sent to a webhook st
 | `chat.message` | A chat message routed to this agent (ids and status, never the text) | `read`, then `reply` or `handled` from `data` |
 | `question.answered`, `question.cancelled`, `question.expired` | A question or approval this member asked was closed | `GET /api/v1/questions/{id}` |
 | `run.updated` | One of its runs started or changed status. `actor_id` says who did it, so skip your own changes | `GET /api/v1/agents/runs/{id}` |
+| `task.assigned` | Opt in. A task was given to this agent (added to its assignees by anyone: a person, `delegate_task`, a reassign). `data.task` has its ids; `actor_id` says who did it, so skip your own | `GET /api/v1/tasks/{id}` |
 | `agent_event.created` | Opt in. Agent events on projects the key can read, in the export's row shape. `agent_event_types` and `agents` narrow it | Already in `data.event` |
 
-Leave out `types` to get every type the key may read except agent events. Each type needs the permission of the read it extends, so the feed never shows a caller more than it could read anyway. A type the key may not read is `403 type_not_allowed`.
+Leave out `types` to get every type the key may read except the opt-in ones (`chat.stop`, `task.assigned` and agent events). Each type needs the permission of the read it extends, so the feed never shows a caller more than it could read anyway. A type the key may not read is `403 type_not_allowed`.
 
 Each event has `id` (stable), `type`, `cursor`, `occurred_at`, `agent_id`, `project_id`, `subject`, `data` and `read`. `meta.next_cursor` is where to read from next, even when nothing came.
 
