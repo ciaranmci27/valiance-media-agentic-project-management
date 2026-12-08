@@ -10,10 +10,18 @@ import customProfiles from '@/custom/agent-profiles';
  * permissions still filter every list, and every call still runs through
  * withApi, so a profile can only narrow what a key could do.
  *
- * Core keeps one, generic, which sees every tool its keys allow. The fleet's
- * role profiles (coordinator, builder, auditor, reviewer) are no longer
- * core's: an install that used them has them as rows with the same tool set.
- * Stored values never change: a profile is renamed only by adding a new one.
+ * Core keeps generic, which sees every tool its keys allow, and five lean
+ * ones that see only what one role uses, so each turn sends the model a
+ * fraction of the tool schemas (faster, cheaper turns; the token budget per
+ * profile is checked in scripts/verify-mcp.ts). The personal-assistant and
+ * builder templates start new agents on lean-assistant and lean-builder;
+ * existing agents keep theirs until an Owner picks another. None of them
+ * lists the chat, claim, typing, event or heartbeat plumbing: the agent
+ * runtime does that over REST, outside the model's tools (bookkeeper keeps
+ * heartbeat: an external agent sends its own). The fleet's role profiles
+ * (coordinator, builder, auditor, reviewer) are no longer core's: an install
+ * that used them has them as rows with the same tool set. Stored values
+ * never change: a profile is renamed only by adding a new one.
  *
  * A stored value no registry knows (a profile that was removed or archived)
  * sees only pm_guide until an Owner picks another: it never falls back to
@@ -24,6 +32,71 @@ export const CORE_AGENT_PROFILES: AgentProfileDefinition[] = defineAgentProfiles
     value: 'generic',
     label: 'Generic',
     description: 'The standard tool set, for new agents and other MCP clients.',
+  },
+  {
+    value: 'lean-assistant',
+    label: 'Lean assistant',
+    description: "A person's own assistant: tasks, reminders, notifications, their inbox (sorting and reply drafts) and chat. Fewer tools, faster answers.",
+    tools: [
+      'search_workspace', 'search_tasks', 'get_task', 'create_task', 'update_task', 'add_task_comment',
+      'add_subtask', 'update_subtask',
+      'list_reminders', 'add_reminder', 'update_reminder',
+      'list_notifications', 'mark_notifications_done',
+      'ask_human', 'get_question',
+      'list_inbox_threads', 'get_inbox_thread', 'list_reply_drafts', 'write_reply_draft',
+      // Sort my inbox: a person can switch it on, so the assistant must be able to sort.
+      'get_triage_queue', 'get_email_triage_context', 'submit_triage_plan',
+      'get_chat_message', 'reply_in_chat', 'list_chat_messages', 'send_chat_message',
+      'search_context', 'add_context',
+    ],
+  },
+  {
+    value: 'lean-coordinator',
+    label: 'Lean coordinator',
+    description: 'Runs projects: their context, tasks and people, hands work to agents, decides approvals and follows runs. Fewer tools, faster turns.',
+    tools: [
+      'list_projects', 'get_project', 'get_project_context', 'add_project_context', 'add_project_member',
+      'search_tasks', 'get_task', 'create_task', 'update_task', 'add_task_comment', 'delegate_task',
+      'list_team',
+      'list_questions', 'answer_question', 'get_approval', 'ask_human', 'get_question',
+      'list_runs', 'get_run',
+      'notify_owner', 'search_context',
+    ],
+  },
+  {
+    value: 'lean-builder',
+    label: 'Lean builder',
+    description: 'Works assigned tasks: starts and claims them, reads its files, checks off criteria and subtasks, runs the task timer, records runs and hands finished work to review. Fewer tools, faster turns.',
+    tools: [
+      'next_task', 'start_task', 'claim_task', 'extend_claim', 'release_task',
+      'get_task_brief', 'get_task', 'update_task', 'create_task', 'add_task_comment', 'list_task_comments',
+      'add_acceptance_criterion', 'update_acceptance_criterion', 'add_subtask', 'update_subtask',
+      'list_task_files', 'get_task_file_link',
+      'task_timer', 'hand_off_task',
+      // Runs show on the Runs page and as a task's latest run; approvals are how a builder waits on a person for a risky step.
+      'start_run', 'update_run', 'finish_run', 'request_approval', 'get_approval',
+      'ask_human', 'get_question', 'search_context',
+    ],
+  },
+  {
+    value: 'lean-reviewer',
+    label: 'Lean reviewer',
+    description: 'Reviews finished work: lists what waits, reads the task and its history, records the verdict and decides approvals. Fewer tools, faster turns.',
+    tools: [
+      'list_review_targets', 'record_verdict',
+      'get_task_brief', 'get_task', 'list_task_comments', 'add_task_comment', 'list_task_reviews',
+      'get_project_context',
+      'list_questions', 'answer_question', 'ask_human', 'get_question', 'search_context',
+    ],
+  },
+  {
+    value: 'lean-bookkeeper',
+    label: 'Lean bookkeeper',
+    description: 'Works in another system (an accounting app): checks its status, records runs and usage, beats, and asks people before actions they must allow. Fewer tools, faster turns.',
+    tools: [
+      'get_my_status', 'heartbeat', 'start_run', 'update_run', 'finish_run', 'log_activity',
+      'request_approval', 'get_approval', 'ask_human', 'get_question', 'search_context',
+    ],
   },
 ]);
 

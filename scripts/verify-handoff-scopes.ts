@@ -103,8 +103,11 @@ function installSession(supabaseUrl: string) {
 // ── Pure ─────────────────────────────────────────────────────────────────
 
 function pureChecks() {
-  check('profiles: core keeps only generic', JSON.stringify(CORE_AGENT_PROFILES.map((p) => p.value)) === '["generic"]' && CORE_AGENT_PROFILES[0].tools === undefined);
-  check('templates: no core template names a profile that left core', CORE_AGENT_TEMPLATES.every((t) => t.profile === undefined || t.profile === 'generic'));
+  // The fleet's four left core; core keeps generic (every tool) and its lean role profiles (test:mcp checks their tools).
+  check('profiles: core keeps generic and its lean ones, never a fleet profile', CORE_AGENT_PROFILES[0].value === 'generic' && CORE_AGENT_PROFILES[0].tools === undefined
+    && CORE_AGENT_PROFILES.slice(1).every((p) => p.value.startsWith('lean-') && (p.tools?.length ?? 0) > 0)
+    && !CORE_AGENT_PROFILES.some((p) => ['coordinator', 'builder', 'auditor', 'reviewer'].includes(p.value)));
+  check('templates: no core template names a profile that left core', CORE_AGENT_TEMPLATES.every((t) => t.profile === undefined || CORE_AGENT_PROFILES.some((p) => p.value === t.profile)));
   check('assistant: Remember things for me starts off', DEFAULT_SWITCHES.remember === false);
   check('no em dashes in the migration', !MIGRATION_SQL.includes('—'));
 }
@@ -817,7 +820,8 @@ async function main() {
     check('profiles: an Owner adds one; a code value is refused; an unknown tool is refused; it needs team.manage', profile.status === 201 && profile.body.data.source === 'workspace'
       && taken.status === 409 && reason(taken) === 'registry_key_taken' && badTool.status === 422 && noScope.status === 403, [profile.body, taken.body, badTool.body, noScope.status]);
     const listed = await v1(v1Profiles.GET, 'GET', '/api/v1/agent-profiles', {}, s.keys.owner);
-    check('profiles: the list merges code and rows', JSON.stringify(listed.body?.data?.map((p: Loose) => `${p.value}:${p.source}`)) === '["generic:core","support-desk:workspace"]', listed.body);
+    check('profiles: the list merges code and rows', JSON.stringify(listed.body?.data?.map((p: Loose) => `${p.value}:${p.source}`))
+      === JSON.stringify([...CORE_AGENT_PROFILES.map((p) => `${p.value}:core`), 'support-desk:workspace']), listed.body);
 
     as(LOGINS.owner);
     const assign = await session(memberRoute.PATCH, 'PATCH', `/api/workspace/team-members/${s.zed}`, { id: s.zed }, { agent_profile: 'support-desk' });

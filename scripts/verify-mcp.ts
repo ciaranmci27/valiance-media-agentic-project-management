@@ -92,6 +92,83 @@ const MEMBER_ID_TARGETS = ['list_time_entries', 'list_api_keys', 'list_webhook_e
   // Who joins a project: the member added, never the caller.
   'add_project_member'];
 
+/**
+ * What one tool costs a turn's input, the way Hermes estimates it: its JSON
+ * schema plus its description, characters divided by 4.
+ */
+function toolTokens(tool: PmTool): number {
+  const definition = toolDefinition(tool);
+  return Math.ceil((JSON.stringify(definition.inputSchema).length + definition.description.length) / 4);
+}
+
+/**
+ * Each lean profile: the role it serves, the key scopes such an agent holds
+ * (a core template's where one fits), whether it is someone's own agent, the
+ * tools the role cannot work without, and its token budget (measured
+ * 2026-12-07 at 16.6k, 9.1k, 11.1k, 4.7k and 6.2k, with about 15% headroom: a
+ * profile that grows past it means choosing, not drifting). The runtime's chat, claim, typing and event
+ * plumbing runs over REST, so no lean profile lists it.
+ */
+const LEAN_ROLES: Array<{ profile: string; template?: string; extraScopes?: string[]; personal?: boolean; needs: string[]; budget: number }> = [
+  { profile: 'lean-assistant', template: 'personal-assistant', personal: true, budget: 19000,
+    needs: ['search_workspace', 'create_task', 'update_task', 'add_reminder', 'list_reminders', 'list_notifications', 'ask_human', 'list_inbox_threads', 'write_reply_draft', 'submit_triage_plan',
+      'get_chat_message', 'reply_in_chat', 'list_chat_messages', 'send_chat_message', 'search_context', 'add_context'] },
+  { profile: 'lean-coordinator', template: 'orchestrator', extraScopes: ['tasks.manage_all', 'projects.manage', 'project_members.manage', 'project_context.manage', 'approvals.decide', 'agents.manage', 'notifications.send'], budget: 10500,
+    needs: ['list_projects', 'get_project_context', 'search_tasks', 'create_task', 'delegate_task', 'list_team', 'add_project_member', 'answer_question', 'list_runs'] },
+  { profile: 'lean-builder', template: 'builder', budget: 12800,
+    needs: ['next_task', 'start_task', 'claim_task', 'get_task_brief', 'get_task_file_link', 'start_run', 'finish_run', 'create_task', 'update_acceptance_criterion', 'update_subtask', 'task_timer', 'hand_off_task', 'ask_human'] },
+  { profile: 'lean-reviewer', template: 'builder', extraScopes: ['tasks.manage_all', 'questions.ask', 'approvals.decide'], budget: 5300,
+    needs: ['list_review_targets', 'record_verdict', 'get_task_brief', 'list_task_reviews', 'add_task_comment', 'answer_question'] },
+  { profile: 'lean-bookkeeper', template: 'external-agent', budget: 7100,
+    needs: ['get_my_status', 'heartbeat', 'start_run', 'update_run', 'finish_run', 'log_activity', 'request_approval', 'ask_human'] },
+];
+const RUNTIME_PLUMBING = ['list_chat_messages', 'get_chat_message', 'reply_in_chat', 'send_chat_message', 'mark_chat_handled', 'claim_chat_message', 'start_chat_message', 'post_chat_progress',
+  'finish_chat_message', 'extend_chat_message_claim', 'release_chat_message', 'get_chat_conversation', 'claim_chat_conversation', 'extend_chat_conversation_claim',
+  'release_chat_conversation', 'send_chat_typing', 'get_events', 'heartbeat'];
+/** What the runtime does itself: no lean profile lists these (reading and answering chat stay with the assistant, heartbeat with the bookkeeper). */
+const NEVER_LEAN = RUNTIME_PLUMBING.filter((name) => !['list_chat_messages', 'get_chat_message', 'reply_in_chat', 'send_chat_message', 'heartbeat'].includes(name));
+
+/** Lean profiles: real tools only, under budget, what the role needs, nothing a role's key could not use. Prints before and after. */
+async function leanProfileChecks() {
+  const { CORE_AGENT_PROFILES } = await import('../src/lib/mcp/profiles');
+  const { CORE_AGENT_TEMPLATES } = await import('../src/lib/agent-templates');
+  const { toolsFor } = await import('../src/lib/mcp/visibility');
+  const byName = new Map(PM_TOOLS.map((tool) => [tool.name, tool]));
+  const sum = (tools: PmTool[]) => tools.reduce((total, tool) => total + toolTokens(tool), 0);
+  const lines: string[] = [];
+  for (const role of LEAN_ROLES) {
+    const profile = CORE_AGENT_PROFILES.find((p) => p.value === role.profile);
+    check(`lean: ${role.profile} is a core profile with a tool list`, !!profile?.tools?.length);
+    const listed = profile?.tools ?? [];
+    const unknown = listed.filter((name) => !byName.has(name));
+    check(`lean: ${role.profile} lists only real tools`, unknown.length === 0, unknown);
+    check(`lean: ${role.profile} lists no deprecated tool`, listed.every((name) => !byName.get(name)?.deprecated), listed.filter((name) => byName.get(name)?.deprecated));
+    const ownTools = listed.map((name) => byName.get(name)).filter((tool): tool is PmTool => !!tool);
+    const tokens = sum(ownTools);
+    check(`lean: ${role.profile} stays under its budget (${tokens} of ${role.budget} tokens)`, tokens <= role.budget, tokens);
+    const missing = role.needs.filter((name) => !listed.includes(name));
+    check(`lean: ${role.profile} has what its role needs`, missing.length === 0, missing);
+    check(`lean: ${role.profile} carries none of the runtime's plumbing`, !listed.some((name) => NEVER_LEAN.includes(name)), listed.filter((name) => NEVER_LEAN.includes(name)));
+    const template = CORE_AGENT_TEMPLATES.find((t) => t.key === role.template);
+    const scopes = [...new Set([...(template?.scopes ?? []), ...(role.extraScopes ?? [])])];
+    const access = { member_id: AGENT, role: 'agent' as const, status: 'active' as const, app_permissions: ['*' as const], api_permissions: ['*' as const], project_ids: [],
+      ...(role.personal ? { principal_id: OWNER, principal_role: 'member' as const } : {}) };
+    const viewer = { access, scopes, readOnly: false };
+    const before = toolsFor({ ...viewer, profile: 'generic' });
+    const after = toolsFor({ ...viewer, profile: role.profile });
+    const unseen = listed.filter((name) => !after.some((tool) => tool.name === name));
+    // Every listed tool works for the role's key: a profile only narrows, so one it cannot use is a wasted slot.
+    check(`lean: every ${role.profile} tool is one its role's key can use`, unseen.length === 0, unseen);
+    check(`lean: ${role.profile} offers fewer tools than generic for the same key`, after.length < before.length, [after.length, before.length]);
+    lines.push(`  ${role.profile.padEnd(17)} ${String(before.length).padStart(4)} tools ${String(sum(before)).padStart(6)} tokens -> ${String(after.length).padStart(3)} tools ${String(sum(after)).padStart(5)} tokens (generic vs lean, ${role.template ?? 'own'} scopes${role.extraScopes ? ' +' + role.extraScopes.length : ''})`);
+  }
+  for (const [key, profile] of [['personal-assistant', 'lean-assistant'], ['builder', 'lean-builder']]) {
+    check(`lean: the ${key} template starts new agents on ${profile}`, CORE_AGENT_TEMPLATES.find((t) => t.key === key)?.profile === profile);
+  }
+  const plumbing = RUNTIME_PLUMBING.map((name) => byName.get(name)).filter((tool): tool is PmTool => !!tool);
+  console.log(`Tool schemas per turn (JSON schema plus description, characters / 4):\n${lines.join('\n')}\n  runtime plumbing alone: ${plumbing.length} tools, ${sum(plumbing)} tokens`);
+}
+
 async function main() {
   // The catalog, before anything runs.
   const names = PM_TOOLS.map((tool) => tool.name);
@@ -115,6 +192,7 @@ async function main() {
   check('catalog: telemetry events stay with the host publishers', !JSON.stringify(toolDefinition(PM_TOOLS.find((t) => t.name === 'log_activity') as PmTool).inputSchema).includes('usage.recorded'));
   check('catalog: inbox tools use the channel-neutral /api/v1/inbox paths, never the older inbound-emails ones', PM_TOOLS.every((tool) => tool.routes.every((route) => !route.path.includes('inbound-email'))));
   check('catalog: server-composed events are not loggable', !JSON.stringify(toolDefinition(PM_TOOLS.find((t) => t.name === 'log_activity') as PmTool).inputSchema).includes('email.triaged'));
+  await leanProfileChecks();
 
   const db = await emptyDatabase();
   await seed(db);

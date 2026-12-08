@@ -771,6 +771,13 @@ async function main() {
       && canon(oldPosted.body.data?.metadata ?? {}) === canon({ ...oldUsage, cached_tokens: 0 }) && oldPosted.body.data.title === 'Recorded 12 tokens for claude-opus', oldPosted.body);
     const withProvider = await post(s.keys.builder, { activity_type: 'usage.recorded', payload: { ...oldUsage, source_usage_id: 'live-2', provider: 'anthropic' } });
     check('provider: usage.recorded keeps provider', withProvider.status === 201 && withProvider.body.data?.metadata?.provider === 'anthropic', withProvider.body);
+    // Turn timing (lean profiles, 2026-12): the runtime's measures ride on usage.recorded for scripts/report-turn-times.ts.
+    const timed = await post(s.keys.builder, { activity_type: 'usage.recorded', payload: { ...oldUsage, source_usage_id: 'live-3', session_id: 'chat-abc', first_text_ms: 2400, rounds: 3, tools_offered: 26 } });
+    check('timing: usage.recorded keeps first_text_ms, rounds and tools_offered', timed.status === 201 && timed.body.data?.metadata?.first_text_ms === 2400
+      && timed.body.data.metadata.rounds === 3 && timed.body.data.metadata.tools_offered === 26, timed.body);
+    const badTiming = await Promise.all([{ first_text_ms: -1 }, { rounds: 1.5 }, { tools_offered: 'many' }].map((bad, i) =>
+      post(s.keys.builder, { activity_type: 'usage.recorded', payload: { ...oldUsage, source_usage_id: `live-bad-${i}`, ...bad } })));
+    check('timing: a negative, fractional or non-number measure is 422', badTiming.every((r) => r.status === 422), badTiming.map((r) => r.status));
     const oldTurn = { source_turn_id: 'live-t', origin: 'scheduled', duration_ms: 1000, started_at: '2026-11-24T10:00:00+00:00', finished_at: '2026-11-24T10:00:01+00:00', outcome: 'work' };
     const turnPosted = await post(s.keys.builder, { activity_type: 'turn.completed', payload: oldTurn });
     check('provider: a turn.completed is stored exactly as before', turnPosted.status === 201 && canon(turnPosted.body.data?.metadata ?? {}) === canon(oldTurn)

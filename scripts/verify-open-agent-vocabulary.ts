@@ -607,8 +607,9 @@ async function main() {
     // Profiles
     // =========================================================================================
     // The fleet's four (coordinator, builder, auditor, reviewer) left core for rows (test:handoff-scopes).
-    check('profiles: core keeps generic, every tool', JSON.stringify(profiles.CORE_AGENT_PROFILES.map((p) => p.value))
-      === JSON.stringify(['generic']) && profiles.CORE_AGENT_PROFILES.every((p) => p.tools === undefined));
+    // Core's lean role profiles (2026-12) list their tools; generic still sees every tool (test:mcp checks the lean ones).
+    check('profiles: core keeps generic, every tool', profiles.CORE_AGENT_PROFILES[0].value === 'generic' && profiles.CORE_AGENT_PROFILES[0].tools === undefined
+      && profiles.CORE_AGENT_PROFILES.slice(1).every((p) => p.value.startsWith('lean-') && !!p.tools?.length));
     check('profiles: no tool is limited to a profile (as before)', PM_TOOLS.every((tool) => !tool.profiles));
     // The visibility rule as it was before the registry, to compare against.
     type Viewer = Parameters<typeof toolsFor>[0];
@@ -636,7 +637,7 @@ async function main() {
       { who: 'owner, its key', access: ownerAccess!, scopes: ['tasks.read', 'projects.read', 'team.manage', 'agents.manage'], readOnly: false },
     ];
     for (const viewer of viewers) {
-      for (const profile of profiles.CORE_AGENT_PROFILES.map((p) => p.value)) {
+      for (const profile of profiles.CORE_AGENT_PROFILES.filter((p) => !p.tools).map((p) => p.value)) {
         const now = toolsFor({ ...viewer, profile }).map((tool) => tool.name);
         const was = before0({ ...viewer, profile });
         check(`profiles: ${profile} (${viewer.who}) sees exactly the tools it saw before`, JSON.stringify(now) === JSON.stringify(was) && now.length > 5, { now: now.length, was: was.length, onlyNow: now.filter((n) => !was.includes(n)), onlyWas: was.filter((n) => !now.includes(n)) });

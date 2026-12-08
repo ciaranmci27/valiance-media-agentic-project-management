@@ -167,6 +167,13 @@ export const AGENT_EVENT_SCHEMAS = {
     run_external_id: looseId.optional(),
     // Which worker of the agent spent it (a pool), as on its runs and beats.
     instance_id: looseId.optional(),
+    // How the turn went, for turn-time reports (scripts/report-turn-times.ts),
+    // when the publisher measured it: milliseconds from the turn's start to
+    // its first streamed answer text, the model calls it made, and how many
+    // tools the model was offered. Optional: older payloads carry none.
+    first_text_ms: z.number().int().min(0).max(86_400_000).optional(),
+    rounds: z.number().int().min(0).max(10_000).optional(),
+    tools_offered: z.number().int().min(0).max(10_000).optional(),
   }),
 
   // How long an agent actually RAN. An internal capacity metric, never a

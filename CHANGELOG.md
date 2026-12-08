@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.114 (2026-12-08)
+
+### Added
+
+- Lean MCP profiles for one role each: `lean-assistant`, `lean-coordinator`, `lean-builder`, `lean-reviewer` and `lean-bookkeeper`. Each turn sends the model about a third of the tool descriptions or less (the assistant 16.6k tokens instead of 50k, the builder 11.1k instead of 32.8k). Pick one on an agent's MCP profile setting.
+- The agent runtime's `usage.recorded` event carries `first_text_ms`, `rounds` and `tools_offered`, and `scripts/report-turn-times.ts` compares turn times before and after a profile change from those records (read-only).
+
+### Changed
+
+- New agents from the `personal-assistant` and `builder` templates start on `lean-assistant` and `lean-builder`. Agents already hired keep their profile until an Owner picks another.
+
 ## 2.0.113 (2026-12-08)
 
 ### Added

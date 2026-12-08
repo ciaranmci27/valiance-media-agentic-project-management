@@ -37,8 +37,11 @@ import customTemplates from '@/custom/agent-templates';
  *
  * Each declares the role label an agent hired from it starts with and the
  * settings it asks for on each project (generic ones: a repository, a
- * schedule). Each starts on the generic MCP profile. An Owner adds templates
- * of their own as rows (lib/api/agent-registries.ts merges them).
+ * schedule). builder starts on the lean-builder MCP profile and
+ * personal-assistant on lean-assistant (only the tools that role uses, so
+ * each turn is faster and cheaper); the rest start on generic. An agent
+ * already hired keeps its profile. An Owner adds templates of their own as
+ * rows (lib/api/agent-registries.ts merges them).
  */
 export const CORE_AGENT_TEMPLATES: AgentTemplate[] = defineAgentTemplates([
   {
@@ -98,6 +101,7 @@ export const CORE_AGENT_TEMPLATES: AgentTemplate[] = defineAgentTemplates([
     label: 'Builder',
     description: 'Works the tasks assigned to it, claims each before starting, and sends finished work to review.',
     role: 'builder',
+    profile: 'lean-builder',
     rules: { agent_self_assign: false, agent_close_policy: 'review', agent_create_policy: 'live' },
     // It changes code: at first only its managers give it work.
     audience: 'managers',
@@ -142,6 +146,7 @@ export const CORE_AGENT_TEMPLATES: AgentTemplate[] = defineAgentTemplates([
     label: 'Personal assistant',
     description: "One person's own agent: works within what they can see, keeps their tasks and reminders moving, and asks them when unsure.",
     role: 'assistant',
+    profile: 'lean-assistant',
     rules: { agent_self_assign: false, agent_close_policy: 'close', agent_create_policy: 'live' },
     // The Inbox scopes reach only the person's own inboxes they shared with it ("Sort my inbox").
     scopes: ['tasks.read', 'tasks.create', 'tasks.manage_assigned', 'projects.read', 'project_context.read', 'reminders.manage_own', 'notifications.manage_own', 'agent_activity.write',

@@ -153,6 +153,7 @@
   "test:time-lock": 0.8,
   "test:time-zone-labels": 1,
   "test:timesheet": 0.8,
+  "test:turn-times": 15,
   "test:ui-fixes": 29.4,
   "test:updates": 12.4,
   "test:upgrade": 5.2,
