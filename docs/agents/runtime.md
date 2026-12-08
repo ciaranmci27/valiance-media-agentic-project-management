@@ -262,7 +262,7 @@ Model API keys are never sent to or stored by the app. They live only in the ser
 
 ## Custom agents on the standard runtime
 
-Each agent has a slot on the data volume, `/data/agents/<agent_id>/`. The runtime applies it whenever it builds the agent's profile: when the agent's key is first collected, at each context refresh (`CONTEXT_REFRESH_MINUTES`, default 15) and at every restart.
+Each agent has a slot on the data volume, `/data/agents/<agent_id>/`. The runtime applies it whenever it builds the agent's profile: when the agent's key is first collected, at each context refresh (`CONTEXT_REFRESH_MINUTES`, default 15), at every restart, and at the next sync (each minute) after its `secrets.env` changes.
 
 | Path | What goes there |
 |---|---|
@@ -270,6 +270,7 @@ Each agent has a slot on the data volume, `/data/agents/<agent_id>/`. The runtim
 | `instructions.md` | Added after the context pack's instructions |
 | `plugins/<name>/` | Its own Hermes plugins: typed tools and hooks |
 | `skills/<name>/SKILL.md` | Its own Hermes skills |
+| `secrets.env` | Its own secrets (tokens, keys), seen by this agent only. Never in a backup |
 | `schedules.json`, `state/` | Written by the runtime: the schedules' run ledger, and the gates' own state. Both are in backups |
 
 ### agent.yaml
@@ -288,7 +289,7 @@ Write it as JSON. JSON is also valid YAML, and the runtime parses it as JSON onl
 }
 ```
 
-- **Secrets:** a header or env value whose name looks secret (key, token, secret, password, authorization) must be exactly one `${VAR}` reference to the server's `.env`, nothing around it. Put any prefix in the variable: here the `.env` holds `GITHUB_AUTH=Bearer <token>`. Never write the value itself.
+- **Secrets:** a header or env value whose name looks secret (key, token, secret, password, authorization) must be exactly one `${VAR}` reference, nothing around it. Put any prefix in the variable: here the slot's [`secrets.env`](#secretsenv) holds `GITHUB_AUTH=Bearer <token>`. Never write the value itself. A variable in the server's `.env` works too, but every agent's turns see it: keep an agent's secrets in its slot.
 - **Server names:** lowercase letters, digits, `-` and `_`, starting with a letter. `pm` is the app's.
 - **Toolsets:** only `memory`, `session_search`, `skills`, `todo`, `vision` and `web`. Anything else (`files`, `terminal`, code execution) is refused: a hosted agent works through the app's tools and its own MCP servers, never the machine.
 
@@ -315,9 +316,26 @@ One folder per skill, each with a `SKILL.md` (front matter with `name` and `desc
 
 For a personal assistant, skills are read-only: it reads its slot's skills from a read-only copy the runtime keeps in its profile (`slot-skills/`, refreshed when the slot changes), and its own skills folder points at an empty folder it cannot write. Asking it to create, change or delete a skill fails with a permission error. A company agent can write skills of its own and change its slot's skills.
 
+### secrets.env
+
+This agent's own secrets, one per line, in the slot: `/data/agents/<agent_id>/secrets.env`.
+
+```
+# Greg's GitHub
+GITHUB_AUTH="Bearer ghp_..."
+CRM_TOKEN=abc123
+```
+
+- **Format:** `NAME=value`. `NAME` is capital letters, digits and `_`, starting with a letter. Blank lines and `#` comments are fine, and one pair of quotes around the value (single or double) is dropped. No `export`, no `${...}` or control characters (a tab is fine) inside a value, and no backslash at the end of one.
+- **Who sees them:** only this agent. The runtime writes them into the agent's own profile `.env` (mode 0600) after its key, and Hermes loads that file into the agent's turns: its plugins read them with `os.environ.get("CRM_TOKEN")`, and `${CRM_TOKEN}` in its `mcp_servers` headers and env resolves to them. Its schedule gates get them too. No other agent's turn, gate or MCP server ever does, and an MCP server process gets only what its `env` names.
+- **Reserved names** are refused, with a log line naming the file and the name (never the value), and the rest of the file still applies: `PM_AGENT_KEY`, `PM_ACT_FOR`, `PM_URL`, `AI_SERVER_KEY`, `BACKUP_PASSPHRASE`, `HERMES_HOME`, `HOME`, `PATH`, `PYTHONPATH`, and anything starting with `HERMES_` or `RUNTIME_`. A malformed line is skipped, and the log gives its line number only.
+- **Permissions:** make it readable by the runtime only (`chmod 600`). A file others can read still works, with a warning in the log.
+- **Changes** reach the agent's next turn after the next sync (each minute): the profile is rebuilt, and a spare that loaded the old values is replaced.
+- **Backups:** `secrets.env` and any copy of it (`secrets.env.bak`, an editor swap file) is never in a backup, so a restore brings no secrets back. Keep them in a password manager and put the file back after a restore (a restore on the same server leaves the old one in `/data/pre-restore-<time>/agents/<agent_id>/`).
+
 ### Check what loaded
 
-The runtime logs each agent's plugins and skills when it starts, and again when they change: `docker compose logs runtime | grep "plugins"` shows lines such as `agent <agent_id>: plugins crm; skills quotes`.
+The runtime logs each agent's plugins and skills, and how many secrets its `secrets.env` gave (a count only), when it starts and again when they change: `docker compose logs runtime | grep "plugins"` shows lines such as `agent <agent_id>: plugins crm; skills quotes; secrets 2`.
 
 To see what Hermes itself loaded, ask it in the agent's profile:
 
@@ -369,7 +387,7 @@ An agent's real work is mostly scheduled or set off by work events, not chat. Th
 A mistake in a schedule (an unknown field, a bad cron or zone, a file outside the slot) refuses the slot like any other slot error, and the log says which schedule and field.
 
 - **On time, once.** The runtime checks every 30 seconds. `schedules.json` in the slot records each schedule's last run before the turn starts, so a restart never runs it twice. A run missed by under an hour (the server was down, or busy) runs once; older ones are skipped and logged. A new or re-enabled schedule starts from the next run. Across daylight saving time, a run in the skipped hour runs once just after the jump, and one in the repeated hour runs once.
-- **The gate** runs with Python (or directly when it is executable), in the slot, for at most 30 seconds. Its environment holds only the agent's own key (`PM_API_KEY`), the API base (`PM_BASE_URL`), `PM_AGENT_ID` and `STATE_DIR` (the slot's `state/`, kept across restarts and in backups): never the AI server key, a model key or another agent's key. It prints nothing: no turn. It prints something: that is added to the prompt. It fails or runs too long: no turn, and the log says why. Its stderr goes to the runtime log.
+- **The gate** runs with Python (or directly when it is executable), in the slot, for at most 30 seconds. Its environment holds only the agent's own key (`PM_API_KEY`), the API base (`PM_BASE_URL`), `PM_AGENT_ID`, `STATE_DIR` (the slot's `state/`, kept across restarts and in backups) and the slot's own [`secrets.env`](#secretsenv): never the AI server key, a model key, or another agent's key or secrets. It prints nothing: no turn. It prints something: that is added to the prompt. It fails or runs too long: no turn, and the log says why. Its stderr goes to the runtime log.
 - **The turn** has its own session, `cron:<id>:<UTC minute>` (for example `cron:morning-digest:2026-12-07T14:00Z`), and no chat history. Plugins see that session id as `session_id` in their hooks and tool handlers, so a plugin can tell its schedules apart.
 - **Delivery.** With `deliver.person_id`, the reply goes to that person through `POST /api/v1/chat/messages` with the agent's own key, so the chat rules apply: a personal assistant reaches only its own person, and a company agent needs `chat.notify` to message someone unasked. A reply that is empty or exactly `[SILENT]` sends nothing; say so in the prompt when a run may have nothing worth sending.
 

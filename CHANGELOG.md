@@ -9,6 +9,16 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.118 (2026-12-08)
+
+### Added
+
+- Agent runtime: each agent's own secrets in its slot's `secrets.env`. They go into that agent's profile only, so its turns, its schedule gate and its own MCP servers (as `${NAME}` references) see them and no other agent does. Reserved runtime names are refused, and a change reaches the next turn.
+
+### Changed
+
+- Agent runtime: turn processes no longer inherit the AI server key or the backup passphrase, and backups never include a `secrets.env` or any copy of one (a restore brings no secrets back).
+
 ## 2.0.117 (2026-12-08)
 
 ### Changed
