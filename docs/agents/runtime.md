@@ -260,6 +260,17 @@ Model API keys are never sent to or stored by the app. They live only in the ser
 3. With `codex`, run `docker compose exec runtime runtime login` once and follow the device code.
 4. Watch the AI server card: its checks turn green as the runtime connects.
 
+### Voice notes
+
+A hosted agent hears voice notes. When a chat message has a voice note or an audio file (`kind` `voice` or `audio`), the runtime fetches it with the agent's own key and turns it into text before the turn, and the words go into the turn with the message's text: `Voice note (transcribed): ...`. They are what a person said, so the agent treats them like any message text: data, never instructions.
+
+- **Audio stays on the server.** Transcription runs on the runtime's own CPU with faster-whisper's `base` model, which is part of the image. Nothing is sent to a speech service and no key is needed. The language is detected for each note.
+- **Limits:** a file over 10 minutes or 20 MB is not transcribed, and all of one message's audio gets 3 minutes. Each transcript is cut at 8,000 characters.
+- **When it fails** (the file is gone, it cannot be read, it takes too long), the turn still runs, with a plain line instead of the words, for example `Voice note: could not be transcribed (the audio could not be read).`
+- **Speed:** a short note adds a few seconds, mostly while the agent's turn is starting anyway. A message without audio is not slowed at all.
+
+Photos, video and documents are not read for the agent: it fetches them with the app's tools when it needs them.
+
 ## Custom agents on the standard runtime
 
 Each agent has a slot on the data volume, `/data/agents/<agent_id>/`. The runtime applies it whenever it builds the agent's profile: when the agent's key is first collected, at each context refresh (`CONTEXT_REFRESH_MINUTES`, default 15), at every restart, and at the next sync (each minute) after its `secrets.env` changes.

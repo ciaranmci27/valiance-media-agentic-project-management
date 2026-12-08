@@ -9,6 +9,13 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.120 (2026-12-08)
+
+### Added
+
+- A `lean-auditor` agent profile: reads projects, goals, initiatives, tasks and audit history, proposes tasks for a person to approve, and notifies or asks people. 20 tools, about a third of the schema tokens of `generic` for the same key.
+- Agent runtime: voice notes and audio files sent to a runtime-hosted agent reach it as text, transcribed on the AI server with a local speech model baked into the image (the audio never leaves the machine, and no key is needed). Up to 10 minutes or 20 MB per file and 3 minutes of transcribing per message; a file that cannot be transcribed is named in the prompt and the turn still runs. Messages without audio are unchanged.
+
 ## 2.0.119 (2026-12-08)
 
 ### Changed

@@ -105,7 +105,8 @@ function toolTokens(tool: PmTool): number {
  * Each lean profile: the role it serves, the key scopes such an agent holds
  * (a core template's where one fits), whether it is someone's own agent, the
  * tools the role cannot work without, and its token budget (measured
- * 2026-12-07 at 16.6k, 9.1k, 11.1k, 4.7k and 6.2k, with about 15% headroom: a
+ * 2026-12-07 at 16.6k, 9.1k, 11.1k, 4.7k and 6.2k, and lean-auditor 2026-12-08
+ * at 6.3k, with about 15% headroom: a
  * profile that grows past it means choosing, not drifting). The runtime's chat, claim, typing and event
  * plumbing runs over REST, so no lean profile lists it.
  */
@@ -119,6 +120,8 @@ const LEAN_ROLES: Array<{ profile: string; template?: string; extraScopes?: stri
     needs: ['next_task', 'start_task', 'claim_task', 'get_task_brief', 'get_task_file_link', 'start_run', 'finish_run', 'create_task', 'update_acceptance_criterion', 'update_subtask', 'task_timer', 'hand_off_task', 'ask_human'] },
   { profile: 'lean-reviewer', template: 'builder', extraScopes: ['tasks.manage_all', 'questions.ask', 'approvals.decide'], budget: 5300,
     needs: ['list_review_targets', 'record_verdict', 'get_task_brief', 'list_task_reviews', 'add_task_comment', 'answer_question'] },
+  { profile: 'lean-auditor', extraScopes: ['projects.read', 'tasks.read', 'project_context.read', 'goals.read', 'audit.read', 'suggestions.create', 'notifications.send', 'agent_activity.write'], budget: 7200,
+    needs: ['list_projects', 'get_project_context', 'list_project_goals', 'search_tasks', 'get_audit_history', 'list_task_suggestions', 'create_task_suggestion', 'update_task_suggestion', 'notify_owner'] },
   { profile: 'lean-bookkeeper', template: 'external-agent', budget: 7100,
     needs: ['get_my_status', 'heartbeat', 'start_run', 'update_run', 'finish_run', 'log_activity', 'request_approval', 'ask_human'] },
 ];

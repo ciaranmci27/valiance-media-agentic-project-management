@@ -93,7 +93,7 @@ Templates grant nothing the caller could not grant: applying one needs every sco
 
 ## Profiles
 
-A profile names which MCP tools an agent sees. Core ships `generic`: every tool its keys allow. It also ships lean ones that list only what one role uses, so each turn sends the model far fewer tool schemas: `lean-assistant`, `lean-coordinator`, `lean-builder`, `lean-reviewer` and `lean-bookkeeper`. The `personal-assistant` and `builder` templates start new agents on `lean-assistant` and `lean-builder`; an agent already hired keeps its profile until an Owner picks another.
+A profile names which MCP tools an agent sees. Core ships `generic`: every tool its keys allow. It also ships lean ones that list only what one role uses, so each turn sends the model far fewer tool schemas: `lean-assistant`, `lean-coordinator`, `lean-builder`, `lean-reviewer`, `lean-auditor` and `lean-bookkeeper`. The `personal-assistant` and `builder` templates start new agents on `lean-assistant` and `lean-builder`; an agent already hired keeps its profile until an Owner picks another.
 
 - **In code**: `src/custom/agent-profiles.ts`.
 - **As data**: `create_agent_profile` (`POST /api/v1/agent-profiles`), `update_agent_profile`. A profile agents still use cannot be archived (`409 profile_in_use`).

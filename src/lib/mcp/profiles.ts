@@ -10,7 +10,7 @@ import customProfiles from '@/custom/agent-profiles';
  * permissions still filter every list, and every call still runs through
  * withApi, so a profile can only narrow what a key could do.
  *
- * Core keeps generic, which sees every tool its keys allow, and five lean
+ * Core keeps generic, which sees every tool its keys allow, and six lean
  * ones that see only what one role uses, so each turn sends the model a
  * fraction of the tool schemas (faster, cheaper turns; the token budget per
  * profile is checked in scripts/verify-mcp.ts). The personal-assistant and
@@ -87,6 +87,18 @@ export const CORE_AGENT_PROFILES: AgentProfileDefinition[] = defineAgentProfiles
       'get_task_brief', 'get_task', 'list_task_comments', 'add_task_comment', 'list_task_reviews',
       'get_project_context',
       'list_questions', 'answer_question', 'ask_human', 'get_question', 'search_context',
+    ],
+  },
+  {
+    value: 'lean-auditor',
+    label: 'Lean auditor',
+    description: 'Audits projects without changing them: reads projects, goals, tasks and their history, then proposes tasks for a person to approve and tells people what it found. Fewer tools, faster turns.',
+    tools: [
+      'list_projects', 'get_project', 'get_project_context', 'list_project_goals', 'list_initiatives', 'get_initiative',
+      'search_tasks', 'get_task', 'get_task_brief', 'list_task_comments', 'get_audit_history',
+      // Suggestions are its only project writes and wait for a person, so an auditor never changes a project itself.
+      'list_task_suggestions', 'get_task_suggestion', 'create_task_suggestion', 'update_task_suggestion',
+      'notify_owner', 'ask_human', 'get_question', 'search_context',
     ],
   },
   {
