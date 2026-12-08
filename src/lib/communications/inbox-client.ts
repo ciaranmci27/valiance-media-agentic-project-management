@@ -5,6 +5,7 @@ import type {
   AgentWorkUndo, ClientEmailDomain, InboxPlanItem, ClientSenderAddress, ClientSenderAddressList, InboxReplyDraft, MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxTab, InboxThreadDetail, InboxThreadList,
   InboxMemberList, InboxMemberRole, InboxMembershipList, MxStatus, MyInboxInput, MyInboxList, PersonalInboxHealth, ProjectEmailAddress, ProjectEmailAddressInput, ProjectEmailAddressList, SetThreadProjectRequest, SetThreadProjectResult,
   OwnDomain, TaskSourceEmails, YourAddress, YourAddressInput, YourAddressList, YourAddressPatchInput,
+  InboxFilter, ThreadHandledResult, ThreadHandledUndo,
 } from './inbox-types';
 import { INBOX_TABLES, INBOX_UPDATED_EVENT } from './inbox-types';
 import { invalidateTables, peekRead, setReadData, type Read } from '@/lib/query-cache';
@@ -183,6 +184,8 @@ export interface ThreadQuery {
   /** Only threads linked to this task. */
   taskId?: string | null;
   tab: InboxTab;
+  /** Within the view, one state (needs_reply, new, handled, unassigned). */
+  state?: InboxFilter | null;
   search: string;
   limit: number;
   offset: number;
@@ -196,6 +199,7 @@ export function inboxClient(isDemo: boolean) {
       if (query.inboxId) params.set('inbox_id', query.inboxId);
       if (query.projectId) params.set('project_id', query.projectId);
       if (query.taskId) params.set('task_id', query.taskId);
+      if (query.state) params.set('state', query.state);
       if (query.search.trim()) params.set('q', query.search.trim());
       return call(`/api/workspace/inbox/threads?${params}`);
     },
@@ -215,8 +219,14 @@ export function inboxClient(isDemo: boolean) {
         ? demoInbox.removeProject(threadId, projectId)
         : call(`/api/workspace/inbox/threads/${threadId}/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
     },
-    markHandled(threadId: string): Promise<{ handled: number; reviewed: number; closed_reminders?: string[] }> {
+    markHandled(threadId: string): Promise<ThreadHandledResult> {
       return isDemo ? demoInbox.markHandled(threadId) : post(`/api/workspace/inbox/threads/${threadId}/handled`);
+    },
+    /** Undo Mark handled with the receipt it answered. */
+    undoHandled(threadId: string, undo: ThreadHandledUndo): Promise<{ reopened: number; reminders: number }> {
+      return isDemo
+        ? demoInbox.undoHandled(threadId, undo)
+        : call(`/api/workspace/inbox/threads/${threadId}/handled`, { method: 'DELETE', body: JSON.stringify(undo) });
     },
     sendBack(threadId: string, messageId: string | null): Promise<{ message_id: string }> {
       return isDemo ? demoInbox.sendBack(threadId, messageId) : post(`/api/workspace/inbox/threads/${threadId}/send-back`, { message_id: messageId });

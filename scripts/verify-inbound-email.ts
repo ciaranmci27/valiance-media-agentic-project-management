@@ -852,9 +852,11 @@ async function main() {
 
     const ownerList = await inbox.listThreads(owner, allThreads);
     const threadCount = (await rows(db, "SELECT count(DISTINCT thread_id)::int AS n FROM pm.messages WHERE status <> 'receiving'"))[0].n;
-    const sortedDesc = ownerList.threads.every((t, i, list) => i === 0 || list[i - 1].last_message_at >= t.last_message_at);
+    // What waits on you first, then everything else; each part newest first.
+    const sortedDesc = ownerList.threads.every((t, i, list) => i === 0 || (list[i - 1].waits_on_you && !t.waits_on_you)
+      || (list[i - 1].waits_on_you === t.waits_on_you && list[i - 1].last_message_at >= t.last_message_at));
     // The Inbox leaves Updates and Filtered threads out; the three together are every thread.
-    check('inbox ui: manage sees every thread in every inbox, newest activity first, Updates and Filtered apart',
+    check('inbox ui: manage sees every thread in every inbox, what waits on you first, then newest activity first, Updates and Filtered apart',
       ownerList.total + ownerList.counts.updates + ownerList.counts.ignored === threadCount && ownerList.counts.all === ownerList.total
       && ownerList.counts.ignored > 0 && ownerList.counts.everything === threadCount && ownerList.threads.every((t) => t.state !== 'ignored') && sortedDesc && ownerList.inboxes.length === 2,
       { total: ownerList.total, updates: ownerList.counts.updates, ignored: ownerList.counts.ignored, threadCount, sortedDesc });
@@ -876,7 +878,38 @@ async function main() {
     check('inbox ui: search matches the project name and sender', searched.threads.some((t) => t.id === outlook.thread_id) && searched.total < ownerList.total, searched.threads.map((t) => t.subject));
     const birchOnly = await inbox.listThreads(owner, { ...allThreads, projectId: ids.birch });
     check('inbox ui: project filter', birchOnly.total >= 1 && birchOnly.threads.every((t) => t.project?.id === ids.birch));
-    check('inbox ui: the sidebar count is threads waiting on a person', (await inbox.attentionCount(owner)).total === ownerList.threads.filter((t) => t.needs_you || t.needs_reply).length);
+    const waitingRows = ownerList.threads.filter((t) => t.waits_on_you);
+    const badge = await inbox.attentionCount(owner);
+    check('inbox ui: the sidebar count, the Needs you group and bold rows are one number, waiting rows first',
+      badge.total === ownerList.waiting && ownerList.waiting === waitingRows.length && waitingRows.length >= 2
+      && ownerList.threads.slice(0, waitingRows.length).every((t) => t.waits_on_you), { badge, waiting: ownerList.waiting, rows: waitingRows.length });
+    const needsReplyState = await inbox.listThreads(owner, { ...allThreads, state: 'needs_reply' });
+    check('inbox ui: a state narrows the Inbox view, with its count', needsReplyState.total === ownerList.counts.needs_reply
+      && needsReplyState.threads.every((t) => t.needs_reply) && needsReplyState.total < ownerList.total, needsReplyState.total);
+    // Search reads the agent's summary and the emails' text too, in every view.
+    const [bodyRow] = await rows<{ id: string; thread_id: string; new_text: string | null }>(db, 'SELECT id, thread_id, new_text FROM pm.messages WHERE id=$1', [orig.id]);
+    await db.query("UPDATE pm.messages SET new_text = coalesce(new_text, '') || ' The quartzite samples ship Tuesday. Invoice INV-2041 for 3.5k is on stonevault.io, ask lena@stonevault.io.' WHERE id=$1", [orig.id]);
+    await db.query("UPDATE pm.conversations SET summary = 'Dana wants the marigold banner proofs' WHERE id=$1", [outlook.thread_id]);
+    const byBody = await inbox.listThreads(owner, { ...allThreads, search: 'quartz' });
+    const bySummary = await inbox.listThreads(owner, { ...allThreads, search: 'marigold' });
+    const byBodyAndSender = await inbox.listThreads(owner, { ...allThreads, search: 'quartz dana' });
+    const shortWord = await inbox.listThreads(owner, { ...allThreads, search: 'qu' });
+    // Words with dots, @, dashes or decimals stay whole, as Postgres stored them.
+    const wholeWords: Record<string, string[]> = {};
+    for (const word of ['stonevault.io', 'stonevault.i', 'lena@stonevault.io', 'INV-2041', '3.5k']) {
+      wholeWords[word] = (await inbox.listThreads(owner, { ...allThreads, search: word })).threads.map((t) => t.id);
+    }
+    const filteredWord = ignoredTab.threads[0]?.subject.split(/\s+/).find((word) => word.length >= 4) ?? '';
+    const filteredByBody = await inbox.listThreads(owner, { ...allThreads, tab: 'everything', search: filteredWord });
+    await db.query('UPDATE pm.messages SET new_text=$2 WHERE id=$1', [orig.id, bodyRow.new_text]);
+    await db.query('UPDATE pm.conversations SET summary = NULL WHERE id=$1', [outlook.thread_id]);
+    check('inbox ui: search finds a domain, an address, an invoice number and an amount in an email\'s text, kept whole as Postgres stores them',
+      Object.values(wholeWords).every((found) => found.join() === orig.thread_id), wholeWords);
+    check('inbox ui: search finds a word (as a prefix) in an email\'s text and in the agent\'s summary; every word must match somewhere',
+      byBody.threads.map((t) => t.id).join() === orig.thread_id && bySummary.threads.some((t) => t.id === outlook.thread_id) && bySummary.total === 1
+      && byBodyAndSender.threads.some((t) => t.id === orig.thread_id) && !shortWord.threads.some((t) => t.id === orig.thread_id && !/qu/i.test(`${t.subject} ${t.sender?.name} ${t.sender?.address} ${t.summary}`))
+      && filteredByBody.threads.some((t) => t.place === 'ignored'),
+      { byBody: byBody.threads.map((t) => t.subject), bySummary: bySummary.threads.map((t) => t.subject), both: byBodyAndSender.total, filtered: filteredByBody.threads.map((t) => [t.subject, t.place]) });
 
     check('inbox ui: a reader with no inbox grant sees nothing and cannot open a thread',
       (await inbox.listThreads(reader, allThreads)).total === 0 && (await failsWith(() => inbox.threadDetail(reader, orig.thread_id))) === 404);
@@ -903,6 +936,18 @@ async function main() {
       (await failsWith(() => inbox.attachmentDownloadUrl(owner, bigAttachments[0].id))) === 409
       && (await failsWith(() => inbox.attachmentDownloadUrl(person(outsiderId, 'member', ['inbound_email.read']), pngId))) === 404);
 
+    // Mark handled answers a receipt; Undo puts back exactly what it changed, only in that conversation.
+    const handledOnce = await inbox.markThreadHandled(owner, htmlOnly.thread_id);
+    check('undo handled: the receipt names the email and how it was', handledOnce.undo.messages.some((m) => m.id === htmlOnly.id && m.unreviewed), handledOnce.undo);
+    check('undo handled: an email from another conversation is 422',
+      (await failsWith(() => inbox.undoThreadHandled(owner, htmlOnly.thread_id, { messages: [{ id: forward.id, status: 'needs_human', unreviewed: true }], reminders: [] }))) === 422);
+    const undone = await inbox.undoThreadHandled(owner, htmlOnly.thread_id, handledOnce.undo);
+    const [undoneRow] = await rows(db, 'SELECT status, reviewed_at, reviewed_by FROM pm.messages WHERE id=$1', [htmlOnly.id]);
+    check('undo handled: the email is unreviewed again and the thread waits for a reply again',
+      undone.reopened >= 1 && undoneRow.reviewed_at === null && undoneRow.reviewed_by === null
+      && byId(await inbox.listThreads(owner, allThreads), htmlOnly.thread_id)?.needs_reply === true, { undone, undoneRow });
+    check('undo handled: a reader who cannot triage the inbox cannot undo it',
+      [403, 404].includes(await failsWith(() => inbox.undoThreadHandled(reader, htmlOnly.thread_id, handledOnce.undo)) as number));
     await inbox.markThreadHandled(owner, htmlOnly.thread_id);
     const [handledRow] = await rows(db, 'SELECT status, reviewed_at, reviewed_by FROM pm.messages WHERE id=$1', [htmlOnly.id]);
     const afterHandled = await inbox.listThreads(owner, allThreads);

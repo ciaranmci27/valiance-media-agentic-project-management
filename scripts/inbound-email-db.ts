@@ -45,6 +45,8 @@ const TASK_SAVE_MIGRATION = '../supabase/migrations/20260923235152_atomic_task_s
 export const MOVE_TO_PM_MIGRATION = '../supabase/migrations/20261123000000_move_to_pm.sql';
 /** 2.0 email migrations, applied after the move. */
 export const INBOX_TRIAGE_FIXES_MIGRATION = '../supabase/migrations/20261202000000_inbox_triage_fixes.sql';
+/** Inbox search in the emails' text: the index and pm.inbox_body_search. */
+export const INBOX_BODY_SEARCH_MIGRATION = '../supabase/migrations/20261212150000_inbox_body_search.sql';
 
 async function read(path: string) {
   return (await readFile(new URL(path, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
@@ -196,6 +198,8 @@ export async function createEmailDatabase(
     // Personal inboxes read this switch (can_read_inbox).
     await db.exec('ALTER TABLE pm.business_settings ADD COLUMN owners_read_personal_inboxes boolean NOT NULL DEFAULT false;');
     await db.exec(canonical.slice(start, end));
+    // Inbox search in the emails' text lives in its own section, at the end of schema.sql.
+    await db.exec(await read(INBOX_BODY_SEARCH_MIGRATION));
   }
   // Retention asks which task files link an attachment (keepLinkedTaskFiles;
   // verify-task-files-api.ts covers that on the full schema). A stand-in with
@@ -234,7 +238,7 @@ export async function createEmailDatabase(
     const move = await read(MOVE_TO_PM_MIGRATION);
     await db.exec(move);
     await db.exec(move); // safe to re-run
-    for (const path of [INBOX_TRIAGE_FIXES_MIGRATION]) {
+    for (const path of [INBOX_TRIAGE_FIXES_MIGRATION, INBOX_BODY_SEARCH_MIGRATION]) {
       const sql = await read(path);
       await db.exec(sql);
       await db.exec(sql); // safe to re-run

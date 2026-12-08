@@ -56,6 +56,8 @@ interface ThreadViewProps {
   onMissing?: () => void;
   /** Back to the list on narrow screens, where the list and the thread take turns. */
   onBack?: () => void;
+  /** Marked handled here: the Inbox opens the next thread that waits. */
+  onHandled?: () => void;
 }
 
 const OUTCOME: Record<TriageOutcome, { label: string; icon: typeof Bot; className: string }> = {
@@ -180,7 +182,7 @@ interface PlanActions {
 }
 const PlanActionsContext = createContext<PlanActions>({ pending: null, undone: {}, bulk: null });
 
-export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: ThreadViewProps) {
+export function ThreadView({ threadId, focusMessageId, onMissing, onBack, onHandled }: ThreadViewProps) {
   const { isDemoMode } = useDemo();
   const { projects, team, deleteTask, deleteReminder, restoreRecord } = useApp();
   const { access, teamMemberId } = useAuth();
@@ -766,6 +768,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack }: Thre
   const markHandled = async () => {
     const done = await changeNow(handledChange(), () => client.markHandled(threadId), 'Could not mark it handled');
     if (!done.ok) return;
+    onHandled?.();
     const closed = done.value.closed_reminders ?? [];
     const short = (title: string) => (title.length > 60 ? `${title.slice(0, 57)}...` : title);
     toast('success', closed.length === 1 ? `Marked handled, and "${short(closed[0])}" is done`

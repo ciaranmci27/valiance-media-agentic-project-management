@@ -1,10 +1,10 @@
 'use client';
 
 import { addOptimistic, optimistic, withOptimistic, type OptimisticChange, type OptimisticHandle } from '@/lib/query-cache';
-import { inboxAttentionRead, inboxThreadRead, inboxThreadsKeyPrefix, inboxThreadsTabOf } from '@/lib/reads';
+import { inboxAttentionRead, inboxThreadRead, inboxThreadsKeyPrefix, inboxThreadsStateOf, inboxThreadsTabOf } from '@/lib/reads';
 import { announceInboxChange } from './inbox-client';
-import { changeThreadDetail, moveThreadInAttention, moveThreadInList, patchThreadRow, threadMove, type ThreadChange, type ThreadMove } from './inbox-optimistic';
-import { type InboxThreadDetail, type InboxThreadList } from './inbox-types';
+import { changeThreadDetail, invertMove, moveThreadInAttention, moveThreadInList, patchThreadRow, rowMove, threadMove, type RowChange, type ThreadChange, type ThreadMove } from './inbox-optimistic';
+import { type InboxThreadDetail, type InboxThreadList, type InboxThreadSummary } from './inbox-types';
 import type { InboxAttention } from './inbox-view';
 
 /**
@@ -30,7 +30,7 @@ export function threadChanges(isDemo: boolean, detail: InboxThreadDetail, change
     },
     {
       applies: (key) => key.startsWith(listPrefix),
-      apply: (data, key) => patchThreadRow(moveThreadInList(data as InboxThreadList, move, inboxThreadsTabOf(key, isDemo)), move),
+      apply: (data, key) => patchThreadRow(moveThreadInList(data as InboxThreadList, move, inboxThreadsTabOf(key, isDemo), inboxThreadsStateOf(key, isDemo)), move),
     },
     {
       applies: (key) => key === attentionKey,
@@ -62,4 +62,55 @@ export function startThreadChange(isDemo: boolean, detail: InboxThreadDetail, ch
     commit: () => handles.forEach((handle) => handle.commit()),
     rollback: () => handles.forEach((handle) => handle.rollback()),
   };
+}
+
+/**
+ * The same, acted on from list rows (one, or many selected): each row moves
+ * on every inbox list and the sidebar badge, and the open thread, when one
+ * of them is cached, reads its change too (detail).
+ */
+function moveChanges(isDemo: boolean, moves: readonly ThreadMove[], detail: ((data: InboxThreadDetail) => InboxThreadDetail) | null): OptimisticChange[] {
+  const threadKeys = new Set(moves.map((move) => inboxThreadRead(move.threadId, isDemo).key));
+  const attentionKey = inboxAttentionRead(isDemo).key;
+  const listPrefix = inboxThreadsKeyPrefix(isDemo);
+  return [
+    ...(detail ? [{
+      applies: (key: string) => threadKeys.has(key),
+      apply: (data: unknown) => detail(data as InboxThreadDetail),
+    }] : []),
+    {
+      applies: (key) => key.startsWith(listPrefix),
+      apply: (data, key) => moves.reduce((list, move) => moveThreadInList(list, move, inboxThreadsTabOf(key, isDemo), inboxThreadsStateOf(key, isDemo)), data as InboxThreadList),
+    },
+    {
+      applies: (key) => key === attentionKey,
+      apply: (data, _key, loadedBefore) => (loadedBefore ? moves.reduce((attention, move) => moveThreadInAttention(attention, move), data as InboxAttention) : data),
+    },
+  ];
+}
+
+/** Every read a change made from list rows touches. */
+export function rowChanges(isDemo: boolean, rows: readonly InboxThreadSummary[], change: RowChange): OptimisticChange[] {
+  return moveChanges(isDemo, rows.map((row) => rowMove(row, change)), (data) => changeThreadDetail(data, change));
+}
+
+/**
+ * Shows the rows' change, runs the write, and once it is in has every inbox
+ * screen read the truth. Answers the write's result and the moves, which
+ * undoRows takes to put the rows back the same way.
+ */
+export async function changeRows<T>(isDemo: boolean, rows: readonly InboxThreadSummary[], change: RowChange, write: () => Promise<T>): Promise<{ result: T; moves: ThreadMove[] }> {
+  const moves = rows.map((row) => rowMove(row, change));
+  const result = await optimistic(moveChanges(isDemo, moves, (data) => changeThreadDetail(data, change)), write);
+  announceInboxChange();
+  return { result, moves };
+}
+
+/** Undo from the list: the rows read as they were at once (the moves backwards), while the undo runs behind. */
+export async function undoRows<T>(isDemo: boolean, moves: readonly ThreadMove[], write: () => Promise<T>): Promise<T> {
+  const back = moves.map(invertMove);
+  const result = await optimistic(moveChanges(isDemo, back, null), write);
+  // The open thread and anything the rows could not know read again.
+  announceInboxChange();
+  return result;
 }

@@ -1,7 +1,7 @@
 import type { InboxTab, InboxTabCounts, MessageStatus, ThreadState, TriageOutcome, TrustLevel } from './inbox-types';
 import type { MailKind, MailTopic } from './sorting';
 import type { TriageCategory } from './outreach';
-import { INBOX_TABS } from './inbox-types';
+import { INBOX_FILTERS, INBOX_TABS, type InboxFilter } from './inbox-types';
 import { worstStanding, type SenderStanding } from './sender-standing';
 
 /**
@@ -70,6 +70,8 @@ export interface ThreadFlags {
   code: boolean;
   /** A written reply draft waits to be copied: it keeps the thread in the Inbox. */
   draft_ready: boolean;
+  /** A person marked every email in it handled (reviewed_at), since the newest arrived. */
+  reviewed: boolean;
 }
 
 const ALWAYS_INBOX_TOPICS: readonly (MailTopic | null | undefined)[] = ['money', 'account_risk', 'security'];
@@ -110,6 +112,7 @@ export function threadFlags(messages: readonly MessageState[], extras: ThreadExt
     fyi,
     code: messages.length > 0 && messages.every((message) => message.topic === 'code'),
     draft_ready: draftReady,
+    reviewed: shown.length > 0 && shown.every((message) => !!message.reviewed_at),
   };
 }
 
@@ -147,9 +150,48 @@ export function tabCounts(threads: readonly { flags: ThreadFlags; project_id: st
   return counts;
 }
 
-/** What the sidebar badge counts: threads waiting on a person. */
-export function needsAttention(flags: ThreadFlags): boolean {
-  return flags.needs_you || flags.needs_reply;
+/**
+ * What decides whether a thread waits on the person looking at it: its
+ * flags, the agent's suggestions still waiting for a person, and an
+ * agent-chosen project this person may confirm. A list row (InboxThreadSummary)
+ * carries every field, so the list, the server and the badge read the same.
+ */
+export interface WaitingThread {
+  state: ThreadState;
+  needs_you: boolean;
+  needs_reply: boolean;
+  draft_ready: boolean;
+  urgent: boolean;
+  /** The agent's suggestions still waiting for a person to add or skip. */
+  suggestion_count: number;
+  /** Filed on a project the agent chose, and this person may confirm it. */
+  confirm_project: boolean;
+  /** A person marked it handled since its newest email: suggestions and the project wait on nobody. */
+  reviewed: boolean;
+  /** It shows in the Inbox view (not FYI, Updates, Codes or Filtered), where the Needs you group is. */
+  in_inbox: boolean;
+}
+
+/**
+ * The one rule for "waits on you": the sidebar badge counts these threads,
+ * the Inbox's Needs you group holds them and their rows are bold. A thread
+ * waits on you while
+ * - the agent (or an untrusted sender) needs a decision from a person
+ *   (needs_you, which a pending suggestion or question also sets),
+ * - a reply is owed by a person, or a written reply draft waits to be copied,
+ * - or, while it is in the Inbox view and until someone marks it handled,
+ *   suggestions wait to be added or skipped, or the agent's choice of
+ *   project waits for this person to confirm it.
+ * New mail waits on the agent, not on a person; handled and filtered mail
+ * waits on nobody.
+ */
+export function waitsOnYou(thread: WaitingThread): boolean {
+  if (thread.needs_you || thread.needs_reply || thread.draft_ready) return true;
+  // New mail waits on the agent; filtered mail and mail a person marked handled wait on nobody.
+  if (thread.state === 'new' || thread.state === 'ignored' || thread.reviewed) return false;
+  // Left in FYI or Updates, suggestions and a guessed project wait for when someone opens it, not on the badge.
+  if (!thread.in_inbox) return false;
+  return thread.suggestion_count > 0 || thread.confirm_project;
 }
 
 /**
@@ -158,11 +200,13 @@ export function needsAttention(flags: ThreadFlags): boolean {
  */
 export type AttentionLevel = 'urgent' | 'decide' | 'reply';
 
-export function attentionLevel(flags: ThreadFlags): AttentionLevel | null {
-  if (flags.urgent) return 'urgent';
-  if (flags.needs_you) return 'decide';
-  if (flags.needs_reply) return 'reply';
-  return null;
+export function attentionLevel(thread: WaitingThread): AttentionLevel | null {
+  if (!waitsOnYou(thread)) return null;
+  if (thread.urgent) return 'urgent';
+  if (thread.needs_you) return 'decide';
+  if (thread.needs_reply || thread.draft_ready) return 'reply';
+  // Suggestions to add or skip, a project to confirm: decisions too.
+  return 'decide';
 }
 
 /** The sidebar badge: how many threads wait, by how badly. */
@@ -173,15 +217,44 @@ export interface InboxAttention {
   reply: number;
 }
 
-export function attentionCounts(threads: readonly ThreadFlags[]): InboxAttention {
+export function attentionCounts(threads: readonly WaitingThread[]): InboxAttention {
   const counts: InboxAttention = { total: 0, urgent: 0, decide: 0, reply: 0 };
-  for (const flags of threads) {
-    const level = attentionLevel(flags);
+  for (const thread of threads) {
+    const level = attentionLevel(thread);
     if (!level) continue;
     counts.total++;
     counts[level]++;
   }
   return counts;
+}
+
+/** A thread's flags as the waiting rule reads them, with what the list knows beside them. */
+export function waitingOf(flags: ThreadFlags, extras: { suggestion_count?: number; confirm_project?: boolean } = {}): WaitingThread {
+  return {
+    state: flags.state,
+    needs_you: flags.needs_you,
+    needs_reply: flags.needs_reply,
+    draft_ready: flags.draft_ready,
+    urgent: flags.urgent,
+    suggestion_count: extras.suggestion_count ?? 0,
+    confirm_project: extras.confirm_project ?? false,
+    reviewed: flags.reviewed,
+    in_inbox: threadInTab(flags, null, 'all'),
+  };
+}
+
+/**
+ * The view a thread lives in, wherever a search found it: the Inbox, FYI,
+ * Updates, Codes or Filtered. Each thread is in exactly one.
+ */
+export type InboxPlace = 'all' | 'fyi' | 'updates' | 'codes' | 'ignored';
+
+export function threadPlace(flags: ThreadFlags): InboxPlace {
+  if (threadInTab(flags, null, 'all')) return 'all';
+  if (flags.code) return 'codes';
+  if (flags.state === 'ignored') return 'ignored';
+  if (flags.update) return 'updates';
+  return 'fyi';
 }
 
 /** How long the newest one-time code stays pinned at the top of the Inbox. */
@@ -255,4 +328,8 @@ export function draftWaiting(drafts: readonly DraftState[] | null | undefined, m
 
 export function isInboxTab(value: string | null | undefined): value is InboxTab {
   return !!value && (INBOX_TABS as readonly string[]).includes(value);
+}
+
+export function isInboxFilter(value: string | null | undefined): value is InboxFilter {
+  return !!value && (INBOX_FILTERS as readonly string[]).includes(value);
 }

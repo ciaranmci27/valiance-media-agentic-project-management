@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { idempotencyKeyInput, routeTool, type PmTool } from '../core';
-import { INBOX_TABS } from '@/lib/communications/inbox-types';
+import { INBOX_FILTERS, INBOX_TABS } from '@/lib/communications/inbox-types';
 import { ANSWER_MAX } from '@/lib/communications/inbox-decisions';
 import { RULE_ACTIONS } from '@/lib/communications/sorting';
 import { atLeastOne, id } from './shared';
@@ -60,15 +60,16 @@ export const INBOX_TOOLS: PmTool[] = [
   // Conversations
   routeTool({
     name: 'list_inbox_threads',
-    lead: 'List Inbox conversations, newest activity first.',
+    lead: 'List Inbox conversations, what waits on you first.',
     progressLabel: 'Listing inbox threads',
-    detail: "The Inbox's own list, by conversation rather than by email (list_inbox lists emails): each with its state, flags, projects and newest email, plus every tab's count. status is the tab: all (default), fyi, updates, codes, ignored (Filtered), everything, or the filters needs_you, needs_reply, new, handled, unassigned. inbox_id, project_id, task_id and q narrow it; limit 1-200 (default 50) and offset page it. Only the inboxes your key's member reads.",
+    detail: "The Inbox's own list, by conversation rather than by email (list_inbox lists emails): each with its state, flags, projects, newest email, waits_on_you and place (the view it lives in), plus every tab's count and waiting (how many wait on you). Threads that wait on you come first, then the rest, each newest activity first. status is the tab: all (default), fyi, updates, codes, ignored (Filtered), everything, or the filters needs_you, needs_reply, new, handled, unassigned; state narrows a tab to one of those filters. inbox_id, project_id, task_id and q narrow it (q matches subject, sender, project, inbox, the agent's summary and, for words of three letters or more, the emails' text); limit 1-200 (default 50) and offset page it. Only the inboxes your key's member reads.",
     input: z.object({
       status: z.enum(INBOX_TABS).optional(),
+      state: z.enum(INBOX_FILTERS).optional().describe('Within the tab: needs_you, needs_reply, new, handled or unassigned'),
       inbox_id: id('inbox_id').optional(),
       project_id: id('project_id').optional(),
       task_id: id('task_id').optional(),
-      q: z.string().min(1).max(200).optional().describe('Search sender, subject and text'),
+      q: z.string().min(1).max(200).optional().describe("Search subject, sender, project, the agent's summary and the emails' text"),
       limit: z.number().int().min(1).max(200).optional().describe('1-200, default 50'),
       offset: z.number().int().min(0).optional(),
     }).strict(),
@@ -106,7 +107,7 @@ export const INBOX_TOOLS: PmTool[] = [
     name: 'mark_inbox_thread_handled',
     lead: 'Mark an Inbox conversation handled.',
     progressLabel: 'Marking inbox thread handled',
-    detail: `What waited on the agent or on a person becomes handled, every email counts as reviewed, and your own open "Reply to" reminders from it close. Nothing is sent. ${PERSON_ONLY}`,
+    detail: `What waited on the agent or on a person becomes handled, every email counts as reviewed, and your own open "Reply to" reminders from it close. Nothing is sent. Answers the receipt (undo) that undo_inbox_thread_handled takes. ${PERSON_ONLY}`,
     input: z.object({ thread_id: threadId }).strict(),
     permission: 'inbound_email.triage',
     peopleOnly: true,
@@ -114,6 +115,27 @@ export const INBOX_TOOLS: PmTool[] = [
     path: '/api/v1/inbox/threads/{threadId}/handled',
     idempotent: true,
     request: ({ thread_id }) => ({ params: { threadId: thread_id } }),
+  }),
+  routeTool({
+    name: 'undo_inbox_thread_handled',
+    lead: 'Undo Mark handled on an Inbox conversation.',
+    progressLabel: 'Undoing mark handled',
+    detail: `Send the receipt mark_inbox_thread_handled answered (undo: messages and reminders): each email goes back to how it was, and your own "Reply to" reminders it closed open again. Only what is still as Mark handled left it. Answers { reopened, reminders }. ${PERSON_ONLY}`,
+    input: z.object({
+      thread_id: threadId,
+      messages: z.array(z.object({
+        id: id('id'),
+        status: z.enum(['new', 'needs_human', 'handled']),
+        unreviewed: z.boolean(),
+      }).strict()).max(500),
+      reminders: z.array(id('reminder')).max(500),
+    }).strict(),
+    permission: 'inbound_email.triage',
+    peopleOnly: true,
+    method: 'POST',
+    path: '/api/v1/inbox/threads/{threadId}/handled/undo',
+    idempotent: true,
+    request: ({ thread_id, ...body }) => ({ params: { threadId: thread_id }, body }),
   }),
   routeTool({
     name: 'send_inbox_thread_to_agent',

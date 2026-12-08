@@ -1,7 +1,8 @@
 import { normalizeAddress, validateClientSenderAddress } from './email/addresses';
 import { mergeClientSenders, type ProjectContactAddress } from './mapping';
 import { isPublicEmailDomain, validateClientDomain } from './email/public-domains';
-import { attentionCounts, draftWaiting, matchesSearch, snippetOf, tabCounts, threadFlags, threadInTab, type InboxAttention, type MessageState, type ThreadExtras } from './inbox-view';
+import { attentionCounts, draftWaiting, matchesSearch, snippetOf, tabCounts, threadFlags, threadInTab, threadPlace, waitingOf, waitsOnYou, type InboxAttention, type MessageState, type ThreadExtras, type WaitingThread } from './inbox-view';
+import { isAgentChoice } from './inbox-types';
 import { senderWarning, type SenderStanding } from './sender-standing';
 import { makePersonalState } from './make-personal';
 import { demoTeam } from '@/lib/demo-data';
@@ -11,6 +12,7 @@ import type {
   InboxLinkedTask, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MxStatus, ProjectEmailAddress, ProjectEmailAddressInput,
   ProjectEmailAddressList, SetThreadProjectRequest, SetThreadProjectResult, TaskSourceEmails, ThreadProject,
   OwnDomain, UnlistedAddress, UnlistedDomain, YourAddress, YourAddressInput, YourAddressList, YourAddressPatchInput,
+  InboxFilter, ThreadHandledResult, ThreadHandledUndo,
 } from './inbox-types';
 
 /**
@@ -451,8 +453,20 @@ function demoAddressRow(base: ProjectEmailAddress, input: Partial<ProjectEmailAd
   };
 }
 
+const waitingSuggestionCount = (detail: InboxThreadDetail) =>
+  detail.messages.reduce((total, m) => total + (m.plan?.items ?? []).filter((item) => (item.state === 'pending' || item.state === 'accepting') && item.type !== 'ask' && item.type !== 'reply_owed').length, 0);
+
+/** The thread as the one waiting rule reads it (the demo's person triages every inbox). */
+function demoWaiting(detail: InboxThreadDetail): WaitingThread {
+  return waitingOf(threadFlags(detail.messages.map(stateOf), extrasOf(detail)), {
+    suggestion_count: waitingSuggestionCount(detail),
+    confirm_project: isAgentChoice(detail.project?.source),
+  });
+}
+
 function summary(detail: InboxThreadDetail): InboxThreadSummary {
   const flags = threadFlags(detail.messages.map(stateOf), extrasOf(detail));
+  const waiting = demoWaiting(detail);
   const latest = detail.messages[detail.messages.length - 1];
   return {
     id: detail.id,
@@ -482,7 +496,12 @@ function summary(detail: InboxThreadDetail): InboxThreadSummary {
     attachment_count: detail.messages.reduce((total, m) => total + m.attachments.length, 0),
     task_count: new Set(detail.messages.flatMap((m) => m.linked_tasks.map((task) => task.task_id))).size,
     reminder_count: 0,
-    suggestion_count: detail.messages.reduce((total, m) => total + (m.plan?.items ?? []).filter((item) => (item.state === 'pending' || item.state === 'accepting') && item.type !== 'ask' && item.type !== 'reply_owed').length, 0),
+    suggestion_count: waiting.suggestion_count,
+    confirm_project: waiting.confirm_project,
+    reviewed: flags.reviewed,
+    can_triage: true,
+    waits_on_you: waitsOnYou(waiting),
+    place: threadPlace(flags),
     summary: detail.summary,
   };
 }
@@ -490,27 +509,32 @@ function summary(detail: InboxThreadDetail): InboxThreadSummary {
 const pause = () => new Promise((resolve) => setTimeout(resolve, 180));
 
 export const demoInbox = {
-  async listThreads(filters: { inboxId: string | null; projectId: string | null; tab: InboxTab; search: string; limit: number; offset: number }): Promise<InboxThreadList> {
+  async listThreads(filters: { inboxId: string | null; projectId: string | null; tab: InboxTab; state?: InboxFilter | null; search: string; limit: number; offset: number }): Promise<InboxThreadList> {
     await pause();
     const scoped = store()
       .filter((t) => !filters.inboxId || t.inbox.id === filters.inboxId)
       .filter((t) => !filters.projectId || t.project?.id === filters.projectId)
+      // As on the server: subject, sender, project, inbox, the agent's summary and the emails' text.
       .filter((t) => matchesSearch(filters.search, [
         ...t.messages.map((m) => m.subject),
-        ...t.messages.flatMap((m) => [m.from?.name, m.from?.address]),
+        ...t.messages.flatMap((m) => [m.from?.name, m.from?.address, m.new_text || m.text_body]),
         t.project?.name,
         t.inbox.name,
+        t.summary,
       ]))
-      .map((t) => ({ detail: t, flags: threadFlags(t.messages.map(stateOf), extrasOf(t)) }))
-      .sort((a, b) => (summary(a.detail).last_message_at < summary(b.detail).last_message_at ? 1 : -1));
+      .map((t) => ({ detail: t, flags: threadFlags(t.messages.map(stateOf), extrasOf(t)), waits: waitsOnYou(demoWaiting(t)) }))
+      // What waits on you first, then newest activity first.
+      .sort((a, b) => Number(b.waits) - Number(a.waits) || (summary(a.detail).last_message_at < summary(b.detail).last_message_at ? 1 : -1));
     const counts = tabCounts(scoped.map((t) => ({ flags: t.flags, project_id: t.detail.project?.id ?? null })));
-    const inTab = scoped.filter((t) => threadInTab(t.flags, t.detail.project?.id ?? null, filters.tab));
+    const inTab = scoped.filter((t) => threadInTab(t.flags, t.detail.project?.id ?? null, filters.tab)
+      && (!filters.state || threadInTab(t.flags, t.detail.project?.id ?? null, filters.state)));
     return {
       inboxes: [INBOX_SCOUT, INBOX_BILLING],
       threads: inTab.slice(filters.offset, filters.offset + filters.limit).map((t) => summary(t.detail)),
       total: inTab.length,
       counts,
       latest_code: null,
+      waiting: inTab.filter((t) => t.waits).length,
     };
   },
 
@@ -604,17 +628,36 @@ export const demoInbox = {
     return structuredClone(draft);
   },
 
-  async markHandled(threadId: string): Promise<{ handled: number; reviewed: number }> {
+  async markHandled(threadId: string): Promise<ThreadHandledResult> {
     await pause();
     const detail = store().find((t) => t.id === threadId);
     if (!detail) throw new Error('Thread not found');
     let handled = 0;
     let reviewed = 0;
+    const messages: ThreadHandledUndo['messages'] = [];
     for (const m of detail.messages) {
-      if (m.status === 'new' || m.status === 'needs_human') { m.status = 'handled'; handled++; }
-      if (m.status === 'handled' && !m.reviewed_at) { m.reviewed_at = new Date().toISOString(); m.reviewed_by = SARAH; reviewed++; }
+      const before = { id: m.id, status: m.status as 'new' | 'needs_human' | 'handled', unreviewed: !m.reviewed_at };
+      let changed = false;
+      if (m.status === 'new' || m.status === 'needs_human') { m.status = 'handled'; handled++; changed = true; }
+      if (m.status === 'handled' && !m.reviewed_at) { m.reviewed_at = new Date().toISOString(); m.reviewed_by = SARAH; reviewed++; changed = true; }
+      if (changed) messages.push(before);
     }
-    return { handled, reviewed };
+    return { handled, reviewed, closed_reminders: [], undo: { messages, reminders: [] } };
+  },
+
+  async undoHandled(threadId: string, undo: ThreadHandledUndo): Promise<{ reopened: number; reminders: number }> {
+    await pause();
+    const detail = store().find((t) => t.id === threadId);
+    if (!detail) throw new Error('Thread not found');
+    let reopened = 0;
+    for (const back of undo.messages) {
+      const m = detail.messages.find((message) => message.id === back.id);
+      if (!m || m.status !== 'handled') continue;
+      m.status = back.status;
+      if (back.unreviewed) { m.reviewed_at = null; m.reviewed_by = null; }
+      reopened++;
+    }
+    return { reopened, reminders: 0 };
   },
 
   async sendBack(threadId: string, messageId: string | null): Promise<{ message_id: string }> {
@@ -641,7 +684,7 @@ export const demoInbox = {
   },
 
   async attentionCount(): Promise<InboxAttention> {
-    return attentionCounts(store().map((t) => threadFlags(t.messages.map(stateOf), extrasOf(t))));
+    return attentionCounts(store().map(demoWaiting));
   },
 
   async taskSources(taskId: string): Promise<TaskSourceEmails> {

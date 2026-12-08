@@ -24,13 +24,14 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
   // Conversations
   {
     method: 'GET', path: '/api/v1/inbox/threads', group: GROUP, scopes: READ,
-    description: 'Conversations (threads), as the Inbox lists them: newest activity first, from the inboxes the key\'s member reads (the same rule as the app, on the api channel). Answers { inboxes, threads, total, counts (per tab), latest_code, owners_read_personal }. The messages routes (/api/v1/inbox/messages) stay: these add the app\'s unit, a conversation with its state, flags and projects. MCP: list_inbox_threads.',
+    description: 'Conversations (threads), as the Inbox lists them: those waiting on the key\'s member first, then the rest, each newest activity first, from the inboxes the key\'s member reads (the same rule as the app, on the api channel). A thread waits on you while a decision, a reply or a written draft waits on a person, or, while it is in the Inbox view and until it is marked handled, suggestions wait or the agent\'s choice of project waits for you to confirm (the same rule as GET /api/v1/inbox/count). Each thread carries waits_on_you, confirm_project, reviewed (a person marked it handled since its newest email) and place (the view it lives in: all, fyi, updates, codes or ignored). Answers { inboxes, threads, total, counts (per tab), waiting (how many listed threads wait on you), latest_code, owners_read_personal }. The messages routes (/api/v1/inbox/messages) stay: these add the app\'s unit, a conversation with its state, flags and projects. MCP: list_inbox_threads.',
     queryParams: [
       { name: 'status', type: 'string', description: 'The tab: all (default), fyi, updates, codes, ignored, everything, needs_you, needs_reply, new, handled, unassigned' },
+      { name: 'state', type: 'string', description: 'Within the tab, one state: needs_you, needs_reply, new, handled or unassigned' },
       { name: 'inbox_id', type: 'uuid', description: 'One inbox the key reads' },
       { name: 'project_id', type: 'uuid', description: 'Conversations filed on this project' },
       { name: 'task_id', type: 'uuid', description: 'Conversations linked to this task' },
-      { name: 'q', type: 'string', description: 'Search, up to 200 characters' },
+      { name: 'q', type: 'string', description: 'Search, up to 200 characters: every word in the subject, sender, project, inbox or the agent\'s summary, or (three letters or more, as a word start) in the emails\' text' },
       { name: 'limit', type: 'number', description: '1-200, default 50' },
       { name: 'offset', type: 'number', description: 'From 0' },
     ],
@@ -42,14 +43,23 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/inbox/count', group: GROUP, scopes: READ,
-    description: 'The Inbox badge: conversations waiting on a person across every inbox the key\'s member reads. Answers { needs_attention, total, urgent, decide, reply }. MCP: get_inbox_count.',
+    description: 'The Inbox badge: conversations waiting on the key\'s member across every inbox they read, by the same rule that puts them first in GET /api/v1/inbox/threads (waits_on_you). Answers { needs_attention, total, urgent, decide, reply }. MCP: get_inbox_count.',
   },
 
   // A person's decisions on a conversation
   {
     method: 'POST', path: '/api/v1/inbox/threads/:threadId/handled', group: GROUP, scopes: PERSON,
-    description: `Mark handled: what waited on the agent or on a person becomes handled, every email counts as reviewed, and the person's own open "Reply to" reminders from it close. Nothing is sent. Answers { handled, reviewed, closed_reminders }.${PERSON_NOTE} MCP: mark_inbox_thread_handled.`,
+    description: `Mark handled: what waited on the agent or on a person becomes handled, every email counts as reviewed, and the person's own open "Reply to" reminders from it close. Nothing is sent. Answers { handled, reviewed, closed_reminders, undo } (undo is the receipt POST .../handled/undo takes).${PERSON_NOTE} MCP: mark_inbox_thread_handled.`,
     params: [threadParam],
+  },
+  {
+    method: 'POST', path: '/api/v1/inbox/threads/:threadId/handled/undo', group: GROUP, scopes: PERSON,
+    description: `Undo Mark handled with its receipt: each email goes back to how it was (its status, and unreviewed when it had not been reviewed), and the person's own "Reply to" reminders it closed open again. Only what is still as Mark handled left it changes. (The app sends DELETE .../handled with it.) Answers { reopened, reminders }.${PERSON_NOTE} MCP: undo_inbox_thread_handled.`,
+    params: [threadParam],
+    body: [
+      { name: 'messages', type: 'object[]', required: true, description: 'From the receipt: id, status, unreviewed' },
+      { name: 'reminders', type: 'uuid[]', required: true, description: 'From the receipt' },
+    ],
   },
   {
     method: 'POST', path: '/api/v1/inbox/threads/:threadId/send-back', group: GROUP, scopes: PERSON,

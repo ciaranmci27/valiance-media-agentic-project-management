@@ -1,6 +1,7 @@
 import { inboxAgentName, syncWaitingNotification, type PlanMessage } from './plans';
 import { realMessageId } from '@/lib/communications/email/reply-link';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { z } from 'zod';
 import { forgetStoredAnswers } from './requeued';
 import { linkMaker } from './link-maker';
 import { API_ENDPOINT_PERMISSION_SET, hasPermission, isModuleEnabled, type AccessChannel, type AccessContext, type PermissionKey } from '@/lib/access-control';
@@ -14,14 +15,14 @@ import { normalizeContentId } from './email/display';
 import { inboxMailHost } from './email/mail-host';
 import { isPublicEmailDomain, validateClientDomain } from './email/public-domains';
 import type { CandidateReason } from './mapping';
-import { attentionCounts, CODE_PIN_MINUTES, codeIn, draftWaiting, matchesSearch, snippetOf, tabCounts, threadFlags, threadInTab, type DraftState, type InboxAttention, type MessageState, type ThreadFlags } from './inbox-view';
+import { attentionCounts, CODE_PIN_MINUTES, codeIn, draftWaiting, matchesSearch, snippetOf, tabCounts, threadFlags, threadInTab, threadPlace, waitingOf, waitsOnYou, type DraftState, type InboxAttention, type MessageState, type ThreadFlags, type WaitingThread } from './inbox-view';
 import type { MailKind, MailTopic } from './sorting';
-import { inboxDisplayName, meetingPackageOf, MEETING_PACKAGE_LABELS } from './inbox-types';
+import { inboxDisplayName, isAgentChoice, meetingPackageOf, MEETING_PACKAGE_LABELS, type InboxFilter } from './inbox-types';
 import type {
   InboxAttachment, InboxCandidate, InboxChannel, InboxMeeting, InboxMeetingSummary, InboxReminder, InboxSorting, TaskLinkRelation, InboxLinkedTask, InboxMessage, InboxPerson, InboxSummary, InboxTab,
   InboxLatestCode, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MessageStatus, ProjectSource, RememberableSender, RoutingBasis,
   SetThreadProjectRequest, SetThreadProjectResult, TaskSourceEmails, ThreadProject, TriageOutcome, TrustLevel,
-  InboxPlan, InboxPlanItem, InboxReplyPoint, InboxQuestion, SenderWarning,
+  InboxPlan, InboxPlanItem, InboxReplyPoint, InboxQuestion, SenderWarning, MeetingHandledMessage, ThreadHandledResult, ThreadHandledUndo,
 } from './inbox-types';
 import { senderCheckOf, senderWarning, standingOf } from './sender-standing';
 import type { TriageCategory } from './outreach';
@@ -476,6 +477,8 @@ export interface ThreadListFilters {
   /** Only threads with an email linked to this task. */
   taskId?: string | null;
   tab: InboxTab;
+  /** Within the view: only threads in this state (needs_you, needs_reply, new, handled, unassigned). */
+  state?: InboxFilter | null;
   search: string;
   limit: number;
   offset: number;
@@ -530,7 +533,7 @@ async function emailReminders(ctx: InboxContext, messageIds: string[], openOnly:
 async function pageDetails(ctx: InboxContext, page: ThreadEntry[]) {
   const latestIds = page.map((entry) => entry.messages[entry.messages.length - 1].id);
   const pageMessageIds = page.flatMap((entry) => entry.messages.map((message) => message.id));
-  const [bodies, attachments, { links, liveTaskIds }, openReminders, waiting] = await Promise.all([
+  const [bodies, attachments, { links, liveTaskIds }, openReminders] = await Promise.all([
     readIn<{ id: string; new_text: string | null; text_body: string | null }>(latestIds, (chunk, from, to, count) =>
       ctxSelect(comms(ctx.service), 'messages', 'id, new_text, text_body', count).in('id', chunk).order('id').range(from, to)),
     readIn<{ id: string; message_id: string; sha256: string | null }>(pageMessageIds, (chunk, from, to, count) =>
@@ -549,15 +552,87 @@ async function pageDetails(ctx: InboxContext, page: ThreadEntry[]) {
     })(),
     // The open reminders these emails set, the same ones the thread shows.
     emailReminders(ctx, pageMessageIds, true),
-    // Suggestions still waiting on a person, as the thread lists them: a question is not one, and
-    // neither is a reply the agent noted is owed, which the thread never shows as a suggestion.
-    readIn<{ id: string; conversation_id: string }>(page.map((entry) => entry.thread.id), (chunk, from, to, count) =>
-      ctxSelect(comms(ctx.service), 'plan_items', 'id, conversation_id', count).in('conversation_id', chunk)
-        .eq('mode', 'live').in('state', ['pending', 'accepting']).not('type', 'in', '(ask,reply_owed)').order('id').range(from, to)),
   ]);
-  const suggestions = new Map<string, number>();
-  for (const item of waiting) suggestions.set(item.conversation_id, (suggestions.get(item.conversation_id) ?? 0) + 1);
-  return { bodies, attachments, links, liveTaskIds, openReminders, suggestions };
+  return { bodies, attachments, links, liveTaskIds, openReminders };
+}
+
+/**
+ * Suggestions still waiting on a person, per conversation, as the thread
+ * lists them: a question is not one, and neither is a reply the agent noted
+ * is owed, which the thread never shows as a suggestion. Read for every
+ * thread at once (few wait at any time), so the waiting rule sees them all.
+ */
+async function waitingSuggestions(service: SupabaseClient): Promise<Map<string, number>> {
+  const rows = await fetchAllRows<{ id: string; conversation_id: string }>((from, to, count) =>
+    ctxSelect(comms(service), 'plan_items', 'id, conversation_id', count)
+      .eq('mode', 'live').in('state', ['pending', 'accepting']).not('type', 'in', '(ask,reply_owed)').order('id').range(from, to) as PromiseLike<{ data: { id: string; conversation_id: string }[] | null; error: unknown; count?: number | null }>);
+  const counts = new Map<string, number>();
+  for (const row of rows) counts.set(row.conversation_id, (counts.get(row.conversation_id) ?? 0) + 1);
+  return counts;
+}
+
+/** What the waiting rule reads beyond each thread's emails: waiting suggestions, and the inboxes this member acts on. */
+interface WaitingContext {
+  suggestions: Map<string, number>;
+  /** Inboxes the member triages: only there may they confirm a project. */
+  triaged: Set<string>;
+}
+
+async function waitingContext(ctx: InboxContext, inboxIds: string[]): Promise<WaitingContext> {
+  const [suggestions, triaged] = await Promise.all([
+    waitingSuggestions(ctx.service),
+    canTriageInbox(ctx)
+      ? Promise.all(inboxIds.map(async (id) => ((await inboxStanding(ctx, id)).triages ? id : null)))
+        .then((ids) => new Set(ids.filter((id): id is string => !!id)))
+      : Promise.resolve(new Set<string>()),
+  ]);
+  return { suggestions, triaged };
+}
+
+/** A thread as the one waiting rule (waitsOnYou) reads it for this member. */
+function entryWaiting(entry: ThreadEntry, context: WaitingContext): WaitingThread {
+  return waitingOf(entry.flags, {
+    suggestion_count: context.suggestions.get(entry.thread.id) ?? 0,
+    confirm_project: isAgentChoice(entry.thread.project_source) && context.triaged.has(entry.thread.inbox_id),
+  });
+}
+
+/**
+ * A search word as one quoted full-text prefix: "roof" finds "roofing", and
+ * acme.com, dana@acme.com, INV-2041 or 3.5k stay whole, so Postgres splits
+ * them exactly as it split the stored text. Quotes and backslashes are escaped.
+ */
+function bodyQuery(word: string): string | null {
+  if (!/[\p{L}\p{N}]/u.test(word)) return null;
+  return `'${word.toLowerCase().replace(/\\/g, '\\\\').replace(/'/g, "''")}':*`;
+}
+
+/** The shortest word searched in email text: shorter ones match nearly every email. */
+const BODY_WORD_MIN = 3;
+
+/**
+ * For each search word of three letters or more, the threads with an email
+ * whose text holds it (as a prefix). One indexed read per word, all at once
+ * (pm.inbox_body_search, 20261212150000_inbox_body_search.sql).
+ */
+async function bodyMatches(service: SupabaseClient, inboxIds: string[], search: string): Promise<Map<string, Set<string>>> {
+  const words = [...new Set(search.toLowerCase().split(/\s+/).filter((word) => word.length >= BODY_WORD_MIN))];
+  const matches = new Map<string, Set<string>>();
+  if (!inboxIds.length) return matches;
+  await Promise.all(words.map(async (word) => {
+    const query = bodyQuery(word);
+    if (!query) return;
+    const { data, error } = await comms(service).rpc('inbox_body_search', { p_inbox_ids: inboxIds, p_query: query });
+    if (error) throw new InboxError(500, error.message);
+    matches.set(word, new Set((data as string[] | null) ?? []));
+  }));
+  return matches;
+}
+
+/** Every word of the search is in the thread's own words, or (three letters or more) in its emails' text. */
+function matchesThread(search: string, haystack: readonly (string | null | undefined)[], body: Map<string, Set<string>>, threadId: string): boolean {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  return words.every((word) => matchesSearch(word, haystack) || !!body.get(word)?.has(threadId));
 }
 
 export async function listThreads(ctx: InboxContext, filters: ThreadListFilters): Promise<InboxThreadList> {
@@ -570,7 +645,13 @@ export async function listThreads(ctx: InboxContext, filters: ThreadListFilters)
   // The inbox names (with their handlers) are read alongside and awaited only once needed.
   const inboxesRead = inboxSummaries(ctx.service, readable);
   inboxesRead.catch(() => undefined);
-  const entries = await loadThreadEntries(ctx.service, scope, projectId);
+  const search = filters.search.trim();
+  // Read alongside the threads: what the waiting rule needs, and a search's matches in email text.
+  const [entries, waitingRead, bodyRead] = await Promise.all([
+    loadThreadEntries(ctx.service, scope, projectId),
+    waitingContext(ctx, scope),
+    search ? bodyMatches(ctx.service, scope, search) : Promise.resolve(new Map<string, Set<string>>()),
+  ]);
   // The inbox for one task: threads with any email linked to it.
   let taskThreads: Set<string> | null = null;
   if (filters.taskId) {
@@ -583,28 +664,39 @@ export async function listThreads(ctx: InboxContext, filters: ThreadListFilters)
   // A search matches the projects threads are filed on, so it reads them for every
   // thread first; the plain list reads them for its page only, alongside the rest.
   // Only reachable project names: search must not reveal another project's threads either.
-  const [searchFiled, searchInboxes] = filters.search.trim()
+  const [searchFiled, searchInboxes] = search
     ? await Promise.all([threadProjects(ctx, inTask.map((entry) => entry.thread.id)), inboxesRead])
     : [null, null];
   const searchInboxNames = new Map((searchInboxes ?? []).map((inbox) => [inbox.id, inbox.name]));
+  // Subject, sender, project, inbox and the agent's summary; words of three letters or more also the emails' text.
   const searched = searchFiled
-    ? inTask.filter((entry) => matchesSearch(filters.search, [
+    ? inTask.filter((entry) => matchesThread(search, [
         ...entry.messages.map((message) => message.subject),
         ...entry.senders.flatMap((sender) => [sender.name, sender.address]),
         ...(searchFiled.get(entry.thread.id) ?? []).filter((project) => inboxReaches(ctx, project.id)).map((project) => project.name),
         searchInboxNames.get(entry.thread.inbox_id),
-      ]))
+        entry.thread.summary,
+        entry.meeting?.title,
+      ], bodyRead, entry.thread.id))
     : inTask;
   const counts = tabCounts(searched.map((entry) => ({ flags: entry.flags, project_id: entry.thread.project_id })));
-  const inTab = searched.filter((entry) => threadInTab(entry.flags, entry.thread.project_id, filters.tab));
+  const state = filters.state ?? null;
+  const waiting = new Map(searched.map((entry) => [entry.thread.id, entryWaiting(entry, waitingRead)]));
+  const waits = (entry: ThreadEntry) => waitsOnYou(waiting.get(entry.thread.id)!);
+  // What waits on the reader comes first, newest first; then the rest, newest first (entries come newest first).
+  const inTab = searched
+    .filter((entry) => threadInTab(entry.flags, entry.thread.project_id, filters.tab)
+      && (!state || threadInTab(entry.flags, entry.thread.project_id, state)))
+    .sort((a, b) => Number(waits(b)) - Number(waits(a)));
+  const waitingCount = inTab.filter(waits).length;
   const page = inTab.slice(filters.offset, filters.offset + filters.limit);
 
-  const [inboxes, names, filed, latestCode, { bodies, attachments, links, liveTaskIds, openReminders, suggestions }, dismissers] = await Promise.all([
+  const [inboxes, names, filed, latestCode, { bodies, attachments, links, liveTaskIds, openReminders }, dismissers] = await Promise.all([
     inboxesRead,
     projectNames(ctx, page.map((entry) => entry.thread.project_id)),
     searchFiled ?? threadProjects(ctx, page.map((entry) => entry.thread.id)),
     // A search or a task looks for something else; the pinned code is for the plain list.
-    filters.search.trim() || filters.taskId ? null : freshCode(ctx, inTask),
+    search || filters.taskId ? null : freshCode(ctx, inTask),
     pageDetails(ctx, page),
     memberNames(ctx.service, page.map((entry) => entry.meeting?.dismissed_by)),
   ]);
@@ -650,12 +742,17 @@ export async function listThreads(ctx: InboxContext, filters: ThreadListFilters)
         const taskIds = new Set(links.filter((link) => ids.has(link.message_id) && liveTaskIds.has(link.task_id)).map((link) => link.task_id));
         return { task_count: taskIds.size, reminder_count: openReminders.filter((reminder) => ids.has(reminder.source_message_id)).length };
       })(),
-      suggestion_count: suggestions.get(entry.thread.id) ?? 0,
+      suggestion_count: waiting.get(entry.thread.id)!.suggestion_count,
+      confirm_project: waiting.get(entry.thread.id)!.confirm_project,
+      reviewed: entry.flags.reviewed,
+      can_triage: waitingRead.triaged.has(entry.thread.inbox_id),
+      waits_on_you: waits(entry),
+      place: threadPlace(entry.flags),
     };
   });
   // Members always know when Owners can read personal inboxes: one line on the Inbox while it is on.
   const ownersReadPersonal = inboxes.some((inbox) => inbox.owner) ? await ownersReadPersonalInboxes(ctx.service) : false;
-  return { inboxes, threads, total: inTab.length, counts, latest_code: latestCode, owners_read_personal: ownersReadPersonal };
+  return { inboxes, threads, total: inTab.length, counts, latest_code: latestCode, owners_read_personal: ownersReadPersonal, waiting: waitingCount };
 }
 
 /** The newest one-time code that arrived in the last CODE_PIN_MINUTES, with the code read from it. */
@@ -703,8 +800,9 @@ async function repeatPitchSenders(service: SupabaseClient, pitches: { id: string
 /** Threads waiting on a person, by how badly, across every inbox the member reads (the sidebar badge). */
 export async function attentionCount(ctx: InboxContext): Promise<InboxAttention> {
   if (!canReadInbox(ctx)) return attentionCounts([]);
-  const entries = await loadThreadEntries(ctx.service, await readableInboxIds(ctx), null);
-  return attentionCounts(entries.map((entry) => entry.flags));
+  const readable = await readableInboxIds(ctx);
+  const [entries, waiting] = await Promise.all([loadThreadEntries(ctx.service, readable, null), waitingContext(ctx, readable)]);
+  return attentionCounts(entries.map((entry) => entryWaiting(entry, waiting)));
 }
 
 export async function loadReadableThread(ctx: InboxContext, threadId: string): Promise<ThreadRow> {
@@ -1298,15 +1396,21 @@ export async function markThreadHandled(
   ctx: InboxContext,
   threadId: string,
   { closeReplyReminders = true }: { closeReplyReminders?: boolean } = {},
-): Promise<{ handled: number; reviewed: number; closed_reminders: string[] }> {
+): Promise<ThreadHandledResult & { undo: ThreadHandledUndo }> {
   const thread = await loadTriageableThread(ctx, threadId);
   const now = new Date().toISOString();
+  // How the emails were, so Undo puts back exactly what this changes.
+  const before = await many<{ id: string; status: string; reviewed_at: string | null }>(comms(ctx.service).from('messages')
+    .select('id, status, reviewed_at').eq('thread_id', thread.id).in('status', ['new', 'needs_human', 'handled']));
   const handled = await many<{ id: string }>(comms(ctx.service).from('messages')
     .update({ status: 'handled' }).eq('thread_id', thread.id).in('status', ['new', 'needs_human']).select('id'));
   const reviewed = await many<{ id: string }>(comms(ctx.service).from('messages')
     .update({ reviewed_at: now, reviewed_by: ctx.memberId })
     .eq('thread_id', thread.id).eq('status', 'handled').is('reviewed_at', null).select('id'));
-  if (!closeReplyReminders) return { handled: handled.length, reviewed: reviewed.length, closed_reminders: [] };
+  const changed = new Set([...handled, ...reviewed].map((row) => row.id));
+  const messages: MeetingHandledMessage[] = before.filter((row) => changed.has(row.id))
+    .map((row) => ({ id: row.id, status: row.status as MeetingHandledMessage['status'], unreviewed: !row.reviewed_at }));
+  if (!closeReplyReminders) return { handled: handled.length, reviewed: reviewed.length, closed_reminders: [], undo: { messages, reminders: [] } };
   // The same open reminders the thread shows (none on a task or project in Trash), read in batches.
   const messageIds = (await many<{ id: string }>(comms(ctx.service).from('messages').select('id').eq('thread_id', thread.id))).map((row) => row.id);
   const replies = (await emailReminders(ctx, messageIds, true))
@@ -1317,7 +1421,66 @@ export async function markThreadHandled(
       .update({ status: 'done', completed_at: now, completed_by: ctx.memberId })
       .in('id', replies.map((row) => row.id)).eq('status', 'open').is('deleted_at', null).select('id, title'));
   }
-  return { handled: handled.length, reviewed: reviewed.length, closed_reminders: closed.map((row) => row.title) };
+  return {
+    handled: handled.length,
+    reviewed: reviewed.length,
+    closed_reminders: closed.map((row) => row.title),
+    undo: { messages, reminders: closed.map((row) => row.id) },
+  };
+}
+
+/** Mark handled's receipt, sent back to undo it (the app and the API). */
+export const handledUndoSchema = z.object({
+  messages: z.array(z.object({
+    id: z.string(),
+    status: z.enum(['new', 'needs_human', 'handled']),
+    unreviewed: z.boolean(),
+  })).max(500),
+  reminders: z.array(z.string()).max(500),
+});
+
+/**
+ * Undo Mark handled with its receipt: each email goes back to how it was
+ * (its status, and unreviewed when it had not been), and the person's own
+ * "Reply to" reminders it closed open again. Only what is still as Mark
+ * handled left it changes: an email someone reviewed or the agent planned
+ * since, or a reminder done by someone else, stays.
+ */
+export async function undoThreadHandled(ctx: InboxContext, threadId: string, undo: ThreadHandledUndo): Promise<{ reopened: number; reminders: number }> {
+  const thread = await loadTriageableThread(ctx, threadId);
+  const messages = undo.messages.map((message) => {
+    if (!['new', 'needs_human', 'handled'].includes(message.status)) throw new InboxError(422, 'An email can only go back to New, Needs you or Handled');
+    return { ...message, id: assertId(message.id, 'message id') };
+  });
+  const reminderIds = [...new Set(undo.reminders)].map((id) => assertId(id, 'reminder id'));
+  const threadMessages = messages.length || reminderIds.length
+    ? new Set((await many<{ id: string }>(comms(ctx.service).from('messages').select('id').eq('thread_id', thread.id))).map((row) => row.id))
+    : new Set<string>();
+  if (messages.some((message) => !threadMessages.has(message.id))) throw new InboxError(422, 'Those emails are not in this conversation');
+  let reopened = 0;
+  // One write per kind of change: at most four.
+  const groups = new Map<string, string[]>();
+  for (const message of messages) {
+    const key = `${message.status}:${message.unreviewed}`;
+    groups.set(key, [...(groups.get(key) ?? []), message.id]);
+  }
+  for (const [key, ids] of groups) {
+    const [status, unreviewed] = key.split(':');
+    const rows = await many<{ id: string }>(comms(ctx.service).from('messages')
+      .update({ status, ...(unreviewed === 'true' ? { reviewed_at: null, reviewed_by: null } : {}) })
+      .in('id', ids).eq('thread_id', thread.id).eq('status', 'handled').eq('reviewed_by', ctx.memberId).select('id'));
+    reopened += rows.length;
+  }
+  let reminders = 0;
+  if (reminderIds.length) {
+    // Only reminders this conversation's emails set, that the person closed themselves.
+    const rows = await many<{ id: string }>(inboxActor(ctx).from('reminders')
+      .update({ status: 'open', completed_at: null, completed_by: null })
+      .in('id', reminderIds).in('source_message_id', [...threadMessages]).eq('status', 'done').eq('completed_by', ctx.memberId).is('deleted_at', null)
+      .select('id'));
+    reminders = rows.length;
+  }
+  return { reopened, reminders };
 }
 
 /**

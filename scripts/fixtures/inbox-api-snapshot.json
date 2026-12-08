@@ -27406,7 +27406,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Billing/two-inboxes@agency.example>",
@@ -27437,7 +27442,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/attach-8-again@acme-roofing.example>",
@@ -27468,7 +27478,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/BN8PR11MB1234outlook@BN8PR11MB1234.namprd11.prod.outlook.example>",
@@ -27512,7 +27527,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": true,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/CAF2xGmail-reply-1@mail.gmail.com>",
@@ -27558,7 +27578,12 @@
     "summary": "Footer done; Dana is happy with it.",
     "task_count": 5,
     "reminder_count": 2,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": true,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/client-footer-1@birchpartners.example>",
@@ -27599,7 +27624,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/cs-desk@gmail.example>",
@@ -27640,7 +27670,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/cs-one@gmail.example>",
@@ -27681,7 +27716,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/cs-two@gmail.example>",
@@ -27722,7 +27762,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-agent@agency.example>",
@@ -27753,7 +27798,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-apple@agency.example>",
@@ -27794,7 +27844,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-client@cliffbuilders.example>",
@@ -27835,7 +27890,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-desk@agency.example>",
@@ -27876,7 +27936,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-eml@agency.example>",
@@ -27917,7 +27982,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-far@agency.example>",
@@ -27958,7 +28028,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-gmail@agency.example>",
@@ -27999,7 +28074,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-html@agency.example>",
@@ -28040,7 +28120,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-outlook@agency.example>",
@@ -28081,7 +28166,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-prospect@agency.example>",
@@ -28112,7 +28202,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-suspended@agency.example>",
@@ -28143,7 +28238,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-unknown@agency.example>",
@@ -28184,7 +28284,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fw-unverified@agency.example>",
@@ -28218,7 +28323,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/fwd-3@agency.example>",
@@ -28249,7 +28359,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": true,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/guess@agency.example>",
@@ -28290,7 +28405,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/html-only-4@mail.gmail.com>",
@@ -28327,7 +28447,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/oversized-10@birchpartners.example>",
@@ -28368,7 +28493,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/own-domain@acme-roofing.example>",
@@ -28399,7 +28529,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/pa-cross@oldco.example>",
@@ -28440,7 +28575,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/pa-new@acme-roofing.example>",
@@ -28491,7 +28631,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/pa-shelved@oldco.example>",
@@ -28532,7 +28677,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/pa-two-a@oldco.example>",
@@ -28573,7 +28723,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/pa-two-b@oldco.example>",
@@ -28614,7 +28769,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/public-domain@acme-roofing.example>",
@@ -28645,7 +28805,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/quiet@agency.example>",
@@ -28676,7 +28841,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 2,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/related@agency.example>",
@@ -28717,7 +28887,12 @@
     "summary": null,
     "task_count": 1,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": true,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": true,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/settle-1@agency.example>",
@@ -28748,7 +28923,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/stranger@unknown-co.example>",
@@ -28779,7 +28959,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/team-cc-two@agency.example>",
@@ -28820,7 +29005,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": true,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": true,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/team-cc@agency.example>",
@@ -28861,7 +29051,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/tt-1@agency.example>",
@@ -28902,7 +29097,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/tt-2@agency.example>",
@@ -28943,7 +29143,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/unlisted@acme-roofing.example>",
@@ -28974,7 +29179,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/verify-10@agency.example>",
@@ -29005,7 +29215,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    },
    {
     "id": "<thread:Planner/your-address@acme-roofing.example>",
@@ -29036,7 +29251,12 @@
     "summary": null,
     "task_count": 0,
     "reminder_count": 0,
-    "suggestion_count": 0
+    "suggestion_count": 0,
+    "confirm_project": false,
+    "reviewed": false,
+    "can_triage": true,
+    "waits_on_you": false,
+    "place": "all"
    }
   ],
   "total": 44,
@@ -29054,7 +29274,8 @@
    "unassigned": 16
   },
   "latest_code": null,
-  "owners_read_personal": false
+  "owners_read_personal": false,
+  "waiting": 3
  },
  "threads": [
   {

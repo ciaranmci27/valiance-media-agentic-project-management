@@ -15,7 +15,8 @@
  *   npm run -s test:inbox-instant
  */
 import { addOptimistic, beginSeq, invalidateTables, loadRead, optimistic, peekRead, withOptimistic, type Read } from '../src/lib/query-cache';
-import { changeThreadDetail, detailFace, moveThreadInAttention, moveThreadInList, patchThreadRow, threadMove } from '../src/lib/communications/inbox-optimistic';
+import { changeThreadDetail, detailFace, invertMove, moveThreadInAttention, moveThreadInList, patchThreadRow, rowMove, rowWaiting, threadMove } from '../src/lib/communications/inbox-optimistic';
+import { waitsOnYou } from '../src/lib/communications/inbox-view';
 import { detailWithAgent, teamWithAgent, treeWithAgent } from '../src/lib/agent-optimistic';
 import type { AgentDetail } from '../src/lib/agent-workspace';
 import type { AgentTreeNode } from '../src/lib/api/agent-hierarchy';
@@ -76,7 +77,7 @@ function rowOf(detail: InboxThreadDetail, project: string | null = 'p1'): InboxT
 function listOf(rows: InboxThreadSummary[]): InboxThreadList {
   const counts = tabCounts(rows.map((row) => ({
     project_id: row.project?.id ?? null,
-    flags: { state: row.state, needs_you: row.needs_you, needs_reply: row.needs_reply, has_new: row.has_new, urgent: row.urgent, untrusted: false, standing: 'verified', update: false, fyi: false, code: false, draft_ready: false },
+    flags: { state: row.state, needs_you: row.needs_you, needs_reply: row.needs_reply, has_new: row.has_new, urgent: row.urgent, untrusted: false, standing: 'verified', update: false, fyi: false, code: false, draft_ready: false, reviewed: false },
   })));
   return { inboxes: [], threads: rows, total: rows.length, counts, latest_code: null };
 }
@@ -174,6 +175,40 @@ function threadMoves() {
   const badgeAfter = moveThreadInAttention(badge, move);
   check('the sidebar badge drops the thread from its level', badgeAfter.total === 2 && badgeAfter.decide === 1 && badgeAfter.reply === 1, badgeAfter);
   check('a thread that moves from needs reply to new leaves the badge too', moveThreadInAttention(badge, threadMove(replyOwed, { kind: 'send_back', messageId: null })).reply === 0);
+}
+
+/** Acting on list rows (the bulk bar and a row's menu): the row, the Needs you count and Undo. */
+function listRowMoves() {
+  const at = '2026-12-07T10:00:00Z';
+  const waits = (row: InboxThreadSummary) => waitsOnYou(rowWaiting(row));
+  const needsYou = rowOf(detailOf('r1', [message('m1', 'needs_human', 'needs_human')]));
+  // Sorted by the agent, with two suggestions left to add or skip: it waits though it reads handled.
+  const suggested = { ...rowOf(detailOf('r2', [message('m2', 'handled', 'task')])), suggestion_count: 2, reviewed: false, place: 'all' } as InboxThreadSummary;
+  const done = rowOf(detailOf('r3', [message('m3', 'handled', 'task', { reviewed_at: at })]));
+  const list = { ...listOf([needsYou, suggested, done]), waiting: 2 };
+  check('rows: a decision and waiting suggestions wait on you; a reviewed thread does not', waits(needsYou) && waits(suggested) && !waits(done));
+
+  const handledMove = rowMove(needsYou, { kind: 'handled', at, by: null });
+  const handled = moveThreadInList(list, handledMove, 'all');
+  const row = handled.threads.find((t) => t.id === 'r1');
+  check('Mark handled from the list: the row reads handled and leaves Needs you at once', row?.state === 'handled' && !row.waits_on_you && handled.waiting === 1, { row, waiting: handled.waiting });
+  check('Mark handled again on the server\'s answer changes nothing', moveThreadInList(handled, handledMove, 'all') === handled);
+  const undone = moveThreadInList(handled, invertMove(handledMove), 'all');
+  check('Undo puts the row and the Needs you count back', undone.threads.find((t) => t.id === 'r1')?.state === 'needs_you' && undone.waiting === 2
+    && undone.counts.needs_you === list.counts.needs_you, { waiting: undone.waiting, counts: undone.counts });
+
+  const suggestedMove = rowMove(suggested, { kind: 'handled', at, by: null });
+  const reviewed = moveThreadInList(list, suggestedMove, 'all');
+  check('Mark handled on waiting suggestions: reviewed, out of Needs you, still in the Inbox', reviewed.waiting === 1 && reviewed.total === 3
+    && reviewed.threads.find((t) => t.id === 'r2')?.reviewed === true && !waits(reviewed.threads.find((t) => t.id === 'r2')!), reviewed.threads[1]);
+  const badge = { total: 2, urgent: 0, decide: 2, reply: 0 };
+  check('and the sidebar badge drops it', moveThreadInAttention(badge, suggestedMove).total === 1 && moveThreadInAttention(moveThreadInAttention(badge, suggestedMove), invertMove(suggestedMove)).total === 2);
+
+  const narrowed = { ...listOf([needsYou]), waiting: 1 };
+  const left = moveThreadInList(narrowed, handledMove, 'all', 'needs_you');
+  check('a list narrowed to a state drops a row that no longer matches it', left.threads.length === 0 && left.total === 0 && left.waiting === 0, left);
+  const sentBack = moveThreadInList(list, rowMove(suggested, { kind: 'send_back', messageId: null }), 'all');
+  check('Send back from the list: the row waits on the agent, not on you', sentBack.threads.find((t) => t.id === 'r2')?.state === 'new' && sentBack.waiting === 1, sentBack.waiting);
 }
 
 async function questionMoves() {
@@ -282,6 +317,7 @@ async function main() {
   await reviewFixes();
   threadMoves();
   rowChanges();
+  listRowMoves();
   agentChangesCheck();
   await questionMoves();
   if (failures.length) {

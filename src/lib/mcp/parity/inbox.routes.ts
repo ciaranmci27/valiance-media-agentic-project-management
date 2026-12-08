@@ -5,6 +5,7 @@ import * as threads from '@/app/api/v1/inbox/threads/route';
 import * as thread from '@/app/api/v1/inbox/threads/[threadId]/route';
 import * as count from '@/app/api/v1/inbox/count/route';
 import * as handled from '@/app/api/v1/inbox/threads/[threadId]/handled/route';
+import * as handledUndo from '@/app/api/v1/inbox/threads/[threadId]/handled/undo/route';
 import * as sendBack from '@/app/api/v1/inbox/threads/[threadId]/send-back/route';
 import * as moveToInbox from '@/app/api/v1/inbox/threads/[threadId]/move-to-inbox/route';
 import * as answer from '@/app/api/v1/inbox/threads/[threadId]/answer/route';
@@ -36,6 +37,7 @@ export const INBOX_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unkn
   '/api/v1/inbox/threads/{threadId}': thread,
   '/api/v1/inbox/count': count,
   '/api/v1/inbox/threads/{threadId}/handled': handled,
+  '/api/v1/inbox/threads/{threadId}/handled/undo': handledUndo,
   '/api/v1/inbox/threads/{threadId}/send-back': sendBack,
   '/api/v1/inbox/threads/{threadId}/move-to-inbox': moveToInbox,
   '/api/v1/inbox/threads/{threadId}/answer': answer,

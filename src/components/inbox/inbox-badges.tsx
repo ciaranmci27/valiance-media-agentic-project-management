@@ -1,14 +1,14 @@
 'use client';
 
-import { Pill } from '@/components/ui/Pill';
-import { CircleHelp, Loader2, MoreHorizontal, Plus, Reply, ShieldAlert, ShieldCheck, Undo2, X, type LucideIcon } from 'lucide-react';
+import { Pill, type PillTone } from '@/components/ui/Pill';
+import { CircleHelp, Flame, FolderCheck, ListChecks, Loader2, MoreHorizontal, PenLine, Plus, Reply, ShieldAlert, ShieldCheck, Undo2, X, type LucideIcon } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { appLocale } from '@/lib/region';
 import { trustWords } from '@/lib/communications/trust-words';
-import { isAgentChoice, type InboxMessage, type SenderStanding, type SenderWarning, type ThreadProject, type ThreadState } from '@/lib/communications/inbox-types';
+import { isAgentChoice, type InboxMessage, type InboxThreadSummary, type SenderStanding, type SenderWarning, type ThreadProject, type ThreadState } from '@/lib/communications/inbox-types';
 import { suspiciousLabel, UNVERIFIED_LINE, warningText } from '@/lib/communications/sender-standing';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 
@@ -32,6 +32,50 @@ export function ThreadStateBadge({ state, tooltip = true }: { state: ThreadState
         {Icon && <Icon size={11} aria-hidden="true" />}
         {config.label}
       </Badge>
+    </Tooltip>
+  );
+}
+
+/** A list row's one status (DESIGN.md Rule 7): what it is, in a few words, and why on hover. */
+export interface RowStatus {
+  tone: PillTone;
+  label: string;
+  hint: string;
+  icon: LucideIcon;
+}
+
+/**
+ * The one Pill a list row shows, most pressing first: urgent, a sender who
+ * may not be who they say, what waits on you (the reply owed, the draft to
+ * copy, the suggestions to review, or a decision), then a project the agent
+ * chose for you to confirm. Nothing for the rest: bold says it waits, and
+ * the project shows as plain text.
+ */
+export function rowStatus(row: InboxThreadSummary, waits: boolean, agentName: string): RowStatus | null {
+  if (row.urgent && waits) return { tone: 'problem', label: 'Urgent', hint: `${agentName} marked this urgent`, icon: Flame };
+  if (row.sender_warning) return { tone: 'problem', label: row.sender_warning.label, hint: row.sender_warning.reason, icon: ShieldAlert };
+  if (waits) {
+    if (row.needs_reply && !row.needs_you) return { tone: 'waiting', label: 'Needs reply', hint: 'Someone is waiting on your reply', icon: Reply };
+    if (row.draft_ready && !row.needs_you) return { tone: 'waiting', label: 'Draft ready', hint: `${agentName} wrote the reply you asked for. Open it to copy it into your own mail.`, icon: PenLine };
+    if (row.suggestion_count > 0) {
+      const n = row.suggestion_count;
+      return { tone: 'waiting', label: `${n} to review`, hint: `${n} ${n === 1 ? 'suggestion' : 'suggestions'} from ${agentName} waiting for you to add or skip`, icon: ListChecks };
+    }
+    if (row.needs_you) return { tone: 'waiting', label: 'Needs you', hint: 'A decision only you can make', icon: CircleHelp };
+  }
+  if (row.confirm_project) return { tone: 'info', label: 'Confirm project', hint: `${agentName} chose the project. Open the thread to confirm it or pick another.`, icon: FolderCheck };
+  return null;
+}
+
+/** The row's one status as a Pill, with why on hover and for screen readers. */
+export function RowStatusPill({ status }: { status: RowStatus }) {
+  const Icon = status.icon;
+  return (
+    <Tooltip content={status.hint}>
+      <Pill tone={status.tone} icon={<Icon />} className="max-w-[200px] truncate">
+        {status.label}
+        <span className="sr-only">: {status.hint}</span>
+      </Pill>
     </Tooltip>
   );
 }

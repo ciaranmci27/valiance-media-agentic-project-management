@@ -9,6 +9,25 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.108 (2026-12-08)
+
+### Added
+
+- `POST /api/v1/inbox/threads/{threadId}/handled/undo` and the MCP tool `undo_inbox_thread_handled`. Mark handled now returns an `undo` receipt.
+- `GET /api/v1/inbox/threads` gains `state`, plus `waits_on_you`, `confirm_project`, `reviewed`, `place` and `waiting` on each thread.
+
+### Changed
+
+- Inbox list: what waits on you comes first ("Needs you"), and the sidebar badge, that group and bold rows use one rule. It covers decisions, replies owed, drafts to copy, and suggestions or a guessed project until you mark the thread handled.
+- Views, filters and Mail rules sit in one toolbar (Inbox, Updates, Filtered, a filter button and a More menu). Each row shows at most one status.
+- Select threads to Send back or Mark handled together. Each row has its own menu. Mark handled can be undone.
+- Keyboard: J/K or the arrows, Enter, E (mark handled and open the next thread that waits on you), X, Esc. On phones, Back closes the thread and keeps your place in the list.
+- Search looks in every view, including the agent's summary and the emails' text, and finds whole domains, email addresses, invoice numbers and amounts (acme.com, dana@acme.com, INV-2041, 3.5k).
+
+### Database
+
+- 20261212150000_inbox_body_search.sql
+
 ## 2.0.107 (2026-12-08)
 
 ### Added

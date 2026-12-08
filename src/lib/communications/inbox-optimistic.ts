@@ -1,6 +1,6 @@
-import type { InboxAnswer, InboxLinkedTask, InboxMessage, InboxPlanItem, InboxTab, InboxThreadDetail, InboxThreadList, InboxThreadSummary, ThreadProject, ThreadState } from './inbox-types';
-import { INBOX_TABS } from './inbox-types';
-import { attentionLevel, draftWaiting, threadFlags, threadInTab, type InboxAttention, type MessageState, type ThreadFlags } from './inbox-view';
+import type { InboxAnswer, InboxFilter, InboxLinkedTask, InboxMessage, InboxPlanItem, InboxTab, InboxThreadDetail, InboxThreadList, InboxThreadSummary, ThreadProject, ThreadState } from './inbox-types';
+import { INBOX_TABS, isAgentChoice } from './inbox-types';
+import { attentionLevel, draftWaiting, threadFlags, threadInTab, waitsOnYou, type InboxAttention, type MessageState, type ThreadFlags, type WaitingThread } from './inbox-view';
 
 /**
  * What an action on a thread does to it, worked out in the browser the
@@ -92,6 +92,8 @@ export interface ThreadMove {
   facts?: { before: ThreadFacts; after: ThreadFacts };
   /** Which sorted view it reads as (Updates, FYI, Codes) before and after: a row the list cannot tell. */
   sorting?: { before: ThreadSorting; after: ThreadSorting };
+  /** How the one waiting rule (waitsOnYou) reads it before and after: the Needs you group, bold rows and the badge. */
+  waiting?: { before: WaitingThread; after: WaitingThread };
 }
 
 /** The sorted views a thread can read as, which its list row does not show. */
@@ -126,6 +128,40 @@ export function detailSorting(detail: Pick<InboxThreadDetail, 'messages' | 'repl
 const faceOf = (flags: Pick<ThreadFlags, keyof ThreadFace>): ThreadFace => ({
   state: flags.state, needs_you: flags.needs_you, needs_reply: flags.needs_reply, has_new: flags.has_new, urgent: flags.urgent,
 });
+
+/** How the waiting rule reads an open thread: its emails, its draft, waiting suggestions, and a project its reader may confirm. */
+export function detailWaiting(detail: InboxThreadDetail): WaitingThread {
+  const draftReady = draftWaiting(detail.reply_draft ? [detail.reply_draft] : [], detail.messages.map((m) => ({
+    received_at: m.received_at, reviewed_at: m.reviewed_at, reviewed_by_person: !!m.reviewed_by,
+  })));
+  const flags = threadFlags(detail.messages.map(messageState), { draft_ready: draftReady });
+  return {
+    state: flags.state,
+    needs_you: flags.needs_you,
+    needs_reply: flags.needs_reply,
+    draft_ready: flags.draft_ready,
+    urgent: flags.urgent,
+    suggestion_count: threadFacts(detail).suggestion_count,
+    confirm_project: detail.can_triage !== false && isAgentChoice(detail.projects[0]?.source ?? detail.project?.source),
+    reviewed: flags.reviewed,
+    in_inbox: threadInTab(flags, null, 'all'),
+  };
+}
+
+/** How the waiting rule reads a list row. */
+export function rowWaiting(row: InboxThreadSummary): WaitingThread {
+  return {
+    state: row.state,
+    needs_you: row.needs_you,
+    needs_reply: row.needs_reply,
+    draft_ready: row.draft_ready,
+    urgent: row.urgent,
+    suggestion_count: row.suggestion_count,
+    confirm_project: !!row.confirm_project,
+    reviewed: !!row.reviewed,
+    in_inbox: (row.place ?? 'all') === 'all',
+  };
+}
 
 /** How an open thread reads, from its emails. */
 export function detailFace(detail: Pick<InboxThreadDetail, 'messages'>): ThreadFace {
@@ -194,6 +230,46 @@ export function threadMove(detail: InboxThreadDetail, change: ThreadChange): Thr
     after: detailFace(after),
     facts: { before: threadFacts(detail), after: threadFacts(after) },
     sorting: { before: detailSorting(detail), after: detailSorting(after) },
+    waiting: { before: detailWaiting(detail), after: detailWaiting(after) },
+  };
+}
+
+/** A change a list row can make on its own (Mark handled, Send back), without the open thread. */
+export type RowChange = Extract<ThreadChange, { kind: 'handled' } | { kind: 'send_back' }>;
+
+/**
+ * How a thread moves when acted on from its list row: the row holds its
+ * state but not its emails, so the move is read the way the server would
+ * leave it. Mark handled settles everything that waited (a ready draft too:
+ * a person marked it handled after it was written); Send back puts the
+ * newest email back to the agent, New. A realtime refresh corrects any
+ * detail the row could not know.
+ */
+export function rowMove(row: InboxThreadSummary, change: RowChange): ThreadMove {
+  const before = rowFace(row);
+  const waitingBefore = rowWaiting(row);
+  const after: ThreadFace = change.kind === 'handled'
+    ? { state: row.state === 'ignored' ? 'ignored' : 'handled', needs_you: false, needs_reply: false, has_new: false, urgent: false }
+    : { state: 'new', needs_you: false, needs_reply: false, has_new: true, urgent: false };
+  return {
+    threadId: row.id,
+    before,
+    after,
+    waiting: {
+      before: waitingBefore,
+      after: { ...waitingBefore, ...after, draft_ready: change.kind === 'handled' ? false : row.draft_ready, reviewed: change.kind === 'handled' },
+    },
+  };
+}
+
+/** The same move backwards: what Undo lays over the lists until the server answers. */
+export function invertMove(move: ThreadMove): ThreadMove {
+  return {
+    threadId: move.threadId,
+    before: move.after,
+    after: move.before,
+    ...(move.waiting ? { waiting: { before: move.waiting.after, after: move.waiting.before } } : {}),
+    ...(move.sorting ? { sorting: { before: move.sorting.after, after: move.sorting.before } } : {}),
   };
 }
 
@@ -236,6 +312,7 @@ function rowFlags(row: InboxThreadSummary, face: ThreadFace, sorting: ThreadSort
     untrusted: row.untrusted,
     standing: row.standing ?? (row.untrusted ? 'unverified' : 'verified'),
     draft_ready: row.draft_ready,
+    reviewed: !!row.reviewed,
   };
 }
 
@@ -249,29 +326,41 @@ const rowFace = (row: InboxThreadSummary): ThreadFace => ({
  * belongs in, and every view's count follows. A row that is not in the list,
  * or no longer reads as it did before the change, is left alone.
  */
-export function moveThreadInList(list: InboxThreadList, move: ThreadMove, tab: InboxTab | null): InboxThreadList {
+export function moveThreadInList(list: InboxThreadList, move: ThreadMove, tab: InboxTab | null, state: InboxFilter | null = null): InboxThreadList {
   const index = list.threads.findIndex((row) => row.id === move.threadId);
   if (index < 0) return list;
   const row = list.threads[index];
-  if (!sameFace(rowFace(row), move.before) || sameFace(move.before, move.after)) return list;
+  const wasWaiting = waitsOnYou(rowWaiting(row));
+  const waitingNow = move.waiting ? waitsOnYou(move.waiting.after) : wasWaiting;
+  const faceMoves = !sameFace(move.before, move.after);
+  // Only a row that still reads as it did before the change moves (the server's answer, which holds it, is left alone).
+  if (!sameFace(rowFace(row), move.before) || (!faceMoves && wasWaiting === waitingNow)) return list;
   const projectId = row.project?.id ?? null;
+  const draftAfter = move.waiting?.after.draft_ready ?? row.draft_ready;
   const before = rowFlags(row, move.before, move.sorting?.before);
-  const after = rowFlags(row, move.after, move.sorting?.after);
+  const after = { ...rowFlags(row, move.after, move.sorting?.after), draft_ready: draftAfter };
   const counts = { ...list.counts };
   for (const key of INBOX_TABS) {
     const delta = Number(threadInTab(after, projectId, key)) - Number(threadInTab(before, projectId, key));
     if (delta) counts[key] = Math.max(0, (counts[key] ?? 0) + delta);
   }
-  const moved: InboxThreadSummary = { ...row, ...move.after };
-  const stays = !tab || threadInTab(after, projectId, tab);
+  const moved: InboxThreadSummary = {
+    ...row,
+    ...move.after,
+    draft_ready: draftAfter,
+    ...(move.waiting ? { confirm_project: move.waiting.after.confirm_project, reviewed: move.waiting.after.reviewed, waits_on_you: waitingNow } : {}),
+  };
+  const stays = (!tab || threadInTab(after, projectId, tab)) && (!state || threadInTab(after, projectId, state));
   const threads = stays ? list.threads.map((t, i) => (i === index ? moved : t)) : list.threads.filter((_, i) => i !== index);
-  return { ...list, threads, counts, total: stays ? list.total : Math.max(0, list.total - 1) };
+  const waiting = list.waiting === undefined ? undefined
+    : Math.max(0, list.waiting - Number(wasWaiting) + Number(stays && waitingNow));
+  return { ...list, threads, counts, total: stays ? list.total : Math.max(0, list.total - 1), ...(waiting === undefined ? {} : { waiting }) };
 }
 
 /** The sidebar badge with the thread moved. Only for a count loaded before the change: a later one already holds it. */
 export function moveThreadInAttention(attention: InboxAttention, move: ThreadMove): InboxAttention {
-  const was = attentionLevel(rowFlagsOfFace(move.before));
-  const now = attentionLevel(rowFlagsOfFace(move.after));
+  const was = attentionLevel(move.waiting?.before ?? waitingOfFace(move.before));
+  const now = attentionLevel(move.waiting?.after ?? waitingOfFace(move.after));
   if (was === now) return attention;
   const next = { ...attention };
   if (was) { next.total = Math.max(0, next.total - 1); next[was] = Math.max(0, next[was] - 1); }
@@ -279,6 +368,6 @@ export function moveThreadInAttention(attention: InboxAttention, move: ThreadMov
   return next;
 }
 
-function rowFlagsOfFace(face: ThreadFace): ThreadFlags {
-  return { ...face, untrusted: false, standing: 'verified', update: false, fyi: false, code: false, draft_ready: false };
+function waitingOfFace(face: ThreadFace): WaitingThread {
+  return { ...face, draft_ready: false, suggestion_count: 0, confirm_project: false, reviewed: false, in_inbox: true };
 }

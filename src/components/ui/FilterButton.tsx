@@ -16,7 +16,7 @@ import { Popover } from '@/components/ui/Popover';
  *     </FilterSection>
  *   </FilterButton>
  */
-export function FilterButton({ activeCount, onClear, label = 'Filter', title = 'Filters', width = 320, align = 'end', children }: {
+export function FilterButton({ activeCount, onClear, label = 'Filter', title = 'Filters', width = 320, align = 'end', iconOnly = false, children }: {
   /** How many filters are on; shown on the button. */
   activeCount: number;
   /** Turns every filter off; shown in the panel while any is on. */
@@ -27,6 +27,8 @@ export function FilterButton({ activeCount, onClear, label = 'Filter', title = '
   title?: string;
   width?: number;
   align?: 'start' | 'end';
+  /** The icon alone at every width, for a narrow column's toolbar (the word stays its accessible name). */
+  iconOnly?: boolean;
   children: ReactNode;
 }) {
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -46,7 +48,7 @@ export function FilterButton({ activeCount, onClear, label = 'Filter', title = '
         }`}
       >
         <Filter size={16} aria-hidden="true" />
-        <span className="hidden sm:inline">{label}</span>
+        {!iconOnly && <span className="hidden sm:inline">{label}</span>}
         {active && <span className="rounded-full bg-brand-600 px-1.5 py-0.5 text-xs tabular-nums text-white">{activeCount}</span>}
       </button>
 

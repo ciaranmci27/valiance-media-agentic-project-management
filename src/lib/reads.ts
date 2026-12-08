@@ -18,7 +18,7 @@ import { toLocalDateString } from '@/lib/date-utils';
 import { inboxClient, inboxSettingsClient } from '@/lib/communications/inbox-client';
 import { comms } from '@/lib/communications/db';
 import {
-  INBOX_TABLES, type InboxMembershipList, type InboxSettingsList, type InboxTab, type MyInboxList, type InboxThreadDetail, type InboxThreadList, type InboxThreadSummary, type TaskSourceEmails,
+  INBOX_TABLES, type InboxMembershipList, type InboxSettingsList, type InboxFilter, type InboxTab, type MyInboxList, type InboxThreadDetail, type InboxThreadList, type InboxThreadSummary, type TaskSourceEmails,
 } from '@/lib/communications/inbox-types';
 import { listTaskFiles, taskFileCandidates, type TaskFileCandidates, type TaskFileView } from '@/lib/task-files/client';
 import { invalidateTables, peekRead, useRead, warmReads, type Read } from '@/lib/query-cache';
@@ -38,7 +38,7 @@ import {
 import type {
   AgentActivity, BillingForecastItem, ProjectBillingPlan, ProjectBillingRun, ProjectContext, TaskSource, TeamActivity,
 } from '@/lib/types';
-import { isInboxTab, type InboxAttention } from '@/lib/communications/inbox-view';
+import { isInboxFilter, isInboxTab, type InboxAttention } from '@/lib/communications/inbox-view';
 import {
   DEMO_ADMIN_TEAM_MEMBER_ID, demoInitiativeDetail, demoInitiativeEntryViews, demoInitiatives, demoInitiativeView, demoProjects,
   demoTaskTemplateRuns, demoTaskTemplates, demoTeam, demoTemplateDrafts, demoScheduleOccurrences, demoSchedules,
@@ -729,6 +729,8 @@ export interface InboxThreadsQuery {
   projectId: string | null;
   taskId: string | null;
   tab: InboxTab;
+  /** Within the view, one state; left out for every thread in it. */
+  state?: InboxFilter | null;
   search: string;
 }
 
@@ -738,7 +740,7 @@ export interface InboxThreadsQuery {
  */
 export function inboxThreadsRead(query: InboxThreadsQuery, isDemo: boolean): Read<InboxThreadList> {
   return {
-    key: `${inboxThreadsKeyPrefix(isDemo)}${query.inboxId ?? ''}:${query.projectId ?? ''}:${query.taskId ?? ''}:${query.tab}:${query.search}`,
+    key: `${inboxThreadsKeyPrefix(isDemo)}${query.inboxId ?? ''}:${query.projectId ?? ''}:${query.taskId ?? ''}:${query.tab}:${query.state ?? ''}:${query.search}`,
     tables: INBOX_TABLES,
     load: () => inboxClient(isDemo).listThreads({ ...query, limit: INBOX_PAGE_SIZE, offset: 0 }),
   };
@@ -755,6 +757,14 @@ export function inboxThreadsTabOf(key: string, isDemo: boolean): InboxTab | null
   if (!key.startsWith(prefix)) return null;
   const tab = key.slice(prefix.length).split(':')[3];
   return isInboxTab(tab) ? tab : null;
+}
+
+/** The state an inbox list read narrows its view to, from its key; null for every thread in the view. */
+export function inboxThreadsStateOf(key: string, isDemo: boolean): InboxFilter | null {
+  const prefix = inboxThreadsKeyPrefix(isDemo);
+  if (!key.startsWith(prefix)) return null;
+  const state = key.slice(prefix.length).split(':')[4];
+  return isInboxFilter(state) ? state : null;
 }
 
 /** The inbox's own landing list (all inboxes, every status), or one project's. */

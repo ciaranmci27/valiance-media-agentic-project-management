@@ -7760,6 +7760,11 @@ CREATE TABLE pm.messages (
     CHECK (delivery IN ('direct', 'group', 'cc', 'bcc', 'forwarded', 'broadcast')),
   -- Distinct main and copy recipients.
   audience_size integer CONSTRAINT messages_audience_size_check CHECK (audience_size >= 0),
+  -- What Inbox search reads in the email's text, from 20261212150000_inbox_body_search.sql:
+  -- the new part and the full text, cut to 100,000 characters so a long email
+  -- stays under Postgres's 1 MB tsvector limit. Stored, so neither a search
+  -- nor its index check works the text out again.
+  search_text tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, left(coalesce(new_text, '') || ' ' || coalesce(text_body, ''), 100000))) STORED,
   CONSTRAINT email_messages_inbox_message_key UNIQUE (inbox_id, internet_message_id),
   CONSTRAINT email_messages_inbox_provider_key UNIQUE (inbox_id, provider, provider_email_id),
   CONSTRAINT email_messages_thread_when_complete CHECK (status = 'receiving' OR thread_id IS NOT NULL),
@@ -7777,6 +7782,7 @@ CREATE INDEX idx_email_messages_superseded_by ON pm.messages (superseded_by) WHE
 CREATE INDEX idx_email_messages_inbox_status ON pm.messages (inbox_id, status, received_at DESC);
 CREATE INDEX idx_email_messages_inbox_received ON pm.messages (inbox_id, received_at DESC);
 CREATE INDEX idx_email_messages_thread ON pm.messages (thread_id, received_at);
+CREATE INDEX idx_email_messages_body_search ON pm.messages USING gin (search_text);
 CREATE INDEX idx_email_messages_forwarded_by ON pm.messages (forwarded_by_member_id) WHERE forwarded_by_member_id IS NOT NULL;
 CREATE UNIQUE INDEX email_messages_raw_storage_path_key ON pm.messages (raw_storage_path) WHERE raw_storage_path IS NOT NULL;
 
@@ -9628,6 +9634,8 @@ CREATE INDEX idx_plan_items_conversation ON pm.plan_items (conversation_id, crea
 CREATE INDEX idx_plan_items_project ON pm.plan_items (project_id, created_at DESC) WHERE project_id IS NOT NULL;
 CREATE INDEX idx_plan_items_task ON pm.plan_items (task_id) WHERE task_id IS NOT NULL;
 CREATE INDEX idx_plan_items_pending ON pm.plan_items (created_at) WHERE state = 'pending';
+-- What waits on a person, read by the Inbox list and badge, from 20261212150000_inbox_body_search.sql.
+CREATE INDEX idx_plan_items_waiting ON pm.plan_items (conversation_id) WHERE mode = 'live' AND state IN ('pending', 'accepting');
 -- At most one question waiting per conversation.
 CREATE UNIQUE INDEX plan_items_one_open_ask ON pm.plan_items (conversation_id)
   WHERE type = 'ask' AND state = 'pending' AND mode = 'live';
@@ -44823,3 +44831,40 @@ DROP TRIGGER IF EXISTS feed_task_assigned ON pm.task_assignees;
 CREATE TRIGGER feed_task_assigned
   AFTER INSERT ON pm.task_assignees
   FOR EACH ROW EXECUTE FUNCTION pm.feed_task_assigned();
+
+-- ============================================================
+-- INBOX BODY SEARCH (20261212150000_inbox_body_search.sql)
+-- Inbox search reads the emails' text: messages.search_text (stored,
+-- cut to 100,000 characters), its GIN index, and pm.inbox_body_search,
+-- which answers the matching threads. idx_plan_items_waiting serves the
+-- waiting suggestions the Inbox list and badge read.
+-- ============================================================
+
+ALTER TABLE pm.messages ADD COLUMN IF NOT EXISTS search_text tsvector
+  GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, left(coalesce(new_text, '') || ' ' || coalesce(text_body, ''), 100000))) STORED;
+
+COMMENT ON COLUMN pm.messages.search_text IS
+  'What Inbox search reads in the email''s text: its new part and full text, first 100,000 characters (simple config). Generated.';
+
+CREATE INDEX IF NOT EXISTS idx_email_messages_body_search ON pm.messages USING gin (search_text);
+
+CREATE INDEX IF NOT EXISTS idx_plan_items_waiting ON pm.plan_items (conversation_id)
+  WHERE mode = 'live' AND state IN ('pending', 'accepting');
+
+CREATE OR REPLACE FUNCTION pm.inbox_body_search(p_inbox_ids uuid[], p_query text)
+RETURNS uuid[]
+LANGUAGE sql
+STABLE
+SET search_path = pm
+AS $$
+  SELECT coalesce(array_agg(DISTINCT m.thread_id), '{}'::uuid[])
+  FROM pm.messages m
+  WHERE m.inbox_id = ANY(p_inbox_ids)
+    AND m.search_text @@ to_tsquery('simple'::regconfig, p_query);
+$$;
+
+COMMENT ON FUNCTION pm.inbox_body_search(uuid[], text) IS
+  'The threads in these inboxes with an email whose text (messages.search_text) matches the tsquery. Inbox search; service role only.';
+
+REVOKE ALL ON FUNCTION pm.inbox_body_search(uuid[], text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION pm.inbox_body_search(uuid[], text) TO service_role;

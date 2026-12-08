@@ -20,6 +20,7 @@ export const INBOX_VIEWS = ['all', 'fyi', 'updates', 'codes', 'ignored', 'everyt
 export const INBOX_FILTERS = ['needs_you', 'needs_reply', 'new', 'handled', 'unassigned'] as const;
 export const INBOX_TABS = [...INBOX_VIEWS, ...INBOX_FILTERS] as const;
 export type InboxTab = typeof INBOX_TABS[number];
+export type InboxFilter = typeof INBOX_FILTERS[number];
 
 export const INBOX_TAB_LABELS: Record<InboxTab, string> = {
   all: 'Inbox',
@@ -190,6 +191,16 @@ export interface InboxThreadSummary {
   reminder_count: number;
   /** The agent's suggestions still waiting for a person to add or skip (a meeting's checklist, a plan's proposals). */
   suggestion_count: number;
+  /** Filed on a project the agent chose, and the reader may confirm it. Left out by older servers. */
+  confirm_project?: boolean;
+  /** A person marked it handled since its newest email: what is left waits on nobody. */
+  reviewed?: boolean;
+  /** The reader may act on it (mark handled, send back). Left out by older servers. */
+  can_triage?: boolean;
+  /** Waits on the reader (waitsOnYou in inbox-view.ts): the Needs you group, bold, and the sidebar badge. Left out by older servers. */
+  waits_on_you?: boolean;
+  /** The view it lives in (all, fyi, updates, codes, ignored), for a search across views. Left out by older servers. */
+  place?: 'all' | 'fyi' | 'updates' | 'codes' | 'ignored';
 }
 
 export type InboxTabCounts = Record<InboxTab, number>;
@@ -203,6 +214,8 @@ export interface InboxThreadList {
   latest_code: InboxLatestCode | null;
   /** A personal inbox is listed and the workspace lets Owners read personal inboxes: the Inbox says so. */
   owners_read_personal?: boolean;
+  /** How many of the listed threads (every page) wait on the reader: they come first, newest first. Left out by older servers. */
+  waiting?: number;
 }
 
 export interface InboxLatestCode {
@@ -576,6 +589,25 @@ export interface MeetingDismissResult {
   skipped: string[];
   handled: MeetingHandledMessage[];
   dismissed: MeetingDismissal;
+}
+
+/**
+ * Mark handled's receipt, which its Undo sends back: each email it changed
+ * and how it was before, and the person's own "Reply to" reminders it closed.
+ */
+export interface ThreadHandledUndo {
+  messages: MeetingHandledMessage[];
+  reminders: string[];
+}
+
+/** What Mark handled answers: what it changed, and its Undo receipt. */
+export interface ThreadHandledResult {
+  handled: number;
+  reviewed: number;
+  /** The titles of the reminders it closed. */
+  closed_reminders: string[];
+  /** Left out by older servers. */
+  undo?: ThreadHandledUndo;
 }
 
 /** What Undo sends back: the same suggestions and messages, to put back as they were. */

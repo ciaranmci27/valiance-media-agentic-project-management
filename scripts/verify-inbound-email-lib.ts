@@ -30,7 +30,7 @@ import { fromRfc822Head, inlineForwardedSender, isAttachedMessage, parseForwarde
 import { readCapped } from '../src/lib/communications/email/ingest';
 import { skippedReasonLabel } from '../src/lib/communications/inbox-types';
 import { verifySignatureHeader } from '../src/lib/webhooks/sign';
-import { attentionCounts, codeIn, draftWaiting, matchesSearch, needsAttention, snippetOf, tabCounts, threadFlags, threadInTab, type MessageState } from '../src/lib/communications/inbox-view';
+import { attentionCounts, codeIn, draftWaiting, matchesSearch, snippetOf, tabCounts, threadFlags, threadInTab, threadPlace, waitingOf, waitsOnYou, type MessageState } from '../src/lib/communications/inbox-view';
 import { FakeResend, readEml, resendFixture } from './inbound-email-fixtures';
 
 let checks = 0;
@@ -498,13 +498,43 @@ async function main() {
     codeIn('Your Slack confirmation code', 'Your confirmation code is ABC-123'),
     codeIn('Sign in to Notion', 'Use the code below to sign in.'),
   ], ['807155', 'G-482913', '448193', 'ABC-123', null], 'codes: the code from the subject, else the text; none when neither shows one');
-  check(needsAttention(threadFlags([msg({ status: 'new', outcome: null })])), false, 'new mail waits on the agent, not on a person');
+  // One rule decides what waits on you: the sidebar badge, the "Needs you" group and bold rows all read it.
+  const waiting = (flags: ReturnType<typeof threadFlags>, extras: Parameters<typeof waitingOf>[1] = {}) => waitsOnYou(waitingOf(flags, extras));
+  const sorted = threadFlags([msg({ status: 'handled', outcome: 'task' })]);
+  const markedHandled = threadFlags([msg({ status: 'handled', outcome: 'task', reviewed_at: '2026-12-07T10:00:00Z' })]);
+  const fresh = threadFlags([msg({ status: 'new', outcome: null })]);
+  const filtered = threadFlags([msg({ status: 'ignored', outcome: 'no_action', kind: 'person', category: 'outreach' })]);
+  check([
+    waiting(threadFlags([msg({ status: 'needs_human', outcome: 'needs_human' })])),
+    waiting(threadFlags([msg({ status: 'handled', outcome: 'needs_reply' })])),
+    waiting(threadFlags([msg({ status: 'handled', outcome: 'no_action' })], { draft_ready: true })),
+    waiting(sorted),
+    waiting(sorted, { suggestion_count: 2 }),
+    waiting(sorted, { confirm_project: true }),
+  ], [true, true, true, false, true, true],
+  'waits on you: a decision, a reply owed, a draft to copy, or the agent\'s suggestions and project choice left to a person');
+  check([
+    waiting(fresh, { suggestion_count: 2, confirm_project: true }),
+    waiting(markedHandled, { suggestion_count: 3, confirm_project: true }),
+    waiting(filtered, { suggestion_count: 1 }),
+    waiting(threadFlags([done({ category: 'fyi' })]), { suggestion_count: 1, confirm_project: true }),
+    waiting(threadFlags([msg({ status: 'handled', outcome: 'task', reviewed_at: '2026-12-07T10:00:00Z' }), msg({ status: 'handled', outcome: 'task' })]), { suggestion_count: 1 }),
+  ], [false, false, false, false, true],
+  'waits on nobody: new mail (the agent\'s turn), mail a person marked handled, filtered mail, FYI; a newer email after the mark waits again');
   check(attentionCounts([
-    threadFlags([msg({ status: 'needs_human', outcome: 'needs_human', urgent: true })]),
-    threadFlags([msg({ status: 'needs_human', outcome: 'needs_human' })]),
-    threadFlags([msg({ status: 'handled', outcome: 'needs_reply' })]),
-    threadFlags([msg({ status: 'handled', outcome: 'no_action' })]),
-  ]), { total: 3, urgent: 1, decide: 1, reply: 1 }, 'attention: urgent, a decision, a reply; handled mail waits on nobody');
+    waitingOf(threadFlags([msg({ status: 'needs_human', outcome: 'needs_human', urgent: true })])),
+    waitingOf(threadFlags([msg({ status: 'needs_human', outcome: 'needs_human' })])),
+    waitingOf(threadFlags([msg({ status: 'handled', outcome: 'needs_reply' })])),
+    waitingOf(markedHandled, { suggestion_count: 1 }),
+    waitingOf(sorted, { suggestion_count: 1 }),
+    waitingOf(fresh, { suggestion_count: 1 }),
+  ]), { total: 4, urgent: 1, decide: 2, reply: 1 }, 'badge: urgent, decisions (suggestions count as one), a reply; handled and new mail are not counted');
+  check([
+    threadPlace(threadFlags([msg({ status: 'needs_human', outcome: 'needs_human' })])),
+    threadPlace(threadFlags([done({ category: 'fyi' })])),
+    threadPlace(codes),
+    threadPlace(pitch),
+  ], ['all', 'fyi', 'codes', 'ignored'], 'place: each thread lives in exactly one view, which a search result names');
   check([matchesSearch('acme dana', ['Banner', 'Dana Wu', 'Acme Roofing']), matchesSearch('acme ben', ['Dana', 'Acme'])], [true, false], 'search needs every word');
   check(snippetOf('  Hello\n\nthere  ', 8), 'Hello t…', 'snippet flattens and trims');
   check(snippetOf('[https://cdn.example/logo.png?v=1] https://www.okendo.io Hi Acme Snacks, see (https://t.example/x)'), 'Hi Acme Snacks, see', 'snippet drops links');
