@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Plus, Search, X, type LucideIcon } from 'lucide-react';
 import type { AiReadiness, Task } from '@/lib/types';
 import { Popover } from '@/components/ui/Popover';
@@ -206,7 +206,7 @@ export interface PickOption {
  * A value that opens a list to pick from: several (assignees, blockers) with
  * a search when the list is long, or one (task type). Each pick saves.
  */
-export function PickField({ display, options, selected, onChange, multiple, canEdit, label, emptyText = 'None' }: {
+export function PickField({ display, options, selected, onChange, multiple, canEdit, label, emptyText = 'None', className = 'min-w-0 flex-1', triggerClassName = `block w-full py-0.5 ${EDITABLE}`, defaultOpen = false, onClose }: {
   display: ReactNode | null;
   options: PickOption[];
   selected: string[];
@@ -216,12 +216,28 @@ export function PickField({ display, options, selected, onChange, multiple, canE
   /** What is being picked, for screen readers ("Assignees"). */
   label: string;
   emptyText?: string;
+  /** The wrapper and the trigger, for a picker that sits in a row of small controls (a reminder's For). */
+  className?: string;
+  triggerClassName?: string;
+  /** Open on mount (reached from a row menu), and told when it closes. */
+  defaultOpen?: boolean;
+  onClose?: () => void;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(false);
+  // Opened after mount, not in the first render: the menu places itself from
+  // the anchor, and the anchor's ref only exists once this field has mounted.
+  useLayoutEffect(() => {
+    if (defaultOpen) setOpenState(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const setOpen = (value: boolean) => {
+    if (open && !value) onClose?.();
+    setOpenState(value);
+  };
   const [query, setQuery] = useState('');
   const shown = display ?? <span className="text-zinc-500">{emptyText}</span>;
-  if (!canEdit) return <div className="min-w-0 flex-1 py-0.5">{shown}</div>;
+  if (!canEdit) return <div className={`${className} py-0.5`}>{shown}</div>;
 
   const searchable = options.length > 6;
   const needle = query.trim().toLowerCase();
@@ -236,13 +252,13 @@ export function PickField({ display, options, selected, onChange, multiple, canE
   };
 
   return (
-    <div ref={anchor} className="min-w-0 flex-1">
+    <div ref={anchor} className={className}>
       <button
         type="button"
-        onClick={() => { setOpen((v) => !v); setQuery(''); }}
+        onClick={() => { setOpen(!open); setQuery(''); }}
         aria-expanded={open}
         aria-label={`${label}. Click to change`}
-        className={`block w-full py-0.5 ${EDITABLE}`}
+        className={triggerClassName}
       >
         {shown}
       </button>

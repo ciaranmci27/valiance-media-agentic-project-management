@@ -37,7 +37,7 @@ interface ReviewQueueProps {
 export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) {
   const {
     taskSuggestions, projects, projectGoals, team,
-    requestInfoOnSuggestion, updateSuggestion,
+    requestInfoOnSuggestion, updateSuggestion, undoSuggestionReview,
     bulkApproveSuggestions, bulkRejectSuggestions, bulkDeclineSuggestions,
     approveSuggestionBundle, bundleSuggestions, unbundleSuggestion,
   } = useApp();
@@ -200,12 +200,17 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
   const online = useOutboxOnline();
 
 
+  // On the click: the row moves to Asked for info and the counts follow; the
+  // save runs behind it, and a refusal puts it back with what failed.
   const handleRequestInfo = (id: string) => {
-    if (!infoText.trim()) return;
-    requestInfoOnSuggestion(id, infoText.trim(), teamMemberId || '');
+    const before = taskSuggestions.find(s => s.id === id);
+    if (!infoText.trim() || !before) return;
+    void requestInfoOnSuggestion(id, infoText.trim(), teamMemberId || '');
     setInfoInputId(null);
     setInfoText('');
-    toast('success', 'Info requested');
+    toast('success', 'Asked the agent for more info', {
+      action: { label: 'Undo', onClick: () => void undoSuggestionReview(before) },
+    });
   };
 
   // Rejected or declined: back to pending, to decide again (the server allows either).
@@ -242,9 +247,8 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
     const bundledIds = new Set(bundleGroups.flatMap(g => g.map(s => s.id)));
     const soloIds = ids.filter(id => !bundledIds.has(id));
 
-    let approved = 0;
-    let bundles = 0;
-    for (const group of bundleGroups) {
+    // Every bundle shows approved at once and saves side by side with the rest.
+    const bundleWrites: number[] = bundleGroups.map(group => {
       // the proposing agent's stated reason is the composed task's best default name,
       // matching the BundleApproveModal's prefill.
       let reason: string | undefined;
@@ -265,12 +269,13 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
       const overrides = unanimouslyAiReady && devAgent
         ? { title: reason, assigned_to: devAgent.id }
         : { title: reason };
-      if (await approveSuggestionBundle(group.map(s => s.id), overrides, teamMemberId || '')) {
-        approved += group.length;
-        bundles += 1;
-      }
-    }
-    if (soloIds.length > 0) approved += await bulkApproveSuggestions(soloIds);
+      void approveSuggestionBundle(group.map(s => s.id), overrides, teamMemberId || '');
+      return group.length;
+    });
+    const soloApproved = soloIds.length > 0 ? await bulkApproveSuggestions(soloIds) : 0;
+    // Said at once; a bundle the server refuses comes back with its own message.
+    const bundles = bundleWrites.length;
+    const approved = soloApproved + bundleWrites.reduce((sum, count) => sum + count, 0);
 
     if (approved > 0) {
       toast('success', bundles > 0
@@ -1082,11 +1087,12 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
         <BundleApproveModal
           suggestions={members}
           onClose={() => setBundleModalKey(null)}
-          onApprove={async (ids, overrides) => {
+          onApprove={(ids, overrides) => {
+            // On the click: the bundle leaves Pending and the counts follow; the
+            // task is made behind it. A refusal puts every member back and says why.
             setBundleModalKey(null);
-            if (await approveSuggestionBundle(ids, overrides, teamMemberId || '')) {
-              toast('success', `Approved ${ids.length} suggestions as one task`);
-            }
+            void approveSuggestionBundle(ids, overrides, teamMemberId || '');
+            toast('success', `Approved ${ids.length} suggestions as one task`);
           }}
         />
       );
@@ -1217,12 +1223,14 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
             size="sm"
             variant="ghost"
             icon={<X size={14} aria-hidden="true" />}
-            onClick={async () => {
-              const ids = [...selectedPending];
+            onClick={() => {
+              const before = taskSuggestions.filter(x => selectedPending.includes(x.id));
               setSelectedIds(new Set());
               setShowBulkModal(false);
-              const rejected = await bulkRejectSuggestions(ids);
-              if (rejected > 0) toast('success', `Rejected ${rejected} suggestion(s)`);
+              void bulkRejectSuggestions(before.map(x => x.id));
+              toast('success', `Rejected ${before.length} suggestion${before.length === 1 ? '' : 's'}`, {
+                action: { label: 'Undo', onClick: () => before.forEach(x => void undoSuggestionReview(x)) },
+              });
             }}
           >
             Reject all
@@ -1232,11 +1240,13 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
             variant="ghost"
             icon={<Ban size={14} aria-hidden="true" />}
             onClick={async () => {
-              const ids = [...selectedPending];
+              const before = taskSuggestions.filter(x => selectedPending.includes(x.id));
               setSelectedIds(new Set());
               setShowBulkModal(false);
-              const declined = await bulkDeclineSuggestions(ids);
-              if (declined > 0) toast('success', `Declined ${declined} suggestion(s)`);
+              const declined = await bulkDeclineSuggestions(before.map(x => x.id));
+              if (declined > 0) toast('success', `Declined ${declined} suggestion${declined === 1 ? '' : 's'}`, {
+                action: { label: 'Undo', onClick: () => before.forEach(x => void undoSuggestionReview(x)) },
+              });
             }}
           >
             Decline all

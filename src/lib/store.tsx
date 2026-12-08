@@ -121,7 +121,7 @@ import { findStalePausedEntries, isStalePause } from '@/lib/time-entry-utils';
 import { hasPermission, canOpenInbox, canReadTasks, isModuleEnabled } from '@/lib/access-control';
 import { loadRetainerFinanceInputs } from '@/lib/finance/use-retainer-finance';
 import { rollbackScope } from '@/lib/optimistic';
-import { enqueue, overlayPatches, registerOutboxKind, startOutbox, useOutboxKind } from '@/lib/action-outbox';
+import { cancel as cancelOutboxEntry, enqueue, findWaiting, itemLanded, overlayPatches, registerOutboxKind, startOutbox, useOutboxKind } from '@/lib/action-outbox';
 // Registers the Inbox's outbox handlers before anything saved is replayed.
 import '@/lib/communications/inbox-client';
 import { INBOX_TABLES, INBOX_UPDATED_EVENT } from '@/lib/communications/inbox-types';
@@ -540,7 +540,13 @@ interface AppContextType {
   /** Remove one suggestion from its bundle; the agent never re-bundles it. */
   unbundleSuggestion: (id: string) => Promise<boolean>;
   rejectSuggestion: (id: string, reason: string | undefined, reviewedBy: string) => Promise<boolean>;
-  requestInfoOnSuggestion: (id: string, infoRequest: string, reviewedBy: string) => void;
+  requestInfoOnSuggestion: (id: string, infoRequest: string, reviewedBy: string) => Promise<boolean>;
+  /**
+   * Takes back a decline, a reject or a request for info (Undo): shows the
+   * suggestion as it was at once, after the review's own save has landed,
+   * and deactivates a reject's lesson. `before` is the row as it was.
+   */
+  undoSuggestionReview: (before: TaskSuggestion) => Promise<boolean>;
   /** Resolves true once saved; a failed save is reverted and toasted. */
   updateSuggestion: (id: string, updates: Partial<TaskSuggestion>) => Promise<boolean>;
   bulkApproveSuggestions: (ids: string[]) => Promise<number>;
@@ -4119,6 +4125,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return devAgent ? { ...taskOverrides, assigned_to: devAgent.id } : taskOverrides;
   };
   const reviewedPatch = (status: TaskSuggestion['status'], reviewedBy: string) => ({ status, reviewed_by: reviewedBy, reviewed_at: new Date().toISOString() });
+  /** Each suggestion's last decline, reject or request for info still landing: resolves whether it was kept. */
+  const reviewWrites = useRef(new Map<string, Promise<boolean>>());
+  /** A reject's lesson still being written, so an Undo deactivates it only once it exists. */
+  const lessonWrites = useRef(new Map<string, Promise<unknown>>());
+  /** Suggestions being put back by Undo: a review save landing meanwhile does not show the review again. */
+  const undoing = useRef(new Set<string>());
+  const unlessUndoing = (updated: TaskSuggestion) => (s: TaskSuggestion[]) =>
+    undoing.current.has(updated.id) ? s : s.map(sug => sug.id === updated.id ? updated : sug);
+  /** What a refused review says after "Could not ...": the server's words, else a plain retry line. */
+  const reviewFailureWords = (err: unknown) => {
+    const words = agentRefusalWords(err) ?? (err instanceof Error && err.message ? err.message : '');
+    if (!words || words === 'Failed to fetch') return 'Check your connection and try again.';
+    return /[.!?]$/.test(words) ? words : `${words}.`;
+  };
 
   // Approving shows at once and goes through the outbox (one server call);
   // what the server answers lands through the handler registered below.
@@ -4180,7 +4200,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const original = members.find(m => m.id === sug.id);
         return original ?? sug;
       }));
-      toast('error', agentRefusalWords(err) ?? (err instanceof Error ? err.message : 'Failed to approve bundle'));
+      toast('error', `Could not approve the ${members.length} suggestions as one task. ${reviewFailureWords(err)}`);
+      // Someone else may have reviewed them meanwhile: show them as the server has them.
+      void refreshSlice('suggestions');
       return false;
     }
   };
@@ -4236,13 +4258,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setTaskSuggestions(s => s.map(sug => sug.id === id ? { ...sug, ...reviewedPatch('declined', reviewedBy) } : sug));
       return true;
     }
-    enqueue({
+    const { result } = enqueue({
       kind: SUGGESTION_OUTBOX_KIND, action: 'dismiss', targets: [id], url: SUGGESTIONS_BULK_URL, bulk: true,
       body: { action: 'dismiss', ids: [id] }, patch: { [id]: reviewedPatch('declined', reviewedBy) }, label: 'Decline',
     });
+    reviewWrites.current.set(id, result.then(outcome => itemLanded(outcome, id)));
     return true;
   };
 
+  // Shows at once; the one write runs behind it and the lesson after it. A
+  // refusal puts the row back and says what failed.
   const rejectSuggestionAction = async (id: string, reason: string | undefined, reviewedBy: string) => {
     const suggestion = taskSuggestions.find(s => s.id === id);
     if (!suggestion) return false;
@@ -4252,52 +4277,94 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ));
     if (skipSupabase) return true;
 
-    try {
-      const updated = await rejectTaskSuggestionQuery(supabase, id, reason, reviewedBy);
-      setTaskSuggestions(s => s.map(sug => sug.id === id ? updated : sug));
-
-      // The rejection becomes a lesson in the project's context, through the app's route (audited).
-      if (suggestion) {
-        sendJson(`/api/workspace/task-suggestions/${id}/lesson`, reason ? { reason } : {})
-          .then(() => invalidateTables(['project_context']), (err: unknown) => console.error('[reject] Failed to create lesson_learned context entry:', err));
-      }
-
-      if (suggestion) {
-      }
-      kickWorkWebhooks();
-      return true;
-    } catch (err) {
-      if (err instanceof Error && err.message === 'Suggestion has already been reviewed') {
-        // Lost a review race: sync this row to the server's actual state
-        const { data } = await supabase.from('task_suggestions').select('*').eq('id', id).maybeSingle();
-        if (data) setTaskSuggestions(s => s.map(sug => sug.id === id ? data as TaskSuggestion : sug));
-        toast('error', 'This suggestion was already reviewed by someone else');
+    const write = (async () => {
+      try {
+        const updated = await rejectTaskSuggestionQuery(supabase, id, reason, reviewedBy);
+        setTaskSuggestions(unlessUndoing(updated));
+        // The rejection becomes a lesson in the project's context, through the app's route (audited).
+        // An Undo waits for it, so the lesson it deactivates exists by then.
+        lessonWrites.current.set(id, sendJson(`/api/workspace/task-suggestions/${id}/lesson`, reason ? { reason } : {})
+          .then(() => invalidateTables(['project_context']), (err: unknown) => console.error('[reject] Failed to create lesson_learned context entry:', err)));
+        kickWorkWebhooks();
+        return true;
+      } catch (err) {
+        if (err instanceof Error && err.message === 'Suggestion has already been reviewed') {
+          // Lost a review race: sync this row to the server's actual state
+          const { data } = await supabase.from('task_suggestions').select('*').eq('id', id).maybeSingle();
+          if (data) setTaskSuggestions(s => s.map(sug => sug.id === id ? data as TaskSuggestion : sug));
+          toast('error', `"${suggestion.title}" was already reviewed by someone else`);
+          return false;
+        }
+        // Revert only this suggestion so bulk rejects don't undo earlier items
+        setTaskSuggestions(s => s.map(sug => sug.id === id ? suggestion : sug));
+        toast('error', `Could not reject "${suggestion.title}". ${reviewFailureWords(err)}`);
         return false;
       }
-      // Revert only this suggestion so bulk rejects don't undo earlier items
-      setTaskSuggestions(s => s.map(sug => sug.id === id ? suggestion : sug));
-      toast('error', 'Failed to reject suggestion');
-      return false;
-    }
+    })();
+    reviewWrites.current.set(id, write);
+    return write;
   };
 
   const requestInfoOnSuggestionAction = async (id: string, infoRequest: string, reviewedBy: string) => {
-    const prev = taskSuggestions;
     const suggestion = taskSuggestions.find(s => s.id === id);
+    if (!suggestion) return false;
     setTaskSuggestions(s => s.map(sug =>
       sug.id === id ? { ...sug, status: 'needs_info' as const, reviewed_by: reviewedBy, reviewed_at: new Date().toISOString(), info_request: infoRequest } : sug
     ));
-    if (skipSupabase) return;
+    if (skipSupabase) return true;
 
-    try {
-      const updated = await requestInfoTaskSuggestionQuery(supabase, id, infoRequest, reviewedBy);
-      setTaskSuggestions(s => s.map(sug => sug.id === id ? updated : sug));
-
-      if (suggestion) {
+    const write = (async () => {
+      try {
+        const updated = await requestInfoTaskSuggestionQuery(supabase, id, infoRequest, reviewedBy);
+        setTaskSuggestions(unlessUndoing(updated));
+        return true;
+      } catch (err) {
+        setTaskSuggestions(s => s.map(sug => sug.id === id ? suggestion : sug));
+        toast('error', `Could not ask for more info on "${suggestion.title}". ${reviewFailureWords(err)}`);
+        return false;
       }
+    })();
+    reviewWrites.current.set(id, write);
+    return write;
+  };
+
+  const undoSuggestionReviewAction = async (before: TaskSuggestion): Promise<boolean> => {
+    const id = before.id;
+    const restore = {
+      status: before.status,
+      reviewed_by: before.reviewed_by ?? null,
+      reviewed_at: before.reviewed_at ?? null,
+      rejection_reason: before.rejection_reason ?? null,
+      info_request: before.info_request ?? null,
+    } as Partial<TaskSuggestion>;
+    // A decline that has not left yet is simply taken back.
+    const waiting = findWaiting(id, 'dismiss');
+    if (waiting && cancelOutboxEntry(waiting.key)) return true;
+    setTaskSuggestions(s => s.map(sug => sug.id === id ? { ...sug, ...restore } : sug));
+    if (skipSupabase) return true;
+    undoing.current.add(id);
+    try {
+      // After the review's own save: undoing before it lands would be overwritten by it.
+      const landed = await (reviewWrites.current.get(id) ?? Promise.resolve(true));
+      // Refused, it is already back as it was.
+      if (!landed) return true;
+      const updated = await patchTaskSuggestionQuery(supabase, id, restore);
+      setTaskSuggestions(s => s.map(sug => sug.id === id ? updated : sug));
+      // A reject taught the agent a lesson: it goes with the reject.
+      const lesson = lessonWrites.current.get(id);
+      if (lesson) {
+        lessonWrites.current.delete(id);
+        await lesson;
+        sendJson(`/api/workspace/task-suggestions/${id}/lesson`, {}, 'DELETE')
+          .then(() => invalidateTables(['project_context']), (err: unknown) => console.error('[undo] Failed to deactivate lesson_learned entry:', err));
+      }
+      return true;
     } catch (err) {
-      setTaskSuggestions(rollbackScope(prev, sug => sug.id === id));
-      toast('error', 'Failed to request info');
+      void refreshSlice('suggestions');
+      toast('error', `Could not undo on "${before.title}". ${reviewFailureWords(err)}`);
+      return false;
+    } finally {
+      undoing.current.delete(id);
     }
   };
 
@@ -4388,23 +4455,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const rest = chosen.filter(c => !own.includes(c));
     for (let i = 0; i < rest.length; i += 100) {
       const part = rest.slice(i, i + 100);
-      enqueue({
+      const { result } = enqueue({
         kind: SUGGESTION_OUTBOX_KIND, action, targets: part.map(c => c.id), url: SUGGESTIONS_BULK_URL, bulk: true,
         body: { action, ids: part.map(c => c.id) },
         patch: Object.fromEntries(part.map(c => [c.id, reviewedPatch(status, reviewedBy)])),
         label: action === 'approve' ? `Approve ${part.length}` : `Decline ${part.length}`,
       });
+      // So a decline can be undone: Undo waits for this, and the first one cancels the shared entry while it waits to leave.
+      if (action === 'dismiss') for (const c of part) reviewWrites.current.set(c.id, result.then(outcome => itemLanded(outcome, c.id)));
     }
     return chosen.length;
   };
   const bulkApproveSuggestionsAction = async (ids: string[]) => bulkSuggestionAction('approve', ids);
 
+  // Each row shows rejected at once; the writes go side by side, each rolling back on its own.
   const bulkRejectSuggestionsAction = async (ids: string[], reason?: string) => {
-    let succeeded = 0;
-    for (const id of ids) {
-      if (await rejectSuggestionAction(id, reason, teamMemberId || '')) succeeded++;
-    }
-    return succeeded;
+    const results = await Promise.all(ids.map(id => rejectSuggestionAction(id, reason, teamMemberId || '')));
+    return results.filter(Boolean).length;
   };
 
   const bulkDeclineSuggestionsAction = async (ids: string[]) => bulkSuggestionAction('dismiss', ids);
@@ -4468,7 +4535,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // A reminder with no date has no time either.
     const patch: Partial<ReminderFields> = 'remind_on' in updates && !updates.remind_on
       ? { ...updates, remind_at: null }
-      : updates;
+      : { ...updates };
+    // A new owner was never rung: clearing notified_at takes the old owner's
+    // bell away (the notification trigger) and lets the next run ring them.
+    const current = reminders.find(r => r.id === id);
+    if (updates.owner_id && current && updates.owner_id !== current.owner_id) patch.notified_at = null;
     setReminders(prev => prev.map(r => {
       if (r.id !== id) return r;
       const next: Reminder = { ...r, ...patch, updated_at: now };
@@ -4944,6 +5015,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       rejectSuggestion: rejectSuggestionAction,
       declineSuggestion: declineSuggestionAction,
       requestInfoOnSuggestion: requestInfoOnSuggestionAction,
+      undoSuggestionReview: undoSuggestionReviewAction,
       updateSuggestion: updateSuggestionAction,
       bulkApproveSuggestions: bulkApproveSuggestionsAction,
       bulkRejectSuggestions: bulkRejectSuggestionsAction,

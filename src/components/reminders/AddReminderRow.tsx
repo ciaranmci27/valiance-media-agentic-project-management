@@ -2,13 +2,19 @@
 
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
+import type { ReminderOwnerChoice } from '@/lib/reminders';
 import { ReminderComposer, type ReminderDraft } from './ReminderComposer';
 
 /** A quiet "Add reminder" row that opens the composer in place; Escape on an empty field folds it away. */
-export function AddReminderRow({ onAdd, placeholder }: { onAdd: (draft: ReminderDraft) => void; placeholder: string }) {
+export function AddReminderRow({ onAdd, placeholder, ownerChoices }: {
+  onAdd: (draft: ReminderDraft) => void;
+  placeholder: string;
+  /** Who it can be for (a task's or project's reminder): the composer's For picker. */
+  ownerChoices?: ReminderOwnerChoice[] | null;
+}) {
   const [adding, setAdding] = useState(false);
   if (adding) {
-    return <ReminderComposer onAdd={onAdd} placeholder={placeholder} autoFocus onCancel={() => setAdding(false)} />;
+    return <ReminderComposer onAdd={onAdd} placeholder={placeholder} autoFocus onCancel={() => setAdding(false)} ownerChoices={ownerChoices} />;
   }
   return (
     <button

@@ -18,6 +18,7 @@ import { useMoney, useRegion } from '@/lib/region/context';
 import { formatListTime } from '@/components/inbox/inbox-badges';
 import { ReminderRow } from '@/components/reminders/ReminderRow';
 import { AddReminderRow } from '@/components/reminders/AddReminderRow';
+import { useReminderOwnerChoices } from '@/components/reminders/ReminderOwnerPicker';
 import { ActivityTimeline } from '@/components/agent/ActivityTimeline';
 import { useProjectActivity } from '@/lib/use-project-activity';
 import { useRead } from '@/lib/query-cache';
@@ -99,6 +100,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
   const { weekStart: firstDayOfWeek } = useRegion();
   const project = getProject(projectId);
   const tasks = getTasksByProject(projectId);
+  const reminderOwners = useReminderOwnerChoices(projectId);
 
   // ── Needs you ──
   const dueReminders = reminders
@@ -306,6 +308,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
             <AddReminderRow
               onAdd={(draft) => void addReminder({ ...draft, project_id: projectId })}
               placeholder="Something to remember on this project"
+              ownerChoices={reminderOwners}
             />
           </div>
         </RailCard>

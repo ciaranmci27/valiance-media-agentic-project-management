@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { calendarDate } from '@/lib/schemas/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext } from '@/lib/access-control';
-import { accessAllows, accessAllowsProject } from './access';
+import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
 import { loadAccessibleMessage } from '@/lib/communications/agent-access';
 import { defaultAssigneeIds, inboxDefaults } from '@/lib/communications/inbox-handlers';
@@ -39,6 +39,8 @@ export const updateReminderSchema = z.object({
   remind_on: date.nullable().optional(),
   remind_at: time.nullable().optional(),
   status: z.enum(['open', 'done']).optional(),
+  // Who it is for: agents and task managers only, as when writing one.
+  owner_id: z.uuid().optional(),
 }).strict().refine((r) => Object.values(r).some((v) => v !== undefined), { message: 'Send at least one field to change' });
 
 export const REMINDER_SELECT = '*, task:tasks(title, status), project:projects(name)';
@@ -128,12 +130,28 @@ export async function resolveReminderPlace(
   return { task_id: null, project_id: null };
 }
 
-/** Whose reminder it is: the caller, unless an agent or task manager names someone. */
+function isOwnerCannotOpen(err: unknown): boolean {
+  return err instanceof ApiError && (err.details as { reason?: string } | undefined)?.reason === 'owner_cannot_open';
+}
+
+/** True when the member can open the project (the app or the API), as the For picker lists them. */
+async function memberCanOpenProject(supabase: SupabaseClient, memberId: string, projectId: string): Promise<boolean> {
+  const access = await resolveMemberAccess(supabase, memberId);
+  return !!access && access.status === 'active'
+    && (accessAllowsProject(access, projectId, 'app') || accessAllowsProject(access, projectId, 'api'));
+}
+
+/**
+ * Whose reminder it is: the caller, unless an agent or task manager names
+ * someone. A reminder on a task or project is only for someone who can open
+ * that project (projectId), so it never shows them work they cannot reach.
+ */
 export async function resolveReminderOwner(
   supabase: SupabaseClient,
   access: AccessContext,
   memberId: string,
   ownerId: string | undefined,
+  projectId: string | null = null,
 ): Promise<string> {
   if (!ownerId || ownerId === memberId) return memberId;
   if (access.role !== 'agent' && !accessAllows(access, 'tasks.manage_all', 'api')) {
@@ -142,13 +160,42 @@ export async function resolveReminderOwner(
   const { data: owner, error } = await supabase.from('team_members').select('id, status').eq('id', ownerId).maybeSingle();
   if (error) throw error;
   if (!owner || owner.status !== 'active') throw badRequest('owner_id is not an active team member');
+  if (projectId && !(await memberCanOpenProject(supabase, owner.id, projectId))) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'That person cannot open this reminder\'s project, so it cannot be for them.', {
+      reason: 'owner_cannot_open',
+      hint: 'Pick someone on the project, or add them to it first.',
+    });
+  }
   return owner.id;
 }
 
 /**
+ * A reminder given to someone else after it was written: the same rule as
+ * writing one for them (an agent or a task manager, to an active member),
+ * for any change of owner, taking it over included, to someone who can open
+ * its project. Answers the new owner, or undefined when it stays with the one
+ * it has.
+ */
+export async function changeReminderOwner(
+  supabase: SupabaseClient,
+  access: AccessContext,
+  memberId: string,
+  current: Pick<ReminderRow, 'owner_id' | 'project_id'>,
+  ownerId: string | undefined,
+): Promise<string | undefined> {
+  if (ownerId === undefined || ownerId === current.owner_id) return undefined;
+  if (access.role !== 'agent' && !accessAllows(access, 'tasks.manage_all', 'api')) {
+    throw forbidden('Only an agent or a task manager can change who a reminder is for');
+  }
+  return resolveReminderOwner(supabase, access, memberId, ownerId, current.project_id);
+}
+
+/**
  * Write a reminder as a member: on a task, on a project, or standalone. It is
- * theirs unless owner_id names someone (agents and task managers only). One
- * an email sets lands only on a project in that email's scope.
+ * theirs unless owner_id names someone (agents and task managers only) who
+ * can open its project. One an email sets lands only on a project in that
+ * email's scope. fallbackOwnerId: who it is for instead when owner_id is a
+ * default (an inbox's assignee) that cannot open the project.
  */
 export async function createReminder(
   supabase: SupabaseClient,
@@ -156,17 +203,24 @@ export async function createReminder(
   memberId: string,
   input: z.infer<typeof createReminderSchema>,
   channel: 'api' | 'app' = 'api',
+  options: { fallbackOwnerId?: string } = {},
 ) {
   const place = await resolveReminderPlace(supabase, access, input, channel);
-  const namedOwner = input.owner_id !== undefined ? await resolveReminderOwner(supabase, access, memberId, input.owner_id) : null;
+  const ownerOr = (ownerId: string | undefined, fallbackId: string | undefined) =>
+    resolveReminderOwner(supabase, access, memberId, ownerId, place.project_id).catch((err) => {
+      if (fallbackId === undefined || !isOwnerCannotOpen(err)) throw err;
+      return resolveReminderOwner(supabase, access, memberId, fallbackId, place.project_id);
+    });
+  const namedOwner = input.owner_id !== undefined ? await ownerOr(input.owner_id, options.fallbackOwnerId) : null;
   // An email the key cannot read is 404, like one that does not exist.
   const sourceMessage = input.source_message_id ? await loadAccessibleMessage(supabase, memberId, access, input.source_message_id) : null;
   // An agent's reminder from an email that names no owner is for the email's inbox default
-  // assignee (the first one), when the inbox has one; else the agent's own, as before.
+  // assignee (the first one), when the inbox has one and they can open its project; else
+  // the agent's own, as before.
   const inboxOwner = !namedOwner && sourceMessage && access.role === 'agent'
     ? ((await defaultAssigneeIds(supabase, await inboxDefaults(supabase, sourceMessage.inbox_id))) ?? [])[0]
     : undefined;
-  const ownerId = namedOwner ?? await resolveReminderOwner(supabase, access, memberId, inboxOwner);
+  const ownerId = namedOwner ?? await ownerOr(inboxOwner, memberId);
   if (sourceMessage && place.project_id) {
     const { data: source, error: scopeError } = await comms(supabase).rpc('scope_source', { p_message_id: sourceMessage.id, p_project_id: place.project_id });
     if (scopeError) throw scopeError;

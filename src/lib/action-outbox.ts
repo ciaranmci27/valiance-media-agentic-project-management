@@ -281,6 +281,18 @@ export function cancel(key: string): boolean {
   return true;
 }
 
+/**
+ * Whether one id of an entry went through: the entry answered done and, for a
+ * bulk one, the server said ok for that id. An Undo waits on this before it
+ * writes the opposite.
+ */
+export function itemLanded(outcome: OutboxOutcome, id: string): boolean {
+  if (outcome.status !== 'done') return false;
+  const results = (outcome.data as { results?: BulkResult[] } | null)?.results;
+  if (!Array.isArray(results)) return true;
+  return results.some((r) => r.id.toLowerCase() === id.toLowerCase() && r.ok);
+}
+
 /** The entry still waiting to change this item with this action, if any. */
 export function findWaiting(target: string, action?: string): OutboxEntry | undefined {
   return [...entries].reverse().find((e) => e.state !== 'failed' && e.targets.includes(target) && (!action || e.action === action));

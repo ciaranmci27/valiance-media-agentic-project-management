@@ -5,12 +5,15 @@ import { Plus, X } from 'lucide-react';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { TimeInput } from '@/components/ui/inputs/TimeInput';
-import { addDays, dayKey, nextMonday } from '@/lib/reminders';
+import { addDays, dayKey, nextMonday, type ReminderOwnerChoice } from '@/lib/reminders';
+import { ReminderOwnerPicker } from './ReminderOwnerPicker';
 
 export interface ReminderDraft {
   title: string;
   remind_on: string | null;
   remind_at: string | null;
+  /** Someone else it is for; left out, it is the writer's own. */
+  owner_id?: string;
 }
 
 interface ReminderComposerProps {
@@ -22,16 +25,21 @@ interface ReminderComposerProps {
   autoFocus?: boolean;
   /** Escape on an empty field calls this, to fold the composer away. */
   onCancel?: () => void;
+  /** Who it can be for, me first (a reminder on a task or project, for someone who may name others): shows the For picker. */
+  ownerChoices?: ReminderOwnerChoice[] | null;
 }
 
 /**
  * Type the step, press Enter. A date and a time are optional: the date row
  * appears once there is text, with one-tap Today / Tomorrow / Monday.
  */
-export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', expanded = false, autoFocus = false, onCancel }: ReminderComposerProps) {
+export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', expanded = false, autoFocus = false, onCancel, ownerChoices }: ReminderComposerProps) {
   const [title, setTitle] = useState('');
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
+  const me = ownerChoices?.[0]?.id ?? '';
+  const [ownerId, setOwnerId] = useState('');
+  const forId = ownerId || me;
 
   const showWhen = expanded || title.trim().length > 0 || !!date;
   const today = dayKey(new Date());
@@ -44,10 +52,16 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    onAdd({ title: title.trim(), remind_on: date || null, remind_at: date && time ? `${time}:00` : null });
+    onAdd({
+      title: title.trim(),
+      remind_on: date || null,
+      remind_at: date && time ? `${time}:00` : null,
+      ...(ownerChoices && forId && forId !== me ? { owner_id: forId } : {}),
+    });
     setTitle('');
     setDate('');
     setTime('');
+    setOwnerId('');
   };
 
   return (
@@ -120,6 +134,11 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
             </div>
           )}
           {!date && <span className="text-xs text-zinc-500">No date: it waits on the list.</span>}
+          {ownerChoices && ownerChoices.length > 1 && (
+            <div className="ml-auto">
+              <ReminderOwnerPicker choices={ownerChoices} value={forId} onChange={setOwnerId} />
+            </div>
+          )}
         </div>
       )}
     </form>

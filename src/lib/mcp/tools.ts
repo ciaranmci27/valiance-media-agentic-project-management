@@ -1701,7 +1701,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Add a reminder: a next step, follow-up or date to keep.',
     progressLabel: 'Adding a reminder',
     detail:
-      'Hang it on a task (its next step: what the task is waiting on), a project, or nothing. remind_on (YYYY-MM-DD) and remind_at (HH:MM, needs a date) are optional; a dated one rings its owner at the time, or 8 am. owner_id gives it to a person (yours otherwise). Check list_reminders first: never add one twice.',
+      'Hang it on a task (its next step: what the task is waiting on), a project, or nothing. remind_on (YYYY-MM-DD) and remind_at (HH:MM, needs a date) are optional; a dated one rings its owner at the time, or 8 am. owner_id gives it to a person (yours otherwise); on a task or project, someone who can open its project (owner_cannot_open otherwise). Check list_reminders first: never add one twice.',
     input: z.object({
       title: z.string().min(1).max(500),
       notes: z.string().max(5000).optional(),
@@ -1722,7 +1722,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Tick off, reopen or change a reminder.',
     progressLabel: 'Updating a reminder',
     detail:
-      'status done ticks it off (open reopens it). Change title, notes, remind_on or remind_at; remind_on null removes the date and its time. A task moved to done closes its reminders on its own.',
+      'status done ticks it off (open reopens it). Change title, notes, remind_on or remind_at; remind_on null removes the date and its time. owner_id gives it to another active team member who can open its project (agents and task managers only; owner_cannot_open otherwise), and they are rung when it is due. A task moved to done closes its reminders on its own.',
     input: z.object({
       reminder_id: id('reminder_id'),
       title: z.string().min(1).max(500).optional(),
@@ -1730,7 +1730,8 @@ export const PM_TOOLS: PmTool[] = [
       remind_on: date.nullable().optional(),
       remind_at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24-hour)').nullable().optional(),
       status: z.enum(['open', 'done']).optional(),
-    }).strict().refine(atLeastOne(['title', 'notes', 'remind_on', 'remind_at', 'status']), 'Send at least one field to change'),
+      owner_id: id('owner_id').optional(),
+    }).strict().refine(atLeastOne(['title', 'notes', 'remind_on', 'remind_at', 'status', 'owner_id']), 'Send at least one field to change'),
     permission: 'reminders.manage_own',
     method: 'PATCH',
     path: '/api/v1/reminders/{id}',

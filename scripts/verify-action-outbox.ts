@@ -16,7 +16,7 @@
  *   npm run -s test:action-outbox
  */
 import {
-  __outboxEntriesForTests, __resetOutboxForTests, __setOnlineForTests, cancel, enqueue, findWaiting, retryDelay, overlayPatches, pendingFor, registerOutboxKind, retry, startOutbox,
+  __outboxEntriesForTests, __resetOutboxForTests, __setOnlineForTests, cancel, enqueue, findWaiting, itemLanded, retryDelay, overlayPatches, pendingFor, registerOutboxKind, retry, startOutbox,
   type OutboxEntry,
 } from '../src/lib/action-outbox';
 
@@ -150,6 +150,27 @@ async function main() {
     check('only the uncancelled one went once online', calls.length === 1 && calls[0].url.endsWith('/b/accept'), calls);
   }
 
+  // 7b. Undo on a bulk entry still waiting (Decline all): any of its ids finds it, one cancel takes back all of them,
+  // and each id's waiter hears it never landed (so no opposite write goes behind it).
+  {
+    const calls: Call[] = [];
+    __resetOutboxForTests({ fetch: fakeFetch([], calls), storage: new MemoryStorage(), online: false });
+    startOutbox('m');
+    __setOnlineForTests(false);
+    const bulk = enqueue({
+      kind: 'suggestion', action: 'dismiss', targets: ['s1', 's2'], url: '/api/workspace/task-suggestions/bulk', bulk: true,
+      body: { action: 'dismiss', ids: ['s1', 's2'] }, label: 'Decline 2', patch: { s1: { status: 'declined' }, s2: { status: 'declined' } },
+    });
+    const waiting = findWaiting('s2', 'dismiss');
+    check('either id finds the shared entry', waiting?.key === bulk.key && findWaiting('s1', 'dismiss')?.key === bulk.key, waiting);
+    check('one cancel takes the whole entry back', cancel(bulk.key) === true && !findWaiting('s1', 'dismiss') && !findWaiting('s2', 'dismiss'));
+    const outcome = await bulk.result;
+    check('...and neither id counts as landed', !itemLanded(outcome, 's1') && !itemLanded(outcome, 's2'), outcome);
+    __setOnlineForTests(true);
+    await tick();
+    check('nothing was sent', calls.length === 0, calls);
+  }
+
   // 8. Two actions on one item go in order: the Undo waits for the Add.
   {
     const calls: Call[] = [];
@@ -173,11 +194,14 @@ async function main() {
     startOutbox('m');
     const done: string[] = [];
     registerOutboxKind('inbox-plan', { itemDone: (_e, r) => { done.push(r.id); } });
-    await enqueue({
+    const outcome = await enqueue({
       kind: 'inbox-plan', action: 'accept', targets: ['a', 'b', 'c'], url: '/api/workspace/inbox/plan-items/bulk', bulk: true,
       body: { action: 'accept', ids: ['a', 'b', 'c'], edits: { b: { title: 'B' } } }, label: 'Add', patch: { a: { state: 'accepted' }, b: { state: 'accepted' }, c: { state: 'accepted' } },
     }).result;
     check('one request for the lot', calls.length === 1);
+    // What an Undo waits on: did this one id go through (a refused or unanswered one did not).
+    check('itemLanded: the ok id landed, the refused and unanswered ones did not',
+      itemLanded(outcome, 'a') && !itemLanded(outcome, 'b') && !itemLanded(outcome, 'c'), outcome);
     check('the ok one is done', done.join() === 'a', done);
     check('nothing still waits', !findWaiting('a') && !findWaiting('b'));
     const left = __outboxEntriesForTests();

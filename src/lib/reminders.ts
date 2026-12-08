@@ -1,6 +1,7 @@
 import type { Reminder } from '@/lib/types';
 import { parseDateOnly } from '@/lib/date-utils';
 import { appLocale } from '@/lib/region';
+import { canBeAssignedInProject } from '@/lib/access-control';
 
 /**
  * How reminders read on screen: when each is due, which group it sits in,
@@ -114,4 +115,44 @@ export function compareReminders(a: Reminder, b: Reminder): number {
 export function nextReminderFor(reminders: Reminder[], taskId: string): { next: Reminder; open: number } | null {
   const open = reminders.filter(r => r.task_id === taskId && r.status === 'open').sort(compareReminders);
   return open.length ? { next: open[0], open: open.length } : null;
+}
+
+/** Someone a reminder on a task or project can be for. */
+export interface ReminderOwnerChoice {
+  id: string;
+  name: string;
+  avatar?: string | null;
+  isMe: boolean;
+  isAgent: boolean;
+}
+
+type OwnerCandidate = Parameters<typeof canBeAssignedInProject>[0] & { name: string; avatar?: string | null; role?: string };
+
+/**
+ * Who the viewer can give a reminder to, for the "For" picker: themselves
+ * first, then the people and agents who can open its project (the rule a
+ * task's assignees follow), people before agents, by name. Null when there
+ * is nothing to pick: a standalone reminder (always the writer's own), or a
+ * viewer who may only write their own (the API lets only agents and task
+ * managers name someone else, so neither does the screen). The current
+ * owner stays listed even if they no longer qualify, so the choice shows.
+ */
+export function reminderOwnerChoices(input: {
+  meId: string | null;
+  canGiveOthers: boolean;
+  project: { member_ids: string[] } | null | undefined;
+  team: readonly OwnerCandidate[];
+  currentOwnerId?: string | null;
+}): ReminderOwnerChoice[] | null {
+  const { meId, canGiveOthers, project, team, currentOwnerId } = input;
+  if (!meId || !project || !canGiveOthers) return null;
+  const others = team
+    .filter((m) => m.id !== meId && (m.id === currentOwnerId || canBeAssignedInProject(m, project)))
+    .sort((a, b) => Number(a.role === 'agent') - Number(b.role === 'agent') || a.name.localeCompare(b.name));
+  const me = team.find((m) => m.id === meId);
+  const choice = (m: OwnerCandidate, isMe: boolean): ReminderOwnerChoice => ({ id: m.id, name: m.name, avatar: m.avatar ?? null, isMe, isAgent: m.role === 'agent' });
+  return [
+    me ? choice(me, true) : { id: meId, name: 'Me', avatar: null, isMe: true, isAgent: false },
+    ...others.map((m) => choice(m, false)),
+  ];
 }

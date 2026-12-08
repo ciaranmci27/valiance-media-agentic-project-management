@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useNeedsYouActions } from '@/lib/needs-you-actions';
+import { useApp } from '@/lib/store';
 import type { TaskSuggestion } from '@/lib/types';
 import Modal from '@/components/ui/Modal';
 import { Textarea } from '@/components/ui/inputs/Textarea';
@@ -19,8 +20,8 @@ export function DeclineSuggestionModal({ suggestion, onClose }: {
   onClose: () => void;
 }) {
   const actions = useNeedsYouActions();
+  const { undoSuggestionReview } = useApp();
   const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
   const withReason = reason.trim().length > 0;
 
   const close = () => {
@@ -28,20 +29,23 @@ export function DeclineSuggestionModal({ suggestion, onClose }: {
     onClose();
   };
 
-  const send = async () => {
-    if (!suggestion || busy) return;
-    setBusy(true);
-    const outcome = await actions.declineSuggestion(suggestion.id, withReason ? reason : undefined);
-    setBusy(false);
-    if (outcome.status !== 'done') return;
-    toast('success', withReason ? 'Declined. The agent will learn why.' : 'Declined');
+  // On the click: the row, the counts and the badges change at once and the
+  // dialog closes; the save runs behind it. A refusal puts the suggestion
+  // back and says what failed (the store's toast), so nothing waits here.
+  const send = () => {
+    if (!suggestion) return;
+    const before = suggestion;
+    void actions.declineSuggestion(before.id, withReason ? reason : undefined);
+    toast('success', withReason ? 'Declined. The agent will learn why.' : 'Declined', {
+      action: { label: 'Undo', onClick: () => void undoSuggestionReview(before) },
+    });
     close();
   };
 
   return (
     <Modal isOpen={!!suggestion} onClose={close} title="Decline suggestion"
       size="sm"
-      primaryAction={{ label: withReason ? 'Decline and tell the agent' : 'Decline', onClick: () => void send(), busy, disabled: !suggestion }}
+      primaryAction={{ label: withReason ? 'Decline and tell the agent' : 'Decline', onClick: send, disabled: !suggestion }}
     >
       {suggestion && (
         <div className="space-y-4">
@@ -53,7 +57,7 @@ export function DeclineSuggestionModal({ suggestion, onClose }: {
             placeholder="For example: we already cover this in the onboarding guide"
             rows={3}
             autoFocus
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(); }}
           />
           <ul className="space-y-1.5 text-xs leading-relaxed text-zinc-400">
             <li className={withReason ? 'text-zinc-500' : 'text-zinc-200'}>

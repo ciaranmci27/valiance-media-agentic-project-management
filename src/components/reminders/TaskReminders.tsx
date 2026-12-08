@@ -7,6 +7,7 @@ import { useApp } from '@/lib/store';
 import { compareReminders } from '@/lib/reminders';
 import { ReminderRow } from './ReminderRow';
 import { AddReminderRow } from './AddReminderRow';
+import { useReminderOwnerChoices } from './ReminderOwnerPicker';
 
 /**
  * A task's next steps: what still has to happen for it to move, with the
@@ -16,6 +17,7 @@ import { AddReminderRow } from './AddReminderRow';
 export function TaskReminders({ task }: { task: Task }) {
   const { reminders, addReminder } = useApp();
   const [showDone, setShowDone] = useState(false);
+  const ownerChoices = useReminderOwnerChoices(task.project_id);
 
   const mine = reminders.filter(r => r.task_id === task.id).sort(compareReminders);
   const open = mine.filter(r => r.status === 'open');
@@ -32,6 +34,7 @@ export function TaskReminders({ task }: { task: Task }) {
       <AddReminderRow
         onAdd={(draft) => void addReminder({ ...draft, task_id: task.id, project_id: task.project_id })}
         placeholder="What has to happen next"
+        ownerChoices={ownerChoices}
       />
 
       {done.length > 0 && (

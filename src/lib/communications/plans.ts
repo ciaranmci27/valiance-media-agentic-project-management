@@ -617,6 +617,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
         if (scopeError) throw scopeError;
         reminderProject = inScope ? fallbackProject : null;
       }
+      // An inbox assignee who cannot open its project gives way to the Owner, as when the inbox names none.
       const reminder = found ?? await createReminder(db, access, memberId, {
         title: item.title,
         notes: item.notes,
@@ -626,7 +627,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
         project_id: item.task_id ? null : item.project_id ?? reminderProject,
         ...(reminderOwner && reminderOwner !== memberId && access.role === 'agent' ? { owner_id: reminderOwner } : {}),
         source_message_id: message.id,
-      }, actor.channel);
+      }, actor.channel, { fallbackOwnerId: owner ?? undefined });
       return { reminder_id: (reminder as { id: string }).id };
     }
     case 'update_reminder':

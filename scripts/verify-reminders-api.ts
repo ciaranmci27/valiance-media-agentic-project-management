@@ -149,6 +149,9 @@ async function main() {
 
     const standalone = await call(keys.agent, 'POST', '/api/v1/reminders', { title: 'Renew the domain', owner_id: OWNER });
     check('an agent can write a standalone reminder for the owner (an email turned into a reminder)', standalone.status === 201, standalone);
+    const forOutsider = await call(keys.agent, 'POST', '/api/v1/reminders', { title: 'Not theirs to see', task_id: T1, owner_id: OUTSIDER });
+    check('a reminder on a task is never for someone who cannot open its project (422 owner_cannot_open)',
+      forOutsider.status === 422 && forOutsider.json?.error?.details?.reason === 'owner_cannot_open', forOutsider);
     const mateForOwner = await call(keys.mate, 'POST', '/api/v1/reminders', { title: 'Sneaky', owner_id: OWNER });
     check('a member cannot write one for someone else', mateForOwner.status === 403, mateForOwner);
     const noAccessTask = await call(keys.agent, 'POST', '/api/v1/reminders', { title: 'Out of reach', task_id: T2 });
@@ -193,6 +196,23 @@ async function main() {
     const reopen = await call(keys.owner, 'PATCH', `/api/v1/reminders/${r1.id}`, { status: 'open', remind_on: null });
     check('reopening clears the stamps; removing the date removes its time',
       reopen.json?.data?.status === 'open' && reopen.json.data.completed_by === null && reopen.json.data.remind_on === null && reopen.json.data.remind_at === null, reopen);
+    // Who it is for can change too, by the same rule as writing one for someone (agents and task managers).
+    const mateTakes = await call(keys.mate, 'PATCH', `/api/v1/reminders/${r1.id}`, { owner_id: MATE });
+    check('a member cannot change who a reminder is for, not even to take it', mateTakes.status === 403 && r1.owner_id === OWNER, mateTakes);
+    const agentGives = await call(keys.agent, 'PATCH', `/api/v1/reminders/${r1.id}`, { owner_id: MATE });
+    check('an agent gives a shared reminder to a teammate', agentGives.status === 200 && agentGives.json.data.owner_id === MATE, agentGives);
+    const toOutsider = await call(keys.agent, 'PATCH', `/api/v1/reminders/${r1.id}`, { owner_id: OUTSIDER });
+    check('...but never to someone who cannot open its project (422 owner_cannot_open)',
+      toOutsider.status === 422 && toOutsider.json?.error?.details?.reason === 'owner_cannot_open', toOutsider);
+    const nobody = await call(keys.agent, 'PATCH', `/api/v1/reminders/${r1.id}`, { owner_id: randomUUID() });
+    check('...but not to someone who is not an active team member', nobody.status === 400, nobody);
+    // A bell that already rang went to the old owner: a new owner is rung again by the next run.
+    await db.query('UPDATE reminders SET notified_at = now() WHERE id = $1', [r1.id]);
+    const ownerTakesBack = await call(keys.owner, 'PATCH', `/api/v1/reminders/${r1.id}`, { owner_id: OWNER });
+    check('a task manager gives it back', ownerTakesBack.status === 200 && ownerTakesBack.json.data.owner_id === OWNER, ownerTakesBack);
+    check('a new owner clears the bell already rung, so the next run rings them', ownerTakesBack.json?.data?.notified_at === null, ownerTakesBack.json?.data);
+    const sameOwner = await call(keys.mate, 'PATCH', `/api/v1/reminders/${r1.id}`, { owner_id: OWNER, title: 'Ask Stephanie the 3 delivery questions' });
+    check('sending the owner it already has is no change of owner', sameOwner.status === 200, sameOwner);
     const empty = await call(keys.owner, 'PATCH', `/api/v1/reminders/${r1.id}`, {});
     check('an empty change is refused', empty.status === 422, empty);
 

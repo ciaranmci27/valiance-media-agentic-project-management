@@ -9,9 +9,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
+import { reminderOwnerChoices } from '../src/lib/reminders';
 import { emptyDatabase } from './lib/pglite';
+import { actAs, createFullSchemaDatabase } from './full-schema-db';
 
 const MIGRATION = join(__dirname, '..', 'supabase', 'migrations', '20261021215512_create_reminders.sql');
+const OWNER_GUARD = join(__dirname, '..', 'supabase', 'migrations', '20261212200000_reminder_owner_guard.sql');
 
 const OWNER_USER = '00000000-0000-0000-0000-0000000000a1';
 const MATE_USER = '00000000-0000-0000-0000-0000000000a2';
@@ -29,7 +32,93 @@ function check(label: string, ok: boolean, detail?: unknown) {
   else failures.push(detail === undefined ? label : `${label}: ${JSON.stringify(detail)}`);
 }
 
+/** Who the "For" picker offers: the API's rule (agents and task managers name someone else), on a task or project only. */
+function ownerChoiceChecks() {
+  const team = [
+    { id: 'me', name: 'Morgan', role: 'owner' },
+    { id: 'zed', name: 'Zed', role: 'member', project_access: 'all' as const },
+    { id: 'amy', name: 'Amy', role: 'member', project_access: 'member' as const },
+    { id: 'out', name: 'Bea', role: 'member', project_access: 'member' as const },
+    { id: 'gone', name: 'Cal', role: 'member', status: 'suspended' },
+    { id: 'bot', name: 'Atlas', role: 'agent', project_access: 'member' as const },
+  ];
+  const project = { member_ids: ['me', 'amy', 'bot'] };
+  const choices = reminderOwnerChoices({ meId: 'me', canGiveOthers: true, project, team });
+  check('for: me first, then people who can open the project by name, then agents',
+    JSON.stringify(choices?.map((c) => c.id)) === JSON.stringify(['me', 'amy', 'zed', 'bot']), choices);
+  check('for: me is marked, an agent is marked', choices?.[0].isMe === true && choices?.[3].isAgent === true && choices?.[1].isAgent === false, choices);
+  check('for: a standalone reminder has nothing to pick', reminderOwnerChoices({ meId: 'me', canGiveOthers: true, project: null, team }) === null);
+  check('for: someone who may only write their own gets no picker', reminderOwnerChoices({ meId: 'me', canGiveOthers: false, project, team }) === null);
+  const kept = reminderOwnerChoices({ meId: 'me', canGiveOthers: true, project, team, currentOwnerId: 'out' });
+  check('for: the owner it has stays listed even when they no longer qualify', kept?.some((c) => c.id === 'out') === true, kept);
+}
+
+/**
+ * Who a reminder is for, written straight to the table by a signed-in member
+ * (20261212200000_reminder_owner_guard.sql on the full schema): row security
+ * lets anyone who can see a shared reminder update it, and the guard keeps an
+ * owner change to the API's rule (an agent or tasks.manage_all). The service
+ * role is untouched.
+ */
+async function ownerGuardChecks() {
+  const db = await createFullSchemaDatabase();
+  const q = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
+  const attempt = async (sql: string, params: unknown[] = []) => {
+    try { await db.query(sql, params); return null; } catch (error) { return (error as Error).message; }
+  };
+  try {
+    // The migration itself, on a schema without it, run twice (it re-runs safely).
+    await q('DROP TRIGGER IF EXISTS reminders_guard_owner_change ON pm.reminders');
+    await q('DROP FUNCTION IF EXISTS pm.guard_reminder_owner_change()');
+    await db.exec(readFileSync(OWNER_GUARD, 'utf8'));
+    await db.exec(readFileSync(OWNER_GUARD, 'utf8'));
+    // Members are seeded by hand, not by sign-up.
+    await db.exec('DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users');
+    const person = async (name: string, role: string, user: string) => {
+      await q('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [user, `${name.toLowerCase()}@guard.example`]);
+      const id = (await q<{ id: string }>('INSERT INTO pm.team_members (name, email, role, auth_user_id) VALUES ($1, $2, $3, $4) RETURNING id',
+        [name, `${name.toLowerCase()}@guard.example`, role, user]))[0].id;
+      return id;
+    };
+    const users = { mate: '00000000-0000-0000-0000-0000000000d1', manager: '00000000-0000-0000-0000-0000000000d2', bot: '00000000-0000-0000-0000-0000000000d3' };
+    const mate = await person('Mate', 'member', users.mate);
+    const manager = await person('Manager', 'member', users.manager);
+    const bot = await person('Atlas', 'agent', users.bot);
+    const other = (await q<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Other', 'other@guard.example', 'member') RETURNING id"))[0].id;
+    await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES
+      ($1, 'tasks.manage_all', 'app', 'deny'), ($2, 'tasks.manage_all', 'app', 'allow'), ($3, 'tasks.manage_all', 'app', 'deny')`, [mate, manager, bot]);
+    const project = (await q<{ id: string }>("INSERT INTO pm.projects (name) VALUES ('Guarded') RETURNING id"))[0].id;
+    await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2), ($1, $3), ($1, $4), ($1, $5)', [project, mate, manager, bot, other]);
+    const reminder = (await q<{ id: string }>("INSERT INTO pm.reminders (title, owner_id, project_id, created_by) VALUES ('Call the printer', $1, $2, $1) RETURNING id",
+      [other, project]))[0].id;
+    const ownerOf = async () => { await actAs(db, null); return (await q<{ owner_id: string }>('SELECT owner_id FROM pm.reminders WHERE id = $1', [reminder]))[0].owner_id; };
+
+    await actAs(db, users.mate);
+    const take = await attempt('UPDATE pm.reminders SET owner_id = $1 WHERE id = $2', [mate, reminder]);
+    check('owner guard: a member who can see a shared reminder cannot take it by a direct write', !!take && (await ownerOf()) === other, take);
+    await actAs(db, users.mate);
+    const give = await attempt('UPDATE pm.reminders SET owner_id = $1 WHERE id = $2', [manager, reminder]);
+    check('owner guard: ...nor give it to someone else', !!give && (await ownerOf()) === other, give);
+    await actAs(db, users.mate);
+    const tick = await attempt("UPDATE pm.reminders SET status = 'done', owner_id = owner_id WHERE id = $1", [reminder]);
+    check('owner guard: they still tick it off (owner unchanged, nothing refused)', !tick, tick);
+    await actAs(db, users.manager);
+    const managerGives = await attempt('UPDATE pm.reminders SET owner_id = $1 WHERE id = $2', [mate, reminder]);
+    check('owner guard: a task manager changes who it is for', !managerGives && (await ownerOf()) === mate, managerGives);
+    await actAs(db, users.bot);
+    const botGives = await attempt('UPDATE pm.reminders SET owner_id = $1 WHERE id = $2', [other, reminder]);
+    check('owner guard: so does an agent', !botGives && (await ownerOf()) === other, botGives);
+    await actAs(db, null);
+    const service = await attempt('UPDATE pm.reminders SET owner_id = $1 WHERE id = $2', [mate, reminder]);
+    check('owner guard: the service role (the API, which checks its own rule) is untouched', !service && (await ownerOf()) === mate, service);
+  } finally {
+    await db.close();
+  }
+}
+
 async function main() {
+  ownerChoiceChecks();
+  await ownerGuardChecks();
   const db = await emptyDatabase();
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;

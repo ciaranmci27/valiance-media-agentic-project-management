@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Check, CalendarClock, CalendarX, Sunrise, CalendarDays, Trash2, Pencil } from 'lucide-react';
+import { Check, CalendarClock, CalendarX, Sunrise, CalendarDays, Trash2, Pencil, Users } from 'lucide-react';
 import type { Reminder } from '@/lib/types';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -11,7 +11,8 @@ import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { ReminderWhenEditor } from './ReminderWhenEditor';
 import { Avatar } from '@/components/ui/Avatar';
-import { Tooltip } from '@/components/ui/Tooltip';
+import { toast } from '@/components/ui/Toast';
+import { ReminderOwnerPicker, reminderOwnerWords, useReminderOwnerChoices } from './ReminderOwnerPicker';
 import { addDays, dayKey, nextMonday, reminderGroup, whenLabel } from '@/lib/reminders';
 import { taskPath } from '@/lib/task-path';
 
@@ -41,6 +42,10 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
   const [editingTitle, setEditingTitle] = useState(false);
   const [title, setTitle] = useState(reminder.title);
   const [editingWhen, setEditingWhen] = useState(false);
+  // Changing who it is for, reached from the row menu while it is still mine.
+  const [pickingOwner, setPickingOwner] = useState(false);
+  const ownerChoices = useReminderOwnerChoices(reminder.project_id, reminder.owner_id);
+  const canChangeOwner = !!ownerChoices && ownerChoices.length > 1;
 
   const done = reminder.status === 'done';
   const group = reminderGroup(reminder);
@@ -66,10 +71,21 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
 
   const snooze = (on: string) => void updateReminder(reminder.id, { remind_on: on, remind_at: reminder.remind_at });
 
+  // Saves at once; Undo gives it back to whoever had it.
+  const changeOwner = (ownerId: string) => {
+    const was = reminder.owner_id;
+    const next = ownerChoices?.find(c => c.id === ownerId);
+    void updateReminder(reminder.id, { owner_id: ownerId });
+    toast('success', next?.isMe ? 'The reminder is yours now' : `The reminder is for ${next?.name ?? 'them'} now`, {
+      action: { label: 'Undo', onClick: () => void updateReminder(reminder.id, { owner_id: was }) },
+    });
+  };
+
   const today = dayKey(new Date());
   const actions: RowAction[] = [
     { label: 'Edit text', icon: <Pencil size={14} />, onClick: () => { setTitle(reminder.title); setEditingTitle(true); } },
     { label: reminder.remind_on ? 'Change date' : 'Add a date', icon: <CalendarClock size={14} />, onClick: openWhenEditor },
+    ...(canChangeOwner ? [{ label: 'Change who it is for', icon: <Users size={14} />, onClick: () => setPickingOwner(true) }] : []),
     ...(!done ? [
       { label: 'Tomorrow', icon: <Sunrise size={14} />, onClick: () => snooze(addDays(today, 1)), divider: true },
       { label: 'Next Monday', icon: <CalendarDays size={14} />, onClick: () => snooze(nextMonday(new Date())) },
@@ -88,7 +104,10 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
       : group === 'overdue'
         ? 'bg-red-500/15 text-red-300'
         : group === 'today' ? 'bg-brand-500/15 text-brand-300' : 'bg-white/[0.06] text-zinc-400';
-    const context = bandTask ? `Next step on ${bandTask.title}` : bandProject ? 'Project follow-up' : 'No project';
+    const context = [
+      bandTask ? `Next step on ${bandTask.title}` : bandProject ? 'Project follow-up' : 'No project',
+      owner && !canChangeOwner ? reminderOwnerWords({ isMe: false, name: owner.name }) : null,
+    ].filter(Boolean).join(' · ');
     return (
       <div className="group flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03] transition-colors">
         <button
@@ -138,6 +157,20 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
                 </>
               )}
               <span className="truncate">{context}</span>
+              {(pickingOwner || (owner && canChangeOwner)) && ownerChoices && (
+                <>
+                  <span className="text-zinc-600" aria-hidden="true">·</span>
+                  <ReminderOwnerPicker
+                    key={pickingOwner ? 'picking' : 'shown'}
+                    variant="meta"
+                    choices={ownerChoices}
+                    value={reminder.owner_id}
+                    onChange={changeOwner}
+                    defaultOpen={pickingOwner}
+                    onClose={() => setPickingOwner(false)}
+                  />
+                </>
+              )}
             </span>
           )}
         </div>
@@ -196,7 +229,7 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
             onSave={saveWhen}
             onCancel={() => setEditingWhen(false)}
           />
-        ) : (when || done || task || project || owner) && (
+        ) : (when || done || task || project || owner || pickingOwner) && (
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
             {done ? (
               <span className="text-zinc-500">{reminder.closed_by_task ? 'Closed with the task' : 'Done'}</span>
@@ -214,14 +247,22 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
                 {project.name}
               </Link>
             )}
-            {owner && (
-              <Tooltip content={`${owner.name}'s reminder`}>
-                <span className="inline-flex items-center gap-1 text-zinc-500">
-                  <Avatar name={owner.name} src={owner.avatar || undefined} size="xs" />
-                  <span className="sr-only">{owner.name}&apos;s reminder</span>
-                </span>
-              </Tooltip>
-            )}
+            {(owner || pickingOwner) && (canChangeOwner && ownerChoices ? (
+              <ReminderOwnerPicker
+                key={pickingOwner ? 'picking' : 'shown'}
+                variant="meta"
+                choices={ownerChoices}
+                value={reminder.owner_id}
+                onChange={changeOwner}
+                defaultOpen={pickingOwner}
+                onClose={() => setPickingOwner(false)}
+              />
+            ) : owner && (
+              <span className="inline-flex items-center gap-1 text-zinc-400">
+                <Avatar name={owner.name} src={owner.avatar || undefined} size="xs" />
+                {reminderOwnerWords({ isMe: false, name: owner.name })}
+              </span>
+            ))}
           </div>
         )}
       </div>

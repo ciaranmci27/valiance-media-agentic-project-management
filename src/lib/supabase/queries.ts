@@ -1657,7 +1657,7 @@ export async function requeueWebhookDelivery(supabase: SupabaseClient, id: strin
 
 /** What a person sets on a reminder; the database owns the rest. */
 export type ReminderFields = Pick<Reminder, 'title'> &
-  Partial<Pick<Reminder, 'notes' | 'remind_on' | 'remind_at' | 'project_id' | 'task_id' | 'owner_id' | 'status'>>;
+  Partial<Pick<Reminder, 'notes' | 'remind_on' | 'remind_at' | 'project_id' | 'task_id' | 'owner_id' | 'status' | 'notified_at'>>;
 
 /** Done reminders older than this stay in the database but not in the app. */
 const DONE_REMINDER_DAYS = 30;
@@ -2116,9 +2116,11 @@ export async function approveTaskSuggestion(
  * Composition, never blending: the task description carries one section per
  * member verbatim, criteria are the union of every member's criteria, and
  * each member links to the same converted task. Members are claimed with the
- * same compare-and-set as single approval, one by one; a member that loses
- * its race is skipped (reported back) rather than failing the batch, because
- * the remaining members still deserve their task.
+ * same compare-and-set as single approval, per row in one statement; a member
+ * that loses its race is skipped (reported back) rather than failing the
+ * batch, because the remaining members still deserve their task. Four round
+ * trips whatever the bundle's size: read (with the project), claim, save the
+ * task, then the criteria and the link back together.
  */
 export async function approveTaskSuggestionBundle(
   supabase: SupabaseClient,
@@ -2128,31 +2130,39 @@ export async function approveTaskSuggestionBundle(
 ) {
   if (ids.length < 2) throw new Error('A bundle approval needs at least two suggestions');
 
+  // The members and their project in one read: the project comes back only
+  // when the reader may open it, and it must not be in Trash (what
+  // assertProjectLive checks on its own).
   const { data: members, error: memberErr } = await supabase
     .from('task_suggestions')
-    .select('*')
+    .select('*, bundle_project:projects(id, deleted_at)')
     .in('id', ids);
   if (memberErr) throw memberErr;
-  const list = (members || []) as TaskSuggestion[];
-  if (list.length !== ids.length) throw new Error('Some bundle members no longer exist');
-  const projectIds = new Set(list.map(s => s.project_id));
+  const rows = (members || []) as (TaskSuggestion & { bundle_project?: { id: string; deleted_at: string | null } | null })[];
+  if (rows.length !== ids.length) throw new Error('Some bundle members no longer exist');
+  const projectIds = new Set(rows.map(s => s.project_id));
   if (projectIds.size !== 1) throw new Error('Bundle members must share one project');
-  await assertProjectLive(supabase, [...projectIds][0]);
+  const project = rows[0].bundle_project;
+  if (!project || project.deleted_at) throw notFound('Project');
+  const list = rows.map(row => {
+    const member = { ...row };
+    delete member.bundle_project;
+    return member as TaskSuggestion;
+  });
 
-  // Claim each member; losers of a concurrent race are excluded, not fatal.
-  const claimed: TaskSuggestion[] = [];
-  const skipped: string[] = [];
-  for (const member of list) {
-    const { data: row, error: claimErr } = await supabase
-      .from('task_suggestions')
-      .update({ status: 'approved', reviewed_by: reviewedBy, reviewed_at: new Date().toISOString() })
-      .eq('id', member.id)
-      .in('status', ['pending', 'needs_info'])
-      .select()
-      .maybeSingle();
-    if (claimErr) throw claimErr;
-    if (row) claimed.push(row as TaskSuggestion); else skipped.push(member.id);
-  }
+  // Claim every member in one statement, each row by the same compare-and-set
+  // as single approval: losers of a concurrent race are excluded, not fatal.
+  // The claimed keep the order the members were read in.
+  const { data: claimedRows, error: claimErr } = await supabase
+    .from('task_suggestions')
+    .update({ status: 'approved', reviewed_by: reviewedBy, reviewed_at: new Date().toISOString() })
+    .in('id', list.map(m => m.id))
+    .in('status', ['pending', 'needs_info'])
+    .select();
+  if (claimErr) throw claimErr;
+  const claimedById = new Map(((claimedRows || []) as TaskSuggestion[]).map(row => [row.id, row]));
+  const claimed = list.flatMap(member => claimedById.get(member.id) ?? []);
+  const skipped = list.filter(member => !claimedById.has(member.id)).map(member => member.id);
   if (claimed.length === 0) throw new Error('Suggestion has already been reviewed');
 
   const sections: string[] = [];
@@ -2218,32 +2228,31 @@ ${member.description}${fix}`);
     taskErr = error;
   }
   if (taskErr || !task) {
-    for (const member of claimed) {
-      await supabase
-        .from('task_suggestions')
-        .update({ status: 'pending', reviewed_by: null, reviewed_at: null })
-        .eq('id', member.id)
-        .then(() => {}, () => {});
-    }
+    await supabase
+      .from('task_suggestions')
+      .update({ status: 'pending', reviewed_by: null, reviewed_at: null })
+      .in('id', claimed.map(m => m.id))
+      .then(() => {}, () => {});
     throw taskErr;
   }
 
-  let insertedCriteria: AcceptanceCriterion[] = [];
-  if (criteria.length) {
-    const { data: criteriaRows, error: criteriaError } = await supabase
-      .from('task_acceptance_criteria')
-      .insert(criteria.map((criterion, index) => ({ task_id: task.id, criterion, sort_order: index })))
-      .select();
-    if (criteriaError) throw criteriaError;
-    insertedCriteria = (criteriaRows || []) as AcceptanceCriterion[];
-  }
-
-
-  const { data: updatedRows, error: linkErr } = await supabase
-    .from('task_suggestions')
-    .update({ converted_task_id: task.id })
-    .in('id', claimed.map(m => m.id))
-    .select();
+  // The criteria and the link back both need only the task: they go together.
+  const [criteriaResult, linkResult] = await Promise.all([
+    criteria.length
+      ? supabase
+        .from('task_acceptance_criteria')
+        .insert(criteria.map((criterion, index) => ({ task_id: task.id, criterion, sort_order: index })))
+        .select()
+      : Promise.resolve({ data: [], error: null }),
+    supabase
+      .from('task_suggestions')
+      .update({ converted_task_id: task.id })
+      .in('id', claimed.map(m => m.id))
+      .select(),
+  ]);
+  if (criteriaResult.error) throw criteriaResult.error;
+  const insertedCriteria = (criteriaResult.data || []) as AcceptanceCriterion[];
+  const { data: updatedRows, error: linkErr } = linkResult;
   if (linkErr) throw linkErr;
 
   return {

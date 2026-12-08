@@ -9,6 +9,22 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.109 (2026-12-08)
+
+### Added
+
+- A reminder on a task or project can be for a teammate or an agent: the composer and the row menu offer For (default Me) to those allowed to choose, listing only people who can be assigned in that project. Standalone reminders stay yours.
+- `PATCH /api/v1/reminders/{id}` and the MCP tool `update_reminder` take `owner_id`. Changing who a reminder is for needs an agent or tasks.manage_all, and a reminder that already rang rings again for its new person.
+
+### Changed
+
+- Approving, rejecting or asking about suggestions shows at once, with Undo. The list, counts and badge change on the click and roll back with a message if the save fails.
+- Approving a bundle of suggestions takes 4 round trips at any size instead of 7 to 10.
+
+### Database
+
+- 20261212200000_reminder_owner_guard.sql
+
 ## 2.0.108 (2026-12-08)
 
 ### Added
