@@ -22,7 +22,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { splitSqlStatements } from './full-schema-db';
 import { NextRequest } from 'next/server';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 import { startFakePostgrest } from './fake-postgrest';
 
 let passed = 0;
@@ -116,7 +117,7 @@ async function insertKey(db: PGlite, fields: { member: string | null; createdBy:
 }
 
 async function main() {
-  const db = new PGlite();
+  const db = await emptyDatabase();
   await seed(db);
   const server = await startFakePostgrest(db);
   process.env.NEXT_PUBLIC_SUPABASE_URL = server.url;

@@ -9,6 +9,14 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.106 (2026-12-08)
+
+### Changed
+
+- Update checks run in parallel parts and no longer time out on private repos. Core checks runs the type-check, core-file check and lint in one part and the tests in four, each with 45 minutes, and the `checks` job passes only when every part passed (branch protection and Settings > Updates read it as before).
+- An update's pull request is prepared without running the whole test suite a second time: the tests run once, on the pull request. Running `npm run upgrade` yourself still runs everything.
+- The test suite runs faster: test databases start from a saved copy, and `npm run test:core -- --shard i/n` (or `PM_TEST_SHARD=i/n`) runs one balanced part.
+
 ## 2.0.105 (2026-12-07)
 
 ### Added

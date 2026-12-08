@@ -7,6 +7,8 @@
  *   npm run upgrade -- --branch update/v1.4.0   merge on a new branch
  *   npm run upgrade -- --json summary.json   also write a JSON summary (for CI and the app)
  *   npm run upgrade -- --skip-checks         skip install, type-check, check:core and tests
+ *   npm run upgrade -- --skip-tests          skip only test:core (core-update.yml: the update's
+ *                                            pull request runs it in Core checks right after)
  *   npm run upgrade -- --upstream <url>      fetch releases from another URL (a mirror, or a test repo)
  *   npm run upgrade -- --fetch-only          only fetch the release tags and print the newest
  *
@@ -41,6 +43,8 @@ export interface UpgradeOptions {
   branch?: string;
   json?: string;
   skipChecks?: boolean;
+  /** Run install, type-check and check:core, but leave test:core to the pull request's Core checks. */
+  skipTests?: boolean;
   upstreamUrl?: string;
   /** PM_UPSTREAM_TOKEN: optional read-only token for a private release repo. */
   upstreamToken?: string | null;
@@ -399,7 +403,7 @@ export function upgrade(options: UpgradeOptions): UpgradeSummary {
     log(`Merged ${target} (${summary.commit.slice(0, 12)}).`);
 
     if (!options.skipChecks) {
-      summary.checks = runChecks(root, log);
+      summary.checks = runChecks(root, log, options.skipTests);
       if (lines(git(root, ['status', '--porcelain', '--', LOCKFILE])).length) {
         git(root, ['commit', '--quiet', '-m', `Update lockfile for ${target}`, '--', LOCKFILE]);
         summary.commit = git(root, ['rev-parse', 'HEAD']);
@@ -435,18 +439,25 @@ export function clearGeneratedTypes(root: string): void {
   }
 }
 
-function runChecks(root: string, log: (line: string) => void): CheckResult[] {
-  const steps: { name: string; command: string; script?: string }[] = [
+/** Why --skip-tests leaves the tests out, as the summary records it. */
+export const TESTS_SKIPPED = "skipped: --skip-tests (the update's pull request runs test:core in Core checks)";
+
+/** The checks after a merge, in order; `skip` says why one does not run. */
+export function checkSteps(skipTests = false): { name: string; command: string; script?: string; skip?: string }[] {
+  return [
     { name: 'install', command: 'npm install --no-audit --no-fund' },
     { name: 'type-check', command: 'npx tsc --noEmit' },
     { name: 'check:core', command: 'npm run -s check:core', script: 'check:core' },
-    { name: 'tests', command: 'npm run -s test:core', script: 'test:core' },
+    { name: 'tests', command: 'npm run -s test:core', script: 'test:core', ...(skipTests ? { skip: TESTS_SKIPPED } : {}) },
   ];
+}
+
+function runChecks(root: string, log: (line: string) => void, skipTests = false): CheckResult[] {
   const results: CheckResult[] = [];
   let installFailed = false;
-  for (const step of steps) {
-    if (installFailed || (step.script && !hasScript(root, step.script))) {
-      const why = installFailed ? 'skipped: npm install failed' : `skipped: no ${step.script} script`;
+  for (const step of checkSteps(skipTests)) {
+    if (installFailed || step.skip || (step.script && !hasScript(root, step.script))) {
+      const why = installFailed ? 'skipped: npm install failed' : step.skip ?? `skipped: no ${step.script} script`;
       results.push({ name: step.name, command: step.command, ok: null, exitCode: null, durationMs: 0, output: why });
       log(`  ${step.name}: ${why}`);
       continue;
@@ -479,8 +490,9 @@ export function parseArgs(argv: string[]): Omit<UpgradeOptions, 'root' | 'log'> 
     else if (arg === '--json') options.json = value(i++, arg);
     else if (arg === '--upstream') options.upstreamUrl = value(i++, arg);
     else if (arg === '--skip-checks') options.skipChecks = true;
+    else if (arg === '--skip-tests') options.skipTests = true;
     else if (arg === '--fetch-only') options.fetchOnly = true;
-    else throw new Error(`Unknown option ${arg}. Options: --to vX.Y.Z --branch <name> --json <file> --skip-checks --upstream <url> --fetch-only`);
+    else throw new Error(`Unknown option ${arg}. Options: --to vX.Y.Z --branch <name> --json <file> --skip-checks --skip-tests --upstream <url> --fetch-only`);
   }
   return options;
 }

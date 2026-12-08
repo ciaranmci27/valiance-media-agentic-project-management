@@ -5,6 +5,13 @@ name: Core checks
 # Updates reads these results before Apply. Read-only: the only secret is the
 # optional PM_UPSTREAM_TOKEN (read-only, for a private release repo), and pull
 # requests from forks run with the same read-only token.
+#
+# The work runs in parallel parts, each on its own runner: the type-check,
+# core-file check and lint in one, and test:core split into 4 parts balanced
+# by scripts/core-durations.json (PM_TEST_SHARD). A private repo's runner has
+# 2 cores, where the whole suite takes over 30 minutes; a part takes about 10.
+# The last job, checks, passes only when every part passed: it keeps the name
+# branch protection and earlier releases knew.
 
 on:
   pull_request:
@@ -20,11 +27,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
+  part:
+    name: ${{ matrix.part == 'static' && 'Type-check, core files, lint' || format('Tests {0}/4', matrix.part) }}
     # Pushes count only on the default branch.
     if: github.event_name == 'pull_request' || github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      # Every part runs to the end, so one run names every failure.
+      fail-fast: false
+      matrix:
+        # The test parts: 1 to 4 here, and PM_TEST_SHARD below divides by 4.
+        part: [static, 1, 2, 3, 4]
     env:
       # Matches UPSTREAM_REPO in src/lib/updates/config.ts.
       UPSTREAM_REPO: ciaranmci27/valiance-media-agentic-project-management
@@ -79,6 +93,7 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Type-check
+        if: matrix.part == 'static'
         env:
           # tsc needs about 3 GB; Node caps its heap near 2 GB on a private repo's 7 GB runner (TYPECHECK_HEAP_MB in scripts/upgrade.ts).
           NODE_OPTIONS: --max-old-space-size=6144
@@ -86,7 +101,7 @@ jobs:
 
       - name: Core files
         # The public repo is core itself: only installs are checked.
-        if: github.repository != 'ciaranmci27/valiance-media-agentic-project-management'
+        if: matrix.part == 'static' && github.repository != 'ciaranmci27/valiance-media-agentic-project-management'
         run: |
           # npm ci may rewrite generated files; only real edits count.
           git checkout -- .
@@ -95,7 +110,29 @@ jobs:
       - name: Lint custom code
         # The install's own code. Core is linted where it is built, so a
         # release never fails an install's checks on code it cannot edit.
+        if: matrix.part == 'static'
         run: npx eslint src/custom
 
       - name: Tests
+        if: matrix.part != 'static'
+        env:
+          PM_TEST_SHARD: ${{ matrix.part }}/4
         run: npm run -s test:core
+
+  checks:
+    # The result Settings > Updates and branch protection read: passes only
+    # when every part passed (a failed, cancelled or skipped part fails it).
+    if: always() && (github.event_name == 'pull_request' || github.ref_name == github.event.repository.default_branch)
+    needs: part
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          PARTS: ${{ needs.part.result }}
+        run: |
+          if [[ "$PARTS" != "success" ]]; then
+            echo "::error title=Core checks::A part of the checks did not pass (${PARTS}). Open the failed part above for the step and its output."
+            exit 1
+          fi
+          echo "Every part passed."

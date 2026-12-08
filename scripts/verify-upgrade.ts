@@ -21,7 +21,7 @@ import { isAllowedInstallChange, isClientOwned } from './lib/core-paths';
 import { checkCustomSql, customSchemaFor } from './lib/custom-sql';
 import { git, gitRun } from './lib/git';
 import { mergeJson, mergeJsonText, type Json } from './lib/json-merge';
-import { checkStepEnv, clearGeneratedTypes, isAuthFailure, normalizeRemote, TYPECHECK_HEAP_MB, upgrade, upstreamAccessMessage, upstreamAuthEnv, type UpgradeSummary } from './upgrade';
+import { checkStepEnv, checkSteps, clearGeneratedTypes, isAuthFailure, normalizeRemote, parseArgs, TESTS_SKIPPED, TYPECHECK_HEAP_MB, upgrade, upstreamAccessMessage, upstreamAuthEnv, type UpgradeSummary } from './upgrade';
 
 const APP = join(__dirname, '..');
 
@@ -132,6 +132,26 @@ function typecheckMemoryCases() {
   const update = readFileSync(join(APP, '.github', 'workflows', 'core-update.yml'), 'utf8');
   const mergeStep = update.slice(update.indexOf('- name: Merge the release and run the checks'), update.indexOf('- name: Report the result'));
   check('core-update.yml: the merge and checks step raises the heap', mergeStep.includes(raised), mergeStep.slice(0, 400));
+}
+
+/**
+ * The update workflow merged and then ran the whole test:core, and the update's
+ * pull request ran it again in Core checks: an hour of tests on a private
+ * repo's runner. core-update.yml now skips only the tests; a person's own
+ * npm run upgrade still runs everything.
+ */
+function skipTestsCases() {
+  const all = checkSteps();
+  check('upgrade: by default every check runs, the tests last', all.map((step) => step.name).join(',') === 'install,type-check,check:core,tests' && all.every((step) => !step.skip), all);
+  const noTests = checkSteps(true);
+  check('upgrade: --skip-tests skips only the tests, saying where they run', noTests.filter((step) => step.skip).map((step) => step.name).join(',') === 'tests'
+    && noTests.find((step) => step.name === 'tests')?.skip === TESTS_SKIPPED && /Core checks/.test(TESTS_SKIPPED), noTests);
+  check('upgrade: --skip-tests parses', parseArgs(['--skip-tests']).skipTests === true && parseArgs([]).skipTests === undefined);
+  const update = readFileSync(join(APP, '.github', 'workflows', 'core-update.yml'), 'utf8');
+  const mergeStep = update.slice(update.indexOf('- name: Merge the release and run the checks'), update.indexOf('- name: Report the result'));
+  check('core-update.yml: the update skips only the tests (Core checks runs them on its pull request)', /scripts\/upgrade\.ts [^\n]*--skip-tests/.test(mergeStep) && !/--skip-checks/.test(mergeStep), mergeStep);
+  const pkg = JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+  check('npm run upgrade, run by a person, still runs every check', !/--skip/.test(pkg.scripts.upgrade), pkg.scripts.upgrade);
 }
 
 function generatedTypesCases() {
@@ -696,6 +716,7 @@ function privateUpstreamCases() {
 try {
   jsonMergeCases();
   typecheckMemoryCases();
+  skipTestsCases();
   generatedTypesCases();
   rulesCases();
   upstreamTokenUnitCases();

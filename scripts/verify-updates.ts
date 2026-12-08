@@ -665,6 +665,19 @@ async function runCases() {
   const coreFailed = await derive({ run: run(), pull: openPull(), headRuns: [coreRun({ conclusion: 'failure' })],
     headJobs: { 500: [{ id: 501, name: 'checks', status: 'completed', conclusion: 'failure', steps: [{ name: 'Install', conclusion: 'success' }, { name: 'Type-check', conclusion: 'failure' }] }] } });
   check('run: core-checks failing is checks_failed, naming the step', coreFailed?.stage === 'checks_failed' && coreFailed.checks[0].detail === 'Failed at: Type-check', coreFailed?.checks);
+  // core-checks.yml in parts (static checks, 4 test parts, then checks): one failed part names itself and its step.
+  const partJob = (id: number, name: string, conclusion: string | null, failedStep?: string) => ({ id, name, status: conclusion ? 'completed' : 'in_progress', conclusion,
+    steps: failedStep ? [{ name: 'Install', conclusion: 'success' }, { name: failedStep, conclusion: 'failure' }] : [] });
+  const partFailed = await derive({ run: run(), pull: openPull(), headRuns: [coreRun({ conclusion: 'failure' })], headJobs: { 500: [
+    partJob(510, 'Type-check, core files, lint', 'success'), partJob(511, 'Tests 1/4', 'success'), partJob(512, 'Tests 2/4', 'failure', 'Tests'),
+    partJob(513, 'Tests 3/4', 'success'), partJob(514, 'Tests 4/4', 'success'), partJob(515, 'checks', 'failure', 'Every part passed')] } });
+  check('run: one failed test part is checks_failed, naming the part and its step', partFailed?.stage === 'checks_failed' && !canApply(partFailed)
+    && partFailed.checks.some((c) => c.name === 'Core checks / Tests 2/4' && c.state === 'fail' && c.detail === 'Failed at: Tests')
+    && partFailed.checks.filter((c) => c.state === 'pass').length === 4, partFailed?.checks);
+  const partsRunning = await derive({ run: run(), pull: openPull(), headRuns: [coreRun({ status: 'in_progress', conclusion: null })], headJobs: { 500: [
+    partJob(510, 'Type-check, core files, lint', 'success'), partJob(511, 'Tests 1/4', null), partJob(512, 'Tests 2/4', 'success')] } });
+  check('run: parts still running keep it preparing, each part shown', partsRunning?.stage === 'preparing' && !canApply(partsRunning) && partsRunning.checks.length === 3
+    && partsRunning.checks.some((c) => c.name === 'Core checks / Tests 1/4' && c.state === 'running'), partsRunning?.checks);
   const otherWorkflow = await derive({ run: run(), pull: openPull(), headRuns: [coreRun(), { id: 600, name: 'Deploy docs', path: '.github/workflows/docs.yml', workflow_id: 12, status: 'completed', conclusion: 'failure' }],
     headJobs: { 500: [passJob], 600: [{ id: 601, name: 'build', status: 'completed', conclusion: 'failure', steps: [] }, { id: 602, name: 'lint', status: 'completed', conclusion: 'success' }] } });
   check('run: any failing workflow on the head is checks_failed, jobs named per workflow', otherWorkflow?.stage === 'checks_failed'
@@ -1049,6 +1062,23 @@ function workflowCases() {
   // Core is linted where it is built; an install's checks never fail on code it cannot edit.
   check('core-checks.yml: lints only the install code', !checks.includes('npm run lint'));
   check('core-checks.yml: concurrency per ref', /group: core-checks-\$\{\{ github\.ref \}\}/.test(checks));
+  // Parts: a private repo's 2-core runner took over 30 minutes for the whole suite.
+  const parts = /^\s+part: \[static, ([\d, ]+)\]$/m.exec(checks);
+  const partNumbers = parts ? parts[1].split(',').map((n) => Number(n.trim())) : [];
+  const shardEnv = /PM_TEST_SHARD: \$\{\{ matrix\.part \}\}\/(\d+)/.exec(checks);
+  check('core-checks.yml: test:core runs in parts 1 to N, N matching PM_TEST_SHARD and the job name',
+    partNumbers.length >= 2 && partNumbers.every((n, i) => n === i + 1) && Number(shardEnv?.[1]) === partNumbers.length
+      && checks.includes(`format('Tests {0}/${partNumbers.length}', matrix.part)`), { partNumbers, shard: shardEnv?.[1] });
+  check('core-checks.yml: every part runs to the end (fail-fast off)', /fail-fast: false/.test(checks));
+  check('core-checks.yml: each part may take 45 minutes', (checks.match(/timeout-minutes: (\d+)/g) ?? []).map((m) => Number(m.split(': ')[1])).filter((n) => n >= 45).length === 1);
+  check('core-checks.yml: the static checks run only in their part, the tests only in the test parts',
+    ['- name: Type-check\n        if: matrix.part == \'static\'', 'if: matrix.part == \'static\' && github.repository', '- name: Tests\n        if: matrix.part != \'static\''].every((text) => checks.includes(text))
+      && /- name: Lint custom code\n(?:\s+#.*\n)*\s+if: matrix\.part == 'static'\n/.test(checks));
+  // Branch protection and earlier releases know the job named checks: it stays, and passes only when every part passed.
+  const final = checks.slice(checks.indexOf('\n  checks:\n'));
+  check('core-checks.yml: a last job named checks needs every part, runs even when one failed, and fails unless all passed',
+    checks.includes('\n  checks:\n') && /needs: part\n/.test(final) && /if: always\(\) && \(github\.event_name == 'pull_request'/.test(final)
+      && final.includes('PARTS: ${{ needs.part.result }}') && final.includes('if [[ "$PARTS" != "success" ]]'), final.slice(0, 600));
   workflowTokenCases();
 }
 

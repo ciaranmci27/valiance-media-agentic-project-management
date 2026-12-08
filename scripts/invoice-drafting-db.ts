@@ -11,7 +11,8 @@
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 import { rewriteSchema } from './release/pm-schema';
 
 export const RETAINER_MIGRATION = '../supabase/migrations/20260919050750_create_project_retainers.sql';
@@ -38,7 +39,7 @@ export function inPm(sql: string): string {
 export const readMigrationInPm = async (path: string) => inPm(await read(path));
 
 export async function createDraftingDatabase(extraMigrations: string[] = []): Promise<PGlite> {
-  const db = new PGlite();
+  const db = await emptyDatabase();
   const canonical = await read('../supabase/schema.sql');
   const table = (name: string) => {
     const sql = canonical.match(new RegExp('create table pm\\.' + name + ' \\([\\s\\S]*?^\\);', 'mi'))?.[0];

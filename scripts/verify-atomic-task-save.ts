@@ -6,12 +6,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 
 const MIGRATION = '../supabase/migrations/20260923235152_atomic_task_save.sql';
 
 async function main() {
-  const db = new PGlite();
+  const db = await emptyDatabase();
   let checks = 0;
   const check = (actual: unknown, expected: unknown, label: string) => {
     assert.deepEqual(actual, expected, label);

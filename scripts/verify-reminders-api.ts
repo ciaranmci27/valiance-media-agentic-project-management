@@ -10,7 +10,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextRequest } from 'next/server';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 import { startFakePostgrest } from './fake-postgrest';
 
 const MIGRATION = join(__dirname, '..', 'supabase', 'migrations', '20261021215512_create_reminders.sql');
@@ -101,7 +102,7 @@ async function seed(db: PGlite) {
 type Payload = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- checked field by field
 
 async function main() {
-  const db = new PGlite();
+  const db = await emptyDatabase();
   await seed(db);
   const keys = {
     owner: `pk_live_${randomUUID()}`, agent: `pk_live_${randomUUID()}`, mate: `pk_live_${randomUUID()}`,

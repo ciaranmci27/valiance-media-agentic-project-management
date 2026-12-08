@@ -18,7 +18,8 @@ import crypto, { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 import { startFakePostgrest } from './fake-postgrest';
 import { inPm } from './invoice-drafting-db';
 
@@ -80,7 +81,7 @@ function readBody(request: IncomingMessage): Promise<string> {
 }
 
 async function createDatabase() {
-  const db = new PGlite();
+  const db = await emptyDatabase();
   const create = inPm(await read(CREATE_MIGRATION));
   const basis = inPm(await read(AMOUNT_BASIS_MIGRATION));
   const canonical = await read('../supabase/schema.sql');

@@ -14,7 +14,8 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { startFakePostgrest } from './fake-postgrest';
 import { toolDefinition, type PmTool } from '../src/lib/mcp/core';
@@ -113,7 +114,7 @@ async function main() {
   check('catalog: inbox tools use the channel-neutral /api/v1/inbox paths, never the older inbound-emails ones', PM_TOOLS.every((tool) => tool.routes.every((route) => !route.path.includes('inbound-email'))));
   check('catalog: server-composed events are not loggable', !JSON.stringify(toolDefinition(PM_TOOLS.find((t) => t.name === 'log_activity') as PmTool).inputSchema).includes('email.triaged'));
 
-  const db = new PGlite();
+  const db = await emptyDatabase();
   await seed(db);
   const keys = { owner: `pk_live_${randomUUID()}`, agent: `pk_live_${randomUUID()}`, readOnly: `pk_live_${randomUUID()}`, admin: `pk_live_${randomUUID()}` };
   const agentScopes = ['tasks.read', 'tasks.manage_assigned', 'notifications.send', 'agent_activity.write', 'time.manage_own', 'projects.read', 'suggestions.create'];

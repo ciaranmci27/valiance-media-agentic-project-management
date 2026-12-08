@@ -4,14 +4,15 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 
 const MIGRATION = '../supabase/migrations/20260919050750_create_project_retainers.sql';
 const WEBHOOK_MIGRATION = '../supabase/migrations/20260919213826_webhook_amount_basis.sql';
 const DISCOUNT_MIGRATION = '../supabase/migrations/20261028223337_invoice_discount_lines.sql';
 
 async function main() {
-  const db = new PGlite();
+  const db = await emptyDatabase();
   let checks = 0;
   const check = (actual: unknown, expected: unknown, label: string) => {
     assert.deepEqual(actual, expected, label);

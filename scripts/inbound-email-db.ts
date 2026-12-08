@@ -9,7 +9,8 @@
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 import { schemaAt, schemaBeforeMigration } from './full-schema-db';
 
 export const EMAIL_MIGRATION = '../supabase/migrations/20261006010922_email_inboxes.sql';
@@ -99,7 +100,7 @@ export async function createEmailDatabase(
     return found;
   };
 
-  const db = new PGlite();
+  const db = await emptyDatabase();
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
     CREATE SCHEMA IF NOT EXISTS ${s};

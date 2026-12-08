@@ -11,7 +11,8 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase, fromSnapshot, snapshotOf, type Snapshot } from './lib/pglite';
 
 export const SCHEMA_PATH = join(__dirname, '..', 'supabase', 'schema.sql');
 
@@ -152,13 +153,21 @@ export async function applySchema(db: PGlite, sql: string, options: { strict?: b
   return { skipped };
 }
 
+/** The current schema.sql's database, once built in this process. */
+let currentSnapshot: Promise<Snapshot> | null = null;
+
 /**
  * A database built from schema.sql. Older copies read back from git may
  * come as two files (the agent tables were supabase/schema_ai_agent.sql until
  * 1.2.0): pass that one as agentSchemaSql to apply it after.
  */
 export async function createFullSchemaDatabase(options: { schemaSql?: string; agentSchemaSql?: string } = {}): Promise<PGlite> {
-  const db = new PGlite();
+  // The current schema.sql is built once per process; later calls copy it
+  // (about 10 seconds less each, in suites that make several databases).
+  const current = options.schemaSql === undefined && !options.agentSchemaSql;
+  const saved = current && currentSnapshot ? await currentSnapshot.catch(() => null) : null;
+  if (saved) return fromSnapshot(saved);
+  const db = await emptyDatabase();
   await db.exec(SUPABASE_STANDINS);
   // The file as it ships installs on a fresh database with no error; an older copy may not.
   await applySchema(db, options.schemaSql ?? readFileSync(SCHEMA_PATH, 'utf8'), { strict: options.schemaSql === undefined });
@@ -176,6 +185,13 @@ export async function createFullSchemaDatabase(options: { schemaSql?: string; ag
       ALTER TABLE public.team_members DROP CONSTRAINT IF EXISTS team_members_role_check,
         ADD CONSTRAINT team_members_role_check CHECK (role IN ('owner', 'admin', 'member', 'guest', 'agent'));
     END IF; END $fix$`);
+  }
+  if (current && !currentSnapshot) {
+    // Copied before the caller changes anything. A failed copy only loses the speed-up.
+    currentSnapshot = snapshotOf(db);
+    await currentSnapshot.catch(() => {
+      currentSnapshot = null;
+    });
   }
   return db;
 }

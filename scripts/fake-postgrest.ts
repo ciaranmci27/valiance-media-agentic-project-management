@@ -180,10 +180,17 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
       const header = options.userHeader ? headers[options.userHeader.toLowerCase()] : undefined;
       const user = (Array.isArray(header) ? header[0] : header) || "";
       const role = user ? "authenticated" : "service_role";
-      await db.exec(`RESET ROLE; BEGIN; SET LOCAL ROLE ${role};`);
-      await db.query("SELECT set_config('request.jwt.claims',$1,true), set_config('request.jwt.claim.sub',$2,true), set_config('request.jwt.claim.role',$3,true), set_config('request.headers',$4,true)", [
-        JSON.stringify(user ? { role, sub: user } : { role }), user, role, JSON.stringify(headers),
-      ]);
+      // One call into the database, not two: every request pays for it, and a
+      // suite makes thousands. Values go in as quoted literals (standard
+      // strings: only a quote needs doubling).
+      const literal = (value: string) => `'${value.replace(/'/g, "''")}'`;
+      const config = [
+        ["request.jwt.claims", JSON.stringify(user ? { role, sub: user } : { role })],
+        ["request.jwt.claim.sub", user],
+        ["request.jwt.claim.role", role],
+        ["request.headers", JSON.stringify(headers)],
+      ].map(([name, value]) => `set_config('${name}', ${literal(value)}, true)`).join(", ");
+      await db.exec(`RESET ROLE; BEGIN; SET LOCAL ROLE ${role}; SELECT ${config};`);
       try {
         const result = await work();
         await db.exec("COMMIT;");

@@ -101,7 +101,10 @@ jobs:
           stop_token="stop-$(openssl rand -hex 16)"
           echo "::stop-commands::${stop_token}"
           set +e
-          npx tsx --tsconfig tsconfig.mcp-test.json scripts/upgrade.ts --to "$VERSION" --branch "update/$VERSION" --json "$RUNNER_TEMP/upgrade.json"
+          # --skip-tests: install, type-check and check:core run here, so a broken
+          # merge stops before a pull request exists; test:core runs once, on the
+          # pull request, in Core checks (in parallel parts), not twice.
+          npx tsx --tsconfig tsconfig.mcp-test.json scripts/upgrade.ts --to "$VERSION" --branch "update/$VERSION" --json "$RUNNER_TEMP/upgrade.json" --skip-tests
           code=$?
           set -e
           echo "::${stop_token}::"

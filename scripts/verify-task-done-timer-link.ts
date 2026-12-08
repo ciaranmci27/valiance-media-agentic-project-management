@@ -7,7 +7,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 
 const MIGRATION = join(__dirname, '..', 'supabase', 'migrations', '20261016065559_link_done_task_to_running_timer.sql');
 
@@ -27,7 +28,7 @@ function check(label: string, ok: boolean, detail?: unknown) {
 }
 
 async function main() {
-  const db = new PGlite();
+  const db = await emptyDatabase();
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated;
     CREATE SCHEMA auth;

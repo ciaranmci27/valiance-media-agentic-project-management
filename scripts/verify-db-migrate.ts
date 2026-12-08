@@ -13,7 +13,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import { emptyDatabase } from './lib/pglite';
 import {
   MigrationError,
   baselineMigrations,
@@ -56,7 +57,7 @@ function pgliteDb(db: PGlite): MigrationDb {
 
 /** An empty database with the API roles every Supabase project has (the tracking table revokes from them). */
 async function supabaseDb(): Promise<PGlite> {
-  const db = new PGlite();
+  const db = await emptyDatabase();
   await db.exec('CREATE ROLE anon; CREATE ROLE authenticated;');
   return db;
 }
