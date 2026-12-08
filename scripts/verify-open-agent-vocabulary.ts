@@ -170,6 +170,7 @@ const KNOWN_EVENTS: Record<string, { payload: Record<string, unknown>; title: st
   'queue.empty': { payload: { queue: 'review' }, title: 'Nothing to review' },
   blocked: { payload: { task_id: TASK_ID, reason: 'Need the Stripe key' }, title: 'Blocked: Need the Stripe key' },
   'email.triaged': { payload: { message_id: TASK_ID, thread_id: TASK_ID, outcome: 'task', urgent: false, links: 1 }, title: 'Triaged email: task' },
+  'agent.write': { payload: { tool: 'update_task', entity_type: 'task', entity_id: TASK_ID, title: 'Updated a task: Checkout' }, title: 'Updated a task: Checkout' },
   'billing.started': { payload: { task_id: TASK_ID, description: 'Checkout' }, title: 'Billing started: Checkout' },
   'billing.paused': { payload: { task_id: TASK_ID }, title: 'Billing paused' },
   'billing.resumed': { payload: { task_id: TASK_ID }, title: 'Billing resumed' },
@@ -487,7 +488,13 @@ async function main() {
       check(`known: ${type} validates and keeps its title`, parsed.success && events.formatEventTitle(type, parsed.data as Record<string, unknown>) === fixture.title,
         parsed.success ? events.formatEventTitle(type, parsed.data as Record<string, unknown>) : parsed.error.issues);
       check(`known: ${type} is not an open type`, !events.isOpenEventType(type));
-      if (events.isServerEvent(type)) continue;
+      if (events.isServerEvent(type)) {
+        // The server writes it from what happened; an agent may not claim it, over REST or MCP.
+        const refused = await post(s.keys.builder, { activity_type: type, payload: fixture.payload });
+        const viaMcp = await runTool(s.keys.builder, s.builder, 'log_activity', { activity_type: type, payload: fixture.payload });
+        check(`known: ${type} is the server's, refused from an agent over REST and log_activity`, refused.status === 422 && viaMcp?.ok === false, [refused.status, viaMcp]);
+        continue;
+      }
       const stored = await post(s.keys.builder, { activity_type: type, payload: fixture.payload });
       check(`known: ${type} is stored through the API with its title`, stored.status === 201 && stored.body.data?.title === fixture.title
         && stored.body.data?.activity_type === type, [stored.status, stored.body?.data?.title ?? stored.body?.error]);

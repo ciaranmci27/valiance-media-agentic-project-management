@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Harness } from './harness';
 
 /**
@@ -37,6 +38,47 @@ export async function projectsArea(h: Harness) {
   check('projects: the people are replaced as sent', JSON.stringify(people) === JSON.stringify([members.admin, members.member, members.agent].sort()), people);
   const agentUpdate = await tool(agentKey, 'update_project', { project_id: P, name: 'Hijacked' });
   check('projects mcp: an agent without projects.manage neither sees nor runs update_project', !agentUpdate.listed && agentUpdate.result.ok !== true, agentUpdate.result);
+
+  // -- add_project_member (a coordinator's merging write) ------------------------------
+  // The agent manages projects and their people; its write is narrated, a person's is not.
+  await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+    SELECT $1, key, 'api', 'allow' FROM unnest(ARRAY['projects.read', 'projects.manage', 'project_members.manage']) AS key ON CONFLICT DO NOTHING`, [members.agent]);
+  const coordinatorKey = await key(members.agent, ['projects.read', 'projects.manage', 'project_members.manage']);
+  const peopleOf = async () => (await q<{ member_id: string }>('SELECT member_id FROM pm.project_members WHERE project_id = $1', [P])).map((r) => r.member_id).sort();
+  const narrated = async () => q<{ title: string; project_id: string | null; metadata: Record<string, unknown> }>(
+    "SELECT title, project_id, metadata FROM pm.agent_activities WHERE activity_type = 'agent.write' AND metadata->>'tool' = 'add_project_member' ORDER BY created_at");
+  const settle = async (count: number) => {
+    for (let i = 0; i < 40 && (await narrated()).length < count; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return narrated();
+  };
+  await q('DELETE FROM pm.project_members WHERE project_id = $1 AND member_id = $2', [P, members.admin]);
+  const peopleBefore = await peopleOf();
+  const addedByAgent = await tool(coordinatorKey, 'add_project_member', { project_id: P, member_id: members.admin });
+  const peopleAfter = await peopleOf();
+  check('projects mcp: add_project_member adds one person and keeps everyone already on it', addedByAgent.listed && addedByAgent.result.ok === true
+    && addedByAgent.result.data?.added === true && JSON.stringify(peopleAfter) === JSON.stringify([...peopleBefore, members.admin].sort())
+    && addedByAgent.result.data?.member_ids?.includes(members.admin), { result: addedByAgent.result, peopleBefore, peopleAfter });
+  const lines = await settle(1);
+  check('projects mcp: the agent\'s add is narrated once, on the project', lines.length === 1 && lines[0].title === 'Added a project member: Northwind Rebrand 2027'
+    && lines[0].project_id === P && lines[0].metadata.entity_type === 'project' && lines[0].metadata.entity_id === P, lines);
+  const again = await tool(coordinatorKey, 'add_project_member', { project_id: P, member_id: members.admin });
+  check('projects mcp: someone already on it changes nothing and answers added false', again.result.ok === true && again.result.data?.added === false
+    && JSON.stringify(await peopleOf()) === JSON.stringify(peopleAfter), again.result);
+  await q('DELETE FROM pm.project_members WHERE project_id = $1 AND member_id = $2', [P, members.admin]);
+  const addedByOwner = await tool(ownerKey, 'add_project_member', { project_id: P, member_id: members.admin });
+  const quiet = await settle(2);
+  check('projects mcp: a repeat that wrote nothing and a person\'s add leave no line', addedByOwner.result.ok === true && addedByOwner.result.data?.added === true
+    && quiet.length === 1, { owner: addedByOwner.result, lines: quiet });
+  const withoutPeople = await tool(plainKey, 'add_project_member', { project_id: P, member_id: members.member });
+  check('projects mcp: without project_members.manage add_project_member is neither listed nor run', !withoutPeople.listed && withoutPeople.result.ok !== true, withoutPeople.result);
+  const missing = await tool(ownerKey, 'add_project_member', { project_id: randomUUID(), member_id: members.admin });
+  const outside = await tool(coordinatorKey, 'add_project_member', { project_id: randomUUID(), member_id: members.admin });
+  check('projects mcp: a project that does not exist is 404, and one outside the key\'s projects 403', missing.result.ok === false && missing.result.status === 404
+    && outside.result.ok === false && outside.result.status === 403, [missing.result, outside.result]);
+
+  const stranger = await tool(ownerKey, 'add_project_member', { project_id: P, member_id: randomUUID() });
+  check('projects mcp: adding someone who is not on the team is 400, not a server error', stranger.result.ok === false && stranger.result.status === 400, stranger.result);
 
   const archived = await tool(ownerKey, 'archive_project', { project_id: P });
   check('projects mcp: archive_project archives it', archived.result.ok === true && !!(await q<{ archived_at: string | null }>('SELECT archived_at FROM pm.projects WHERE id = $1', [P]))[0].archived_at, archived.result);

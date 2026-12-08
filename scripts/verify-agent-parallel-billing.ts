@@ -16,6 +16,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
@@ -528,6 +529,101 @@ async function main() {
     // Pure: an allocation whose entry is unknown still counts (Other work), so nothing goes missing.
     const orphan = buildInvoiceTaskLines({ allocations: [{ time_entry_id: 'gone', allocated_hours: 2, allocated_amount: 200 }], entries: [], tasks: [], projects: [], fallbackProjectId: 'p' });
     check('lines: an allocation without its entry is still billed, as Other work', orphan[0]?.lines[0]?.hours === 2 && orphan[0].lines[0].title === 'Other work', orphan);
+
+    // ── Builder tools on the real routes: start, the day's timer, worked_until, hand-off ──
+    // A time entry PATCH queues its budget alerts with after(), which needs a
+    // live request: held here and dropped (emails are not what this checks).
+    const nextServer = createRequire(__filename)('next/server') as { after: (work: () => unknown) => void };
+    const realAfter = nextServer.after;
+    nextServer.after = () => {};
+    const delta = (await s.q<{ id: string }>("INSERT INTO pm.projects (name, time_tracking_enabled, hourly_tracking, hourly_rate) VALUES ('Delta', true, true, 100) RETURNING id"))[0].id;
+    await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [delta, s.alexa]);
+    const specced = async (title: string, projectId = delta) => {
+      const id = await s.task(title, projectId);
+      await s.q("UPDATE pm.tasks SET ai_readiness = 'ai_ready', description = $2 WHERE id = $1", [id, `Build ${title}.`]);
+      await s.q('INSERT INTO pm.task_acceptance_criteria (task_id, criterion, sort_order) VALUES ($1, $2, 0)', [id, `${title} works`]);
+      return id;
+    };
+    const taskState = async (id: string) => (await s.q<Loose>('SELECT status, claimed_by FROM pm.tasks WHERE id = $1', [id]))[0];
+    const noSpec = await s.task('No spec', delta);
+    const gated = await runTool(s.keys.alexa, s.alexa, 'start_task', { task_id: noSpec });
+    const noSpecAfter = await taskState(noSpec);
+    check('start_task: a task with no spec is 422 spec_gate_failed and stays as it was (todo, unclaimed)', gated?.status === 422 && gated?.error?.reason === 'spec_gate_failed'
+      && gated?.error?.problems?.length === 3 && noSpecAfter.status === 'todo' && noSpecAfter.claimed_by === null, { gated, noSpecAfter });
+    const cart = await specced('Cart');
+    const startedCart = await runTool(s.keys.alexa, s.alexa, 'start_task', { task_id: cart });
+    const cartAfter = await taskState(cart);
+    check('start_task: claims the task and moves it to in_progress', startedCart?.ok === true && cartAfter.status === 'in_progress' && cartAfter.claimed_by === s.alexa, { startedCart, cartAfter });
+
+    const firstTimer = await runTool(s.keys.alexa, s.alexa, 'task_timer', { action: 'start', task_id: cart });
+    const dayEntry = firstTimer?.data?.entry?.id as string;
+    check('task_timer: the first start of the day makes an entry linked to the task', firstTimer?.ok === true && firstTimer.data.joined === false && !!dayEntry, firstTimer);
+    // It has run for two hours.
+    await s.q(`UPDATE pm.project_time_entries SET start_time = now() - interval '2 hours',
+      segments = jsonb_build_array(jsonb_build_object('start', to_char((now() - interval '2 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'end', null)) WHERE id = $1`, [dayEntry]);
+    const segmentsOf = async (id: string) => (await s.q<Loose>('SELECT segments, start_time, end_time, work_type, hourly_rate, billing_multiplier FROM pm.project_time_entries WHERE id = $1', [id]))[0];
+    const runningRow = await segmentsOf(dayEntry);
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const segStart = new Date(runningRow.segments[0].start).getTime();
+    for (const [label, at] of [['before the running segment started', iso(segStart - 60_000)], ['in the future', iso(Date.now() + 3_600_000)]] as const) {
+      const out = await runTool(s.keys.alexa, s.alexa, 'timer', { action: 'pause', project_id: delta, entry_id: dayEntry, worked_until: at });
+      const still = await segmentsOf(dayEntry);
+      check(`worked_until ${label} is refused and the timer keeps running unchanged`, out?.ok === false && out?.status === 400 && still.segments.at(-1).end === null
+        && JSON.stringify(still.segments) === JSON.stringify(runningRow.segments), { out, still: still.segments });
+    }
+    const workedUntil = iso(segStart + 3_600_000);
+    const paused = await runTool(s.keys.alexa, s.alexa, 'timer', { action: 'pause', project_id: delta, entry_id: dayEntry, worked_until: workedUntil.replace('Z', '+00:00') });
+    const pausedRow = await segmentsOf(dayEntry);
+    const billedMs = new Date(pausedRow.segments[0].end).getTime() - new Date(pausedRow.segments[0].start).getTime();
+    check('worked_until: the pause ends the segment exactly then: one hour billed of the two the timer ran', paused?.ok === true && pausedRow.segments[0].end === workedUntil && billedMs === 3_600_000
+      && pausedRow.end_time === null, { paused, segments: pausedRow.segments });
+
+    const receipt = await specced('Receipt');
+    await runTool(s.keys.alexa, s.alexa, 'start_task', { task_id: receipt });
+    const joined = await runTool(s.keys.alexa, s.alexa, 'task_timer', { action: 'start', task_id: receipt });
+    const deltaEntries = await s.q<Loose>('SELECT id, segments FROM pm.project_time_entries WHERE project_id = $1 AND member_id = $2 AND deleted_at IS NULL', [delta, s.alexa]);
+    const dayLinks = (await s.q<{ task_id: string }>('SELECT task_id FROM pm.time_entry_tasks WHERE time_entry_id = $1', [dayEntry])).map((r) => r.task_id).sort();
+    check('task_timer: the next task joins the day\'s entry: resumed, both tasks linked, no second entry', joined?.ok === true && joined.data.joined === true && joined.data.resumed === true
+      && joined.data.entry?.id === dayEntry && deltaEntries.length === 1 && deltaEntries[0].segments.length === 2 && deltaEntries[0].segments[1].end === null
+      && JSON.stringify(dayLinks) === JSON.stringify([cart, receipt].sort()), { joined, deltaEntries, dayLinks });
+
+    const beforeUpdate = await segmentsOf(dayEntry);
+    const updated = await runTool(s.keys.alexa, s.alexa, 'timer', { action: 'update', project_id: delta, entry_id: dayEntry, description: 'Cart and receipt' });
+    const afterUpdate = await segmentsOf(dayEntry);
+    const description = (await s.q<Loose>('SELECT description FROM pm.project_time_entries WHERE id = $1', [dayEntry]))[0].description;
+    const keep = (row: Loose) => JSON.stringify([row.segments, row.start_time, row.end_time, row.work_type, row.hourly_rate, row.billing_multiplier]);
+    check('timer update: the description changes; segments, times, work type and rate stay exactly as they were', updated?.ok === true && description === 'Cart and receipt'
+      && keep(afterUpdate) === keep(beforeUpdate), { updated, beforeUpdate, afterUpdate });
+
+    const commentsOf = async (id: string) => s.q<Loose>('SELECT text FROM pm.task_comments WHERE task_id = $1 AND deleted_at IS NULL', [id]);
+    const early = await runTool(s.keys.alexa, s.alexa, 'hand_off_task', { task_id: cart, pr_url: 'https://github.com/o/r/pull/9' });
+    check('hand_off_task: an unmet criterion is 422 criteria_unmet; still in_progress, no comment', early?.status === 422 && early?.error?.reason === 'criteria_unmet'
+      && JSON.stringify(early?.error?.unmet) === JSON.stringify(['Cart works']) && (await taskState(cart)).status === 'in_progress' && (await commentsOf(cart)).length === 0, early);
+    await s.q('UPDATE pm.task_acceptance_criteria SET satisfied = true WHERE task_id = $1', [cart]);
+    const handed = await runTool(s.keys.alexa, s.alexa, 'hand_off_task', { task_id: cart, pr_url: 'https://github.com/o/r/pull/9', note: 'Cart done.' });
+    const cartComments = await commentsOf(cart);
+    check('hand_off_task: comments with the PR link, then in_review', handed?.ok === true && (await taskState(cart)).status === 'in_review'
+      && cartComments.length === 1 && cartComments[0].text.includes('PR: https://github.com/o/r/pull/9') && cartComments[0].text.includes('Cart done.'), { handed, cartComments });
+    const twice = await runTool(s.keys.alexa, s.alexa, 'hand_off_task', { task_id: cart, pr_url: 'https://github.com/o/r/pull/9', note: 'Cart done.' });
+    check('hand_off_task: a second hand-off is 422 invalid_status and posts nothing', twice?.error?.reason === 'invalid_status' && (await commentsOf(cart)).length === 1, twice);
+    const backToWork = await runTool(s.keys.alexa, s.alexa, 'start_task', { task_id: cart });
+    check('start_task: in_review does not go back to work without a reentry_reason', backToWork?.error?.reason === 'spec_gate_failed' && (await taskState(cart)).status === 'in_review', backToWork);
+
+    // A day's entry left paused on an earlier day is closed at its pause, and today's is new.
+    const epsilon = (await s.q<{ id: string }>("INSERT INTO pm.projects (name, time_tracking_enabled, hourly_tracking, hourly_rate) VALUES ('Epsilon', true, true, 100) RETURNING id"))[0].id;
+    await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [epsilon, s.alexa]);
+    const lamp = await specced('Lamp', epsilon);
+    await s.q("UPDATE pm.tasks SET status = 'in_progress' WHERE id = $1", [lamp]);
+    const oldStart = iso(Date.now() - 2 * 86_400_000);
+    const oldEnd = iso(Date.now() - 2 * 86_400_000 + 3_600_000);
+    const oldEntry = (await s.q<{ id: string }>(`INSERT INTO pm.project_time_entries (project_id, member_id, start_time, segments)
+      VALUES ($1, $2, $3::timestamptz, jsonb_build_array(jsonb_build_object('start', $3::text, 'end', $4::text))) RETURNING id`, [epsilon, s.alexa, oldStart, oldEnd]))[0].id;
+    const nextDay = await runTool(s.keys.alexa, s.alexa, 'task_timer', { action: 'start', task_id: lamp });
+    const oldRow = (await s.q<Loose>('SELECT end_time FROM pm.project_time_entries WHERE id = $1', [oldEntry]))[0];
+    check('task_timer: an entry paused on an earlier day is closed at its pause, and a new entry is made', nextDay?.ok === true && nextDay.data.closed_entry_id === oldEntry
+      && nextDay.data.joined === false && nextDay.data.entry?.id !== oldEntry && new Date(oldRow.end_time).toISOString() === oldEnd, { nextDay, oldRow });
+
+    nextServer.after = realAfter;
 
     // ── MCP and docs ─────────────────────────────────────────────────────
     const names = new Set(PM_TOOLS.map((tool) => tool.name));

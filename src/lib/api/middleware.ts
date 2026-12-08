@@ -38,7 +38,7 @@ import {
 } from './idempotency';
 
 /** Static routes under /api/v1/tasks/ that are not a task id. */
-export const TASK_COLLECTION_ACTIONS: ReadonlySet<string> = new Set(['reorder', 'next']);
+export const TASK_COLLECTION_ACTIONS: ReadonlySet<string> = new Set(['reorder', 'next', 'review-targets']);
 
 /** Whole seconds until `resetAt` (ms), at least 1; a minute when unknown. */
 function retryAfterSeconds(resetAt: number | null): string {

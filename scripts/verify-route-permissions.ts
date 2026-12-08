@@ -38,6 +38,7 @@ const EXPECTED: Record<string, string> = {
   'GET /api/v1/tasks': 'tasks.read',
   'POST /api/v1/tasks': 'tasks.create',
   'GET /api/v1/tasks/next': 'tasks.read',
+  'GET /api/v1/tasks/review-targets': 'tasks.read',
   'GET /api/v1/tasks/[id]': 'tasks.read',
   'PATCH /api/v1/tasks/[id]': 'tasks.manage_assigned',
   'DELETE /api/v1/tasks/[id]': 'tasks.manage_all',
@@ -155,6 +156,15 @@ function main() {
   check('the sample covers at least 15 routes', Object.keys(EXPECTED).length >= 15);
 
   const middleware = readFileSync(join(APP, 'src', 'lib', 'api', 'middleware.ts'), 'utf8');
+  // A static route beside /api/v1/tasks/[id] (next, reorder, review-targets) wins in Next.js, but withApi
+  // would still read its name as a task id and answer 404 unless it is a collection action.
+  const actions = /TASK_COLLECTION_ACTIONS[^=]*= new Set\(\[([^\]]*)\]\)/.exec(middleware)?.[1] ?? '';
+  const named = new Set([...actions.matchAll(/'([^']+)'/g)].map((m) => m[1]));
+  const staticTaskRoutes = readdirSync(join(API_DIR, 'v1', 'tasks'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('['))
+    .map((entry) => entry.name);
+  check('every static route under /api/v1/tasks/ is a task collection action, never read as a task id', staticTaskRoutes.length >= 3 && staticTaskRoutes.every((name) => named.has(name)),
+    { staticTaskRoutes, named: [...named] });
   check('withApi infers no permission from the path', !/inferredPermission/.test(middleware));
   check('withApi requires its permission option', /\n\s+permission: PermissionKey \| PermissionKey\[\];/.test(middleware));
 

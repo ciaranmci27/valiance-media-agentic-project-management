@@ -529,6 +529,166 @@ async function startProxy(): Promise<{ url: string; close: () => Promise<void> }
   return { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, close: () => new Promise((resolve) => proxy.close(() => resolve())) };
 }
 
+/**
+ * Narration (lib/mcp/narrate.ts): a successful write by an agent over MCP
+ * leaves one feed line after the answer; a person's write, a REST write, a
+ * refused write, a replay and a silent tool leave none; a failing insert
+ * never fails the tool; agent.write is the server's alone.
+ */
+async function narrationChecks(s: Seed, db: PGlite, api: {
+  post: (apiKey: string, body: unknown) => Promise<Answer>;
+  call: (handler: (request: NextRequest, context: never) => Promise<Response>, method: string, path: string, params: Record<string, string>, apiKey: string, body?: unknown) => Promise<Answer>;
+}) {
+  const narrate = await import('../src/lib/mcp/narrate');
+  const { PM_TOOLS } = await import('../src/lib/mcp/tools');
+  const { classifyActivity } = await import('../src/lib/agent-status');
+  const mcpRoute = await import('../src/app/api/mcp/route');
+  const taskRoute = await import('../src/app/api/v1/tasks/[id]/route');
+  const tool = (name: string) => PM_TOOLS.find((t) => t.name === name)!;
+  const T = '11111111-1111-4111-8111-111111111111';
+  const P = '22222222-2222-4222-8222-222222222222';
+  const E = '33333333-3333-4333-8333-333333333333';
+  // The contract's work tools by shape, so these checks do not wait on their files.
+  const fake = (name: string, progressLabel: string, path: string) => ({ name, progressLabel, routes: [{ method: 'POST' as const, path }] });
+
+  // -- The plan, pure --------------------------------------------------------------------------
+  const update = narrate.planNarration(tool('update_task'), { task_id: T, title: 'Launch page' }, { id: T, title: 'Launch page', project_id: P });
+  check('narration: a generic write is agent.write, naming the tool, the record and its title', update?.type === 'agent.write'
+    && JSON.stringify(update.payload) === JSON.stringify({ tool: 'update_task', entity_type: 'task', entity_id: T, title: 'Updated a task: Launch page' })
+    && update.projectId === P, update);
+  const comment = narrate.planNarration(tool('add_task_comment'), { task_id: T, content: 'Shipped' }, { id: E, task_id: T });
+  check('narration: a record created under another names the new one', comment?.payload.entity_type === 'comment' && comment.payload.entity_id === E
+    && comment.payload.title === 'Added a task comment' && comment.taskId === T, comment);
+  const handoff = narrate.planNarration(fake('hand_off_task', 'Handing off a task', '/api/v1/tasks/{id}/comments'), { task_id: T, pr_url: 'https://github.com/acme/shop/pull/7' },
+    { task: { id: T, title: 'Checkout', project_id: P }, comment: { id: E } });
+  check('narration: hand_off_task is work.handoff with the task and PR', handoff?.type === 'work.handoff' && handoff.payload.task_title === 'Checkout'
+    && handoff.payload.pr_url === 'https://github.com/acme/shop/pull/7' && handoff.projectId === P, handoff);
+  const verdict = narrate.planNarration(fake('record_verdict', 'Recording a verdict', '/api/v1/tasks/{id}/reviews'),
+    { task_id: T, verdict: 'changes_requested', pr_url: 'https://github.com/acme/shop/pull/7', head_sha: 'a'.repeat(40), findings: ['x', 'y'] },
+    { review: { id: E, round: 2 }, round: 2, already_reviewed: false });
+  check('narration: record_verdict is review.verdict with its round and findings counted', verdict?.type === 'review.verdict' && verdict.payload.round === 2
+    && verdict.payload.findings === 2 && verdict.payload.verdict === 'changes_requested', verdict);
+  const again = narrate.planNarration(fake('record_verdict', 'Recording a verdict', '/api/v1/tasks/{id}/reviews'), { task_id: T, verdict: 'approved' }, { already_reviewed: true });
+  const repeat = narrate.planNarration(tool('submit_task_review'), { task_id: T, verdict: 'approved', summary: 'x' }, { id: E, round: 1, already_reviewed: true });
+  check('narration: a verdict already on that commit writes nothing', again === null && repeat === null, [again, repeat]);
+  const timer = fake('task_timer', 'Running the task timer', '/api/v1/projects/{id}/time-entries');
+  const timed = ['start', 'pause', 'resume', 'stop'].map((action) => narrate.planNarration(timer, { action, task_id: action === 'start' ? T : undefined, project_id: P, entry_id: E }, { entry: { id: E } })?.type);
+  const rejoined = narrate.planNarration(timer, { action: 'start', task_id: T }, { entry: { id: E }, joined: true, resumed: true, project_id: P });
+  const edited = narrate.planNarration(timer, { action: 'update', project_id: P, entry_id: E, description: 'x' }, { id: E });
+  check('narration: task_timer is billing.started, paused, resumed, stopped (a start that resumes the day entry is resumed; update is agent.write)',
+    JSON.stringify(timed) === '["billing.started","billing.paused","billing.resumed","billing.stopped"]' && rejoined?.type === 'billing.resumed'
+    && rejoined.projectId === P && edited?.type === 'agent.write' && edited.payload.title === 'Ran the task timer', { timed, rejoined, edited });
+  check('narration: silent tools write nothing', ['heartbeat', 'log_activity', 'claim_task', 'start_run', 'post_chat_progress', 'send_chat_typing', 'submit_triage_plan', 'ask_human']
+    .every((name) => narrate.planNarration({ name, progressLabel: 'Updating x', routes: [] }, {}, {}) === null));
+  check('narration: drift, every write tool is narrated or silent and every listed name is a write tool', narrate.narrationDrift(PM_TOOLS).length === 0, narrate.narrationDrift(PM_TOOLS));
+  check('narration: drift catches a write tool it cannot narrate', narrate.narrationDrift([...PM_TOOLS, { name: 'frob_widget', progressLabel: 'Frobbing a widget', write: true }]).length === 1);
+  const runs = (status: number, extra: Partial<{ method: string; replayed: boolean; data: unknown }> = {}) => [{ method: 'POST', status, replayed: false, data: {}, ...extra }];
+  check('narration: only a write that happened counts (not a read, a refusal, a replay or 202 awaiting_approval)',
+    narrate.changedSomething(runs(201)) && narrate.changedSomething(runs(200, { method: 'PATCH' })) && !narrate.changedSomething(runs(200, { method: 'GET' }))
+    && !narrate.changedSomething(runs(403)) && !narrate.changedSomething(runs(201, { replayed: true }))
+    && !narrate.changedSomething(runs(202, { data: { status: 'awaiting_approval', approval_id: E } })));
+  check('narration: agent.write never moves a mood', JSON.stringify(classifyActivity({ activity_type: 'agent.write', title: 'Blocked: nothing', created_at: new Date().toISOString() } as never))
+    === JSON.stringify({ isSilentType: true, reportsNoWork: false, reportsDone: false, isBlocked: false, isWork: false }));
+
+  // -- Only the server writes it -----------------------------------------------------------------
+  const claimed = await api.post(s.keys.builder, { activity_type: 'agent.write', payload: { tool: 'update_task', title: 'Updated a task' } });
+  check('narration: an agent cannot post agent.write itself (422)', claimed.status === 422, claimed.body);
+
+  // -- Over the real MCP server ----------------------------------------------------------------
+  await db.exec('RESET ROLE');
+  const personal = (await s.q<{ id: string }>("INSERT INTO pm.team_members (name, email, role, delegate_of, assistant_template) VALUES ('Morgan''s Assistant', 'morgan-pa@agents.invalid', 'agent', $1, 'personal-assistant') RETURNING id", [s.morgan.id]))[0].id;
+  await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [s.apex, personal]);
+  await s.q('UPDATE pm.business_settings SET assistants_enabled = true');
+  const writeScopes = ['tasks.read', 'tasks.create', 'tasks.manage_all', 'projects.read'];
+  const keyFor = async (memberId: string) => {
+    const secret = `pk_live_${randomUUID().replace(/-/g, '')}`;
+    await s.q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions) VALUES ('Writer', 'pk_live', $1, $2, $3, 'scoped')`,
+      [createHash('sha256').update(secret).digest('hex'), memberId, writeScopes]);
+    await s.q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+      SELECT $1, key, channel, 'allow' FROM unnest($2::text[]) AS key, unnest(ARRAY['api', 'app']) AS channel ON CONFLICT DO NOTHING`, [memberId, writeScopes]);
+    return secret;
+  };
+  const agentKey = await keyFor(s.builder.id);
+  const personKey = await keyFor(s.morgan.id);
+  const assistantKey = await keyFor(personal);
+  let rpcId = 1;
+  const mcp = async (secret: string, name: string, args: Record<string, unknown>) => {
+    const response = await mcpRoute.POST(new NextRequest('http://localhost/api/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-api-key': secret },
+      body: JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method: 'tools/call', params: { name, arguments: args } }),
+    }));
+    const text = await response.text();
+    return (JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text).result?.structuredContent ?? {}) as Loose;
+  };
+  const lines = (agentId: string) => s.q<Loose>("SELECT * FROM pm.agent_activities WHERE agent_id = $1 AND activity_type = 'agent.write' ORDER BY created_at", [agentId]);
+  // The line is written after the answer: wait for it, briefly.
+  const settle = async (agentId: string, count: number) => {
+    for (let i = 0; i < 40 && (await lines(agentId)).length < count; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return lines(agentId);
+  };
+  const task = (await s.q<{ id: string }>("INSERT INTO pm.tasks (project_id, title) VALUES ($1, 'Write the launch post') RETURNING id", [s.apex]))[0].id;
+
+  const before = (await lines(s.builder.id)).length;
+  const updated = await mcp(agentKey, 'update_task', { task_id: task, title: 'Write the launch post v2' });
+  const afterUpdate = await settle(s.builder.id, before + 1);
+  const row = afterUpdate[afterUpdate.length - 1];
+  check('narration mcp: an agent\'s update_task leaves one agent.write line on the project, naming no task reference', updated.ok === true && afterUpdate.length === before + 1
+    && row?.title === 'Updated a task: Write the launch post v2' && row.project_id === s.apex && row.reference_type === null && row.reference_id === null
+    && row.metadata?.tool === 'update_task' && row.metadata?.entity_type === 'task' && row.metadata?.entity_id === task, { updated, row, count: afterUpdate.length });
+
+  const created = await mcp(agentKey, 'create_task', { project_id: s.apex, title: 'Draft the FAQ', idempotency_key: 'faq-1' });
+  const replayed = await mcp(agentKey, 'create_task', { project_id: s.apex, title: 'Draft the FAQ', idempotency_key: 'faq-1' });
+  const afterCreate = await settle(s.builder.id, before + 2);
+  check('narration mcp: a create is narrated once; its replay (same idempotency_key) is not', created.ok === true && replayed.ok === true
+    && afterCreate.length === before + 2 && afterCreate[afterCreate.length - 1].title === 'Created a task: Draft the FAQ', afterCreate.map((r: Loose) => r.title));
+
+  const refused = await mcp(agentKey, 'update_task', { task_id: randomUUID(), title: 'Nope' });
+  const heartbeat = await mcp(s.keys.builder, 'heartbeat', {});
+  const rest = await api.call(taskRoute.PATCH, 'PATCH', `/api/v1/tasks/${task}`, { id: task }, agentKey, { title: 'Over REST' });
+  const quiet = await settle(s.builder.id, before + 3);
+  check('narration: a refused write, a silent tool and a REST write leave no line', refused.ok === false && rest.status === 200 && quiet.length === before + 2,
+    { refused, heartbeat: heartbeat.ok, rest: rest.status, lines: quiet.map((r: Loose) => r.title) });
+
+  const personBefore = await s.q<{ n: number }>('SELECT count(*)::int AS n FROM pm.agent_activities WHERE agent_id = $1', [s.morgan.id]);
+  const byPerson = await mcp(personKey, 'update_task', { task_id: task, title: 'Edited by Morgan' });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const personAfter = await s.q<{ n: number }>('SELECT count(*)::int AS n FROM pm.agent_activities WHERE agent_id = $1', [s.morgan.id]);
+  check('narration: a person\'s write over MCP is never narrated', byPerson.ok === true && personAfter[0].n === personBefore[0].n, { byPerson, personBefore, personAfter });
+
+  const byAssistant = await mcp(assistantKey, 'update_task', { task_id: task, title: 'Edited by the assistant' });
+  const assistantLines = await settle(personal, 1);
+  check('narration: a personal assistant\'s write is narrated as its own', byAssistant.ok === true && assistantLines.length === 1
+    && assistantLines[0].title === 'Updated a task: Edited by the assistant' && assistantLines[0].project_id === s.apex, { byAssistant, assistantLines });
+
+  // A verdict repeated on the same commit answers the first review (201 again): one line.
+  const verdicts = () => s.q<Loose>("SELECT * FROM pm.agent_activities WHERE agent_id = $1 AND activity_type = 'review.verdict' AND reference_id = $2", [s.builder.id, task]);
+  const review = { task_id: task, verdict: 'approved', summary: 'Looks right.', pr_url: 'https://github.com/acme/shop/pull/9', head_sha: 'c'.repeat(40) };
+  const first = await mcp(agentKey, 'submit_task_review', review);
+  for (let i = 0; i < 40 && (await verdicts()).length < 1; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  const second = await mcp(agentKey, 'submit_task_review', review);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const verdictLines = await verdicts();
+  check('narration mcp: submit_task_review is one review.verdict line per commit, titled from the PR', first.ok === true && second.ok === true && verdictLines.length === 1
+    && verdictLines[0].title === 'Approved PR #9 (round 1)' && verdictLines[0].metadata?.task_title === 'Edited by the assistant' && verdictLines[0].project_id === s.apex,
+    { first, second, verdictLines });
+
+  // A narration that cannot be stored is dropped; the tool's answer stands.
+  await s.q(`CREATE FUNCTION pm.refuse_narration() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.activity_type = 'agent.write' THEN RAISE EXCEPTION 'narration refused'; END IF; RETURN NEW; END $$`);
+  await s.q('CREATE TRIGGER refuse_narration BEFORE INSERT ON pm.agent_activities FOR EACH ROW EXECUTE FUNCTION pm.refuse_narration()');
+  const logged = console.error;
+  console.error = () => undefined;
+  const despite = await mcp(agentKey, 'update_task', { task_id: task, title: 'Still saved' });
+  const stillQuiet = await settle(s.builder.id, before + 3);
+  console.error = logged;
+  await s.q('DROP TRIGGER refuse_narration ON pm.agent_activities');
+  await s.q('DROP FUNCTION pm.refuse_narration()');
+  check('narration: a line that fails to store never fails the tool', despite.ok === true && despite.data?.title === 'Still saved' && stillQuiet.length === before + 2,
+    { despite, lines: stillQuiet.length });
+}
+
 async function main() {
   const proxy = await startProxy();
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: proxy.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', APP_ENCRYPTION_KEY: 'e'.repeat(64), NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key' });
@@ -725,6 +885,9 @@ async function main() {
     await s.q("UPDATE pm.webhook_endpoints SET is_active = false WHERE id IN ($1, $2)", [builderHook, allHook]);
     await post(s.keys.builder, { activity_type: 'work.done', payload: { task_title: 'Paused' } });
     check('webhook: a paused endpoint gets nothing', (await eventsOf()).length === 3);
+
+    // --- Narration: one feed line per successful agent write over MCP -------------------------
+    await narrationChecks(s, db, { post, call });
 
     // --- Analytics (database functions and the model) ----------------------------------------
     await analyticsChecks(s, db);

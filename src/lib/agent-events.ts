@@ -323,6 +323,19 @@ export const AGENT_EVENT_SCHEMAS = {
     channel: z.enum(['email', 'meeting']).optional(),
   }),
 
+  // -- narration (composed by the server, never posted by an agent) --------
+  // One line per successful write an agent makes through an MCP tool, written
+  // after the answer (lib/mcp/narrate.ts). The tool's name, what it changed
+  // when the answer says, and the feed line. It proves the agent ran and moves
+  // nothing else: no task reference, so it never hides a block or counts as
+  // a touch on a task.
+  'agent.write': z.object({
+    tool: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+    entity_type: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/).optional(),
+    entity_id: z.string().uuid().optional(),
+    title: z.string().min(1).max(200),
+  }),
+
   // -- bookkeeping (hidden from the live-floor feed by default) ------------
   'billing.started': z.object({ ...taskRef, description: z.string().max(200).optional() }),
   'billing.paused': z.object({ ...taskRef }),
@@ -342,10 +355,10 @@ export function isAgentEventType(t: string): t is AgentEventType {
 /**
  * Events only the server composes (from the action that caused them), so the
  * activity endpoint and the MCP log_activity tool refuse them: an agent
- * claiming "I triaged that email" without triaging it would be a lie in the
- * feed.
+ * claiming "I triaged that email" or "I updated that task" without doing it
+ * would be a lie in the feed.
  */
-export const SERVER_EVENT_TYPES: AgentEventType[] = ['email.triaged'];
+export const SERVER_EVENT_TYPES: AgentEventType[] = ['email.triaged', 'agent.write'];
 
 export function isServerEvent(t: string): boolean {
   return (SERVER_EVENT_TYPES as string[]).includes(t);
@@ -622,6 +635,8 @@ export function formatEventTitle(type: AgentEventType, payload: Record<string, u
       };
       return `${p.urgent ? 'Urgent: t' : 'T'}riaged ${p.channel === 'meeting' ? 'meeting' : 'email'}: ${outcomes[String(p.outcome)] ?? String(p.outcome)}`;
     }
+    case 'agent.write':
+      return String(p.title ?? '').slice(0, 200);
     case 'billing.started':
       return p.description ? `Billing started: ${p.description}` : 'Billing started';
     case 'billing.paused':
@@ -665,6 +680,9 @@ export const EVENT_STATE: Record<AgentEventType, 'work' | 'done' | 'no_work' | '
   'queue.empty': 'no_work',
   blocked: 'blocked',
   'email.triaged': 'work',
+  // Proof the agent ran, never a mood: a write made while blocked (a comment
+  // on the task, a question) must not read as work resumed.
+  'agent.write': 'silent',
   'billing.started': 'work',
   'billing.resumed': 'work',
   'billing.paused': 'silent',

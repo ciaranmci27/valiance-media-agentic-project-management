@@ -8,6 +8,8 @@ import { toolDefinition } from './core';
 import { apiKeyAllows } from '@/lib/api/access';
 import { aiSetupGuide, INBOX_TOOLS, PM_ACTING_FOR_GUIDE, PM_GUIDE, PM_INBOX_GUIDE, PM_SETUP_GUIDE, SETUP_TOOLS } from './guide';
 import { routeHandler } from './handlers';
+import { narrateToolCall, type RouteRun } from './narrate';
+import { IDEMPOTENCY_REPLAYED_HEADER } from '@/lib/api/idempotency';
 import type { AgentProfile } from './profiles';
 import type { AgentProfileDefinition } from '@/lib/extensions/agent-profiles';
 import { GUIDE_CONTEXT_PATH, GUIDE_TOOL } from './tools';
@@ -78,7 +80,11 @@ export function refusal(status: number, code: string, message: string, details: 
  * own schema, and the route writes its audit row tagged via = mcp, exactly
  * as for REST.
  */
-export function routeCaller(caller: Pick<McpCaller, 'key' | 'origin' | 'actFor' | 'connection' | 'signal'>): CallRoute {
+export function routeCaller(
+  caller: Pick<McpCaller, 'key' | 'origin' | 'actFor' | 'connection' | 'signal'>,
+  /** Told about each route run, for narration: whether it wrote, and whether its answer was a replay. */
+  observe?: (run: RouteRun) => void,
+): CallRoute {
   return async ({ method, path, params = {}, query, body, idempotencyKey }) => {
     const handler = routeHandler(path, method);
     if (!handler) return { status: 500, envelope: { success: false, error: { code: 'INTERNAL_ERROR', message: `No handler for ${method} ${path}` } } };
@@ -101,6 +107,7 @@ export function routeCaller(caller: Pick<McpCaller, 'key' | 'origin' | 'actFor' 
       { params: Promise.resolve(params) },
     ));
     const envelope = (await response.json().catch(() => null)) as RouteEnvelope | null;
+    observe?.({ method, status: response.status, replayed: response.headers.get(IDEMPOTENCY_REPLAYED_HEADER) === 'true', data: envelope?.data });
     const retryAfter = Number(response.headers.get('Retry-After'));
     return { status: response.status, envelope, ...(response.status === 429 && retryAfter > 0 ? { retryAfter } : {}) };
   };
@@ -226,8 +233,17 @@ export function createPmServer(caller: McpCaller): Server {
           })),
         });
       } else {
-        result = await tool.run(parsed.data as Record<string, unknown>, call, { memberId: caller.member.id })
-          .then((outcome) => outcomeResult(outcome, tool.write))
+        const args = parsed.data as Record<string, unknown>;
+        // A write tool's routes are watched, so an agent's successful write
+        // gets its feed line once the answer is sent (lib/mcp/narrate.ts).
+        const runs: RouteRun[] = [];
+        const toolCall = tool.write ? routeCaller(caller, (run) => runs.push(run)) : call;
+        result = await tool.run(args, toolCall, { memberId: caller.member.id })
+          .then((outcome) => {
+            const answer = outcomeResult(outcome, tool.write);
+            if (tool.write) narrateToolCall({ caller, tool, args, outcome, ok: (answer.structuredContent as { ok?: unknown } | undefined)?.ok === true, runs });
+            return answer;
+          })
           .catch((failure: unknown) => {
             console.error(`[mcp] ${name}`, failure);
             return refusal(500, 'INTERNAL_ERROR', 'Something went wrong on the server.', { reason: 'internal' });

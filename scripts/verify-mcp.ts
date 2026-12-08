@@ -88,7 +88,9 @@ const MEMBER_ID_TARGETS = ['list_time_entries', 'list_api_keys', 'list_webhook_e
   // Who joins a shared inbox: the person added, never the caller (add_me_to_email_inbox adds the caller).
   'set_email_inbox_member',
   // Whose AI budget is set or read: the person or agent budgeted, never the caller.
-  'set_ai_budget', 'get_ai_budget_usage'];
+  'set_ai_budget', 'get_ai_budget_usage',
+  // Who joins a project: the member added, never the caller.
+  'add_project_member'];
 
 async function main() {
   // The catalog, before anything runs.
@@ -276,6 +278,220 @@ async function main() {
       respond = () => ({ status: 201, body: { success: true, data: { id: randomUUID(), verdict: 'approved', summary: 'Earlier words' } } });
       const sameVerdict = await call(owner, 'submit_task_review', { task_id: TASK, verdict: 'approved', summary: 'Good', pr_url: 'https://github.com/o/r/pull/1', head_sha: 'a'.repeat(40) });
       check('present: a repeat with the same verdict but other words is flagged too', sameVerdict.structuredContent?.data?.already_reviewed === true);
+
+      // ── Timer: worked_until on pause, update of notes only (A1) ──
+      respond = () => ({ status: 200, body: { success: true, data: { id: entry } } });
+      await call(agent, 'timer', { action: 'pause', project_id: PROJECT, entry_id: entry, worked_until: '2026-10-02T09:30:00+02:00' });
+      check('map: timer pause sends worked_until, as given, only when set', last()?.url.pathname === `/api/v1/projects/${PROJECT}/time-entries/${entry}/pause`
+        && JSON.stringify(last()?.body) === JSON.stringify({ worked_until: '2026-10-02T09:30:00+02:00' }), last()?.body);
+      let count = captured.length;
+      const localTime = await call(agent, 'timer', { action: 'pause', project_id: PROJECT, entry_id: entry, worked_until: '2026-10-02T09:30:00' });
+      check('args: worked_until without an offset is refused before any route', localTime.structuredContent?.status === 422 && captured.length === count, localTime.structuredContent);
+      for (const action of ['resume', 'stop', 'update']) {
+        const misplaced = await call(agent, 'timer', { action, project_id: PROJECT, entry_id: entry, worked_until: '2026-10-02T09:30:00Z', description: 'x' });
+        check(`args: worked_until on ${action} is refused (422)`, misplaced.structuredContent?.status === 422 && /worked_until/.test(JSON.stringify(misplaced.structuredContent?.error?.issues)) && captured.length === count, misplaced.structuredContent);
+      }
+      await call(agent, 'timer', { action: 'update', project_id: PROJECT, entry_id: entry, description: 'Checkout and docs', task_ids: [TASK] });
+      check('map: timer update PATCHes the entry with only description and task_ids', last()?.method === 'PATCH' && last()?.url.pathname === `/api/v1/projects/${PROJECT}/time-entries/${entry}`
+        && JSON.stringify(Object.keys(last()?.body as object).sort()) === JSON.stringify(['description', 'task_ids']), last()?.body);
+      await call(agent, 'timer', { action: 'update', project_id: PROJECT, entry_id: entry, task_ids: [] });
+      check('map: timer update with only task_ids sends only task_ids (an empty list clears the links)', JSON.stringify(last()?.body) === JSON.stringify({ task_ids: [] }), last()?.body);
+      count = captured.length;
+      for (const [label, extra] of [['work_type', { work_type: 'internal' }], ['start_time', { start_time: '2026-10-02T09:00:00Z' }], ['end_time', { end_time: '2026-10-02T09:00:00Z' }], ['nothing', {}]] as const) {
+        const refusedUpdate = await call(agent, 'timer', { action: 'update', project_id: PROJECT, entry_id: entry, ...(label === 'nothing' ? {} : { description: 'x' }), ...extra });
+        check(`args: timer update with ${label} is refused before any route (never times or work type)`, refusedUpdate.structuredContent?.status === 422 && captured.length === count, refusedUpdate.structuredContent);
+      }
+      const unknownField = await call(agent, 'timer', { action: 'update', project_id: PROJECT, entry_id: entry, segments: [] });
+      check('args: timer takes no segments', unknownField.structuredContent?.status === 422 && captured.length === count);
+
+      // ── Builder tools: start_task, hand_off_task, task_timer (A2) ──
+      check('per key: an agent with task and time rights sees the builder tools', ['start_task', 'hand_off_task', 'task_timer'].every((n) => agentTools.includes(n)), agentTools);
+      check('per key: people never see the builder tools', !['start_task', 'hand_off_task', 'task_timer'].some((n) => adminTools.includes(n) || ownerTools.includes(n)), [adminTools, ownerTools]);
+      const ready = (over: Payload = {}): Payload => ({
+        id: TASK, title: 'Checkout redesign', project_id: PROJECT, status: 'todo', ai_readiness: 'ai_ready', description: 'Build the new checkout.',
+        acceptance_criteria: [{ id: randomUUID(), criterion: 'Pays with a card', satisfied: false }], dependencies_met: true, blocked_by: [], assignee_ids: [AGENT], ...over,
+      });
+      let taskRow: Payload = ready();
+      let entries: Payload[] = [];
+      let claimStatus = 200;
+      let resumeEnd: string | null = null;
+      let taskComments: Payload[] = [];
+      respond = (c) => {
+        const path = c.url.pathname;
+        if (c.method === 'GET' && path === `/api/v1/tasks/${TASK}`) return { status: 200, body: { success: true, data: taskRow } };
+        if (path.endsWith('/claim')) return claimStatus === 200
+          ? { status: 200, body: { success: true, data: { ...taskRow, claim: { member_id: AGENT, expires_at: '2026-10-02T10:30:00Z' }, renewed: false } } }
+          : { status: claimStatus, body: { success: false, error: { code: 'CONFLICT', message: 'Held by Ada', details: { reason: 'claimed' } } } };
+        if (c.method === 'PATCH' && path === `/api/v1/tasks/${TASK}`) return { status: 200, body: { success: true, data: { ...taskRow, ...(c.body as Payload) } } };
+        if (c.method === 'GET' && path.endsWith('/comments')) {
+          const page = Number(c.url.searchParams.get('page') ?? 1);
+          const limit = Number(c.url.searchParams.get('limit') ?? 20);
+          return { status: 200, body: { success: true, data: taskComments.slice((page - 1) * limit, page * limit), meta: { page, limit, total: taskComments.length } } };
+        }
+        if (path.endsWith('/comments')) {
+          const posted = { id: `comment-${taskComments.length + 1}`, user_id: (c.body as Payload).user_id, text: (c.body as Payload).text };
+          taskComments.push(posted);
+          return { status: 201, body: { success: true, data: posted } };
+        }
+        if (c.method === 'GET' && path.endsWith('/time-entries')) return { status: 200, body: { success: true, data: entries, meta: { page: 1, limit: 100, total: entries.length, total_pages: 1 } } };
+        if (c.method === 'POST' && path.endsWith('/time-entries')) return { status: 201, body: { success: true, data: { id: 'new-entry', ...(c.body as Payload) } } };
+        if (path.endsWith('/resume')) return { status: 200, body: { success: true, data: { id: c.params.entryId, end_time: resumeEnd, segments: [] } } };
+        if (c.method === 'PATCH' && path.includes('/time-entries/')) return { status: 200, body: { success: true, data: { id: c.params.entryId, ...(c.body as Payload) } } };
+        return { status: 200, body: { success: true, data: { id: 'stand-in' } } };
+      };
+      const writesSince = (from: number) => captured.slice(from).filter((c) => c.method !== 'GET');
+
+      // start_task: the gate refuses before anything is written.
+      const gateCases: Array<[string, Payload, RegExp]> = [
+        ['needs_spec has its own words', { ai_readiness: 'needs_spec' }, /needs_spec, so its spec is not finished/],
+        ['no readiness is not ai_ready', { ai_readiness: null }, /not ai_ready/],
+        ['a blank description', { description: '   ' }, /no description/],
+        ['criteria without text', { acceptance_criteria: [{ criterion: '  ', satisfied: false }] }, /no acceptance criteria/],
+        ['an unfinished blocker', { dependencies_met: false, blocked_by: [{ id: 'b', title: 'Payments API', status: 'in_progress' }] }, /unfinished tasks block it \(Payments API\)/],
+        ['not an assignee', { assignee_ids: [ADMIN] }, /not assigned to you/],
+        ['in_review without a reason', { status: 'in_review' }, /in_review: work starts only from todo or in_progress/],
+      ];
+      for (const [label, over, words] of gateCases) {
+        taskRow = ready(over);
+        count = captured.length;
+        const gated = await call(agent, 'start_task', { task_id: TASK });
+        const problems = gated.structuredContent?.error?.problems as string[] | undefined;
+        check(`start_task: ${label} is 422 spec_gate_failed, nothing written`, gated.isError !== true && gated.structuredContent?.status === 422
+          && gated.structuredContent?.error?.reason === 'spec_gate_failed' && problems?.length === 1 && words.test(problems[0]) && writesSince(count).length === 0, gated.structuredContent);
+      }
+      taskRow = ready({ ai_readiness: 'human_only', description: '', assignee_ids: [] });
+      const many = await call(agent, 'start_task', { task_id: TASK });
+      check('start_task: every problem is listed at once', many.structuredContent?.error?.problems?.length === 3, many.structuredContent?.error);
+
+      taskRow = ready();
+      count = captured.length;
+      const started = await call(agent, 'start_task', { task_id: TASK, lease_minutes: 90, instance_id: 'w1' });
+      const startWrites = writesSince(count);
+      check('start_task: claims, then moves a todo task to in_progress', started.structuredContent?.ok === true && startWrites.length === 2
+        && startWrites[0].url.pathname === `/api/v1/tasks/${TASK}/claim` && JSON.stringify(startWrites[0].body) === JSON.stringify({ lease_minutes: 90, instance_id: 'w1' })
+        && startWrites[1].method === 'PATCH' && JSON.stringify(startWrites[1].body) === JSON.stringify({ status: 'in_progress' }), startWrites.map((c) => [c.method, c.url.pathname, c.body]));
+      check('start_task: answers the task, the claim and where it came from', started.structuredContent?.data?.task?.status === 'in_progress'
+        && started.structuredContent?.data?.claim?.member_id === AGENT && started.structuredContent?.data?.previous_status === 'todo' && started.structuredContent?.data?.reentry_reason === null, started.structuredContent?.data);
+      taskRow = ready({ status: 'in_progress' });
+      count = captured.length;
+      await call(agent, 'start_task', { task_id: TASK });
+      check('start_task: on a task already in_progress it only renews the claim', writesSince(count).length === 1 && writesSince(count)[0].url.pathname.endsWith('/claim'));
+      taskRow = ready({ status: 'in_review' });
+      count = captured.length;
+      const reentered = await call(agent, 'start_task', { task_id: TASK, reentry_reason: 'Ciaran asked for the card fix in chat' });
+      check('start_task: in_review re-enters work with a reason, and says why', reentered.structuredContent?.ok === true && writesSince(count).length === 2
+        && reentered.structuredContent?.data?.reentry_reason === 'Ciaran asked for the card fix in chat', reentered.structuredContent);
+      taskRow = ready();
+      claimStatus = 409;
+      count = captured.length;
+      const held = await call(agent, 'start_task', { task_id: TASK });
+      check('start_task: a claim someone else holds stops it before the status moves (409 passes through)', held.structuredContent?.status === 409 && writesSince(count).length === 1, held.structuredContent);
+      claimStatus = 200;
+
+      // hand_off_task: every criterion met, then the comment, then in_review.
+      taskRow = ready({ status: 'in_progress', acceptance_criteria: [{ criterion: 'Pays with a card', satisfied: true }, { criterion: 'Shows a receipt', satisfied: false }] });
+      count = captured.length;
+      const unmet = await call(agent, 'hand_off_task', { task_id: TASK, pr_url: 'https://github.com/o/r/pull/7' });
+      check('hand_off_task: an open criterion is 422 criteria_unmet naming it, nothing written', unmet.structuredContent?.status === 422 && unmet.structuredContent?.error?.reason === 'criteria_unmet'
+        && JSON.stringify(unmet.structuredContent?.error?.unmet) === JSON.stringify(['Shows a receipt']) && writesSince(count).length === 0, unmet.structuredContent);
+      taskRow = ready({ status: 'in_progress', acceptance_criteria: [] });
+      const none = await call(agent, 'hand_off_task', { task_id: TASK });
+      check('hand_off_task: no criteria at all is criteria_unmet too', none.structuredContent?.error?.reason === 'criteria_unmet' && /no acceptance criteria/.test(none.structuredContent?.error?.message) && writesSince(count).length === 0, none.structuredContent);
+      taskRow = ready({ status: 'todo', acceptance_criteria: [{ criterion: 'Pays with a card', satisfied: true }] });
+      const notStarted = await call(agent, 'hand_off_task', { task_id: TASK });
+      check('hand_off_task: a task not in_progress is 422 invalid_status', notStarted.structuredContent?.error?.reason === 'invalid_status' && notStarted.structuredContent?.error?.status === 'todo' && writesSince(count).length === 0, notStarted.structuredContent);
+      taskRow = ready({ status: 'in_progress', acceptance_criteria: [{ criterion: 'Pays with a card', satisfied: true }] });
+      const handed = await call(agent, 'hand_off_task', { task_id: TASK, pr_url: 'https://github.com/o/r/pull/7', note: 'Card and receipt done.' });
+      const handWrites = writesSince(count);
+      check('hand_off_task: comments with the PR link and note as you, then moves to in_review', handed.structuredContent?.ok === true && handWrites.length === 2
+        && handWrites[0].url.pathname === `/api/v1/tasks/${TASK}/comments` && (handWrites[0].body as Payload).user_id === AGENT
+        && (handWrites[0].body as Payload).text === 'Ready for review.\nPR: https://github.com/o/r/pull/7\n\nCard and receipt done.'
+        && handWrites[1].method === 'PATCH' && JSON.stringify(handWrites[1].body) === JSON.stringify({ status: 'in_review' }), handWrites.map((c) => [c.method, c.url.pathname, c.body]));
+      const handKey = handWrites[0]?.headers.get('idempotency-key');
+      const handText = 'Ready for review.\nPR: https://github.com/o/r/pull/7\n\nCard and receipt done.';
+      // The comment already on the task (an earlier run, or a held one the server posted on approval),
+      // past the first page of comments: a rerun finds it and only moves the task.
+      taskComments = [
+        ...Array.from({ length: 105 }, (_, i) => ({ id: `note-${i}`, user_id: ADMIN, text: `${i}: note` })),
+        { id: 'approved-comment', user_id: AGENT, text: handText },
+      ];
+      count = captured.length;
+      const rerunFound = await call(agent, 'hand_off_task', { task_id: TASK, pr_url: 'https://github.com/o/r/pull/7', note: 'Card and receipt done.' });
+      check('hand_off_task: a rerun finds its comment on any page and only moves the task', rerunFound.structuredContent?.ok === true && writesSince(count).length === 1
+        && writesSince(count)[0].method === 'PATCH' && rerunFound.structuredContent?.data?.comment?.id === 'approved-comment', [writesSince(count).map((c) => [c.method, c.url.pathname]), rerunFound.structuredContent]);
+      taskComments = [{ id: 'theirs', user_id: ADMIN, text: handText }];
+      count = captured.length;
+      await call(agent, 'hand_off_task', { task_id: TASK, pr_url: 'https://github.com/o/r/pull/7', note: 'Card and receipt done.' });
+      check('hand_off_task: the same words from someone else are not its comment, and the post keeps its Idempotency-Key', !!handKey
+        && writesSince(count)[0]?.method === 'POST' && writesSince(count)[0]?.headers.get('idempotency-key') === handKey, handKey);
+      count = captured.length;
+      await call(agent, 'hand_off_task', { task_id: TASK, pr_url: 'https://github.com/o/r/pull/8' });
+      check('hand_off_task: other words are another comment (another key)', writesSince(count)[0]?.method === 'POST' && writesSince(count)[0]?.headers.get('idempotency-key') !== handKey);
+
+      // task_timer start: the gate, then the day's entry.
+      taskRow = ready({ status: 'todo' });
+      count = captured.length;
+      const notInProgress = await call(agent, 'task_timer', { action: 'start', task_id: TASK });
+      check('task_timer: start on a task not in_progress is spec_gate_failed, nothing written', notInProgress.structuredContent?.error?.reason === 'spec_gate_failed'
+        && /timer runs only on a task in_progress/.test(notInProgress.structuredContent?.error?.problems?.[0]) && writesSince(count).length === 0, notInProgress.structuredContent);
+      taskRow = ready({ status: 'in_progress', assignee_ids: [] });
+      const notMine = await call(agent, 'task_timer', { action: 'start', task_id: TASK });
+      check('task_timer: start runs the spec gate too', notMine.structuredContent?.error?.reason === 'spec_gate_failed' && writesSince(count).length === 0, notMine.structuredContent);
+      taskRow = ready({ status: 'in_progress' });
+      entries = [];
+      count = captured.length;
+      const fresh = await call(agent, 'task_timer', { action: 'start', task_id: TASK });
+      const freshWrites = writesSince(count);
+      const listCall = captured.slice(count).find((c) => c.method === 'GET' && c.url.pathname.endsWith('/time-entries'));
+      check('task_timer: with no open entry it makes one, as you, linked to the task, with no work type or times', fresh.structuredContent?.data?.joined === false && freshWrites.length === 1
+        && freshWrites[0].url.pathname === `/api/v1/projects/${PROJECT}/time-entries`
+        && JSON.stringify(freshWrites[0].body) === JSON.stringify({ member_id: AGENT, description: 'Work on: Checkout redesign', task_ids: [TASK] }), freshWrites.map((c) => c.body));
+      check('task_timer: it looks for your own open entries on the task\'s project', listCall?.url.searchParams.get('member_id') === AGENT && listCall?.url.searchParams.get('running') === 'true', listCall?.url.search);
+      const OTHER_TASK = randomUUID();
+      entries = [
+        { id: 'copy-entry', member_id: AGENT, instance_id: 'w2', end_time: null, segments: [{ start: '2026-10-02T08:00:00Z', end: null }], task_ids: [] },
+        { id: 'day-entry', member_id: AGENT, instance_id: null, end_time: null, segments: [{ start: '2026-10-02T08:00:00Z', end: '2026-10-02T09:00:00Z' }], task_ids: [OTHER_TASK] },
+      ];
+      resumeEnd = null;
+      count = captured.length;
+      const joined = await call(agent, 'task_timer', { action: 'start', task_id: TASK, description: 'ignored on a join' });
+      const joinWrites = writesSince(count);
+      check('task_timer: your paused entry for the day is resumed and the task added to its links (not another copy\'s entry)', joined.structuredContent?.data?.joined === true
+        && joined.structuredContent?.data?.resumed === true && joinWrites.length === 2 && joinWrites[0].url.pathname.endsWith('/day-entry/resume')
+        && joinWrites[1].method === 'PATCH' && joinWrites[1].url.pathname.endsWith('/time-entries/day-entry') && JSON.stringify(joinWrites[1].body) === JSON.stringify({ task_ids: [OTHER_TASK, TASK] }),
+      joinWrites.map((c) => [c.method, c.url.pathname, c.body]));
+      entries = [{ id: 'day-entry', member_id: AGENT, instance_id: null, end_time: null, segments: [{ start: '2026-10-02T08:00:00Z', end: null }], task_ids: [OTHER_TASK, TASK] }];
+      count = captured.length;
+      const already = await call(agent, 'task_timer', { action: 'start', task_id: TASK });
+      check('task_timer: a running entry that already names the task changes nothing', already.structuredContent?.data?.joined === true && already.structuredContent?.data?.task_linked === false
+        && already.structuredContent?.data?.entry?.id === 'day-entry' && writesSince(count).length === 0, already.structuredContent);
+      entries = [{ id: 'old-entry', member_id: AGENT, instance_id: 'w1', end_time: null, segments: [{ start: '2026-10-01T08:00:00Z', end: '2026-10-01T17:00:00Z' }], task_ids: [] }];
+      resumeEnd = '2026-10-01T17:00:00Z';
+      count = captured.length;
+      const nextDay = await call(agent, 'task_timer', { action: 'start', task_id: TASK, instance_id: 'w1' });
+      const nextWrites = writesSince(count);
+      check('task_timer: an entry paused on an earlier day is closed by the resume, and today\'s is made for the same copy', nextDay.structuredContent?.data?.closed_entry_id === 'old-entry'
+        && nextDay.structuredContent?.data?.joined === false && nextWrites.length === 2 && nextWrites[1].method === 'POST' && (nextWrites[1].body as Payload).instance_id === 'w1'
+        && captured.slice(count).find((c) => c.method === 'GET' && c.url.pathname.endsWith('/time-entries'))?.url.searchParams.get('instance_id') === 'w1', nextWrites.map((c) => [c.method, c.url.pathname, c.body]));
+      resumeEnd = null;
+      await call(agent, 'task_timer', { action: 'pause', project_id: PROJECT, entry_id: entry, worked_until: '2026-10-02T09:30:00Z' });
+      check('task_timer: pause takes worked_until as timer does', last()?.url.pathname.endsWith(`/${entry}/pause`) && (last()?.body as Payload)?.worked_until === '2026-10-02T09:30:00Z', last()?.body);
+      await call(agent, 'task_timer', { action: 'update', project_id: PROJECT, entry_id: entry, description: 'Checkout' });
+      check('task_timer: update changes only the description', last()?.method === 'PATCH' && JSON.stringify(last()?.body) === JSON.stringify({ description: 'Checkout' }), last()?.body);
+      count = captured.length;
+      for (const [label, args] of [
+        ['log is not an action', { action: 'log', project_id: PROJECT }],
+        ['start needs task_id', { action: 'start' }],
+        ['start takes no project_id', { action: 'start', task_id: TASK, project_id: PROJECT }],
+        ['pause needs entry_id', { action: 'pause', project_id: PROJECT }],
+        ['stop takes no description', { action: 'stop', project_id: PROJECT, entry_id: entry, description: 'x' }],
+        ['update takes no work_type', { action: 'update', project_id: PROJECT, entry_id: entry, description: 'x', work_type: 'internal' }],
+        ['worked_until is for pause only', { action: 'resume', project_id: PROJECT, entry_id: entry, worked_until: '2026-10-02T09:30:00Z' }],
+      ] as const) {
+        const refusedArgs = await call(agent, 'task_timer', args as Record<string, unknown>);
+        check(`task_timer args: ${label} (422 before any route)`, refusedArgs.structuredContent?.status === 422 && captured.length === count, refusedArgs.structuredContent);
+      }
+      taskRow = ready({ status: 'todo' });
 
       respond = () => ({ status: 201, body: { success: true, data: { id: randomUUID() } } });
       const event = await call(agent, 'log_activity', { activity_type: 'work.claimed', payload: { task_id: TASK, task_title: 'Ship MCP' }, project_id: PROJECT });

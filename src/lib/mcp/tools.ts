@@ -23,6 +23,8 @@ import { FEED_PERMISSIONS, FEED_RETENTION_DAYS, FEED_TYPES, LONG_POLL } from '@/
 import { idempotencyKeyInput, routeTool, type PmTool } from './core';
 import { avatarUrlSchema } from '@/lib/schemas/profile';
 import { PARITY_TOOLS } from './parity';
+import { AGENT_WORK_TOOLS } from './agent-work';
+import { entryActionIssues, runEntryAction, workedUntilInput } from './agent-work/builder';
 
 /**
  * The PM MCP server's tools: a curated set over the v1 API (it has no
@@ -1353,27 +1355,33 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Start, pause, resume or stop your timer on a project.',
     progressLabel: 'Running the timer',
     detail:
-      'start opens a live timer (one per project at a time, per copy of you when you send instance_id, so copies working in parallel each keep their own; instance_id is for agents only, 422 for a person; a new copy past your copies at once, on start or resume, is 409 copies_limit_reached); pause, resume and stop need its entry_id; log records a finished block with start_time and end_time. A resume after a pause that crossed into another day closes the entry instead: check finalized in the answer.',
+      'start opens a live timer (one per project at a time, per copy of you when you send instance_id, so copies working in parallel each keep their own; instance_id is for agents only, 422 for a person; a new copy past your copies at once, on start or resume, is 409 copies_limit_reached); pause, resume, stop and update need its entry_id; log records a finished block with start_time and end_time. pause takes worked_until when you really stopped earlier than now (after a cut-off): it must fall inside the running segment and not in the future, so it only ever shortens billed time. update changes only description and task_ids (task_ids replaces the list), never times or work type. A resume after a pause that crossed into another day closes the entry instead: check finalized in the answer.',
     input: z.object({
-      action: z.enum(['start', 'pause', 'resume', 'stop', 'log']),
+      action: z.enum(['start', 'pause', 'resume', 'stop', 'update', 'log']),
       project_id: id('project_id'),
-      entry_id: id('entry_id').optional().describe('pause, resume and stop'),
-      description: z.string().max(2000).optional().describe('start and log'),
+      entry_id: id('entry_id').optional().describe('pause, resume, stop and update'),
+      worked_until: workedUntilInput.optional(),
+      description: z.string().max(2000).optional().describe('start, log and update'),
       work_type: z.enum(['client', 'internal']).optional().describe('start and log; default client'),
-      task_ids: z.array(id('task_ids')).max(20).optional().describe('start and log'),
+      task_ids: z.array(id('task_ids')).max(20).optional().describe('start, log and update (update replaces the list)'),
       start_time: z.string().min(1).optional().describe('log only: ISO time'),
       end_time: z.string().min(1).optional().describe('log only: ISO time'),
       timezone: z.string().min(1).max(100).optional().describe('log only: zone for times without an offset'),
       instance_id: z.string().min(1).max(100).optional().describe('Which copy of you, when you run several at once (your instance_id); start and log'),
     }).strict().superRefine((args, ctx) => {
-      const needsEntry = args.action === 'pause' || args.action === 'resume' || args.action === 'stop';
+      const needsEntry = args.action === 'pause' || args.action === 'resume' || args.action === 'stop' || args.action === 'update';
       if (needsEntry && !args.entry_id) ctx.addIssue({ code: 'custom', path: ['entry_id'], message: `${args.action} needs entry_id` });
       if (!needsEntry && args.entry_id) ctx.addIssue({ code: 'custom', path: ['entry_id'], message: `${args.action} takes no entry_id` });
       const timed = args.start_time !== undefined || args.end_time !== undefined || args.timezone !== undefined;
       if (args.action === 'log' && (!args.start_time || !args.end_time)) ctx.addIssue({ code: 'custom', path: ['start_time'], message: 'log needs start_time and end_time' });
       if (args.action !== 'log' && timed) ctx.addIssue({ code: 'custom', path: ['start_time'], message: 'start_time, end_time and timezone are for log only' });
-      const details = args.description !== undefined || args.work_type !== undefined || args.task_ids !== undefined || args.instance_id !== undefined;
-      if (needsEntry && details) ctx.addIssue({ code: 'custom', path: ['description'], message: `${args.action} takes only project_id and entry_id` });
+      if (args.action === 'update') {
+        // Only the notes: times and work type are billed hours.
+        if (args.work_type !== undefined || args.instance_id !== undefined) ctx.addIssue({ code: 'custom', path: ['work_type'], message: 'update changes only description and task_ids' });
+      } else if (needsEntry && (args.description !== undefined || args.work_type !== undefined || args.task_ids !== undefined || args.instance_id !== undefined)) {
+        ctx.addIssue({ code: 'custom', path: ['description'], message: `${args.action} takes only project_id and entry_id${args.action === 'pause' ? ' (and worked_until)' : ''}` });
+      }
+      entryActionIssues(args, ctx);
     }),
     permission: ['time.manage_own', 'time.manage_all'],
     routes: [
@@ -1381,15 +1389,19 @@ export const PM_TOOLS: PmTool[] = [
       { method: 'POST', path: '/api/v1/projects/{id}/time-entries/{entryId}/pause' },
       { method: 'POST', path: '/api/v1/projects/{id}/time-entries/{entryId}/resume' },
       { method: 'POST', path: '/api/v1/projects/{id}/time-entries/{entryId}/stop' },
+      { method: 'PATCH', path: '/api/v1/projects/{id}/time-entries/{entryId}' },
     ],
     write: true,
     destructive: false,
     idempotent: false,
     run: async (args, call, context) => {
-      const { action, project_id, entry_id, ...rest } = args as {
-        action: 'start' | 'pause' | 'resume' | 'stop' | 'log';
+      const { action, project_id, entry_id, worked_until, ...rest } = args as {
+        action: 'start' | 'pause' | 'resume' | 'stop' | 'update' | 'log';
         project_id: string;
         entry_id?: string;
+        worked_until?: string;
+        description?: string;
+        task_ids?: string[];
       } & Record<string, unknown>;
       if (action === 'start' || action === 'log') {
         // The route requires member_id and uses the key's own member unless
@@ -1404,19 +1416,7 @@ export const PM_TOOLS: PmTool[] = [
           }),
         };
       }
-      const result = await call({
-        method: 'POST',
-        path: `/api/v1/projects/{id}/time-entries/{entryId}/${action}`,
-        params: { id: project_id, entryId: entry_id as string },
-      });
-      return {
-        kind: 'route',
-        result,
-        present: (data) => {
-          const row = data as { end_time?: string | null } | null;
-          return action === 'resume' && row?.end_time ? { ...row, finalized: true } : data;
-        },
-      };
+      return runEntryAction(action, { project_id, entry_id: entry_id as string, worked_until, description: rest.description, task_ids: rest.task_ids }, call);
     },
   },
 
@@ -3651,4 +3651,6 @@ export const PM_TOOLS: PmTool[] = [
   }),
   // The API and MCP parity tools (2026-11-27), grouped by area: parity/*.ts.
   ...PARITY_TOOLS,
+  // Fleet role work tools with their rules on the server: agent-work/*.ts.
+  ...AGENT_WORK_TOOLS,
 ];

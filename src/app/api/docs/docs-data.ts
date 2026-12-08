@@ -865,7 +865,7 @@ export const endpoints: EndpointDoc[] = [
       { name: 'entryId', type: 'uuid', required: true, description: 'Time entry ID (must be unfinalized — end_time is null)' },
     ],
   },
-  { method: 'POST', path: '/api/v1/projects/:id/time-entries/:entryId/pause', description: 'Pause a running timer. Closes the current open segment with an end timestamp at now, leaving end_time null so the timer stays unfinalized. Fails if the timer is already paused or finalized. Paused timers whose last segment ended on a previous calendar day are auto-finalized on next resume attempt.', group: 'Time Entries',
+  { method: 'POST', path: '/api/v1/projects/:id/time-entries/:entryId/pause', description: 'Pause a running timer. Closes the current open segment with an end timestamp at now, leaving end_time null so the timer stays unfinalized. Fails if the timer is already paused or finalized. Paused timers whose last segment ended on a previous calendar day are auto-finalized on next resume attempt. Optional body worked_until (ISO time; read as UTC without an offset) ends the segment when the work really stopped instead of now: later than the running segment\'s start and not in the future, so a pause only ever shortens billed time (400 otherwise). MCP: timer pause with worked_until (an offset required).', group: 'Time Entries',
     params: [
       { name: 'id', type: 'uuid', required: true, description: 'Project ID' },
       { name: 'entryId', type: 'uuid', required: true, description: 'Time entry ID (must be a running timer — end_time null and last segment open)' },
@@ -925,6 +925,12 @@ export const endpoints: EndpointDoc[] = [
   },
   { method: 'GET', path: '/api/v1/tasks/:id/brief', description: 'Everything an agent needs to start work on a task, in one call: task (as GET /tasks/:id, without comments, long description cut with description_truncated), project (name, status, description, repo_path, branches, member_ids; needs projects.read), project_context ({ entries, total, truncated }: the active context entries, each cut at 2,000 characters and about 12,000 in all; needs project_context.read), initiative (the body of work the task belongs to: id, name, description cut at 2,000 characters, status, health, owner, dates and brief, its pinned brief entries (needs project_context.read); null when it has none or that initiative is in Trash; the task\'s goal stays task.project_goal_id), comments ({ recent: the newest 10, total }), files (as GET /tasks/:id/files, up to 50; needs files.read), blockers ({ blocked_by, dependencies_met }), open_question, claim, latest_run (as GET /tasks/:id), rules (the caller\'s own: is_agent, self_assign, close_policy, create_policy, escalate_to { id, name }) and omitted (parts left out because the key cannot read them, each with the permission it needs). A brief still over about 36,000 characters is cut further, oldest comments first, then files, subtasks, criteria and descriptions; cut_to_fit names each step and the part carries a note. Same access as GET /tasks/:id.', group: 'Tasks',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Task ID' }],
+  },
+  { method: 'GET', path: '/api/v1/tasks/review-targets', description: 'Work waiting for the key\'s member to review: in_review, ai_ready tasks whose latest review is not approved and that the member is not assigned to, oldest first. Each: task_id, title, project_id, pr_url (first PR link in the newest comment with one), acceptance_criteria, latest_review. meta.total is how many wait. MCP: list_review_targets.', group: 'Tasks',
+    queryParams: [
+      { name: 'project_id', type: 'uuid', description: 'Only this project (one the key can open)' },
+      { name: 'limit', type: 'number', description: '1 to 100, default 25' },
+    ],
   },
   { method: 'GET', path: '/api/v1/tasks/:id/reviews', description: 'A task\'s review verdicts, newest first, paginated: id, round, verdict, summary, pr_url and head_sha (both null on a review of work without a pull request), reviewer_member_id and created_at. GET /tasks/:id carries the newest as latest_review.', group: 'Tasks',
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Task ID' }],

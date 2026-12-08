@@ -4,7 +4,7 @@ import { success } from '@/lib/api/response';
 import { recordBudgetChange } from '@/lib/api/budget-change';
 import type { BudgetType } from '@/lib/project-budget-history';
 import { updateProjectSchema } from '@/lib/schemas';
-import { forbidden, notFound } from '@/lib/api/errors';
+import { badRequest, forbidden, notFound } from '@/lib/api/errors';
 import { patchProject } from '@/lib/supabase/queries';
 import { logAudit } from '@/lib/api/audit';
 import { trashForApi } from '@/lib/api/trash';
@@ -49,6 +49,15 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   const { member_ids, ...updates } = body as any;
   if (member_ids !== undefined && !apiKeyAllows(access, scopes, 'project_members.manage')) {
     throw forbidden('Assigning project members requires the project_members.manage API scope');
+  }
+  // An unknown person is the request's fault (400), not a server error.
+  if (Array.isArray(member_ids) && member_ids.length > 0) {
+    const wanted = [...new Set(member_ids as string[])];
+    const { data: known, error: knownError } = await supabase.from('team_members').select('id').in('id', wanted);
+    if (knownError) throw knownError;
+    const found = new Set((known ?? []).map((row: { id: string }) => row.id));
+    const missing = wanted.filter((mid) => !found.has(mid));
+    if (missing.length > 0) throw badRequest('member_ids names people who are not on the team', { missing });
   }
   const ignored: { field: string; needs: string }[] = [];
   const leaveAlone = (fields: string[], needs: string) => {

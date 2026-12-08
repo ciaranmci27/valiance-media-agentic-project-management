@@ -92,6 +92,7 @@ Context beyond the project
 
 Notifications and events
 - notify_owner reaches the owner with news. Pass the entity_id of what it is about so a repeat does not pile up unread. For a question you need answered, use ask_human.
+- Each change you make through a tool lands on the activity feed by itself, one line written by the server after the answer (hand_off_task as work.handoff, record_verdict as review.verdict, the timer tools as billing events, most others as agent.write). Do not log_activity it again; agent.write is the server's and log_activity refuses it.
 - log_activity takes typed events; the feed line is written from the payload. Check its description for each event's payload.
 - For anything the typed events do not cover, log note, or your own custom.<namespace>.<name>, with a plain title (at most 200 characters) as the feed line. They never change your status or the analytics.
 

@@ -20,6 +20,8 @@
  *   autonomous, agents never; requesting full autonomy asks each holder
  *   once and the first approve sets it; the Trust more hint at 5 approvals,
  *   not 4, and Not now hides it.
+ * - hand_off_task at ask_all: once its held comment is approved, a rerun
+ *   finds that comment and goes on to the move, never the stored 202.
  * - get_my_status says autonomy; MCP tools carry their risk class.
  *
  *   npm run -s test:agent-autonomy
@@ -341,6 +343,7 @@ async function main() {
     const wsDismiss = await import('../src/app/api/workspace/agents/[id]/autonomy/hint/dismiss/route');
     const wsAnswer = await import('../src/app/api/workspace/questions/[id]/answer/route');
     const { PM_TOOLS } = await import('../src/lib/mcp/tools');
+    const { outcomeResult, routeCaller } = await import('../src/lib/mcp/server');
     const { PARITY_TOOLS } = await import('../src/lib/mcp/parity');
     const { toolDefinition, toolRisk } = await import('../src/lib/mcp/core');
     const { getServiceClient } = await import('../src/lib/api/supabase-service');
@@ -574,6 +577,37 @@ async function main() {
     check('hint: 4 approvals show no hint, 5 do', four.body?.data?.hint === null && five.body?.data?.hint?.next_level === 'ask_risky' && five.body?.data?.hint?.approved === 5, [four.body?.data?.hint, five.body?.data?.hint]);
     const dismissed = await session(wsDismiss.POST, 'POST', `/api/workspace/agents/${aria}/autonomy/hint/dismiss`, undefined, { id: aria });
     check('hint: Not now hides it', dismissed.status === 200 && dismissed.body?.data?.hint === null, dismissed.body?.data);
+
+    // ── hand_off_task at ask_all: the approved comment is found, never replayed as held ──
+    await level('ask_all');
+    const handTask = await newTask('Checkout');
+    await q("UPDATE pm.tasks SET status = 'in_progress' WHERE id = $1", [handTask]);
+    await q('INSERT INTO pm.task_acceptance_criteria (task_id, criterion, sort_order, satisfied) VALUES ($1, $2, 0, true)', [handTask, 'Checkout works']);
+    const handOff = async () => {
+      const tool = PM_TOOLS.find((t) => t.name === 'hand_off_task');
+      if (!tool) throw new Error('no tool hand_off_task');
+      const args = tool.input.parse({ task_id: handTask, pr_url: 'https://github.com/o/r/pull/7', note: 'Checkout is done.' }) as Record<string, unknown>;
+      return outcomeResult(await tool.run(args, routeCaller({ key: keys.aria, origin: APP }), { memberId: aria }), true).structuredContent as Loose;
+    };
+    const handState = async () => ({
+      status: (await q('SELECT status FROM pm.tasks WHERE id = $1', [handTask]))[0].status,
+      comments: (await q("SELECT text FROM pm.task_comments WHERE task_id = $1 AND text LIKE 'Ready for review.%'", [handTask])).length,
+    });
+    const heldHand = await handOff();
+    const afterHeld = await handState();
+    check('hand_off_task: at ask_all its comment is held (202 at step comment), nothing posted, still in_progress', heldHand?.data?.status === 'awaiting_approval'
+      && heldHand?.data?.step === 'comment' && afterHeld.comments === 0 && afterHeld.status === 'in_progress', { heldHand, afterHeld });
+    const approvedHand = await answer(LOGINS.ana, heldHand?.data?.approval_id, 'approve');
+    check('hand_off_task: the held comment is posted once approved', approvedHand.status === 200 && approvedHand.body?.data?.performed?.status === 'done'
+      && (await handState()).comments === 1, approvedHand.body);
+    const rerunHand = await handOff();
+    const afterRerun = await handState();
+    check('hand_off_task: the rerun finds the posted comment and asks for the move to in_review, not the comment again', rerunHand?.data?.status === 'awaiting_approval'
+      && rerunHand?.data?.step === 'move_to_in_review' && rerunHand?.data?.approval_id !== heldHand?.data?.approval_id && afterRerun.comments === 1, { rerunHand, afterRerun });
+    const approvedMove = await answer(LOGINS.ana, rerunHand?.data?.approval_id, 'approve');
+    const handed = await handState();
+    check('hand_off_task: once the move is approved the task is in_review with exactly one hand-off comment', approvedMove.status === 200
+      && approvedMove.body?.data?.performed?.status === 'done' && handed.status === 'in_review' && handed.comments === 1, { body: approvedMove.body, handed });
 
     // ── A database before the migration: no gate ──
     await q('ALTER TABLE pm.team_members RENAME COLUMN autonomy TO autonomy_later');

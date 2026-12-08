@@ -9,6 +9,24 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.110 (2026-12-08)
+
+### Added
+
+- MCP tools that carry a fleet role's rules on the server:
+  - `start_task` refuses work without a spec (ai_ready, a description, at least one criterion, dependencies met, the caller assigned) and lists every problem before anything is written. It then claims the task and moves it to in_progress.
+  - `hand_off_task` needs in_progress and every criterion satisfied, posts the hand-off comment, then moves the task to in_review. It is safe to call again.
+  - `task_timer` starts, pauses, resumes, stops or updates the caller's timer. Start joins the day's open entry on the task's project instead of making a second one.
+  - `list_review_targets` (and `GET /api/v1/tasks/review-targets`) lists the work waiting for the caller's review in one request.
+  - `record_verdict` records a review in one ordered call: the comment, one criterion per finding, the move back to in_progress, then the review row. It is safe to call again.
+  - `add_project_member` adds one person to a project without replacing the others.
+- `timer` pause takes `worked_until`, the time the work really stopped (it only ever shortens billed time). A new `update` action changes only an entry's description and task links.
+- Every successful agent write over MCP adds one line to the activity feed by itself (`agent.write`, or the typed hand-off, verdict and timer events). People's writes and REST writes are not narrated.
+
+### Changed
+
+- `PATCH /api/v1/projects/{id}` answers 400 instead of 500 when `member_ids` names someone who is not on the team.
+
 ## 2.0.109 (2026-12-08)
 
 ### Added

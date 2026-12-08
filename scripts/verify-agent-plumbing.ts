@@ -17,6 +17,14 @@
  *   blockers, open question, claim, rules), its bounds (long text cut,
  *   context truncated, under the MCP cap), parts a key cannot read listed in
  *   omitted, and the same access as reading the task (scope, Trash, missing).
+ * - Review targets (GET /api/v1/tasks/review-targets, list_review_targets):
+ *   in_review and ai_ready work whose latest review is not approved, never
+ *   the caller's own, in reach and live, with the newest PR link.
+ * - record_verdict, in order: an assignee is refused and findings are checked
+ *   before anything is written; a commit with a verdict writes nothing,
+ *   except that a rejected commit handed off again goes back to in_progress; the
+ *   marker comment (found on any page) and criteria are never doubled; a
+ *   failed flip writes no row and a rerun finishes.
  * - The migration on the schema before it matches schema.sql and runs twice.
  *
  *   npm run -s test:agent-plumbing
@@ -499,6 +507,143 @@ async function main() {
     check('MCP: get_task_brief reads the brief under the cap', mcpBrief?.ok === true && mcpBrief.data?.task?.id === work && mcpBrief.data?.rules?.close_policy === 'review', mcpBrief?.error ?? Object.keys(mcpBrief?.data ?? {}));
     const { PM_GUIDE } = await import('../src/lib/mcp/guide');
     check('guide: tells agents to start a task with get_task_brief', /Start every task with get_task_brief/.test(PM_GUIDE) && /idempotency_key/.test(PM_GUIDE) && /heartbeat/.test(PM_GUIDE));
+
+    // --- Review targets and record_verdict --------------------------------------------------------
+    const targetsRoute = await import('../src/app/api/v1/tasks/review-targets/route');
+    const reviewer = (await s.q<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Reviewer', 'reviewer@example.com', 'agent') RETURNING id"))[0].id;
+    await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [s.apex, reviewer]);
+    const reviewerScopes = ['tasks.read', 'tasks.manage_all', 'projects.read'];
+    const reviewerKey = `pk_live_${randomUUID().replace(/-/g, '')}`;
+    await s.q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions)
+      VALUES ('Key', 'pk_live', $1, $2, $3, 'scoped')`, [createHash('sha256').update(reviewerKey).digest('hex'), reviewer, reviewerScopes]);
+    await s.q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+      SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [reviewer, reviewerScopes]);
+    const PR = 'https://github.com/acme/shop/pull/7';
+    const sha = (c: string) => c.repeat(40);
+    const inReview = { status: 'in_review', ai_readiness: 'ai_ready' };
+    const ready = await s.task(s.apex, 'Fix the cart total', [s.builder], inReview);
+    await s.q("INSERT INTO pm.task_acceptance_criteria (task_id, criterion, satisfied, sort_order) VALUES ($1, 'Totals  match the CART', true, 0)", [ready]);
+    await s.q('INSERT INTO pm.task_comments (task_id, user_id, text, created_at) VALUES ($1, $2, $3, now() - interval \'2 hours\'), ($1, $2, $4, now() - interval \'1 hour\')',
+      [ready, s.builder, 'Opened https://github.com/acme/shop/pull/6', `Replaced it: ${PR} (the first was wrong)`]);
+    const ownWork = await s.task(s.apex, 'Reviewer built this', [reviewer], inReview);
+    await s.task(s.apex, 'Needs a spec', [s.builder], { status: 'in_review', ai_readiness: 'needs_spec' });
+    const approvedTask = await s.task(s.apex, 'Already approved', [s.builder], inReview);
+    await s.q("INSERT INTO pm.task_reviews (task_id, round, verdict, summary, pr_url, head_sha, created_at) VALUES ($1, 1, 'approved', 'Good', $2, $3, now())", [approvedTask, PR, sha('a')]);
+    await s.task(s.apex, 'Still building', [s.builder], { status: 'in_progress', ai_readiness: 'ai_ready' });
+    await s.task(s.queue, 'Out of reach', [s.pat], inReview);
+    const reopened = await s.task(s.apex, 'Approved, then not', [s.builder], inReview);
+    await s.q(`INSERT INTO pm.task_reviews (task_id, round, verdict, summary, pr_url, head_sha, created_at) VALUES
+      ($1, 1, 'approved', 'Fine', $2, $3, now() - interval '2 hours'), ($1, 2, 'changes_requested', 'Not fine', $2, $4, now() - interval '1 hour')`, [reopened, PR, sha('b'), sha('c')]);
+    await s.q('INSERT INTO pm.task_comments (task_id, user_id, text) VALUES ($1, $2, $3)', [reopened, s.builder, `PR: ${PR}`]);
+    const binnedTarget = await s.task(s.apex, 'In Trash', [s.builder], inReview);
+    await s.q('UPDATE pm.tasks SET deleted_at = now() WHERE id = $1', [binnedTarget]);
+
+    const targets = (query: string, apiKey = reviewerKey) => call(targetsRoute.GET, 'GET', `/api/v1/tasks/review-targets${query}`, {}, apiKey);
+    const listed = await targets('');
+    const listedIds = (listed.body.data ?? []).map((t: Loose) => t.task_id);
+    check('review targets: in_review, ai_ready, not approved, not the caller\'s own, in reach and live', listed.status === 200
+      && JSON.stringify([...listedIds].sort()) === JSON.stringify([ready, reopened].sort()), { status: listed.status, listedIds, error: listed.body.error });
+    const cartTarget = (listed.body.data ?? []).find((t: Loose) => t.task_id === ready) ?? {};
+    check('review targets: each carries its title, project, newest PR link, criteria and latest review', cartTarget.title === 'Fix the cart total' && cartTarget.project_id === s.apex
+      && cartTarget.pr_url === PR && cartTarget.acceptance_criteria?.length === 1 && cartTarget.acceptance_criteria[0].satisfied === true && cartTarget.latest_review === null
+      && JSON.stringify(Object.keys(cartTarget).sort()) === JSON.stringify(['acceptance_criteria', 'latest_review', 'pr_url', 'project_id', 'task_id', 'title']), cartTarget);
+    const reopenedTarget = (listed.body.data ?? []).find((t: Loose) => t.task_id === reopened) ?? {};
+    check('review targets: the latest review is the newest one', reopenedTarget.latest_review?.verdict === 'changes_requested' && reopenedTarget.latest_review?.head_sha === sha('c'), reopenedTarget.latest_review);
+    check('review targets: an assignee never sees its own work', !listedIds.includes(ownWork));
+    const narrowed = await targets(`?project_id=${s.apex}&limit=1`);
+    check('review targets: limit caps the list and meta says how many wait', narrowed.status === 200 && narrowed.body.data?.length === 1 && narrowed.body.meta?.total === 2, narrowed.body);
+    const elsewhere = await targets(`?project_id=${s.queue}`);
+    check('review targets: a project out of reach is refused', elsewhere.status === 403 && elsewhere.body.error?.details?.reason === 'project_scope', elsewhere);
+    check('review targets: a bad project_id is 400', (await targets('?project_id=nope')).status === 400);
+    check('review targets: a bad limit is 400', (await targets('?limit=0')).status === 400);
+    const builderView = await targets('', s.keys.builder);
+    check('review targets: the builder sees only the one it did not build', builderView.status === 200
+      && JSON.stringify((builderView.body.data ?? []).map((t: Loose) => t.task_id)) === JSON.stringify([ownWork]), builderView.body);
+    const mcpTargets = await runTool(reviewerKey, reviewer, 'list_review_targets', { project_id: s.apex });
+    check('MCP: list_review_targets reads the same list', mcpTargets?.ok === true && mcpTargets.data?.length === 2 && mcpTargets.data.some((t: Loose) => t.task_id === ready && t.pr_url === PR), mcpTargets);
+
+    const state = async (taskId: string) => ({
+      status: (await s.q<Loose>('SELECT status FROM pm.tasks WHERE id = $1', [taskId]))[0].status,
+      comments: await s.q<Loose>('SELECT text FROM pm.task_comments WHERE task_id = $1 AND deleted_at IS NULL ORDER BY created_at', [taskId]),
+      criteria: (await s.q<Loose>('SELECT criterion FROM pm.task_acceptance_criteria WHERE task_id = $1 ORDER BY sort_order, criterion', [taskId])).map((r) => r.criterion),
+      reviews: await s.q<Loose>('SELECT verdict, round, head_sha, pr_url FROM pm.task_reviews WHERE task_id = $1 ORDER BY created_at', [taskId]),
+    });
+    const verdict = (args: Record<string, unknown>, caller = routeCaller({ key: reviewerKey, origin: 'http://localhost' })) => {
+      const t = tool('record_verdict');
+      const parsed = t.input.safeParse(args);
+      if (!parsed.success) return Promise.resolve({ ok: false, status: 422, error: { code: 'VALIDATION_ERROR', issues: parsed.error.issues } } as Loose);
+      return t.run(parsed.data as Record<string, unknown>, caller, { memberId: reviewer }).then((outcome) => outcomeResult(outcome, true).structuredContent as Loose);
+    };
+    const asked = { task_id: ready, summary: 'The total skips the discount.', pr_url: PR, head_sha: sha('d') };
+
+    const ownBefore = await state(ownWork);
+    const ownVerdict = await verdict({ ...asked, task_id: ownWork, verdict: 'approved' });
+    check('verdict: an assignee is refused before anything is written', ownVerdict?.ok === false && ownVerdict.status === 403 && ownVerdict.error?.reason === 'assignee_cannot_review'
+      && JSON.stringify(await state(ownWork)) === JSON.stringify(ownBefore), ownVerdict);
+    const untouched = JSON.stringify(await state(ready));
+    const bare = await verdict({ ...asked, verdict: 'changes_requested' });
+    check('verdict: changes_requested needs findings, nothing written', bare?.ok === false && bare.status === 422 && bare.error?.reason === 'findings_required' && JSON.stringify(await state(ready)) === untouched, bare);
+    const blankOnly = await verdict({ ...asked, verdict: 'changes_requested', findings: ['   '] });
+    check('verdict: blank findings count as none', blankOnly?.ok === false && blankOnly.error?.reason === 'findings_required', blankOnly);
+    const praised = await verdict({ ...asked, verdict: 'approved', findings: ['Rename a variable'] });
+    check('verdict: approved carries no findings, nothing written', praised?.ok === false && praised.status === 422 && praised.error?.reason === 'findings_not_allowed' && JSON.stringify(await state(ready)) === untouched, praised);
+    check('verdict: head_sha must be the full 40 hex characters', (await verdict({ ...asked, verdict: 'approved', head_sha: 'abc123' }))?.ok === false);
+    check('verdict: at most 20 findings', (await verdict({ ...asked, verdict: 'changes_requested', findings: Array.from({ length: 21 }, (_, i) => `Finding ${i}`) }))?.ok === false);
+
+    const rejected = await verdict({ ...asked, verdict: 'changes_requested', findings: ['Apply the discount before tax', 'totals match the cart'], idempotency_key: `rv-${randomUUID()}` });
+    const afterReject = await state(ready);
+    check('verdict: changes_requested posts the comment, adds new findings as criteria, reopens the task and writes the row', rejected?.ok === true
+      && rejected.data?.round === 1 && typeof rejected.data?.comment_id === 'string' && rejected.data?.comment_reused === false && rejected.data?.criteria_added === 1
+      && rejected.data?.status_flipped === true && rejected.data?.already_reviewed === false && rejected.data?.review?.verdict === 'changes_requested', rejected);
+    check('verdict: the comment starts with the marker line, then the PR, summary and numbered findings',
+      afterReject.comments.at(-1)?.text === `[REVIEW] changes requested at ${sha('d').slice(0, 12)}\n${PR}\n\nThe total skips the discount.\n\n1. Apply the discount before tax\n2. totals match the cart`, afterReject.comments.at(-1));
+    check('verdict: a finding already a criterion (case and spacing aside) is not added twice', JSON.stringify(afterReject.criteria) === JSON.stringify(['Totals  match the CART', 'Apply the discount before tax']), afterReject.criteria);
+    check('verdict: the task is back in progress, the row has the commit', afterReject.status === 'in_progress' && afterReject.reviews.length === 1
+      && afterReject.reviews[0].head_sha === sha('d') && afterReject.reviews[0].pr_url === PR, afterReject);
+    const again = await verdict({ ...asked, verdict: 'approved' });
+    check('verdict: a commit that already has a verdict writes nothing and says so', again?.ok === true && again.data?.already_reviewed === true
+      && again.data?.review?.verdict === 'changes_requested' && again.data?.round === 1 && again.data?.criteria_added === 0 && again.data?.status_flipped === false
+      && JSON.stringify(await state(ready)) === JSON.stringify(afterReject), again);
+    // Handed off again with no new commit: the standing rejection sends it back, writing nothing else.
+    await s.q("UPDATE pm.tasks SET status = 'in_review' WHERE id = $1", [ready]);
+    const rehanded = await verdict({ ...asked, verdict: 'approved' });
+    const afterRehand = await state(ready);
+    check('verdict: a task back in review under its commit\'s changes_requested moves to in_progress, nothing else written', rehanded?.ok === true
+      && rehanded.data?.already_reviewed === true && rehanded.data?.status_flipped === true && rehanded.data?.criteria_added === 0 && rehanded.data?.comment_id === null
+      && rehanded.data?.review?.verdict === 'changes_requested' && JSON.stringify(afterRehand) === JSON.stringify(afterReject), { rehanded, afterRehand });
+
+    // The flip fails once: the comment and criteria stay, no row is written, and a rerun finishes.
+    const real = routeCaller({ key: reviewerKey, origin: 'http://localhost' });
+    const flaky: typeof real = async (request) => request.method === 'PATCH'
+      ? { status: 503, envelope: { success: false, error: { code: 'SERVICE_UNAVAILABLE', message: 'Try again' } } }
+      : real(request);
+    const flipFails = await verdict({ task_id: reopened, verdict: 'changes_requested', summary: 'Still off by a cent.', pr_url: PR, head_sha: sha('e'), findings: ['Round once, at the end'] }, flaky);
+    const halfway = await state(reopened);
+    check('verdict: a failed flip writes no row and says to call again', flipFails?.ok === false && flipFails.status === 503 && flipFails.error?.reason === 'status_flip_failed'
+      && flipFails.error?.comment_posted === true && flipFails.error?.criteria_added === 1 && halfway.reviews.length === 2 && halfway.status === 'in_review'
+      && halfway.criteria.includes('Round once, at the end') && /record_verdict again/.test(flipFails.error?.message ?? ''), { flipFails, halfway });
+    const rerun = await verdict({ task_id: reopened, verdict: 'changes_requested', summary: 'Still off by a cent.', pr_url: PR, head_sha: sha('e'), findings: ['Round once, at the end'] });
+    const finished = await state(reopened);
+    check('verdict: the rerun reuses the comment and criteria, flips and writes the row', rerun?.ok === true && rerun.data?.comment_reused === true && rerun.data?.comment_id === null
+      && rerun.data?.criteria_added === 0 && rerun.data?.status_flipped === true && rerun.data?.round === 3 && finished.reviews.length === 3
+      && finished.comments.filter((c: Loose) => c.text.startsWith('[REVIEW]')).length === 1 && finished.criteria.filter((c: string) => c === 'Round once, at the end').length === 1
+      && finished.status === 'in_progress', { rerun, finished });
+
+    // The marker is found on any page of comments, not only the first.
+    const crowded = await s.task(s.apex, 'Long thread', [s.builder], inReview);
+    for (let i = 0; i < 105; i++) await s.q("INSERT INTO pm.task_comments (task_id, user_id, text, created_at) VALUES ($1, $2, $3, now() - interval '1 day' + make_interval(secs => $4))", [crowded, s.builder, `${i}: note`, i]);
+    await s.q('INSERT INTO pm.task_comments (task_id, user_id, text) VALUES ($1, $2, $3)', [crowded, reviewer, `[REVIEW]  Approved at ${sha('f').slice(0, 12)}\n${PR}\n\nLooks right.`]);
+    const late = await verdict({ task_id: crowded, verdict: 'approved', summary: 'Looks right.', pr_url: PR, head_sha: sha('f') });
+    const crowdedState = await state(crowded);
+    check('verdict: a marker past the first page of comments is reused', late?.ok === true && late.data?.comment_reused === true && crowdedState.comments.length === 106
+      && crowdedState.reviews.length === 1 && crowdedState.status === 'in_review' && late.data?.status_flipped === false && late.data?.criteria_added === 0, { late, comments: crowdedState.comments.length });
+    const approvedAgain = await verdict({ task_id: crowded, verdict: 'changes_requested', summary: 'Second look.', pr_url: PR, head_sha: sha('f'), findings: ['Something'] });
+    check('verdict: an approved commit stays untouched when asked again', approvedAgain?.ok === true && approvedAgain.data?.already_reviewed === true
+      && approvedAgain.data?.status_flipped === false && JSON.stringify(await state(crowded)) === JSON.stringify(crowdedState), approvedAgain);
+    const reviewerTools = (await import('../src/lib/mcp/tools')).PM_TOOLS.filter((t) => ['list_review_targets', 'record_verdict'].includes(t.name));
+    check('catalog: list_review_targets reads with tasks.read, record_verdict writes with tasks.manage_all', reviewerTools.length === 2
+      && reviewerTools.find((t) => t.name === 'list_review_targets')?.write === false && reviewerTools.find((t) => t.name === 'list_review_targets')?.permission === 'tasks.read'
+      && reviewerTools.find((t) => t.name === 'record_verdict')?.write === true && reviewerTools.find((t) => t.name === 'record_verdict')?.permission === 'tasks.manage_all');
   } finally {
     await server.close();
     await db.close();
