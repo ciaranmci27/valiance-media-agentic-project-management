@@ -28,6 +28,8 @@ import { checkMemberName, isValidTimeZone } from '../src/lib/member-profile';
 import { notificationSender, notificationSenderLabel, safeNotificationLink } from '../src/lib/notifications';
 import { browserTimeZone, profileTimeZone, shouldDefaultTimeZone } from '../src/lib/time-zone';
 import { formatAgo, formatDateTime, formatDay, formatInZone, formatTime } from '../src/lib/time-format';
+import { headerState, heldSend, meetingLine, recipientsLine } from '../src/components/inbox/thread-parts';
+import { suggestionMeta } from '../src/components/inbox/PlanSuggestions';
 import { createNotificationSchema, updateTeamMemberSchema } from '../src/lib/schemas';
 
 let passed = 0;
@@ -82,6 +84,33 @@ function installSession(supabaseUrl: string) {
 // ── Pure ─────────────────────────────────────────────────────────────────
 
 function pureChecks() {
+  // The open thread's header says its state once: Urgent wins while it waits, never beside Needs you.
+  check('thread header: urgent and needs you reads Urgent alone', headerState('needs_you', true)?.label === 'Urgent' && headerState('needs_you', true)?.tone === 'problem');
+  check('thread header: needs you reads Needs you', headerState('needs_you', false)?.label === 'Needs you' && headerState('needs_you', false)?.tone === 'waiting');
+  check('thread header: a handled thread reads Handled, even one the agent read as urgent', headerState('handled', true)?.label === 'Handled' && headerState('handled', true)?.tone === 'good');
+  check('thread header: new and filtered say nothing', headerState('new', false) === null && headerState('ignored', false) === null);
+  // Recipients fold: "To Dana Lee, Sam Park and 12 more", Cc counted in the rest; a short list in full.
+  const people = (names: string[]) => names.map((name) => ({ name, address: `${name.toLowerCase().replace(/ /g, '.')}@client.example` }));
+  const long = recipientsLine(people(['Dana Lee', 'Sam Park', 'Ana Ruiz', 'Bo Chen', 'Cy Diaz', 'Di Evans', 'Ed Fox', 'Flo Gray', 'Gus Hall', 'Hal Ito']), people(['Ivy Jones', 'Jo King', 'Kim Lane', 'Lou Moss']));
+  check('recipients: a long list folds to two names and the rest counted, Cc included', long?.short === 'To Dana Lee, Sam Park and 12 more' && long.more === 12, long);
+  check('recipients: opened, it lists To and Cc in full', !!long && long.full.startsWith('To Dana Lee, Sam Park, Ana Ruiz') && long.full.includes(' · Cc Ivy Jones, Jo King, Kim Lane, Lou Moss'), long?.full);
+  const three = recipientsLine(people(['Dana Lee', 'Sam Park']), people(['Ana Ruiz']));
+  check('recipients: three people are said in full, no fold', three?.short === 'To Dana Lee, Sam Park · Cc Ana Ruiz' && three.more === 0, three);
+  const unnamed = recipientsLine([{ name: '', address: 'billing@client.example' }], []);
+  check('recipients: an address stands in for a missing name', unnamed?.short === 'To billing@client.example', unnamed);
+  check('recipients: nobody listed says nothing', recipientsLine([], []) === null);
+  // A meeting's details in one line.
+  const attendees = people(['Dana Lee', 'Sam Park', 'Ana Ruiz', 'Bo Chen']);
+  const line = meetingLine({ starts_at: '2026-11-10T15:00:00Z', ends_at: '2026-11-10T15:45:00Z', attendees }, 'UTC');
+  check('meeting: when, how long and how many in one line', line === 'Tue, Nov 10, 3:00 PM, 45 min, 4 people', line);
+  check('meeting: one person, no end time', meetingLine({ starts_at: '2026-11-10T15:00:00Z', ends_at: null, attendees: attendees.slice(0, 1) }, 'UTC') === 'Tue, Nov 10, 3:00 PM, 1 person');
+  check('meeting: nothing known says nothing', meetingLine({ starts_at: null, ends_at: null, attendees: [] }, 'UTC') === null);
+  // A suggested reminder with no day yet says so plainly, not "Reminds No date yet".
+  const reminder = { id: 'r', type: 'add_reminder', label: 'Reminder: Chase the copy', title: 'Chase the copy', remind_at: null } as unknown as Parameters<typeof suggestionMeta>[0];
+  const undated = suggestionMeta({ ...reminder, remind_on: null } as typeof reminder);
+  check('reminder: no day yet reads "No date yet"', undated[0] === 'No date yet', undated);
+  const dated = suggestionMeta({ ...reminder, remind_on: '2026-12-10' } as typeof reminder);
+  check('reminder: a day reads "Reminds" and the day', /^Reminds Thu, Dec 10/.test(dated[0] ?? ''), dated);
   const blank = checkMemberName('   ');
   const empty = checkMemberName('');
   const spaced = checkMemberName('  Morgan   Hale ');
@@ -213,8 +242,56 @@ async function seed(db: PGlite) {
 
 // ── Main ─────────────────────────────────────────────────────────────────
 
+/** Ask to plan again waits out its Undo, and still goes when the thread closes or the page goes away. */
+async function heldSendChecks() {
+  const page = new EventTarget();
+  const sent: boolean[] = [];
+  const leaving = heldSend((left) => sent.push(left), 60_000, page);
+  check('held send: nothing goes while the Undo window is open', sent.length === 0 && leaving.waiting);
+  page.dispatchEvent(new Event('pagehide'));
+  check('held send: the page going away sends it at once, with keepalive', sent.join() === 'true' && !leaving.waiting, sent);
+  page.dispatchEvent(new Event('pagehide'));
+  leaving.flush();
+  check('held send: it goes once, however often the page hides or the thread closes', sent.length === 1, sent);
+  check('held send: Undo after it went takes nothing back', leaving.cancel() === false);
+  const closed: boolean[] = [];
+  heldSend((left) => closed.push(left), 60_000, page).flush();
+  check('held send: closing the thread sends it', closed.length === 1, closed);
+  const undone: boolean[] = [];
+  const undo = heldSend((left) => undone.push(left), 60_000, page);
+  check('held send: Undo in time takes it off', undo.cancel() === true && !undo.waiting);
+  page.dispatchEvent(new Event('pagehide'));
+  undo.flush();
+  check('held send: once undone, nothing sends it', undone.length === 0, undone);
+  const timed: boolean[] = [];
+  heldSend((left) => timed.push(left), 5, page);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  check('held send: when the window ends it goes, without keepalive', timed.join() === 'false', timed);
+}
+
+/** The demo's suggested task changes say what they move from and to ("Due Fri, Dec 11 to Fri, Dec 18"), and Reopen works there too. */
+async function demoInboxChecks() {
+  const { demoInbox } = await import('../src/lib/communications/inbox-demo');
+  const list = await demoInbox.listThreads({ inboxId: null, projectId: null, tab: 'everything', search: '', limit: 200, offset: 0 });
+  const details = await Promise.all(list.threads.map((thread) => demoInbox.threadDetail(thread.id)));
+  const changes = details.flatMap((detail) => detail.messages.flatMap((m) => m.plan?.items ?? [])).filter((item) => item.type === 'update_task');
+  const beta = changes.find((item) => item.label === 'Change due date on Beta launch');
+  check('demo: the Beta launch date change says from and to', !!beta && beta.target_title === 'Beta launch'
+    && beta.changes?.[0]?.field === 'due_date' && !!beta.changes[0].from && !!beta.changes[0].to && beta.changes[0].from < beta.changes[0].to, beta?.changes);
+  check('demo: every suggested task change carries from and to', changes.length > 0 && changes.every((item) => (item.changes ?? []).length > 0
+    && (item.changes ?? []).every((change) => change.from !== undefined && change.to !== undefined)), changes.map((item) => [item.label, item.changes]));
+  const handled = details.find((detail) => detail.state === 'handled' && detail.messages.some((m) => m.status === 'handled'));
+  if (handled) {
+    const back = await demoInbox.reopenThread(handled.id);
+    const after = await demoInbox.threadDetail(handled.id);
+    check('demo: Reopen makes the newest handled email need you again', after.messages.find((m) => m.id === back.message_id)?.status === 'needs_human', back);
+  } else check('demo: a handled thread to reopen', false);
+}
+
 async function main() {
   pureChecks();
+  await heldSendChecks();
+  await demoInboxChecks();
 
   const db = await createFullSchemaDatabase();
   const s = await seed(db);

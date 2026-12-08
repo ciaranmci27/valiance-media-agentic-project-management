@@ -22,7 +22,7 @@ import type {
   InboxAttachment, InboxCandidate, InboxChannel, InboxMeeting, InboxMeetingSummary, InboxReminder, InboxSorting, TaskLinkRelation, InboxLinkedTask, InboxMessage, InboxPerson, InboxSummary, InboxTab,
   InboxLatestCode, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MessageStatus, ProjectSource, RememberableSender, RoutingBasis,
   SetThreadProjectRequest, SetThreadProjectResult, TaskSourceEmails, ThreadProject, TriageOutcome, TrustLevel,
-  InboxPlan, InboxPlanItem, InboxReplyPoint, InboxQuestion, SenderWarning, MeetingHandledMessage, ThreadHandledResult, ThreadHandledUndo,
+  InboxPlan, InboxPlanItem, InboxReplyPoint, PlanItemChange, InboxQuestion, SenderWarning, MeetingHandledMessage, ThreadHandledResult, ThreadHandledUndo,
 } from './inbox-types';
 import { senderCheckOf, senderWarning, standingOf } from './sender-standing';
 import type { TriageCategory } from './outreach';
@@ -316,6 +316,8 @@ interface StateMessageRow {
   routing_basis: RoutingBasis | null;
   original_from_address: string | null;
   original_from_name: string | null;
+  /** The teammate who forwarded it (read for the list). */
+  forwarded_by_member_id?: string | null;
   kind: MailKind | null;
   topic: MailTopic | null;
 }
@@ -392,7 +394,7 @@ async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], pr
   if (inboxIds.length === 0) return [];
   // One round: threads and their emails both read by inbox, each email with
   // its triage and its From in the same request.
-  const [onProject, threadRows, messageRows, agentIds] = await Promise.all([
+  const [onProject, threadRows, messageRows, members] = await Promise.all([
     // A project's threads: every thread filed on it, whatever else it is filed on.
     projectId
       ? many<{ conversation_id: string }>(comms(service).from('conversation_projects').select('conversation_id').eq('project_id', projectId))
@@ -403,12 +405,15 @@ async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], pr
       ctxSelect(comms(service), 'conversations', `id, inbox_id, channel, subject_normalized, project_id, project_source, summary, last_message_at, meeting:meetings(${MEETING_COLUMNS}), reply_drafts(status, copied_at, created_at, completed_at)`, count)
         .in('inbox_id', chunk).order('id').range(from, to)),
     readIn<StateMessageRow & Row & { triage: TriageStateRow[]; from_participant: { address: string; name: string }[] }>(inboxIds, (chunk, from, to, count) =>
-      ctxSelect(comms(service), 'messages', `id, thread_id, status, subject, received_at, auth, reviewed_at, reviewed_by, kind, topic, ${ROUTING_COLUMNS}, `
+      ctxSelect(comms(service), 'messages', `id, thread_id, status, subject, received_at, auth, reviewed_at, reviewed_by, kind, topic, forwarded_by_member_id, ${ROUTING_COLUMNS}, `
         + 'triage(id, message_id, outcome, urgent, category, created_at), from_participant:participants(address, name)', count)
         .in('inbox_id', chunk).neq('status', 'receiving').eq('from_participant.kind', 'from').order('id').range(from, to)),
-    // Agents: an agent settling earlier mail is not a person marking the thread handled (a ready draft stays).
-    many<{ id: string }>(service.from('team_members').select('id').eq('role', 'agent')).then((rows) => new Set(rows.map((row) => row.id))),
+    // The team, in the same round: agents (an agent settling earlier mail is not a person marking the thread
+    // handled, so a ready draft stays), and the names of teammates who forwarded mail, as the thread names them.
+    many<{ id: string; name: string; role: string }>(service.from('team_members').select('id, name, role')),
   ]);
+  const agentIds = new Set(members.filter((member) => member.role === 'agent').map((member) => member.id));
+  const memberName = new Map(members.map((member) => [member.id, member.name]));
   const threads = threadRows.filter((thread) => !onProject || onProject.has(thread.id));
   if (threads.length === 0) return [];
   const threadIds = new Set(threads.map((thread) => thread.id));
@@ -464,8 +469,13 @@ async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], pr
       }),
       sender: senderByMessage.get(list[list.length - 1].id) ?? null,
       senders: threadSenders,
-      // The outer From is what was checked, so it is the one named.
-      warning: senderWarning(list.map((message) => ({ sender: fromByMessage.get(message.id) ?? null, ...standingOf(message.auth) }))),
+      // The outer From is what was checked, so it is the one named; on a teammate's forward, as the forwarder (the thread's words).
+      warning: senderWarning(list.map((message) => ({
+        sender: fromByMessage.get(message.id) ?? null,
+        original: message.routing_basis === 'forwarded_original' ? senderByMessage.get(message.id) ?? null : null,
+        forwarder: message.routing_basis !== 'sender' && message.forwarded_by_member_id ? memberName.get(message.forwarded_by_member_id) ?? null : null,
+        ...standingOf(message.auth),
+      }))),
     });
   }
   return entries.sort((a, b) => (a.thread.last_message_at < b.thread.last_message_at ? 1 : a.thread.last_message_at > b.thread.last_message_at ? -1 : 0));
@@ -997,8 +1007,8 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
   const plans = await threadPlans(ctx, thread.id, ids);
   const taskIds = [...new Set([...links.map((link) => link.task_id), ...plans.taskIds])];
   const tasks = taskIds.length
-    ? await readIn<{ id: string; title: string; status: string; project_id: string; created_by: string | null }>(taskIds, (chunk, from, to, count) =>
-        ctxSelect(service, 'tasks', 'id, title, status, project_id, created_by', count).in('id', chunk).is('deleted_at', null).order('id').range(from, to))
+    ? await readIn<{ id: string; title: string; status: string; project_id: string; created_by: string | null; due_date: string | null; priority: string | null }>(taskIds, (chunk, from, to, count) =>
+        ctxSelect(service, 'tasks', 'id, title, status, project_id, created_by, due_date, priority', count).in('id', chunk).is('deleted_at', null).order('id').range(from, to))
     : [];
   const linkedBy = await linkMaker(service, links, new Map(tasks.map((task) => [task.id, task.created_by])));
   const [names, people, viaAddress, filed] = await Promise.all([
@@ -1158,7 +1168,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
       }, {
         task: (taskId) => tasks.some((t) => t.id === taskId && t.status === 'done'),
         reminder: (reminderId) => reminderRows.some((r) => r.id === reminderId && r.status === 'done'),
-      }, (memberId) => people.get(memberId) ?? null),
+      }, (memberId) => people.get(memberId) ?? null, (taskId) => tasks.find((t) => t.id === taskId && inboxReaches(ctx, t.project_id))),
       reply_points: plans.points.filter((point) => point.message_id === id).map((point): InboxReplyPoint => ({
         id: point.id, who: point.who, what: point.what, kind: point.kind, by_when: point.by_when, urgent: point.urgent,
         to_agent: point.to_agent, note: point.note, state: point.state,
@@ -1211,7 +1221,12 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
     urgent: flags.urgent,
     untrusted: flags.untrusted,
     standing: flags.standing,
-    sender_warning: senderWarning(presented.map((message) => ({ sender: message.from, ...standingOf(message.trust) }))),
+    sender_warning: senderWarning(presented.map((message) => ({
+      sender: message.from,
+      original: message.routing_basis === 'forwarded_original' ? message.original_sender : null,
+      forwarder: message.forwarded_by?.name,
+      ...standingOf(message.trust),
+    }))),
     candidates: candidateList,
     messages: presented,
     // A teammate's forward offers the original sender, never the teammate.
@@ -1484,6 +1499,27 @@ export async function undoThreadHandled(ctx: InboxContext, threadId: string, und
 }
 
 /**
+ * Reopen a handled thread, without Mark handled's receipt (a thread opened
+ * already handled, or handled by someone else): its newest handled email
+ * waits on a person again, unreviewed, so the thread needs you. Nothing else
+ * changes: the other emails, and any reminder that closed, stay as they are.
+ * 409 while something in it already waits, or when nothing in it is handled.
+ */
+export async function reopenThread(ctx: InboxContext, threadId: string): Promise<{ message_id: string }> {
+  const thread = await loadTriageableThread(ctx, threadId);
+  const messages = await many<{ id: string; status: string }>(comms(ctx.service).from('messages')
+    .select('id, status').eq('thread_id', thread.id).in('status', ['new', 'needs_human', 'handled'])
+    .order('received_at', { ascending: false }).order('id', { ascending: false }));
+  if (messages.some((message) => message.status !== 'handled')) throw new InboxError(409, 'It already waits on someone');
+  const target = messages[0];
+  if (!target) throw new InboxError(409, 'Nothing in it is handled');
+  const rows = await many<{ id: string }>(comms(ctx.service).from('messages')
+    .update({ status: 'needs_human', reviewed_at: null, reviewed_by: null }).eq('id', target.id).eq('status', 'handled').select('id'));
+  if (!rows.length) throw new InboxError(409, 'It changed just now. Open it again to see where it stands.');
+  return { message_id: target.id };
+}
+
+/**
  * Back to the agent: the message (the newest one by default) is New again and
  * she plans it again, from the thread as it is now (its projects, its tasks).
  * Her earlier plans for it are superseded: what still waited on a person
@@ -1628,6 +1664,78 @@ interface PlanItemLookups {
   /** The item at this position of the plan, when read. */
   sibling: (planId: string, position: number) => Row | undefined;
   member: (id: string) => string | null;
+  /** A task's due date and priority now, when read and within reach: what a change moves from. */
+  taskNow?: (id: string) => { due_date: string | null; priority: string | null } | undefined;
+}
+
+/** A change's project, named: the projects a suggestion would move a task to. */
+function changedProjectIds(items: Row[]): string[] {
+  return items.flatMap((item) => {
+    const to = (((item.payload ?? {}) as Row).changes as Row | undefined)?.project_id;
+    return item.type === 'update_task' && typeof to === 'string' ? [to] : [];
+  });
+}
+
+const dayOf = (value: unknown): string | null => (typeof value === 'string' && value ? value.slice(0, 10) : null);
+
+/**
+ * What a suggestion does, in the words its row needs beyond its label: each
+ * field it changes from and to, how many files, who a lead is, and whether it
+ * went back to the agent with the email.
+ */
+function presentChange(item: Row, project: (id: string) => string | null, task: (id: string) => string | null, lookups: PlanItemLookups): Partial<InboxPlanItem> {
+  const payload = (item.payload ?? {}) as Row;
+  const superseded = ((item.result ?? {}) as Row).superseded as Row | undefined;
+  const sentBack = {
+    ...(item.state === 'expired' && superseded?.reason === 'sent_back' ? { sent_back: true } : {}),
+    // The task it works on, by name: null when it is out of reach.
+    ...(['update_task', 'comment', 'attach_file', 'link_task'].includes(item.type as string) && typeof item.task_id === 'string' ? { target_title: task(item.task_id) } : {}),
+  };
+  switch (item.type) {
+    case 'update_task': {
+      const changes = (payload.changes ?? {}) as Row;
+      // While it waits (or failed, for Retry), it moves from the task as it is now. Once applied, from what
+      // the apply recorded (result.before); a change that never applied does not know what it would have moved from.
+      const open = ['pending', 'accepting', 'failed'].includes(item.state as string);
+      const before = open ? null : ((item.result ?? {}) as Row).before as Row | undefined;
+      const now = open && typeof item.task_id === 'string' ? lookups.taskNow?.(item.task_id) : undefined;
+      const from = (key: 'due_date' | 'priority' | 'project_id', shown: (value: unknown) => string | null): { from?: string | null } => {
+        if (open) {
+          if (key === 'project_id') return typeof item.project_id === 'string' ? { from: shown(item.project_id) } : {};
+          return now ? { from: shown(now[key]) } : {};
+        }
+        return before && key in before ? { from: shown(before[key]) } : {};
+      };
+      const list: PlanItemChange[] = [];
+      if (changes.due_date !== undefined) list.push({ field: 'due_date', ...from('due_date', dayOf), to: dayOf(changes.due_date) });
+      if (typeof changes.priority === 'string') list.push({ field: 'priority', ...from('priority', (value) => (typeof value === 'string' ? value : null)), to: changes.priority });
+      if (typeof changes.project_id === 'string') {
+        list.push({ field: 'project', ...from('project_id', (value) => (typeof value === 'string' ? project(value) : null)), to: project(changes.project_id) });
+      }
+      if (typeof changes.status === 'string') list.push({ field: 'status', to: changes.status });
+      if (typeof changes.description === 'string') list.push({ field: 'description', to: null });
+      return { ...sentBack, changes: list };
+    }
+    case 'update_reminder': {
+      const list: PlanItemChange[] = [];
+      if (payload.remind_on !== undefined) list.push({ field: 'remind_on', to: dayOf(payload.remind_on) });
+      if (payload.remind_at !== undefined) list.push({ field: 'remind_at', to: typeof payload.remind_at === 'string' ? payload.remind_at.slice(0, 5) : null });
+      if (typeof payload.title === 'string') list.push({ field: 'title', to: payload.title });
+      if (typeof payload.notes === 'string') list.push({ field: 'notes', to: null });
+      return { ...sentBack, changes: list };
+    }
+    case 'create_task':
+      // Suggested as a subtask of an open task: which one, so Change can keep it or move it.
+      return typeof payload.parent_task_id === 'string' ? { ...sentBack, under_task: { id: payload.parent_task_id, title: task(payload.parent_task_id) } } : sentBack;
+    case 'attach_file':
+      return { ...sentBack, file_count: Array.isArray(payload.attachment_ids) ? payload.attachment_ids.length : 0 };
+    case 'create_lead':
+      return { ...sentBack, lead: { name: String(payload.name ?? ''), company: typeof payload.company === 'string' && payload.company ? payload.company : null } };
+    case 'add_reminder':
+      return { ...sentBack, remind_at: typeof payload.remind_at === 'string' ? payload.remind_at.slice(0, 5) : null };
+    default:
+      return sentBack;
+  }
 }
 
 /** A group's piece: its parent item's id and title. A new task the agent suggests for someone: who. */
@@ -1673,6 +1781,7 @@ function presentPlanItem(item: Row, project: (id: string) => string | null, task
         : typeof ((item.result ?? {}) as Row).reminder_id === 'string' && done.reminder(((item.result ?? {}) as Row).reminder_id as string),
     } : {}),
     ...groupAndAssignee(item, lookups),
+    ...presentChange(item, project, task, lookups),
   };
 }
 
@@ -1699,8 +1808,8 @@ export async function presentPlanItems(ctx: InboxContext, rows: Row[], options: 
   const reminderIds = [...new Set(rows.filter((item) => item.type === 'add_reminder' && ['done', 'accepted'].includes(item.state as string))
     .map((item) => ((item.result ?? {}) as Row).reminder_id).filter((id): id is string => typeof id === 'string'))];
   const [tasks, reminders] = await Promise.all([
-    taskIds.length ? many<{ id: string; title: string; status: string; project_id: string }>(ctx.service.from('tasks')
-      .select('id, title, status, project_id').in('id', taskIds).is('deleted_at', null)) : Promise.resolve([]),
+    taskIds.length ? many<{ id: string; title: string; status: string; project_id: string; due_date: string | null; priority: string | null }>(ctx.service.from('tasks')
+      .select('id, title, status, project_id, due_date, priority').in('id', taskIds).is('deleted_at', null)) : Promise.resolve([]),
     reminderIds.length ? many<{ id: string; status: string }>(ctx.service.from('reminders').select('id, status').in('id', reminderIds).is('deleted_at', null)) : Promise.resolve([]),
   ]);
   // A group's pieces name their parent item: read the parents not among the rows.
@@ -1710,7 +1819,7 @@ export async function presentPlanItems(ctx: InboxContext, rows: Row[], options: 
       && !rows.some((row) => row.plan_id === item.plan_id && row.position === parent) ? [{ plan: item.plan_id, position: parent }] : [];
   });
   const [names, people, parents] = await Promise.all([
-    projectNames(ctx, rows.map((item) => item.project_id as string | null)),
+    projectNames(ctx, [...rows.map((item) => item.project_id as string | null), ...changedProjectIds(rows)]),
     memberNames(ctx.service, suggestedAssignees(rows)),
     wanted.length
       ? many<Row>(comms(ctx.service).from('plan_items').select('id, plan_id, position, payload')
@@ -1727,6 +1836,7 @@ export async function presentPlanItems(ctx: InboxContext, rows: Row[], options: 
   }, {
     sibling: (planId, position) => known.find((row) => row.plan_id === planId && row.position === position),
     member: (id) => people.get(id) ?? null,
+    taskNow: (taskId) => tasks.find((t) => t.id === taskId && inboxReaches(ctx, t.project_id)),
   }));
 }
 
@@ -1758,12 +1868,13 @@ async function threadPlans(ctx: InboxContext, threadId: string, messageIds: stri
   return {
     taskIds: items.flatMap((item) => [item.task_id, ((item.payload ?? {}) as Row).parent_task_id] as (string | null | undefined)[])
       .filter((id): id is string => typeof id === 'string' && !!id),
-    projectIds: items.map((item) => item.project_id as string | null).filter((id): id is string => !!id),
+    projectIds: [...items.map((item) => item.project_id as string | null).filter((id): id is string => !!id), ...changedProjectIds(items)],
     memberIds: suggestedAssignees(items),
     points,
     forMessage(messageId: string, project: (id: string) => string | null, task: (id: string) => string | null,
-      done: { task: (id: string) => boolean; reminder: (id: string) => boolean }, member: (id: string) => string | null): InboxPlan | null {
-      const lookups: PlanItemLookups = { sibling: (planId, position) => items.find((item) => item.plan_id === planId && item.position === position), member };
+      done: { task: (id: string) => boolean; reminder: (id: string) => boolean }, member: (id: string) => string | null,
+      taskNow?: PlanItemLookups['taskNow']): InboxPlan | null {
+      const lookups: PlanItemLookups = { sibling: (planId, position) => items.find((item) => item.plan_id === planId && item.position === position), member, taskNow };
       const present = (one: (typeof plans)[number]): InboxPlan => ({
         id: one.id,
         status: one.status,

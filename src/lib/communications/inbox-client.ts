@@ -78,7 +78,7 @@ export interface InboxItemsPatched {
   threadId: string | null;
   items: PlanItemPatch[];
 }
-export type PlanItemEdits = { project_id?: string; task_id?: string; title?: string; due_date?: string | null; parent_item?: null; parent_task_id?: string | null; suggested_assignee_id?: string | null };
+export type PlanItemEdits = { project_id?: string; task_id?: string; title?: string; due_date?: string | null; parent_item?: null; parent_task_id?: string | null; suggested_assignee_id?: string | null; remind_on?: string | null; remind_at?: string | null };
 
 /** What an action looks like on the card before the server answers. */
 export function optimisticPlanItem(item: InboxPlanItem, action: PlanItemAction, edits: PlanItemEdits = {}): PlanItemPatch {
@@ -144,7 +144,11 @@ registerOutboxKind(INBOX_PLAN_KIND, {
  * Acts on suggestions: one id goes to its own route, several to the bulk
  * route in one request. Shows at once; answers how it ended.
  */
-export function actOnPlanItems(threadId: string, items: readonly InboxPlanItem[], action: PlanItemAction, edits: Record<string, PlanItemEdits> = {}): { key: string; result: Promise<OutboxOutcome> } | null {
+export function actOnPlanItems(
+  threadId: string, items: readonly InboxPlanItem[], action: PlanItemAction, edits: Record<string, PlanItemEdits> = {},
+  /** silent: the caller says how it went in its own toast (Add all), so the outbox does not. */
+  options: { silent?: boolean } = {},
+): { key: string; result: Promise<OutboxOutcome> } | null {
   if (!items.length) return null;
   const label = action === 'accept' ? (items.length > 1 ? `Add ${items.length}` : 'Add')
     : action === 'dismiss' ? (items.length > 1 ? `Skip ${items.length}` : 'Skip')
@@ -171,6 +175,7 @@ export function actOnPlanItems(threadId: string, items: readonly InboxPlanItem[]
     scope: threadId,
     label,
     patch,
+    ...(options.silent ? { silent: true } : {}),
     ...(bulk
       // The route keys edits by lower-case id.
       ? { url: PLAN_ITEMS_BULK_URL, bulk: true, body: { action, ids: items.map((item) => item.id), ...(Object.keys(edits).length ? { edits: Object.fromEntries(Object.entries(edits).map(([id, e]) => [id.toLowerCase(), e])) } : {}) } }
@@ -228,8 +233,14 @@ export function inboxClient(isDemo: boolean) {
         ? demoInbox.undoHandled(threadId, undo)
         : call(`/api/workspace/inbox/threads/${threadId}/handled`, { method: 'DELETE', body: JSON.stringify(undo) });
     },
-    sendBack(threadId: string, messageId: string | null): Promise<{ message_id: string }> {
-      return isDemo ? demoInbox.sendBack(threadId, messageId) : post(`/api/workspace/inbox/threads/${threadId}/send-back`, { message_id: messageId });
+    /** Reopen a handled thread without a receipt: its newest handled email needs you again. */
+    reopenThread(threadId: string): Promise<{ message_id: string }> {
+      return isDemo ? demoInbox.reopenThread(threadId) : post(`/api/workspace/inbox/threads/${threadId}/reopen`);
+    },
+    /** keepalive: sent as the page goes away, so it still arrives. */
+    sendBack(threadId: string, messageId: string | null, options: { keepalive?: boolean } = {}): Promise<{ message_id: string }> {
+      return isDemo ? demoInbox.sendBack(threadId, messageId)
+        : call(`/api/workspace/inbox/threads/${threadId}/send-back`, { method: 'POST', body: JSON.stringify({ message_id: messageId }), ...(options.keepalive ? { keepalive: true } : {}) });
     },
     /** A filtered pitch back to the Inbox: the agent reads it in full, and its sender always from now on. */
     moveToInbox(threadId: string, messageId: string): Promise<{ message_id: string }> {

@@ -13,7 +13,7 @@ import { formatFullTime, formatListTime } from './inbox-badges';
  * The pieces every one of the agent's cards in a conversation is built from:
  * the card's chrome, its header (avatar, name, the Agent pill, the time and
  * one line saying what it did), the folding summary, and the small pills
- * that open a paragraph-width card. The triage card (ThreadView's AgentCard)
+ * that open a paragraph-width card. The triage card (ThreadAgentCard.tsx)
  * and the reply draft (ReplyDraft.tsx) share them, so both read as the same
  * agent speaking.
  */

@@ -1397,8 +1397,11 @@ function stuckAccept(item: Row): boolean {
   return item.state === 'accepting' && typeof item.updated_at === 'string' && Date.parse(item.updated_at) < stuckBefore;
 }
 
+/** A suggestion waiting for an OK, or one that applied on its own and failed (Retry adds it as the person's). */
+const ACCEPTABLE_STATES = ['pending', 'failed'];
+
 function assertAcceptable(item: Row): void {
-  if ((item.state !== 'pending' && !stuckAccept(item)) || item.type === 'ask') {
+  if ((!ACCEPTABLE_STATES.includes(item.state as string) && !stuckAccept(item)) || item.type === 'ask') {
     throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be accepted', { reason: 'not_pending', state: item.state });
   }
 }
@@ -1421,7 +1424,7 @@ async function acceptOne(actor: PlanActor, item: Row, message: PlanMessage, payl
   const stuckBefore = new Date(Date.now() - STUCK_ACCEPT_MS).toISOString();
   const claim = stuck
     ? comms(actor.db).from('plan_items').update({ state: 'accepting' }).eq('id', itemId).eq('state', 'accepting').lt('updated_at', stuckBefore)
-    : comms(actor.db).from('plan_items').update({ state: 'accepting' }).eq('id', itemId).eq('state', 'pending');
+    : comms(actor.db).from('plan_items').update({ state: 'accepting' }).eq('id', itemId).eq('state', item.state as string);
   const { data: claimed, error: claimError } = await claim.select('id');
   if (claimError) throw claimError;
   if (!(claimed ?? []).length) throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be accepted', { reason: 'not_pending', state: 'accepting' });
@@ -1432,7 +1435,7 @@ async function acceptOne(actor: PlanActor, item: Row, message: PlanMessage, payl
     // It waits again, as it was, for another try. Should that fail too, the
     // person still hears why the apply failed; the claim goes stale and is
     // taken over after STUCK_ACCEPT_MS.
-    const { error: releaseError } = await comms(actor.db).from('plan_items').update({ state: 'pending' }).eq('id', itemId).eq('state', 'accepting');
+    const { error: releaseError } = await comms(actor.db).from('plan_items').update({ state: item.state === 'failed' ? 'failed' : 'pending' }).eq('id', itemId).eq('state', 'accepting');
     if (releaseError) console.error(`[plans] accept: item ${itemId} could not go back to waiting after a failed apply:`, releaseError);
     throw applyError;
   }
@@ -1459,6 +1462,18 @@ async function waitingPieces(db: SupabaseClient, parent: Row): Promise<Row[]> {
   return ((data ?? []) as Row[]).filter((row) => parentItemOf(row.payload) === parent.position);
 }
 
+/** A group's waiting pieces no longer belong to it: each waits on as a suggestion of its own, recorded as ungrouped. */
+async function ungroupPieces(db: SupabaseClient, pieces: Row[]): Promise<SettledAlongside[]> {
+  const ungrouped: SettledAlongside[] = [];
+  for (const piece of pieces) {
+    const { parent_item: _group, ...payload } = (piece.payload ?? {}) as Row;
+    const { data, error } = await comms(db).from('plan_items').update({ payload }).eq('id', piece.id as string).eq('state', 'pending').select('*');
+    if (error) throw error;
+    ungrouped.push({ row: ((data ?? []) as Row[])[0] ?? piece, result: {} });
+  }
+  return ungrouped;
+}
+
 /** Whether a piece of this item may still wait: false only when its plan's items, read with it, show none (most plans have no groups). */
 function mayHaveWaitingPieces(item: Row): boolean {
   if (!Array.isArray(item.siblings)) return true;
@@ -1475,9 +1490,14 @@ const NOT_IN_PARENT_PROJECT = 'A subtask stays in its parent task\'s project. Un
  *
  * Groups (parent_item): accepting a parent also accepts its waiting pieces,
  * each under the new task and in its project (children). Accepting a piece
- * whose parent still waits accepts the parent first (parent); one whose
+ * whose parent still waits, or failed, accepts the parent first (parent); one whose
  * parent was added goes under its task; one whose parent was skipped, or that
- * the person ungroups, is a top-level task.
+ * the person ungroups, is a top-level task. Ungroup on a parent (parent_item
+ * null) adds it alone: its waiting pieces stay suggestions of their own,
+ * recorded as ungrouped (children, still waiting).
+ *
+ * An item that applied on its own and failed is accepted the same way (Retry):
+ * as the person's, and should it fail again it stays failed.
  */
 export async function resolveAccept(actor: PlanActor, itemId: string, edits: PlanItemEdits = {}, loaded?: { item: Row; message: PlanMessage }, keepWaiting: ReadonlySet<string> = new Set()): Promise<ResolvedItem> {
   const { item, message } = loaded ?? await loadPlanItem(actor.db, itemId);
@@ -1489,7 +1509,8 @@ export async function resolveAccept(actor: PlanActor, itemId: string, edits: Pla
   if (payload.type === 'create_task' && group !== null) {
     const parent = await planItemAt(actor.db, item.plan_id as string, group);
     const parentPayload = ((parent?.payload ?? {}) as Row);
-    if (parent && (parent.state === 'pending' || parent.state === 'accepting')) {
+    // A parent that waits, or that failed when it applied on its own (its pieces failed with it): Retry on a piece retries it too.
+    if (parent && ['pending', 'accepting', 'failed'].includes(parent.state as string)) {
       if (parentPayload.project_id !== payload.project_id) throw unprocessable(NOT_IN_PARENT_PROJECT, { reason: 'project_does_not_match_parent_item' });
       if (parent.state === 'accepting' && !stuckAccept(parent)) {
         throw new PlanError(409, 'CONFLICT', 'Its parent task is being added right now. Try again in a moment.', { reason: 'parent_accepting' });
@@ -1519,6 +1540,8 @@ export async function resolveAccept(actor: PlanActor, itemId: string, edits: Pla
   // A piece the same request accepts on its own (with its own edits) is left for that.
   const pieces = (await waitingPieces(actor.db, accepted.row)).filter((piece) => !keepWaiting.has(String(piece.id).toLowerCase()));
   if (!pieces.length) return { ...accepted, message };
+  // Ungroup on the parent: it goes in alone, and its pieces wait on as suggestions of their own (top-level tasks once added).
+  if (edits.parent_item === null) return { ...accepted, message, children: await ungroupPieces(actor.db, pieces) };
   // A parent accepted: its waiting pieces go under the new task, in its project (a moved parent takes them along).
   const parentTask = typeof accepted.result.task_id === 'string' && !accepted.result.suggestion_id ? accepted.result.task_id : null;
   const children: SettledAlongside[] = [];
@@ -1543,12 +1566,12 @@ export async function resolveAccept(actor: PlanActor, itemId: string, edits: Pla
  */
 export async function resolveDismiss(actor: PlanActor, itemId: string, loaded?: { item: Row; message: PlanMessage }): Promise<ResolvedItem> {
   const { item, message } = loaded ?? await loadPlanItem(actor.db, itemId);
-  if (item.state !== 'pending') throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: item.state });
+  if (!ACCEPTABLE_STATES.includes(item.state as string)) throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: item.state });
   const at = new Date().toISOString();
-  // Only while it still waits: an Add at the same moment wins, and this one is told so.
+  // Only while it still waits (or still failed): an Add at the same moment wins, and this one is told so.
   const { data: rows, error } = await comms(actor.db).from('plan_items')
     .update({ state: 'dismissed', resolved_by: actor.memberId, resolved_at: at })
-    .eq('id', itemId).eq('state', 'pending').select('*');
+    .eq('id', itemId).eq('state', item.state as string).select('*');
   if (error) throw error;
   const row = ((rows ?? []) as Row[])[0];
   if (!row) throw new PlanError(409, 'CONFLICT', 'Only a waiting proposal can be dismissed', { reason: 'not_pending', state: 'accepting' });

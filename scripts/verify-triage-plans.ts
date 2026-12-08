@@ -129,6 +129,48 @@ async function main() {
     check('nothing restores that cannot first be undone', kinds.every(([, kind]) => !kind.restore || kind.undo));
   }
 
+  // The Add all toast: how many went in, and what did not, by name with why.
+  {
+    const { addAllWords } = await import('../src/lib/communications/plan-item-kinds');
+    const items = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: `Task ${id.toUpperCase()}` }));
+    const ok = (id: string) => ({ id, ok: true });
+    const all = addAllWords(items, items.map((item) => ok(item.id)));
+    check('add all: everything in says how many', all.text === 'Added 5' && all.tone === 'success' && all.failed.length === 0, all);
+    const one = addAllWords(items, [ok('a'), ok('b'), ok('c'), ok('d'), { id: 'e', ok: false, error: 'That task is in Trash' }]);
+    check('add all: one refused is named, with why', one.text === 'Added 4. Could not add "Task E": That task is in Trash.' && one.tone === 'info' && one.failed.join() === 'e', one);
+    const two = addAllWords(items, [ok('a'), ok('b'), ok('c'), { id: 'd', ok: false, error: 'Gone' }, { id: 'e', ok: false, error: 'No access' }]);
+    check('add all: several refused are counted plainly', two.text === 'Added 3. Could not add 2. Each one says why.' && two.failed.join() === 'd,e', two);
+    const refused = { ok: false, error: 'You can no longer add to that project.' };
+    const same = addAllWords(items.slice(0, 2), [{ id: 'A', ...refused }, { id: 'b', ...refused }]);
+    check('add all: none in, for one reason, says it once (ids matched whatever their case)', same.text === 'Could not add 2: You can no longer add to that project.'
+      && same.tone === 'error', same);
+    const unanswered = addAllWords(items.slice(0, 2), [ok('a')]);
+    check('add all: an id the answer left out did not go in', unanswered.text === 'Added 1. Could not add "Task B": There was no answer for it.', unanswered);
+
+    // What Add all takes: groups stay whole, held ones wait, and a group the person ungrouped goes as it shows.
+    const { addAllChoice, ungroupEdits } = await import('../src/lib/communications/plan-item-kinds');
+    const plain = (itemId: string, parent: string | null = null) => ({ id: itemId, type: 'create_task', decision_reason: null, parent_item_id: parent });
+    const held = (itemId: string, parent: string | null = null) => ({ ...plain(itemId, parent), decision_reason: 'The sender could not be checked, so this waits for you.' });
+    const heldParent = addAllChoice([held('p'), plain('a', 'p'), plain('b', 'p'), plain('x')], new Set());
+    check('add all: a piece whose parent is held waits with it, and the count says so',
+      heldParent.items.map((i) => i.id).join() === 'x' && heldParent.count === 1, heldParent);
+    const heldChild = addAllChoice([plain('p'), held('a', 'p'), plain('b', 'p')], new Set());
+    check('add all: a parent with a held piece comes in through its plain piece, counted once',
+      heldChild.items.map((i) => i.id).join() === 'b' && heldChild.count === 2, heldChild);
+    const whole = addAllChoice([plain('p'), plain('a', 'p'), plain('b', 'p')], new Set());
+    check('add all: a plain group goes whole, with no edits', whole.count === 3 && Object.keys(whole.edits).length === 0, whole);
+    const loose = addAllChoice([held('p'), plain('a', 'p'), plain('b', 'p'), held('c', 'p')], new Set(['p']));
+    check('add all: once ungrouped, the plain pieces go alone, each with its Ungroup, and the held parent waits',
+      loose.items.map((i) => i.id).join() === 'a,b' && loose.count === 2
+        && JSON.stringify(loose.edits) === JSON.stringify({ a: { parent_item: null }, b: { parent_item: null } }), loose);
+    const looseParent = addAllChoice([plain('p'), plain('a', 'p'), held('c', 'p')], new Set(['p']));
+    check('add all: an ungrouped parent goes alone even with a held piece, as do its plain pieces',
+      looseParent.items.map((i) => i.id).join() === 'p,a' && looseParent.count === 2
+        && JSON.stringify(looseParent.edits) === JSON.stringify({ p: { parent_item: null }, a: { parent_item: null } }), looseParent);
+    check('select some: the chosen rows carry their Ungroup, the rest none',
+      JSON.stringify(ungroupEdits([plain('p'), plain('a', 'p'), plain('x')], new Set(['p']))) === JSON.stringify({ p: { parent_item: null }, a: { parent_item: null } }));
+  }
+
   // Who the work is aimed at: owner, company, teammate, client or other.
   {
     const { planItemSchema } = await import('../src/lib/communications/plan-schemas');
@@ -922,6 +964,148 @@ async function main() {
       await inboxPlans.acceptPlanItem(ownerCtx, blog[2].id as string);
       const [comments] = await q<{ parent_task_id: string | null }>("SELECT parent_task_id FROM pm.tasks WHERE title = 'Export the blog comments' AND deleted_at IS NULL");
       check('groups: a piece whose parent was skipped is added as a top-level task', !!comments && comments.parent_task_id === null, comments);
+
+      // Ungroup on a parent: it is added alone; its pieces wait on, each its own top-level task once added.
+      const kitMsg = await message(db, { subject: 'Press kit' });
+      const kit = groupItems((await plan(kitMsg.message, {
+        summary: 'A press kit, in two pieces.',
+        items: [
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Build the press kit' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Gather the press photos' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Write the founder bio' },
+        ],
+      })).body);
+      const kitAlone = await inboxPlans.acceptPlanItemView(ownerCtx, kit[0].id as string, { parent_item: null });
+      const kitStates = await q<{ id: string; state: string; grouped: boolean }>("SELECT id, state, payload ? 'parent_item' AS grouped FROM pm.plan_items WHERE id = ANY($1::uuid[])", [[kit[1].id, kit[2].id]]);
+      check('groups: Ungroup on the parent adds it alone; its pieces still wait, recorded as ungrouped',
+        kitAlone.item.state === 'accepted' && kitStates.every((row) => row.state === 'pending' && !row.grouped)
+          && (kitAlone.children ?? []).length === 2 && (kitAlone.children ?? []).every((c) => c.item.state === 'pending' && !c.item.parent_item_id), [kitAlone.item.state, kitStates, kitAlone.children]);
+      await inboxPlans.acceptPlanItem(ownerCtx, kit[1].id as string);
+      const [photos] = await q<{ parent_task_id: string | null }>("SELECT parent_task_id FROM pm.tasks WHERE title = 'Gather the press photos' AND deleted_at IS NULL");
+      check('groups: a piece of an ungrouped parent is added as a top-level task', !!photos && photos.parent_task_id === null, photos);
+
+      // The card's words: a change from and to, files, a lead, and what went back with a send back.
+      const wordsMsg = await message(db, { subject: 'Footer date', candidates: [ids.acme, ids.birch] });
+      const wordsPlan = groupItems((await plan(wordsMsg.message, {
+        summary: 'Footer links move a few weeks, a new lead, and a note.',
+        items: [
+          { type: 'update_task', intent: 'change', task_id: ids.personTask, changes: { due_date: '2026-12-15', priority: 'high' } },
+          { type: 'create_lead', intent: 'new_business', name: 'Dana Lee', company: 'Acme Labs' },
+          { type: 'add_reminder', intent: 'waiting_on', title: 'Chase the footer copy', remind_on: '2026-12-09', remind_at: '09:00' },
+        ],
+      })).body);
+      await inboxService.sendBackToAgent(ownerCtx, wordsMsg.conversation, wordsMsg.message);
+      await plan(wordsMsg.message, { summary: 'Footer links move.', items: [{ type: 'update_task', intent: 'change', task_id: ids.personTask, changes: { due_date: '2026-12-15' } }] });
+      const wordsShown = (await inboxService.threadDetail(ownerCtx, wordsMsg.conversation)).messages.find((m) => m.id === wordsMsg.message)?.plan;
+      const wordsEarlier = wordsShown?.earlier?.items ?? [];
+      const footerChange = wordsShown?.items[0]?.changes ?? [];
+      check('words: a task change says what it moves from and to',
+        JSON.stringify(footerChange) === JSON.stringify([{ field: 'due_date', from: '2026-11-20', to: '2026-12-15' }]), footerChange);
+      check('words: a lead says who and where; a reminder keeps its time',
+        wordsEarlier.find((i) => i.type === 'create_lead')?.lead?.company === 'Acme Labs' && wordsEarlier.find((i) => i.type === 'add_reminder')?.remind_at === '09:00', wordsEarlier);
+      check('words: what waited when the email went back to the agent says it was sent back',
+        wordsPlan.length === 3 && wordsEarlier.length === 3 && wordsEarlier.every((i) => i.state === 'expired' && i.sent_back === true), wordsEarlier.map((i) => [i.state, i.sent_back]));
+      const expiredChange = wordsEarlier.find((i) => i.type === 'update_task')?.changes ?? [];
+      check('words: a change that never applied does not guess what it moved from',
+        expiredChange.length === 2 && expiredChange.every((change) => !('from' in change)), expiredChange);
+      // Added: it says what it moved from (what the apply recorded), not the task as it is now.
+      await inboxPlans.acceptPlanItem(ownerCtx, wordsShown!.items[0].id);
+      const appliedShown = (await inboxService.threadDetail(ownerCtx, wordsMsg.conversation)).messages.find((m) => m.id === wordsMsg.message)?.plan;
+      const appliedChange = appliedShown?.items[0]?.changes ?? [];
+      check('words: an added change still says what it moved from, not the new value twice',
+        appliedShown?.items[0]?.state === 'accepted' && JSON.stringify(appliedChange) === JSON.stringify([{ field: 'due_date', from: '2026-11-20', to: '2026-12-15' }]), appliedChange);
+      await inboxPlans.undoPlanItem(ownerCtx, wordsShown!.items[0].id);
+
+      // A failed item: Retry adds it as the person's (failing again, it stays failed); Skip waves it off.
+      await q('UPDATE pm.inboxes SET auto_apply = true WHERE id = $1', [ids.inbox]);
+      const stuckTask = id(next++);
+      const blocker = id(next++);
+      const deeper = id(next++);
+      await q("INSERT INTO pm.tasks (id, project_id, title, created_by) VALUES ($1, $4, 'Move the sitemap', $5), ($2, $4, 'Sitemap blocker', $5), ($3, $4, 'Sitemap audit', $5)",
+        [stuckTask, blocker, deeper, ids.acme, ids.planner]);
+      await q('INSERT INTO pm.task_dependencies (task_id, blocked_by_task_id) VALUES ($1, $2), ($2, $3)', [stuckTask, blocker, deeper]);
+      const failMsg = await message(db, { candidates: [ids.acme, ids.birch] });
+      const failing = groupItems((await plan(failMsg.message, {
+        summary: 'Move the sitemap task to Birch, twice over.',
+        items: [
+          { type: 'update_task', intent: 'change', task_id: stuckTask, changes: { project_id: ids.birch } },
+          { type: 'update_task', intent: 'change', task_id: blocker, changes: { project_id: ids.birch } },
+        ],
+      })).body);
+      await q('UPDATE pm.inboxes SET auto_apply = false WHERE id = $1', [ids.inbox]);
+      let retryFailed = 0;
+      try {
+        await inboxPlans.acceptPlanItem(ownerCtx, failing[0].id as string);
+      } catch (error) {
+        retryFailed = (error as { status?: number }).status ?? 500;
+      }
+      const [stillFailed] = await q('SELECT state FROM pm.plan_items WHERE id = $1', [failing[0].id]);
+      check('failed: Retry that fails again leaves it failed', failing[0]?.state === 'failed' && retryFailed > 0 && stillFailed.state === 'failed', [failing[0]?.state, retryFailed, stillFailed]);
+      await q('DELETE FROM pm.task_dependencies WHERE task_id = $1', [stuckTask]);
+      const retried = await inboxPlans.acceptPlanItemView(ownerCtx, failing[0].id as string);
+      const [movedTask] = await q<{ project_id: string }>('SELECT project_id FROM pm.tasks WHERE id = $1', [stuckTask]);
+      check('failed: Retry adds it as the person\'s', retried.item.state === 'accepted' && movedTask.project_id === ids.birch, [retried.item.state, movedTask]);
+      const skippedFailed = await inboxPlans.dismissPlanItemView(ownerCtx, failing[1].id as string);
+      check('failed: Skip waves a failed item off', failing[1]?.state === 'failed' && skippedFailed.item.state === 'dismissed', [failing[1]?.state, failing[1]?.error, skippedFailed.item.state]);
+
+      // A group whose parent failed when it applied on its own: its piece failed with it, and Retry on
+      // the piece adds the parent first, then the piece under it (never a top-level task).
+      await db.exec(`CREATE FUNCTION pm.test_refuse_launch_kit() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF NEW.title = 'Build the launch kit' THEN RAISE EXCEPTION 'The launch kit cannot be made right now'; END IF; RETURN NEW; END $$;
+        CREATE TRIGGER test_refuse_launch_kit BEFORE INSERT ON pm.tasks FOR EACH ROW EXECUTE FUNCTION pm.test_refuse_launch_kit();`);
+      await q('UPDATE pm.inboxes SET auto_apply = true WHERE id = $1', [ids.inbox]);
+      const kitFailMsg = await message(db, { subject: 'Launch kit' });
+      const kitFail = groupItems((await plan(kitFailMsg.message, {
+        summary: 'A launch kit, with one piece.',
+        items: [
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, title: 'Build the launch kit' },
+          { type: 'create_task', intent: 'new_work', project_id: ids.acme, parent_item: 0, title: 'Book the launch photographer' },
+        ],
+      })).body);
+      await q('UPDATE pm.inboxes SET auto_apply = false WHERE id = $1', [ids.inbox]);
+      await db.exec('DROP TRIGGER test_refuse_launch_kit ON pm.tasks; DROP FUNCTION pm.test_refuse_launch_kit();');
+      const pieceRetry = await inboxPlans.acceptPlanItemView(ownerCtx, kitFail[1].id as string);
+      const [kitParent] = await q<{ id: string }>("SELECT id FROM pm.tasks WHERE title = 'Build the launch kit' AND deleted_at IS NULL");
+      const [photographer] = await q<{ parent_task_id: string | null }>("SELECT parent_task_id FROM pm.tasks WHERE title = 'Book the launch photographer' AND deleted_at IS NULL");
+      check('failed: Retry on a piece of a failed parent retries the parent first, then the piece under it',
+        kitFail[0]?.state === 'failed' && kitFail[1]?.state === 'failed' && pieceRetry.item.state === 'accepted' && pieceRetry.parent?.item.state === 'accepted'
+          && !!kitParent && photographer?.parent_task_id === kitParent.id, [kitFail.map((i) => [i.state, i.error]), pieceRetry.parent?.item.state, kitParent, photographer]);
+
+      // Reopen without Mark handled's receipt: the newest handled email needs you again; the reminder it closed stays closed.
+      const reopenFirst = await message(db, { subject: 'Footer copy', status: 'needs_human', minutesAgo: 40 });
+      const reopenLater = await message(db, { conversation: reopenFirst.conversation, subject: 'Re: Footer copy', status: 'needs_human', minutesAgo: 10 });
+      await q("INSERT INTO pm.reminders (owner_id, created_by, title, source_message_id) VALUES ($1, $1, 'Reply to Dana', $2)", [ids.owner, reopenLater.message]);
+      const markedFooter = await inboxService.markThreadHandled(ownerCtx, reopenFirst.conversation);
+      const reopenedFooter = await inboxService.reopenThread(ownerCtx, reopenFirst.conversation);
+      const footerRows = await q<{ id: string; status: string; reviewed_at: string | null }>('SELECT id, status, reviewed_at FROM pm.messages WHERE thread_id = $1 ORDER BY received_at', [reopenFirst.conversation]);
+      const [footerReminder] = await q<{ status: string }>('SELECT status FROM pm.reminders WHERE source_message_id = $1', [reopenLater.message]);
+      check('reopen: the newest handled email needs you again, unreviewed; the earlier one and the closed reminder stay',
+        markedFooter.closed_reminders.length === 1 && reopenedFooter.message_id === reopenLater.message
+          && footerRows[0].status === 'handled' && !!footerRows[0].reviewed_at && footerRows[1].status === 'needs_human' && footerRows[1].reviewed_at === null
+          && footerReminder?.status === 'done', [markedFooter.closed_reminders, reopenedFooter, footerRows, footerReminder]);
+      const footerList = await inboxService.listThreads(ownerCtx, { inboxId: null, projectId: null, tab: 'everything', search: '', limit: 200, offset: 0 });
+      check('reopen: the list reads it as needing you', footerList.threads.find((t) => t.id === reopenFirst.conversation)?.state === 'needs_you');
+      let reopenAgain = 0;
+      try {
+        await inboxService.reopenThread(ownerCtx, reopenFirst.conversation);
+      } catch (error) {
+        reopenAgain = (error as { status?: number }).status ?? 500;
+      }
+      check('reopen: a thread that already waits is refused (409)', reopenAgain === 409, reopenAgain);
+
+      // A teammate's forward that failed its check: the list pill names the forwarder as the open thread does (the member's name).
+      const forward = await message(db, { subject: 'Fwd: New bank details', from: 'morgan.home@mail.example' });
+      await q("UPDATE pm.participants SET name = 'M at home' WHERE message_id = $1 AND kind = 'from'", [forward.message]);
+      await q(`UPDATE pm.messages SET routing_basis = 'forwarded_original', forwarded_by_member_id = $2, original_from_address = 'billing@crest.example',
+        original_from_name = 'Crest Billing', is_forward = true, status = 'needs_human', auth = $3 WHERE id = $1`,
+      [forward.message, ids.owner, JSON.stringify({ trust: 'untrusted', dkim: 'fail', from_domain: 'mail.example' })]);
+      const forwardList = await inboxService.listThreads(ownerCtx, { inboxId: null, projectId: null, tab: 'everything', search: '', limit: 200, offset: 0 });
+      const forwardPill = forwardList.threads.find((t) => t.id === forward.conversation)?.sender_warning;
+      const forwardMessage = (await inboxService.threadDetail(ownerCtx, forward.conversation)).messages[0];
+      const { senderShield } = await import('../src/components/inbox/thread-parts');
+      const forwardShield = senderShield(forwardMessage);
+      check('forward: the list pill and the thread\'s shield name the forwarder the same way, by their member name',
+        forwardPill?.label === 'About the forwarder, Morgan Lee' && forwardShield?.headline === forwardPill.label, [forwardPill, forwardShield?.headline]);
 
       // Repeats: a suggestion already waiting is not suggested twice, and its pieces go with it;
       // a lookalike of an open task waits, saying so.

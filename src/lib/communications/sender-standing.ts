@@ -118,13 +118,45 @@ export function suspiciousLabel(sender: { name?: string | null; address?: string
 /** The quiet line on an unverified email. */
 export const UNVERIFIED_LINE = 'We could not check this address. Common with forwarded mail.';
 
-/** A suspicious thread's red pill and why: the newest suspicious message's, or null. */
+type Party = { name?: string | null; address?: string | null };
+
+/**
+ * Whom a sender warning is about. The check is on the outer sender (From):
+ * on a teammate's forward that is the forwarder, so the words say so and
+ * name who wrote the original (notAbout), whom it is not about. `original`
+ * is the original sender only when the email reached the inbox as a
+ * teammate's forward; `forwarder` the teammate's name when known. The
+ * thread's shield and the list row's pill both say it this way.
+ */
+export function warningSubject(from: Party | null | undefined, original: Party | null | undefined, forwarder?: string | null): {
+  about: 'sender' | 'forwarder';
+  /** The forwarder's name, for a forward. */
+  forwarderName: string | null;
+  /** One line: "May not be from Dana Lee", "About the forwarder, Sarah Chen". */
+  headline: string;
+  notAbout: string | null;
+} {
+  const forwarded = !!original?.address && original.address.toLowerCase() !== (from?.address ?? '').toLowerCase();
+  if (!forwarded) return { about: 'sender', forwarderName: null, headline: suspiciousLabel(from), notAbout: null };
+  const name = forwarder?.trim() || from?.name?.trim() || from?.address?.trim() || 'the teammate who forwarded it';
+  return { about: 'forwarder', forwarderName: name, headline: `About the forwarder, ${name}`, notAbout: original!.name?.trim() || original!.address! };
+}
+
+/** A suspicious thread's red pill and why: the newest suspicious message's, named by warningSubject, or null. */
 export function senderWarning(messages: readonly {
-  sender: { name?: string | null; address?: string | null } | null;
+  /** The outer From: what the check was on. */
+  sender: Party | null;
+  /** The original sender, only on a teammate's forward. */
+  original?: Party | null;
+  /** The teammate who forwarded it, when known. */
+  forwarder?: string | null;
   standing: SenderStanding;
   signals: readonly SenderSignal[];
 }[]): { label: string; reason: string } | null {
   const flagged = [...messages].reverse().find((message) => message.standing === 'suspicious');
   if (!flagged) return null;
-  return { label: suspiciousLabel(flagged.sender), reason: warningText(flagged.signals) ?? 'Something about this email does not add up.' };
+  return {
+    label: warningSubject(flagged.sender, flagged.original, flagged.forwarder).headline,
+    reason: warningText(flagged.signals) ?? 'Something about this email does not add up.',
+  };
 }

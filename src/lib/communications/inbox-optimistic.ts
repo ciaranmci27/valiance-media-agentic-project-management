@@ -1,4 +1,4 @@
-import type { InboxAnswer, InboxFilter, InboxLinkedTask, InboxMessage, InboxPlanItem, InboxTab, InboxThreadDetail, InboxThreadList, InboxThreadSummary, ThreadProject, ThreadState } from './inbox-types';
+import type { InboxAnswer, InboxFilter, InboxLinkedTask, InboxMessage, InboxPlanItem, InboxTab, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MeetingHandledMessage, ThreadProject, ThreadState } from './inbox-types';
 import { INBOX_TABS, isAgentChoice } from './inbox-types';
 import { attentionLevel, draftWaiting, threadFlags, threadInTab, waitsOnYou, type InboxAttention, type MessageState, type ThreadFlags, type WaitingThread } from './inbox-view';
 
@@ -16,6 +16,8 @@ import { attentionLevel, draftWaiting, threadFlags, threadInTab, waitsOnYou, typ
 export type ThreadChange =
   /** Mark handled: what waited on the agent or a person is handled, and every email counts as reviewed. */
   | { kind: 'handled'; at: string; by: { id: string; name: string } | null }
+  /** Mark handled taken back with its receipt: each email it changed goes back to its status, unreviewed again where it was. */
+  | { kind: 'handled_undo'; messages: readonly MeetingHandledMessage[] }
   /** Back to the agent (Send back, Move to the Inbox): the email (the newest by default) is New again. */
   | { kind: 'send_back'; messageId: string | null }
   /** The agent's question answered: the email goes back to the agent with the answer. */
@@ -176,6 +178,17 @@ function sendBackTarget(messages: readonly InboxMessage[], messageId: string | n
   return messageId ?? messages[messages.length - 1]?.id ?? null;
 }
 
+/**
+ * Reopen a handled thread (no receipt): its newest handled email waits on a
+ * person again, unreviewed, as the server's reopenThread does. Null while
+ * something already waits, or when nothing is handled. Messages oldest first.
+ */
+export function reopenChange(messages: readonly Pick<InboxMessage, 'id' | 'status'>[]): Extract<ThreadChange, { kind: 'handled_undo' }> | null {
+  if (messages.some((message) => message.status === 'new' || message.status === 'needs_human')) return null;
+  const target = [...messages].reverse().find((message) => message.status === 'handled');
+  return target ? { kind: 'handled_undo', messages: [{ id: target.id, status: 'needs_human', unreviewed: true }] } : null;
+}
+
 /** The open thread as it reads once the change is made. */
 export function changeThreadDetail(detail: InboxThreadDetail, change: ThreadChange): InboxThreadDetail {
   switch (change.kind) {
@@ -209,6 +222,13 @@ export function changeThreadDetail(detail: InboxThreadDetail, change: ThreadChan
     if (change.kind === 'handled') {
       if (next.status === 'new' || next.status === 'needs_human') next = { ...next, status: 'handled' };
       if (next.status === 'handled' && !next.reviewed_at) next = { ...next, reviewed_at: change.at, reviewed_by: change.by };
+    } else if (change.kind === 'handled_undo') {
+      // Only an email still as Mark handled left it goes back (the server's rule too).
+      const back = change.messages.find((m) => m.id === message.id);
+      if (back && next.status === 'handled') {
+        if (back.status !== 'handled') next = { ...next, status: back.status };
+        if (back.unreviewed && next.reviewed_at) next = { ...next, reviewed_at: null, reviewed_by: null };
+      }
     } else if (message.id === target) {
       if (change.kind === 'answer' && !next.answer) next = { ...next, answer: change.answer };
       if (next.status !== 'new') next = { ...next, status: 'new', reviewed_at: null, reviewed_by: null };

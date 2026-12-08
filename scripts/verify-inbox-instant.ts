@@ -15,7 +15,7 @@
  *   npm run -s test:inbox-instant
  */
 import { addOptimistic, beginSeq, invalidateTables, loadRead, optimistic, peekRead, withOptimistic, type Read } from '../src/lib/query-cache';
-import { changeThreadDetail, detailFace, invertMove, moveThreadInAttention, moveThreadInList, patchThreadRow, rowMove, rowWaiting, threadMove } from '../src/lib/communications/inbox-optimistic';
+import { changeThreadDetail, detailFace, invertMove, reopenChange, moveThreadInAttention, moveThreadInList, patchThreadRow, rowMove, rowWaiting, threadMove } from '../src/lib/communications/inbox-optimistic';
 import { waitsOnYou } from '../src/lib/communications/inbox-view';
 import { detailWithAgent, teamWithAgent, treeWithAgent } from '../src/lib/agent-optimistic';
 import type { AgentDetail } from '../src/lib/agent-workspace';
@@ -175,6 +175,26 @@ function threadMoves() {
   const badgeAfter = moveThreadInAttention(badge, move);
   check('the sidebar badge drops the thread from its level', badgeAfter.total === 2 && badgeAfter.decide === 1 && badgeAfter.reply === 1, badgeAfter);
   check('a thread that moves from needs reply to new leaves the badge too', moveThreadInAttention(badge, threadMove(replyOwed, { kind: 'send_back', messageId: null })).reply === 0);
+
+  // Undo on the open thread's Mark handled toast: its receipt puts each email back as it was, at once.
+  const receipt = [{ id: 'm2', status: 'needs_human' as const, unreviewed: true }];
+  const undone = changeThreadDetail(handled, { kind: 'handled_undo', messages: receipt });
+  check('Undo Mark handled: the email waits again, unreviewed, and the thread needs you', undone.messages[1].status === 'needs_human'
+    && undone.messages[1].reviewed_at === null && undone.state === 'needs_you', undone.messages[1]);
+  check('Undo Mark handled: an email it did not change stays as it was', undone.messages[0] === handled.messages[0]);
+  check('Undo Mark handled twice is the same as once', changeThreadDetail(undone, { kind: 'handled_undo', messages: receipt }) === undone);
+  const undoMove = threadMove(handled, { kind: 'handled_undo', messages: receipt });
+  check('Undo Mark handled: the list row and the badge come back with it', undoMove.after.state === 'needs_you'
+    && moveThreadInAttention({ total: 2, urgent: 0, decide: 1, reply: 1 }, undoMove).decide === 2, undoMove.after);
+  // Reopen, on a thread opened already handled (no receipt): its newest handled email needs you again; nothing else moves.
+  const reopening = reopenChange(handled.messages);
+  const reopened = reopening ? changeThreadDetail(handled, reopening) : handled;
+  check('Reopen: the newest handled email needs you again, unreviewed, and the thread needs you',
+    reopened.messages[1].status === 'needs_human' && reopened.messages[1].reviewed_at === null && reopened.state === 'needs_you', reopened.messages[1]);
+  check('Reopen: the earlier emails stay as they are', reopened.messages[0] === handled.messages[0]);
+  check('Reopen is offered only while nothing waits', reopenChange(needsYou.messages) === null && reopenChange(reopened.messages) === null);
+  check('Reopen with nothing handled does nothing', reopenChange([{ id: 'x', status: 'ignored' }]) === null);
+  check('Reopen: the list row and the badge come back with it', threadMove(handled, reopening!).after.state === 'needs_you');
 }
 
 /** Acting on list rows (the bulk bar and a row's menu): the row, the Needs you count and Undo. */

@@ -399,6 +399,31 @@ export interface InboxPlanItem {
   parent_title?: string | null;
   /** Who the agent suggests the new task for: a person adding it gives it to them. */
   suggested_assignee?: { id: string; name: string };
+  /** A suggested reminder's time (HH:MM), when it has one. */
+  remind_at?: string | null;
+  /**
+   * What a change to existing work does, field by field, for the row's words
+   * ("Due Fri 12 Dec to Mon 15 Dec"): from is the value now (absent when not
+   * known), to the new one. Dates are YYYY-MM-DD, a project is its name.
+   */
+  changes?: PlanItemChange[];
+  /** Files it puts on a task. */
+  file_count?: number;
+  /** The existing task it works on, by name (a change, comment, files or link); null when out of reach. */
+  target_title?: string | null;
+  /** A new task suggested under an open task: that task (its title null when out of reach). */
+  under_task?: { id: string; title: string | null };
+  /** A suggested lead: who, and where they work. */
+  lead?: { name: string; company: string | null };
+  /** It went back to the agent with the email (Send back) before anyone added it. */
+  sent_back?: boolean;
+}
+
+/** One field a suggestion changes on a task or a reminder. */
+export interface PlanItemChange {
+  field: 'due_date' | 'priority' | 'project' | 'description' | 'status' | 'title' | 'notes' | 'remind_on' | 'remind_at';
+  from?: string | null;
+  to: string | null;
 }
 
 export interface InboxPlan {

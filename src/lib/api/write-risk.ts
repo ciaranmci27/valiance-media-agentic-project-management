@@ -119,7 +119,7 @@ tag(2, 'sort the inbox', 'POST /inbox/messages/{id}/triage', 'POST /inbox/messag
   'POST /inbox/threads/{threadId}/answer', 'POST /inbox/threads/{threadId}/confirm-sender', 'POST /inbox/threads/{threadId}/draft',
   'POST /inbox/threads/{threadId}/draft/copied', 'POST /inbox/threads/{threadId}/handled', 'POST /inbox/threads/{threadId}/handled/undo', 'POST /inbox/threads/{threadId}/links',
   'POST /inbox/threads/{threadId}/move-tasks', 'POST /inbox/threads/{threadId}/move-to-inbox', 'POST /inbox/threads/{threadId}/nothing-to-do',
-  'POST /inbox/threads/{threadId}/nothing-to-do/undo', 'POST /inbox/threads/{threadId}/projects', 'POST /inbox/threads/{threadId}/report-fake',
+  'POST /inbox/threads/{threadId}/nothing-to-do/undo', 'POST /inbox/threads/{threadId}/projects', 'POST /inbox/threads/{threadId}/reopen', 'POST /inbox/threads/{threadId}/report-fake',
   'POST /inbox/threads/{threadId}/send-back', 'POST /inbox/threads/{threadId}/sender-check/undo', 'POST /inbox/meetings',
   'POST /inbound-emails/{id}/triage', 'POST /inbound-emails/{id}/tasks', 'PATCH /inbound-emails/{id}/attachments/{aid}', 'PUT /inbound-emails/reply-drafts/{id}',
   'POST /inbound-emails/triage/mark-summarized', 'POST /inbox/sender-rules', 'PATCH /inbox/sender-rules/{id}', 'POST /inbound-emails/sender-rules');
@@ -220,7 +220,7 @@ const PEOPLE_ONLY = new Set([
   'POST /inbox/threads/{threadId}/draft', 'POST /inbox/threads/{threadId}/draft/copied', 'POST /inbox/threads/{threadId}/handled', 'POST /inbox/threads/{threadId}/handled/undo',
   'POST /inbox/threads/{threadId}/links', 'POST /inbox/threads/{threadId}/move-tasks', 'POST /inbox/threads/{threadId}/move-to-inbox',
   'POST /inbox/threads/{threadId}/nothing-to-do', 'POST /inbox/threads/{threadId}/nothing-to-do/undo', 'POST /inbox/threads/{threadId}/projects',
-  'POST /inbox/threads/{threadId}/report-fake', 'POST /inbox/threads/{threadId}/send-back', 'POST /inbox/threads/{threadId}/sender-check/undo',
+  'POST /inbox/threads/{threadId}/reopen', 'POST /inbox/threads/{threadId}/report-fake', 'POST /inbox/threads/{threadId}/send-back', 'POST /inbox/threads/{threadId}/sender-check/undo',
   'POST /me/assistant/memory/forget', 'POST /me/assistant/memory/restore', 'POST /me/assistant/request', 'POST /me/assistant/undo', 'POST /me/email', 'POST /me/inboxes',
   'POST /payroll/adjustments', 'POST /payroll/payouts', 'POST /payroll/rates', 'POST /projects/{id}/email-addresses', 'POST /projects/{id}/email-domains',
   'POST /projects/{id}/email-senders', 'PUT /agents/{id}/autonomy', 'PUT /ai-budgets', 'POST /ai-budgets/extend', 'PUT /imports/asana/token', 'PUT /inbox/personal-policy', 'PUT /me/inboxes/{id}',

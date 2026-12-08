@@ -62,6 +62,11 @@ export const INBOX_ENDPOINTS: EndpointDoc[] = [
     ],
   },
   {
+    method: 'POST', path: '/api/v1/inbox/threads/:threadId/reopen', group: GROUP, scopes: PERSON,
+    description: `Reopen a handled conversation without Mark handled's receipt (one handled earlier, or by someone else): its newest handled email waits on a person again, unreviewed, so the conversation needs you. Nothing else changes; reminders that closed stay closed. 409 while something in it already waits, or when nothing in it is handled. Answers { message_id }.${PERSON_NOTE} MCP: reopen_inbox_thread.`,
+    params: [threadParam],
+  },
+  {
     method: 'POST', path: '/api/v1/inbox/threads/:threadId/send-back', group: GROUP, scopes: PERSON,
     description: `Back to the agent: the email (the newest by default) is New again and the agent plans it again; what its earlier plans still waited on settles as superseded. The agent's next plan for it is new work: an idempotency_key (or Idempotency-Key header) used before the send back no longer replays the earlier plan. The thread then shows the new plan, with the one it replaced as plan.earlier. 409 when it already waits. Answers { message_id, superseded }.${PERSON_NOTE} MCP: send_inbox_thread_to_agent.`,
     params: [threadParam],

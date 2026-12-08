@@ -92,7 +92,7 @@ const PAST: Readonly<Record<string, string>> = {
   Forgetting: 'Forgot', Handing: 'Handed', Hiring: 'Hired', Ignoring: 'Ignored', Importing: 'Imported', Joining: 'Joined',
   Labelling: 'Labelled', Linking: 'Linked', Logging: 'Logged', Making: 'Made', Mapping: 'Mapped', Marking: 'Marked', Moving: 'Moved',
   Notifying: 'Notified', Pausing: 'Paused', Posting: 'Posted', Previewing: 'Previewed', Provisioning: 'Provisioned', Recording: 'Recorded',
-  Reflowing: 'Reflowed', Rejecting: 'Rejected', Releasing: 'Released', Removing: 'Removed', Reordering: 'Reordered', Replying: 'Replied',
+  Reflowing: 'Reflowed', Reopening: 'Reopened', Rejecting: 'Rejected', Releasing: 'Released', Removing: 'Removed', Reordering: 'Reordered', Replying: 'Replied',
   Reporting: 'Reported', Requesting: 'Requested', Requeueing: 'Requeued', Resending: 'Resent', Resolving: 'Resolved', Restoring: 'Restored',
   Resuming: 'Resumed', Retiring: 'Retired', Reviewing: 'Reviewed', Revoking: 'Revoked', Rotating: 'Rotated', Running: 'Ran', Saving: 'Saved',
   Scheduling: 'Scheduled', Sending: 'Sent', Setting: 'Set', Sharing: 'Shared', Showing: 'Showed', Snoozing: 'Snoozed', Starting: 'Started',

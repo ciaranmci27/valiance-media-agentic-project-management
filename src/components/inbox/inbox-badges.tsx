@@ -1,16 +1,17 @@
 'use client';
 
 import { Pill, type PillTone } from '@/components/ui/Pill';
-import { CircleHelp, Flame, FolderCheck, ListChecks, Loader2, MoreHorizontal, PenLine, Plus, Reply, ShieldAlert, ShieldCheck, Undo2, X, type LucideIcon } from 'lucide-react';
+import { CircleHelp, Flame, FolderCheck, ListChecks, Loader2, PenLine, Plus, Reply, ShieldAlert, ShieldCheck, Undo2, X, type LucideIcon } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { appLocale } from '@/lib/region';
 import { trustWords } from '@/lib/communications/trust-words';
 import { isAgentChoice, type InboxMessage, type InboxThreadSummary, type SenderStanding, type SenderWarning, type ThreadProject, type ThreadState } from '@/lib/communications/inbox-types';
-import { suspiciousLabel, UNVERIFIED_LINE, warningText } from '@/lib/communications/sender-standing';
-import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
+import { Button } from '@/components/ui/Button';
+import { Popover } from '@/components/ui/Popover';
+import type { SenderShield as SenderShieldWords } from './thread-parts';
 
 /** A project the member cannot open: the server sends no name for it. */
 export const OTHER_PROJECT = 'Another project';
@@ -232,75 +233,85 @@ export function messageStanding(trust: InboxMessage['trust']): SenderStanding {
   return trust.standing ?? (trust.level === 'trusted' ? 'verified' : 'unverified');
 }
 
+const SHIELD_TONE: Record<SenderShieldWords['tone'], string> = {
+  problem: 'text-red-300 hover:bg-red-500/[0.12]',
+  muted: 'text-zinc-400 hover:bg-white/[0.06]',
+  confirmed: 'text-zinc-400 hover:bg-white/[0.06]',
+};
+
 /**
- * Who sent an email, under the sender. Verified and known: nothing, unless a
- * person vouched (then a quiet "Confirmed by <name> on <date>" with Undo).
- * Unverified: one quiet grey line, the email check's own result behind
- * Details. Suspicious: the red pill and, under it, the reason in plain words
- * (visible on phones too). People who may act on the thread get "This is
- * really them", "Report as fake" and Undo of either (onCheck).
+ * One small shield after the name it is about (senderShield says when): red
+ * for a suspicious email that leaves something to act on, grey for one that
+ * does not, a quiet check for a sender a person confirmed. The reason is its
+ * tooltip; a tap opens Details: the reason, the email check's own result,
+ * and, for people who may act on the thread, "This is really them", "Report
+ * as fake" and Undo of either (onCheck). No pill, no extra rows.
  */
-export function SenderStandingNote({ trust, sender, onCheck, checking = false }: {
+export function SenderShield({ shield, trust, onCheck, checking = false }: {
+  shield: SenderShieldWords;
   trust: InboxMessage['trust'];
-  sender: { name?: string | null; address?: string | null } | null;
   onCheck?: (verdict: 'real' | 'fake' | 'undo') => void;
-  /** A verdict is saving: the menu's place shows the spinner until the server answers. */
+  /** A verdict is saving: the shield shows the spinner until the server answers. */
   checking?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const standing = messageStanding(trust);
+  const anchorRef = useRef<HTMLButtonElement>(null);
   const check = trust.check ?? null;
-  const confirmed = check?.verdict === 'real';
-  if ((standing === 'verified' || standing === 'known') && !confirmed) return null;
   const detail = trustWords(trust.level, trust.reason)?.detail ?? null;
-  const reason = warningText(trust.signals ?? []);
-  const real: RowAction = { label: 'This is really them', icon: <ShieldCheck size={14} aria-hidden="true" />, onClick: () => onCheck?.('real') };
-  const fake: RowAction = { label: 'Report as fake', icon: <ShieldAlert size={14} aria-hidden="true" />, onClick: () => onCheck?.('fake'), variant: 'danger' };
-  const undo: RowAction = { label: confirmed ? 'Undo confirmation' : 'Undo report', icon: <Undo2 size={14} aria-hidden="true" />, onClick: () => onCheck?.('undo') };
-  const actions: RowAction[] = !onCheck ? []
-    : confirmed ? [undo, fake]
-      : check?.verdict === 'fake' ? [undo, real]
-        : [real, fake];
-  const menu = checking ? (
-    <Loader2 size={14} className="mx-0.5 animate-spin text-zinc-400 motion-reduce:animate-none" role="status" aria-label="Saving" />
-  ) : actions.length > 0 && (
-    <Tooltip content="Is this really them?">
-      <RowActionsMenu
-        actions={actions}
-        label="Is this really them?"
-        icon={<MoreHorizontal size={14} aria-hidden="true" />}
-        triggerClassName="!p-0.5 text-zinc-400"
-      />
-    </Tooltip>
-  );
+  const Icon = shield.tone === 'confirmed' ? ShieldCheck : ShieldAlert;
+  const choose = (verdict: 'real' | 'fake' | 'undo') => {
+    setOpen(false);
+    onCheck?.(verdict);
+  };
   return (
-    <div className="mt-1 text-[11px]">
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-        {standing === 'suspicious' ? (
-          <Pill tone="problem" icon={<ShieldAlert />}>{suspiciousLabel(sender)}</Pill>
-        ) : confirmed ? (
-          <span className="inline-flex items-center gap-1 break-words text-zinc-400">
-            <ShieldCheck size={11} aria-hidden="true" />
-            Confirmed by {check!.by} on {formatDay(check!.at)}
-          </span>
-        ) : (
-          <span className="break-words text-zinc-400">{UNVERIFIED_LINE}</span>
-        )}
-        {standing === 'unverified' && detail && (
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
-            className="rounded text-zinc-400 underline decoration-dotted underline-offset-2 hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-          >
-            {open ? 'Hide details' : 'Details'}
-          </button>
-        )}
-        {menu}
-      </div>
-      {standing === 'suspicious' && reason && <p className="mt-1 break-words text-red-300">{reason}</p>}
-      {open && detail && <p className="mt-0.5 break-words text-zinc-400">{detail}</p>}
-    </div>
+    <>
+      <Tooltip position="bottom" content={<span className="block max-w-xs whitespace-normal"><span className="font-medium">{shield.headline}.</span> {shield.reason}</span>}>
+        <button
+          ref={anchorRef}
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-label={`${shield.tone === 'confirmed' ? 'Sender confirmed' : 'Sender warning'}: ${shield.headline}. ${shield.reason} Details`}
+          className={`inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${SHIELD_TONE[shield.tone]}`}
+        >
+          {checking ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Icon size={14} aria-hidden="true" />}
+        </button>
+      </Tooltip>
+      <Popover
+        anchorRef={anchorRef}
+        open={open}
+        onClose={() => setOpen(false)}
+        align="start"
+        width={320}
+        className="rounded-xl border border-white/[0.08] bg-surface-raised p-3.5 shadow-2xl"
+      >
+        <div role="dialog" aria-label="Sender details" className="space-y-1.5 text-xs">
+          <p className={`flex items-center gap-1.5 font-semibold ${shield.tone === 'problem' ? 'text-red-300' : 'text-zinc-100'}`}>
+            <Icon size={13} className="flex-shrink-0" aria-hidden="true" />
+            {shield.headline}
+          </p>
+          <p className="break-words text-zinc-300">{shield.reason}</p>
+          {shield.notAbout && <p className="break-words text-zinc-400">Not about {shield.notAbout}, who wrote the original email.</p>}
+          {check && <p className="text-zinc-400">{check.verdict === 'real' ? 'Confirmed' : 'Reported as fake'} by {check.by} on {formatDay(check.at)}.</p>}
+          {detail && <p className="break-words text-zinc-400">{detail}</p>}
+          {onCheck && (
+            <div className="flex flex-wrap justify-end gap-1.5 pt-1.5">
+              {check ? (
+                <Button size="sm" variant="ghost" icon={<Undo2 size={12} aria-hidden="true" />} onClick={() => choose('undo')}>
+                  {check.verdict === 'real' ? 'Undo confirmation' : 'Undo report'}
+                </Button>
+              ) : (
+                <>
+                  <Button size="sm" variant="ghost" icon={<ShieldAlert size={12} aria-hidden="true" />} onClick={() => choose('fake')}>Report as fake</Button>
+                  <Button size="sm" variant="secondary" icon={<ShieldCheck size={12} aria-hidden="true" />} onClick={() => choose('real')}>This is really them</Button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </Popover>
+    </>
   );
 }
 

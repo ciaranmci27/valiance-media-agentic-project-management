@@ -138,6 +138,18 @@ export const INBOX_TOOLS: PmTool[] = [
     request: ({ thread_id, ...body }) => ({ params: { threadId: thread_id }, body }),
   }),
   routeTool({
+    name: 'reopen_inbox_thread',
+    lead: 'Reopen a handled Inbox conversation.',
+    progressLabel: 'Reopening inbox thread',
+    detail: `For a conversation handled earlier, without the receipt undo_inbox_thread_handled takes: its newest handled email waits on a person again, unreviewed. Nothing else changes; reminders that closed stay closed. 409 while something in it already waits. Answers { message_id }. ${PERSON_ONLY}`,
+    input: z.object({ thread_id: threadId }).strict(),
+    permission: 'inbound_email.triage',
+    peopleOnly: true,
+    method: 'POST',
+    path: '/api/v1/inbox/threads/{threadId}/reopen',
+    request: ({ thread_id }) => ({ params: { threadId: thread_id } }),
+  }),
+  routeTool({
     name: 'send_inbox_thread_to_agent',
     lead: 'Send an email back to the agent to plan again.',
     progressLabel: 'Sending inbox thread to agent',

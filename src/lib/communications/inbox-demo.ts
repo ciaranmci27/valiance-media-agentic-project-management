@@ -5,11 +5,12 @@ import { attentionCounts, draftWaiting, matchesSearch, snippetOf, tabCounts, thr
 import { isAgentChoice } from './inbox-types';
 import { senderWarning, type SenderStanding } from './sender-standing';
 import { makePersonalState } from './make-personal';
+import { reopenChange } from './inbox-optimistic';
 import { demoTeam } from '@/lib/demo-data';
 import type {
   ClientEmailDomain, ClientSenderAddress, ClientSenderAddressList, InboxMessage, InboxReplyDraft, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxSummary, InboxTab,
   MyInboxInput, MyInboxList, PersonalInboxHealth, InboxMember, InboxMemberList, InboxMembershipList,
-  InboxLinkedTask, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MxStatus, ProjectEmailAddress, ProjectEmailAddressInput,
+  InboxLinkedTask, InboxPlanItem, InboxThreadDetail, InboxThreadList, InboxThreadSummary, MxStatus, ProjectEmailAddress, ProjectEmailAddressInput,
   ProjectEmailAddressList, SetThreadProjectRequest, SetThreadProjectResult, TaskSourceEmails, ThreadProject,
   OwnDomain, UnlistedAddress, UnlistedDomain, YourAddress, YourAddressInput, YourAddressList, YourAddressPatchInput,
   InboxFilter, ThreadHandledResult, ThreadHandledUndo,
@@ -22,6 +23,12 @@ import type {
  */
 
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+/** A Friday as a calendar day (YYYY-MM-DD): the coming one, or `weeks` after it. */
+const friday = (weeks: number) => {
+  const day = new Date();
+  day.setDate(day.getDate() + ((5 - day.getDay() + 7) % 7 || 7) + weeks * 7);
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+};
 
 const SARAH = { id: 'a1a1a1a1-0001-4000-8000-000000000001', name: 'Sarah Chen' };
 const ATLAS = { id: 'a1a1a1a1-0006-4000-8000-000000000006', name: 'Atlas' };
@@ -44,6 +51,18 @@ const TRUSTED = { level: 'trusted' as const, reason: 'DKIM pass aligned with the
 const UNKNOWN = {
   level: 'unknown' as const, reason: 'No authentication results to rely on', spf: null, dkim: null, dmarc: null,
   standing: 'unverified' as const, signals: [{ code: 'no_proof' as const, text: 'Nothing proved or disproved who sent it.' }],
+};
+/** A teammate's own mail whose signature failed: the warning is about them, not whoever they forwarded. */
+const FORWARDER_FAILED = {
+  level: 'untrusted' as const, reason: 'DKIM failed for the From domain', spf: 'pass', dkim: 'fail', dmarc: 'fail',
+  standing: 'suspicious' as const,
+  signals: [{ code: 'dkim_failed' as const, text: 'The signature from example.com did not check out, so the email may have been changed on the way.' }],
+};
+/** A promo whose replies go somewhere else: suspicious, with nothing to act on. */
+const PROMO_ELSEWHERE = {
+  level: 'unknown' as const, reason: 'No authentication results to rely on', spf: null, dkim: null, dmarc: null,
+  standing: 'suspicious' as const,
+  signals: [{ code: 'reply_to_elsewhere' as const, text: 'Replies go to deals-mailer.example, not stockframe.example, the domain it says it is from.' }],
 };
 const UNTRUSTED = {
   level: 'untrusted' as const, reason: 'DKIM failed for the From domain', spf: 'softfail', dkim: 'fail', dmarc: 'fail',
@@ -106,6 +125,7 @@ function buildThreads(): InboxThreadDetail[] {
     thread({
       inbox: INBOX_SCOUT,
       subject: 'Re: Business cards for the April conference',
+      summary: 'David asked for 500 business cards for the April 5 conference in Chicago and for the consultation button above the fold on mobile. Lisa has since sent the 14 names and titles, with Jordan Blake now Director of IT. Both are on existing Crest tasks; nothing waits on you.',
       project: { id: CREST, name: PROJECT_NAMES[CREST], source: 'mapped' },
       candidates: [{ project_id: CREST, name: PROJECT_NAMES[CREST], reasons: ['contact', 'domain'] }],
       senders: [],
@@ -179,7 +199,7 @@ function buildThreads(): InboxThreadDetail[] {
               {
                 id: '9d9d9d9d-0101-4000-8000-000000000001', type: 'comment', intent: 'change', decision: 'apply', decision_reason: 'Within scope.', state: 'done',
                 label: 'Comment on Beta launch', evidence: 'Our compliance review slipped a week.', project_id: BLOOMWELL, project_name: PROJECT_NAMES[BLOOMWELL],
-                task_id: '7c7c7c7c-0201-4000-8000-000000000001', error: null,
+                task_id: '7c7c7c7c-0201-4000-8000-000000000001', target_title: 'Beta launch', error: null,
               },
               {
                 id: '9d9d9d9d-0102-4000-8000-000000000002', type: 'add_reminder', intent: 'waiting_on', decision: 'apply_unsure', decision_reason: 'Applied, not sure.', state: 'done',
@@ -189,7 +209,9 @@ function buildThreads(): InboxThreadDetail[] {
               {
                 id: '9d9d9d9d-0103-4000-8000-000000000003', type: 'update_task', intent: 'change', decision: 'propose', decision_reason: 'A person set this, so the change waits for your OK.', state: 'pending',
                 label: 'Change due date on Beta launch', evidence: 'Could we move the beta launch to next Friday', project_id: BLOOMWELL, project_name: PROJECT_NAMES[BLOOMWELL],
-                task_id: '7c7c7c7c-0201-4000-8000-000000000001', error: null,
+                task_id: '7c7c7c7c-0201-4000-8000-000000000001', target_title: 'Beta launch', error: null,
+                // Due this Friday now; Monica asks for a week later.
+                changes: [{ field: 'due_date', from: friday(0), to: friday(1) }],
               },
             ],
           },
@@ -343,7 +365,174 @@ function buildThreads(): InboxThreadDetail[] {
         }),
       ],
     }),
+    // A teammate's forward whose own signature failed, sent to a long list: the warning names the forwarder.
+    thread({
+      inbox: INBOX_SCOUT,
+      subject: 'Fwd: Signed statement of work for phase two',
+      project: { id: BLOOMWELL, name: PROJECT_NAMES[BLOOMWELL], source: 'person' },
+      candidates: [{ project_id: BLOOMWELL, name: PROJECT_NAMES[BLOOMWELL], reasons: ['contact'] }],
+      senders: [],
+      messages: [
+        message({
+          subject: 'Fwd: Signed statement of work for phase two',
+          received_at: hoursAgo(26),
+          from: person('Sarah Chen', 'sarah@example.com'),
+          to: [
+            person('Scout', INBOX_SCOUT.address), person('Monica Reeves', 'monica@bloomwell.co'), person('Dev Patel', 'dev@bloomwell.co'),
+            person('Grace Liu', 'grace@bloomwell.co'), person('Omar Haddad', 'omar@bloomwell.co'), person('Tess Moreno', 'tess@bloomwell.co'),
+            person('Ian Brooks', 'ian@bloomwell.co'), person('Nina Park', 'nina@bloomwell.co'), person('Leo Grant', 'leo@bloomwell.co'),
+          ],
+          cc: [person('Finance', 'finance@bloomwell.co'), person('Legal', 'legal@bloomwell.co'), person('Ravi Shah', 'ravi@bloomwell.co'), person('Ada Kim', 'ada@bloomwell.co'), person('Ben Ortiz', 'ben@bloomwell.co')],
+          is_forward: true,
+          routing_basis: 'forwarded_original',
+          forwarded_by: { member_id: SARAH.id, name: SARAH.name },
+          original_sender: { name: 'Monica Reeves', address: 'monica@bloomwell.co' },
+          trust: FORWARDER_FAILED,
+          status: 'needs_human',
+          new_text: 'Signed SOW attached, see below.\n\n---------- Forwarded message ---------\nFrom: Monica Reeves <monica@bloomwell.co>\nSubject: Signed statement of work for phase two\n\nHi all, the signed statement of work for phase two is attached. Kickoff is the week of the 15th.\n\nMonica',
+          triage: triage({ outcome: 'needs_human', urgent: false, category: 'work', summary: 'Monica sent the signed phase two statement of work; kickoff is the week of the 15th.', question_for_human: 'Should I set up the phase two kickoff task for the week of the 15th?', suggested_reply: null, created_at: hoursAgo(25.5) }),
+        }),
+      ],
+    }),
+    // A promo whose replies go elsewhere: suspicious, but filtered and nothing to act on, so its shield is grey.
+    thread({
+      inbox: INBOX_SCOUT,
+      subject: 'Flash sale: 60% off every stock photo plan',
+      project: null,
+      candidates: [],
+      senders: [],
+      messages: [
+        message({
+          subject: 'Flash sale: 60% off every stock photo plan',
+          received_at: hoursAgo(14),
+          from: person('StockFrame Deals', 'deals@stockframe.example'),
+          trust: PROMO_ELSEWHERE,
+          status: 'ignored',
+          auto_mail_reason: 'List-Unsubscribe header (newsletter)',
+          new_text: 'This weekend only: 60% off every StockFrame plan. Unlimited downloads, commercial license included.',
+        }),
+      ],
+    }),
+    // A meeting: its notes and transcript, what the agent took from it.
+    {
+      ...thread({
+        inbox: INBOX_SCOUT,
+        subject: 'Bloomwell weekly sync',
+        project: { id: BLOOMWELL, name: PROJECT_NAMES[BLOOMWELL], source: 'mapped' },
+        candidates: [{ project_id: BLOOMWELL, name: PROJECT_NAMES[BLOOMWELL], reasons: ['contact'] }],
+        senders: [],
+        messages: [
+          message({
+            channel: 'meeting',
+            meeting_package: 'notes',
+            subject: 'Meeting summary: Bloomwell weekly sync',
+            received_at: hoursAgo(3.4),
+            from: person('Sarah Chen', 'sarah@example.com'),
+            new_text: 'Gemini notes for the weekly sync.\nMonica confirmed the beta launch moves to next Friday. Dev will send the updated API keys by Wednesday.',
+            status: 'handled',
+          }),
+          message({
+            channel: 'meeting',
+            meeting_package: 'transcript',
+            subject: 'Meeting transcript: Bloomwell weekly sync',
+            received_at: hoursAgo(3.3),
+            from: person('Sarah Chen', 'sarah@example.com'),
+            new_text: 'Transcript of the weekly sync.',
+            status: 'needs_human',
+            attachments: [{ id: '9b9b9b9b-0101-4000-8000-000000000101', filename: 'bloomwell-weekly-sync.txt', content_type: 'text/plain', size_bytes: 3_420, kind: 'text', available: true, skipped_reason: null, agent_label: null, content_id: null, sha256: null }],
+            triage: triage({ outcome: 'needs_human', urgent: false, category: 'work', summary: 'The beta launch moves to next Friday, and Dev owes the updated API keys by Wednesday.', question_for_human: null, suggested_reply: null, created_at: hoursAgo(3.2) }),
+          }),
+        ],
+      }),
+      channel: 'meeting' as const,
+      meeting: {
+        title: 'Bloomwell weekly sync',
+        starts_at: hoursAgo(4),
+        ends_at: hoursAgo(3.25),
+        organizer: { name: 'Monica Reeves', address: 'monica@bloomwell.co' },
+        doc_url: 'https://docs.google.com/document/d/demo-bloomwell-sync',
+        dismissed: null,
+        attendees: [
+          { name: 'Monica Reeves', address: 'monica@bloomwell.co' }, { name: 'Sarah Chen', address: 'sarah@example.com' },
+          { name: 'Dev Patel', address: 'dev@bloomwell.co' }, { name: 'Grace Liu', address: 'grace@bloomwell.co' },
+          { name: 'Omar Haddad', address: 'omar@bloomwell.co' }, { name: 'Tess Moreno', address: 'tess@bloomwell.co' },
+        ],
+      },
+    },
+    // An email with a full plan: new work in a group, updates with from and to, reminders, a lead,
+    // housekeeping, one done, one failed, two the rules did not allow, and the plan before a send back.
+    thread({
+      inbox: INBOX_SCOUT,
+      subject: 'Spring launch: dates, photos and a new contact',
+      project: { id: CREST, name: PROJECT_NAMES[CREST], source: 'mapped' },
+      candidates: [{ project_id: CREST, name: PROJECT_NAMES[CREST], reasons: ['contact'] }],
+      senders: [],
+      messages: [
+        message({
+          subject: 'Spring launch: dates, photos and a new contact',
+          received_at: hoursAgo(1.5),
+          from: person('David Park', 'david@crestfinancial.com', 'b2b2b2b2-0001-4000-8000-000000000001'),
+          status: 'needs_human',
+          new_text: 'Hi Sarah,\n\nWe would like to run the spring launch on the 12th: launch email, a photo shoot, and the brand guidelines pushed to the 15th so legal can sign off. Dana Lee at Acme Labs wants to talk about a similar project.\n\nThe updated logo files are attached.\n\nDavid',
+          triage: triage({ outcome: 'needs_human', urgent: false, category: 'work', summary: 'David wants the spring launch on the 12th (email and photo shoot), the brand guidelines moved to the 15th for legal, and introduces Dana Lee at Acme Labs as a lead.', question_for_human: null, suggested_reply: null, created_at: hoursAgo(1.4) }),
+          plan: {
+            id: 'aeaeaeae-0003-4000-8000-000000000003',
+            status: 'partial',
+            created_at: hoursAgo(1.4),
+            summary: 'David wants the spring launch on the 12th.',
+            items: [
+              demoItem('01', { type: 'create_task', intent: 'new_work', title: 'Run the spring launch', label: 'New task: Run the spring launch', due_date: '2026-12-12', suggested_assignee: SARAH, evidence: 'We would like to run the spring launch on the 12th' }),
+              demoItem('02', { type: 'create_task', intent: 'new_work', title: 'Write the launch email copy', label: 'New task: Write the launch email copy', parent_item_id: '9d9d9d9d-0301-4000-8000-000000000301', parent_title: 'Run the spring launch' }),
+              demoItem('03', { type: 'create_task', intent: 'new_work', title: 'Book the product photo shoot', label: 'New task: Book the product photo shoot', parent_item_id: '9d9d9d9d-0301-4000-8000-000000000301', parent_title: 'Run the spring launch', decision_reason: 'The agent is not sure of this one: check it.' }),
+              demoItem('04', { type: 'create_task', intent: 'new_work', title: 'Swap the homepage hero image', label: 'New task: Swap the homepage hero image', decision_reason: "Looks like 'Swap the hero image', already open." }),
+              demoItem('05', { type: 'update_task', intent: 'change', label: 'Change due date and priority on Brand guidelines document', task_id: 'e5e5e5e5-0003-4000-8000-000000000003', target_title: 'Brand guidelines document',
+                changes: [{ field: 'due_date', from: '2026-12-12', to: '2026-12-15' }, { field: 'priority', from: 'medium', to: 'high' }], evidence: 'the brand guidelines pushed to the 15th so legal can sign off' }),
+              demoItem('06', { type: 'comment', intent: 'change', label: 'Comment on Brand guidelines document', task_id: 'e5e5e5e5-0003-4000-8000-000000000003', target_title: 'Brand guidelines document', body: 'David: legal needs until the 15th to sign off on the guidelines.' }),
+              demoItem('07', { type: 'attach_file', intent: 'change', label: 'Files on Brand guidelines document', task_id: 'e5e5e5e5-0003-4000-8000-000000000003', target_title: 'Brand guidelines document', file_count: 2 }),
+              demoItem('08', { type: 'add_reminder', intent: 'waiting_on', title: 'Confirm the photo shoot date with David', label: 'Reminder: Confirm the photo shoot date with David', remind_on: '2026-12-09', remind_at: '09:00' }),
+              demoItem('09', { type: 'update_reminder', intent: 'change', label: 'Move a reminder', changes: [{ field: 'remind_on', to: '2026-12-10' }, { field: 'remind_at', to: '14:00' }] }),
+              demoItem('10', { type: 'create_lead', intent: 'new_business', label: 'New lead: Dana Lee', project_id: null, lead: { name: 'Dana Lee', company: 'Acme Labs' }, decision_reason: 'From a prospect, not a client yet, so it waits for your OK.' }),
+              demoItem('11', { type: 'file_project', intent: 'context', label: `File on ${PROJECT_NAMES[CREST]}` }),
+              demoItem('12', { type: 'propose_mapping', intent: 'context', label: `Remember david@crestfinancial.com for ${PROJECT_NAMES[CREST]}` }),
+              demoItem('13', { type: 'create_task', intent: 'new_work', title: 'Draft the launch timeline', label: 'New task: Draft the launch timeline', decision: 'apply', decision_reason: 'Applied automatically. You can undo it.', state: 'done', task_id: 'e5e5e5e5-0004-4000-8000-000000000004' }),
+              demoItem('14', { type: 'update_task', intent: 'change', label: 'Change project on Website wireframes', task_id: 'e5e5e5e5-0005-4000-8000-000000000005', target_title: 'Website wireframes', decision: 'apply', decision_reason: 'Applied automatically. You can undo it.', state: 'failed',
+                error: 'That task waits on another task in this project, so it cannot move on its own.', changes: [{ field: 'project', from: PROJECT_NAMES[CREST], to: PROJECT_NAMES[NEOFORGE] }] }),
+              demoItem('15', { type: 'create_task', intent: 'new_work', title: 'Plan the spring launch', label: 'New task: Plan the spring launch', decision: 'reject', decision_reason: "Already suggested: 'Run the spring launch'.", state: 'skipped' }),
+              demoItem('16', { type: 'mute_conversation', intent: 'noise', label: 'Mute this conversation', decision: 'reject', decision_reason: 'Only the Owner mutes a conversation.', state: 'skipped' }),
+              demoItem('17', { type: 'add_reminder', intent: 'waiting_on', title: 'Ask David for the print sizes', label: 'Reminder: Ask David for the print sizes', remind_on: '2026-12-11', state: 'dismissed' }),
+            ],
+            earlier: {
+              id: 'aeaeaeae-0004-4000-8000-000000000004',
+              status: 'applied',
+              created_at: hoursAgo(1.45),
+              summary: 'David wants the spring launch soon.',
+              items: [
+                demoItem('21', { type: 'create_task', intent: 'new_work', title: 'Run the spring launch', label: 'New task: Run the spring launch', state: 'expired', sent_back: true }),
+                demoItem('22', { type: 'add_reminder', intent: 'waiting_on', title: 'Ask David for the launch date', label: 'Reminder: Ask David for the launch date', state: 'expired', sent_back: true }),
+                demoItem('23', { type: 'link_task', intent: 'context', label: 'Link Brand guidelines document', task_id: 'e5e5e5e5-0003-4000-8000-000000000003', target_title: 'Brand guidelines document', decision: 'apply', state: 'done' }),
+              ],
+            },
+          },
+        }),
+      ],
+    }),
   ];
+}
+
+/** One of the demo plan's items: a waiting suggestion on Crest unless it says otherwise. */
+function demoItem(n: string, partial: Partial<InboxPlanItem> & Pick<InboxPlanItem, 'type' | 'intent' | 'label'>): InboxPlanItem {
+  return {
+    id: `9d9d9d9d-03${n}-4000-8000-000000000${n.padStart(3, '3')}`,
+    decision: 'propose',
+    decision_reason: 'A suggestion: nothing happens until you add it.',
+    state: 'pending',
+    evidence: null,
+    project_id: CREST,
+    project_name: partial.project_id === null ? null : PROJECT_NAMES[CREST],
+    task_id: null,
+    error: null,
+    ...partial,
+  };
 }
 
 const DEMO_TEAM_EMAILS = new Set(['sarah@example.com', INBOX_SCOUT.address, INBOX_BILLING.address]);
@@ -377,7 +566,10 @@ function withSenders(detail: InboxThreadDetail): InboxThreadDetail {
   const flags = threadFlags(states, extrasOf(detail));
   return {
     ...detail, senders, state: flags.state, urgent: flags.urgent, untrusted: flags.untrusted, standing: flags.standing,
-    sender_warning: senderWarning(detail.messages.map((m) => ({ sender: m.from, standing: messageStanding(m), signals: m.trust.signals ?? [] }))),
+    sender_warning: senderWarning(detail.messages.map((m) => ({
+      sender: m.from, original: m.routing_basis === 'forwarded_original' ? m.original_sender : null, forwarder: m.forwarded_by?.name,
+      standing: messageStanding(m), signals: m.trust.signals ?? [],
+    }))),
   };
 }
 
@@ -491,7 +683,10 @@ function summary(detail: InboxThreadDetail): InboxThreadSummary {
     urgent: flags.urgent,
     untrusted: flags.untrusted,
     standing: flags.standing,
-    sender_warning: senderWarning(detail.messages.map((m) => ({ sender: m.from, standing: messageStanding(m), signals: m.trust.signals ?? [] }))),
+    sender_warning: senderWarning(detail.messages.map((m) => ({
+      sender: m.from, original: m.routing_basis === 'forwarded_original' ? m.original_sender : null, forwarder: m.forwarded_by?.name,
+      standing: messageStanding(m), signals: m.trust.signals ?? [],
+    }))),
     draft_ready: flags.draft_ready,
     attachment_count: detail.messages.reduce((total, m) => total + m.attachments.length, 0),
     task_count: new Set(detail.messages.flatMap((m) => m.linked_tasks.map((task) => task.task_id))).size,
@@ -658,6 +853,20 @@ export const demoInbox = {
       reopened++;
     }
     return { reopened, reminders: 0 };
+  },
+
+  /** As the server's reopenThread: the newest handled email needs you again; nothing else changes. */
+  async reopenThread(threadId: string): Promise<{ message_id: string }> {
+    await pause();
+    const detail = store().find((t) => t.id === threadId);
+    if (!detail) throw new Error('Thread not found');
+    const change = reopenChange(detail.messages);
+    if (!change) throw new Error('It already waits on someone');
+    const m = detail.messages.find((message) => message.id === change.messages[0].id)!;
+    m.status = 'needs_human';
+    m.reviewed_at = null;
+    m.reviewed_by = null;
+    return { message_id: m.id };
   },
 
   async sendBack(threadId: string, messageId: string | null): Promise<{ message_id: string }> {

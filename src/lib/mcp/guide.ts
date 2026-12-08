@@ -158,7 +158,7 @@ export const INBOX_TOOLS: readonly string[] = [
   'write_reply_draft', 'list_sender_rules', 'list_inbox_senders', 'add_sender_rule', 'list_unsummarized_triage',
   'mark_triage_summarized', 'get_inbox_signal',
   // The Inbox by conversation, editing a sender rule, and a person's own decisions (people only).
-  'update_sender_rule', 'list_inbox_threads', 'get_inbox_thread', 'get_inbox_count', 'mark_inbox_thread_handled', 'undo_inbox_thread_handled',
+  'update_sender_rule', 'list_inbox_threads', 'get_inbox_thread', 'get_inbox_count', 'mark_inbox_thread_handled', 'undo_inbox_thread_handled', 'reopen_inbox_thread',
   'send_inbox_thread_to_agent', 'move_email_to_inbox', 'answer_inbox_question', 'request_reply_draft', 'mark_reply_draft_copied',
   'undo_agent_work', 'restore_agent_work', 'add_all_meeting_suggestions', 'mark_meeting_nothing_to_do', 'undo_meeting_nothing_to_do',
   'accept_plan_item', 'dismiss_plan_item', 'undo_plan_item', 'restore_plan_item', 'undo_triage_plan', 'resolve_reply_owed',

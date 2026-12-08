@@ -57,7 +57,10 @@ export interface OutboxEntry {
   bulk?: boolean;
   /** Short words for messages: "Add", "Skip". */
   label: string;
-  /** The caller shows a refusal itself (inline): no toast while it still waits on the result. A replay after a reload toasts. */
+  /**
+   * The caller shows a refusal itself (inline, or its own toast): no toast while it still waits on the result,
+   * a bulk entry's refused ids included. A replay after a reload toasts, and so does a retry of one refused id.
+   */
   silent?: boolean;
   /** What the screen needs to draw it while it waits (a chat message's text and chips). JSON only. */
   meta?: Record<string, unknown>;
@@ -463,7 +466,7 @@ function finish(entry: OutboxEntry, data: unknown, handler: OutboxKind | undefin
   persist();
   if (entry.tables?.length) invalidateTables(entry.tables);
   emit();
-  if (failures.length) {
+  if (failures.length && (!entry.silent || !waiters.has(entry.key))) {
     const first = failures[0];
     toast('error', failures.length === 1
       ? `${entry.label} did not go through: ${first.error}`
@@ -486,6 +489,8 @@ function subsetEntry(entry: OutboxEntry, ids: string[], error: string, status: n
     targets: ids,
     body: { ...body, ids, ...(edits ? { edits } : {}) },
     patch: entry.patch ? Object.fromEntries(Object.entries(entry.patch).filter(([id]) => ids.includes(id))) : undefined,
+    // Its own entry now: the caller that waited on the bulk one is not waiting on its retry.
+    silent: undefined,
     state: 'failed',
     error,
     status,

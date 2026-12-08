@@ -28,6 +28,8 @@ import type { ProviderAuth } from '../src/lib/communications/email/auth-results'
 import { evaluateStanding, lookalikeOf, parseDmarcRecord, stampedDmarcPolicy, stampedSpfMailFrom, type StandingFacts } from '../src/lib/communications/email/standing';
 import { standingOf, senderWarning, type SenderStanding } from '../src/lib/communications/sender-standing';
 import { decideItem, ITEM_REACH, PLAN_ITEM_TYPES, type PolicyItem, type PolicyMessage } from '../src/lib/communications/triage-policy';
+import { senderShield } from '../src/components/inbox/thread-parts';
+import type { InboxMessage } from '../src/lib/communications/inbox-types';
 import { createPmClient } from '../src/lib/supabase/pm-client';
 import { startFakePostgrest } from './fake-postgrest';
 import { createEmailDatabase } from './inbound-email-db';
@@ -281,6 +283,50 @@ const ses = (value: string): HeaderLine => ({ name: 'authentication-results', va
   check('outward or destructive items from outside content never apply, whatever its standing',
     outward.length > 0 && outward.every((type) => (['client', 'client_colleague', 'machine'] as const).every((speaker) => (['verified', 'known'] as const)
       .every((standing) => at(standing, { ...task, type, hasProject: false, targetUntouched: true }, { speaker }) !== 'apply'))), outward);
+}
+
+// ---- 4b. What the email's card shows: one small shield, only when it matters ----
+{
+  const fakeSignal = [{ code: 'lookalike_domain' as const, text: 'crestfinancial-billing.com looks like crestfinancial.com, but it is a different one.' }];
+  const card = (over: Partial<InboxMessage> = {}, trust: Partial<InboxMessage['trust']> = {}): InboxMessage => ({
+    id: 'm1', channel: 'email', meeting_package: null, status: 'needs_human', subject: 'Updated bank details', received_at: '2026-12-04T10:00:00Z', sent_at: null,
+    from: { name: 'Crest Accounts', address: 'accounts@crestfinancial-billing.com', contact_id: null }, to: [], cc: [],
+    is_forward: false, routing_basis: 'sender', forwarded_by: null, original_sender: null,
+    trust: { level: 'untrusted', reason: null, spf: null, dkim: 'fail', dmarc: null, standing: 'suspicious', signals: fakeSignal, ...trust },
+    auto_mail_reason: null, sorting: null, repeat_pitch: false, new_text: 'Pay the new account.', text_body: null, html_body: null, attachments: [],
+    triage: null, linked_tasks: [], reminders: [], reviewed_at: null, reviewed_by: null, ...over,
+  });
+  const waiting = senderShield(card());
+  check('card: suspicious mail that waits on someone shows the red shield, with the reason', waiting?.tone === 'problem' && waiting.about === 'sender'
+    && waiting.headline === 'May not be from Crest Accounts' && /looks like crestfinancial\.com/.test(waiting.reason), waiting);
+  const promo = senderShield(card({ status: 'ignored', auto_mail_reason: 'List-Unsubscribe header (newsletter)' }));
+  check('card: a suspicious promo that was filtered shows a grey shield, not red', promo?.tone === 'muted', promo);
+  const notice = senderShield(card({ status: 'handled', triage: { id: 't', outcome: 'no_action', urgent: false, summary: 'A shipping notice.', question_for_human: null, questions: null, suggested_reply: null, category: 'fyi', member: null, created_at: '2026-12-04T10:01:00Z' } }));
+  check('card: a suspicious notification nobody acts on is grey', notice?.tone === 'muted', notice);
+  const worked = senderShield(card({ status: 'handled', linked_tasks: [{ task_id: 't1', relation: 'created', by: 'agent', title: 'Pay invoice', status: 'todo', project_id: 'p', project_name: 'P' }] }));
+  check('card: a suspicious email the agent made a task from stays red', worked?.tone === 'problem', worked);
+  check('card: verified mail shows no shield', senderShield(card({}, { level: 'trusted', standing: 'verified', signals: [] })) === null);
+  check('card: known mail shows no shield', senderShield(card({}, { standing: 'known', signals: [] })) === null);
+  check('card: plain unverified mail shows no shield', senderShield(card({}, { level: 'unknown', standing: 'unverified', signals: [{ code: 'no_proof', text: 'Nothing proved it.' }] })) === null);
+  const confirmed = senderShield(card({}, { standing: 'known', signals: [], check: { verdict: 'real', by: 'Sam Rivera', at: '2026-12-04T11:00:00Z' } }));
+  check('card: a sender a person confirmed keeps a quiet shield, so Undo stays in reach', confirmed?.tone === 'confirmed' && /Sam Rivera/.test(confirmed.reason), confirmed);
+  // A teammate's forward: the check was on the teammate's own mail, not the person who wrote the original.
+  const forward = senderShield(card({
+    routing_basis: 'forwarded_original', is_forward: true,
+    from: { name: 'Sarah Chen', address: 'sarah@example.com', contact_id: null },
+    forwarded_by: { member_id: 'm-sarah', name: 'Sarah Chen' },
+    original_sender: { name: 'Jordan Blake', address: 'jordan@crestfinancial.com' },
+  }, { signals: [{ code: 'dkim_failed', text: 'The signature from example.com did not check out.' }] }));
+  check('card: a forward\'s warning names the forwarder, not the original sender', forward?.about === 'forwarder'
+    && forward.headline === 'About the forwarder, Sarah Chen' && forward.notAbout === 'Jordan Blake' && !/Jordan/.test(forward.headline), forward);
+  // The list row's pill says it the thread's way, so the two agree: the forwarder is named, never the original sender.
+  const listForward = senderWarning([{
+    sender: { name: 'Sarah Chen', address: 'sarah@example.com' }, original: { name: 'Jordan Blake', address: 'jordan@crestfinancial.com' },
+    standing: 'suspicious', signals: [{ code: 'dkim_failed', text: 'The signature from example.com did not check out.' }],
+  }]);
+  check('list row: a forward\'s pill names the forwarder in the thread\'s words', listForward?.label === forward?.headline && !/Jordan/.test(listForward?.label ?? ''), listForward);
+  const listDirect = senderWarning([{ sender: { name: 'Crest Accounts', address: 'accounts@crestfinancial-billing.com' }, original: null, standing: 'suspicious', signals: fakeSignal }]);
+  check('list row: mail sent straight in keeps "May not be from" its sender, as the thread says it', listDirect?.label === waiting?.headline, listDirect);
 }
 
 // ---- 5. On a real database ---------------------------------------------------

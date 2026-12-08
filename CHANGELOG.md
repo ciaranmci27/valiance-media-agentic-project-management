@@ -9,6 +9,20 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.111 (2026-12-08)
+
+### Added
+
+- `POST /api/v1/inbox/threads/{threadId}/reopen` and the MCP tool `reopen_inbox_thread` (people only): a handled thread goes back to Needs you. Reminders are not touched.
+
+### Changed
+
+- The open thread's header fits two rows: one state, the projects, and a More menu for the rest. Ask to plan again and Always filter this sender have Undo. Meetings show on one line, and the transcript flows with the page.
+- The sender check is one quiet shield on the email: red when the email is suspicious and asks something of you, grey when there is nothing to act on. A forward names the forwarder, in the thread and in the list.
+- The suggestions card reads as plain changes in five sections. Each row says what changes from and to, the project and who it is for, with one verb (Add, Apply, Skip) and a menu for Change. Groups show as one block, with Ungroup. Failed rows offer Retry and Skip, and settled rows fold into Not done.
+- Mark handled can be undone from its toast, and a handled thread shows Reopen in its place.
+- Toasts use the card's words (Added, Skipped, Undid), and Add all names what it could not add.
+
 ## 2.0.110 (2026-12-08)
 
 ### Added
