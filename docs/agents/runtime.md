@@ -305,6 +305,7 @@ plugins/
 - Each plugin's tools join the agent's turns under the toolset it registers them in. A plugin is code the server's owner chose to put in the slot, and it runs inside the runtime: review it like any code you deploy.
 - The safety rules still hold: a tool a plugin registers into a toolset that is off (`terminal`, `file`, `code_execution` and the rest, or `memory` and `session_search` for a personal assistant) stays off.
 - A change to a plugin's code reaches the agent's next turn: a spare that loaded the old code is replaced.
+- A plugin that calls the app's REST API itself acts as the agent. In a company chat turn, send the turn's act-for pass with it so the call stays within the asker's access: the runtime puts it in the `PM_ACT_FOR` environment variable for that turn only, and the plugin sends it as the `X-Act-For` header (`os.environ.get("PM_ACT_FOR")`, read at call time). It is unset in turns with no pass (schedules, work wakes, a personal assistant's chat). MCP server processes never see it.
 
 ### skills/
 

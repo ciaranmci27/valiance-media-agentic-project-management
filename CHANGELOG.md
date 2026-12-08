@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.116 (2026-12-08)
+
+### Added
+
+- Agent runtime: in a company chat turn, the chat's act-for pass is in the `PM_ACT_FOR` environment variable for that turn only, so a slot plugin that calls the REST API itself sends it as `X-Act-For` and acts within the asker's access. It is unset in turns with no pass, and MCP server processes never see it.
+
 ## 2.0.115 (2026-12-08)
 
 ### Changed
