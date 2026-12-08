@@ -3,6 +3,8 @@ import { mergeClientSenders, type ProjectContactAddress } from './mapping';
 import { isPublicEmailDomain, validateClientDomain } from './email/public-domains';
 import { attentionCounts, draftWaiting, matchesSearch, snippetOf, tabCounts, threadFlags, threadInTab, type InboxAttention, type MessageState, type ThreadExtras } from './inbox-view';
 import { senderWarning, type SenderStanding } from './sender-standing';
+import { makePersonalState } from './make-personal';
+import { demoTeam } from '@/lib/demo-data';
 import type {
   ClientEmailDomain, ClientSenderAddress, ClientSenderAddressList, InboxMessage, InboxReplyDraft, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxSummary, InboxTab,
   MyInboxInput, MyInboxList, PersonalInboxHealth, InboxMember, InboxMemberList, InboxMembershipList,
@@ -790,6 +792,21 @@ let settings: InboxSettings[] = [
 let mine: InboxSettings[] = [];
 let ownersReadPersonal = false;
 
+/**
+ * Make it personal as the demo's Owner sees it: who reads each shared inbox
+ * (by name and as handlers) and whose it can become. An inbox handled by a
+ * group is not offered here (the demo keeps no group members).
+ */
+function withMakePersonal(inbox: InboxSettings): InboxSettings {
+  if (inbox.handlers.some((handler) => handler.group_id)) return inbox;
+  const ids = [...new Set([...inbox.access_member_ids, ...inbox.handlers.map((handler) => handler.member_id).filter((id): id is string => !!id)])];
+  const readers = ids.flatMap((id) => {
+    const member = demoTeam.find((m) => m.id === id);
+    return member ? [{ member_id: member.id, name: member.name, is_agent: member.role === 'agent', works_for: member.delegate_of ?? null, group: null }] : [];
+  });
+  return { ...inbox, make_personal: makePersonalState(readers, SARAH.id) };
+}
+
 function applyInput(base: InboxSettings, input: InboxSettingsInput): InboxSettings {
   const local = input.routing_local_part || input.address.split('@')[0].replace(/[^a-z0-9._-]/g, '');
   const domain = input.routing_domain || relay;
@@ -877,7 +894,7 @@ export const demoInboxSettings = {
   },
   async list(): Promise<InboxSettingsList> {
     await pause();
-    const inboxes = settings.map((inbox) => ({ ...inbox, project_address_count: allYourAddresses().filter((row) => row.inbox_id === inbox.id).length }));
+    const inboxes = settings.map((inbox) => withMakePersonal({ ...inbox, project_address_count: allYourAddresses().filter((row) => row.inbox_id === inbox.id).length }));
     return structuredClone({ relay_domain: relay, inboxes });
   },
   async create(input: InboxSettingsInput): Promise<InboxSettings> {
@@ -904,6 +921,24 @@ export const demoInboxSettings = {
     await pause();
     relay = domain.trim().toLowerCase();
     return { relay_domain: relay };
+  },
+  /** A shared inbox becomes someone's personal inbox: the demo Owner's lands in Your inbox; anyone else's leaves the list. */
+  async makePersonal(inboxId: string, personId: string): Promise<PersonalInboxHealth> {
+    await pause();
+    const base = settings.find((inbox) => inbox.id === inboxId);
+    if (!base) throw new Error('Inbox not found');
+    const losing = withMakePersonal(base).make_personal?.losing ?? [];
+    if (losing.length) throw new Error('Someone else reads it and would lose access. Take them out first.');
+    settings = settings.filter((inbox) => inbox.id !== inboxId);
+    const made: InboxSettings = {
+      ...base, owner_member_id: personId, access_member_ids: base.access_member_ids.filter((id) => id !== personId),
+      ...demoHandlers(base.handler_member_id === personId ? null : base.handler_member_id),
+      handler_member_id: base.handler_member_id === personId ? null : base.handler_member_id,
+    };
+    if (personId === SARAH.id) mine = [...mine, made];
+    const owner = demoTeam.find((m) => m.id === personId);
+    const { id, name, address, enabled, verified_at, last_received_at, last_error, last_error_at, message_count, created_at } = made;
+    return { id, name, address, owner: owner ? { id: owner.id, name: owner.name } : null, enabled, verified_at, last_received_at, last_error, last_error_at, message_count, created_at };
   },
   // Personal inboxes: the demo signs in as an Owner with no personal inbox
   // yet; one connected here lasts until a reload.

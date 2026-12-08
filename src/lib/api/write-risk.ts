@@ -171,7 +171,7 @@ tag(5, 'change workspace settings', 'PUT /workspace/analytics-exclusions', 'PUT 
   'PUT /workspace/data-retention', 'PATCH /workspace/key-settings', 'PATCH /workspace/key-settings/personal', 'PUT /workspace/modules', 'PUT /workspace/projects-mode',
   'PATCH /workspace/region', 'PUT /workspace/webhook-retries');
 tag(5, 'change mail settings', 'POST /inbox/addresses', 'POST /inbox/addresses/ignored', 'PATCH /inbox/addresses/{id}', 'POST /inbox/domains', 'POST /inbox/inboxes',
-  'PATCH /inbox/inboxes/{id}', 'PUT /inbox/inboxes/{id}', 'POST /inbox/inboxes/{id}/members', 'POST /inbox/inboxes/{id}/members/me', 'PUT /inbox/personal-policy',
+  'PATCH /inbox/inboxes/{id}', 'PUT /inbox/inboxes/{id}', 'POST /inbox/inboxes/{id}/make-personal', 'POST /inbox/inboxes/{id}/members', 'POST /inbox/inboxes/{id}/members/me', 'PUT /inbox/personal-policy',
   'PUT /inbox/relay-domain', 'POST /me/email', 'POST /me/inboxes',
   'PUT /me/inboxes/{id}', 'POST /projects/{id}/email-addresses', 'PATCH /projects/{id}/email-addresses/{addressId}', 'POST /projects/{id}/email-domains',
   'POST /projects/{id}/email-senders');

@@ -164,7 +164,7 @@ export const INBOX_TOOLS: readonly string[] = [
   'add_inbox_thread_project', 'remove_inbox_thread_project', 'link_inbox_thread_task', 'unlink_inbox_thread_task',
   'move_inbox_thread_tasks', 'confirm_email_sender', 'report_email_fake', 'undo_email_sender_check',
   // Email setup (Settings > Email): for whoever manages inboxes, usually an Owner's own MCP client.
-  'list_email_inboxes', 'create_email_inbox', 'update_email_inbox', 'set_personal_inbox_on', 'check_email_mx', 'set_email_relay_domain',
+  'list_email_inboxes', 'create_email_inbox', 'update_email_inbox', 'set_personal_inbox_on', 'make_email_inbox_personal', 'check_email_mx', 'set_email_relay_domain',
   'list_email_addresses', 'add_email_address', 'update_email_address', 'remove_email_address', 'ignore_email_address',
   'add_email_domain', 'remove_email_domain', 'set_owners_read_personal_inboxes',
   // Who is in a shared inbox (it works like a group), and the shared inboxes you are in.

@@ -5,6 +5,7 @@ import * as inbox from '@/app/api/v1/inbox/inboxes/[id]/route';
 import * as inboxMembers from '@/app/api/v1/inbox/inboxes/[id]/members/route';
 import * as inboxMember from '@/app/api/v1/inbox/inboxes/[id]/members/[memberId]/route';
 import * as inboxMembersMe from '@/app/api/v1/inbox/inboxes/[id]/members/me/route';
+import * as inboxMakePersonal from '@/app/api/v1/inbox/inboxes/[id]/make-personal/route';
 import * as memberships from '@/app/api/v1/inbox/memberships/route';
 import * as mxCheck from '@/app/api/v1/inbox/mx-check/route';
 import * as relayDomain from '@/app/api/v1/inbox/relay-domain/route';
@@ -30,6 +31,7 @@ export const EMAIL_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, unkn
   '/api/v1/inbox/inboxes/{id}/members': inboxMembers,
   '/api/v1/inbox/inboxes/{id}/members/{memberId}': inboxMember,
   '/api/v1/inbox/inboxes/{id}/members/me': inboxMembersMe,
+  '/api/v1/inbox/inboxes/{id}/make-personal': inboxMakePersonal,
   '/api/v1/inbox/memberships': memberships,
   '/api/v1/inbox/mx-check': mxCheck,
   '/api/v1/inbox/relay-domain': relayDomain,

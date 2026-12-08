@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.105 (2026-12-07)
+
+### Added
+
+- An Owner can make a team inbox someone's personal inbox: Settings > Email, the inbox's menu, Make it personal (also `POST /api/v1/inbox/inboxes/{id}/make-personal` and the MCP tool `make_email_inbox_personal`). It is refused while anyone else would lose access; the person and their own agents keep reading it. Its addresses stay, and its default assignee, default project and decision recipient are cleared.
+- A row menu item can show as not possible, with its reason.
+
+### Database
+
+- 20261212000000_inbox_make_personal.sql
+
 ## 2.0.104 (2026-12-07)
 
 ### Added

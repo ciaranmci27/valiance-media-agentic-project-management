@@ -10,6 +10,9 @@ import { assertId, holdsEmailSetup, inboxAllows, InboxError, inboxReaches, manag
 import { ownerColumnRead, ownersReadPersonalInboxes } from './inbox-visibility';
 import { addedByUpdateCount, assertNotAddingSelf, membersOf } from './inbox-members';
 import { DEFAULT_COLUMNS, inboxDefaults, inboxHandlerRows, isMissingSchema, NO_DEFAULTS, readDefaults, type InboxDefaults } from './inbox-handlers';
+import { losingAccess, losingWords, makePersonalState, type InboxReaderLink, type MakePersonalState } from './make-personal';
+import { insertAuditRows } from '@/lib/api/audit';
+import { auditDoorFields, type AuditDoor } from '@/lib/api/audit-door';
 import type { InboxSettingsRequest, MyInboxRequest, ProjectAddressPatch, ProjectAddressRequest, YourAddressPatch, YourAddressRequest } from './schemas';
 import type {
   AgentReadableType, ClientEmailDomain, ClientSenderAddress, ClientSenderAddressList, InboxHandler, InboxSettings, InboxSettingsList, MxStatus, MyInboxList, PersonalInboxHealth,
@@ -211,7 +214,7 @@ export async function listInboxSettings(ctx: InboxContext): Promise<InboxSetting
   const shared = rows.filter((row) => !row.owner_member_id);
   // Someone's personal inbox (even that it exists) is for Owners alone in Settings, never an Admin who manages shared ones.
   const personal = ctx.access.role === 'owner' ? rows.filter((row) => row.owner_member_id) : [];
-  const [counts, addressCounts, personalCounts, owners, extras, members] = await Promise.all([
+  const [counts, addressCounts, personalCounts, owners, extras, members, makePersonal] = await Promise.all([
     Promise.all(shared.map((inbox) => messageCount(ctx.service, inbox.id as string))),
     Promise.all(shared.map((inbox) => projectAddressCount(ctx.service, inbox.id as string))),
     Promise.all(personal.map((inbox) => messageCount(ctx.service, inbox.id as string))),
@@ -221,17 +224,18 @@ export async function listInboxSettings(ctx: InboxContext): Promise<InboxSetting
     inboxExtras(ctx.service, shared.map((inbox) => inbox.id as string)),
     // Who reads each one, in one batch: the overview counts them without a read per inbox.
     membersOf(ctx.service, shared.map((inbox) => inbox.id as string)),
+    makePersonalStates(ctx, shared.map((inbox) => inbox.id as string)),
   ]);
   const ownerName = new Map(owners.map((row) => [row.id, row.name]));
   return {
     relay_domain: relay?.domain ?? '',
-    inboxes: shared.map((inbox, index) => present(
+    inboxes: shared.map((inbox, index) => withMakePersonal(present(
       inbox,
       access.filter((row) => row.inbox_id === inbox.id).map((row) => row.member_id),
       counts[index],
       addressCounts[index],
       extras.get(inbox.id as string),
-    )),
+    ), makePersonal)),
     personal: personal.map((inbox, index) => presentHealth(inbox, ownerName.get(inbox.owner_member_id as string) ?? null, personalCounts[index])),
     owners_read_personal: ownersRead,
     members: Object.fromEntries(members),
@@ -415,8 +419,11 @@ async function inboxById(ctx: InboxContext, id: string, owner: { shared: true } 
   // Someone else's personal inbox looks like no inbox at all.
   if (owner && 'memberId' in owner && ownerId !== owner.memberId) throw new InboxError(404, 'Inbox not found');
   const access = (await many<{ member_id: string }>(comms(ctx.service).from('inbox_access').select('member_id').eq('inbox_id', id))).map((row) => row.member_id);
-  const [messages, projectAddresses, extras] = await Promise.all([messageCount(ctx.service, id), projectAddressCount(ctx.service, id), inboxExtras(ctx.service, [id])]);
-  return present(data as Row, access, messages, projectAddresses, extras.get(id));
+  const [messages, projectAddresses, extras, makePersonal] = await Promise.all([
+    messageCount(ctx.service, id), projectAddressCount(ctx.service, id), inboxExtras(ctx.service, [id]),
+    ownerId ? Promise.resolve(new Map<string, MakePersonalState>()) : makePersonalStates(ctx, [id]),
+  ]);
+  return withMakePersonal(present(data as Row, access, messages, projectAddresses, extras.get(id)), makePersonal);
 }
 
 export async function createInbox(ctx: InboxContext, input: InboxSettingsRequest): Promise<InboxSettings> {
@@ -508,6 +515,142 @@ export async function setOwnersReadPersonal(ctx: InboxContext, value: boolean): 
   const { error } = await ctx.service.from('business_settings').update({ owners_read_personal_inboxes: value }).eq('id', current.id as string);
   if (error) throw error;
   return { owners_read_personal: value };
+}
+
+// -- Make a shared inbox someone's personal inbox -------------------------------
+
+/**
+ * Everyone who reads each shared inbox, for Make it personal: its people and
+ * agents (inbox_access), its handlers, and the people in its live member and
+ * handler groups (make-personal.ts; pm.make_inbox_personal reads the same).
+ */
+async function inboxReaderLinks(service: SupabaseClient, inboxIds: string[]): Promise<Map<string, InboxReaderLink[]>> {
+  const out = new Map<string, InboxReaderLink[]>(inboxIds.map((id) => [id, []]));
+  if (inboxIds.length === 0) return out;
+  const [access, handlers, groupAccess, primaries] = await Promise.all([
+    many<{ inbox_id: string; member_id: string }>(comms(service).from('inbox_access').select('inbox_id, member_id').in('inbox_id', inboxIds)),
+    inboxHandlerRows(service, inboxIds),
+    comms(service).from('inbox_group_access').select('inbox_id, group_id').in('inbox_id', inboxIds).then(({ data, error }) => {
+      if (error && !isMissingSchema(error)) throw error;
+      return ((error ? [] : data ?? []) as { inbox_id: string; group_id: string }[]);
+    }),
+    many<{ id: string; handler_member_id: string | null }>(comms(service).from('inboxes').select('id, handler_member_id').in('id', inboxIds)),
+  ]);
+  const groupIds = [...new Set([...groupAccess.map((row) => row.group_id), ...handlers.map((row) => row.handler_group_id).filter((id): id is string => !!id)])];
+  const [groups, groupMembers] = groupIds.length
+    ? await Promise.all([
+      many<{ id: string; name: string }>(service.from('groups').select('id, name').in('id', groupIds).is('deleted_at', null)),
+      many<{ group_id: string; member_id: string }>(service.from('group_members').select('group_id, member_id').in('group_id', groupIds)),
+    ])
+    : [[], []];
+  const groupById = new Map(groups.map((row) => [row.id, row]));
+  const liveMembers = groupMembers.filter((row) => groupById.has(row.group_id));
+  const memberIds = [...new Set([
+    ...access.map((row) => row.member_id),
+    ...handlers.map((row) => row.handler_member_id).filter((id): id is string => !!id),
+    ...primaries.map((row) => row.handler_member_id).filter((id): id is string => !!id),
+    ...liveMembers.map((row) => row.member_id),
+  ])];
+  const members = memberIds.length
+    ? await many<{ id: string; name: string; role: string; delegate_of: string | null }>(service.from('team_members').select('id, name, role, delegate_of').in('id', memberIds))
+    : [];
+  const memberById = new Map(members.map((row) => [row.id, row]));
+  const link = (memberId: string, group: { id: string; name: string } | null): InboxReaderLink | null => {
+    const member = memberById.get(memberId);
+    return member ? { member_id: member.id, name: member.name, is_agent: member.role === 'agent', works_for: member.delegate_of ?? null, group } : null;
+  };
+  for (const inboxId of inboxIds) {
+    const byName = new Set([
+      ...access.filter((row) => row.inbox_id === inboxId).map((row) => row.member_id),
+      ...handlers.filter((row) => row.inbox_id === inboxId && row.handler_member_id).map((row) => row.handler_member_id as string),
+      ...primaries.filter((row) => row.id === inboxId && row.handler_member_id).map((row) => row.handler_member_id as string),
+    ]);
+    const viaGroups = new Set([
+      ...groupAccess.filter((row) => row.inbox_id === inboxId).map((row) => row.group_id),
+      ...handlers.filter((row) => row.inbox_id === inboxId && row.handler_group_id).map((row) => row.handler_group_id as string),
+    ]);
+    const links = [
+      ...[...byName].map((memberId) => link(memberId, null)),
+      ...liveMembers.filter((row) => viaGroups.has(row.group_id)).map((row) => link(row.member_id, groupById.get(row.group_id) ?? null)),
+    ].filter((row): row is InboxReaderLink => !!row);
+    out.set(inboxId, links);
+  }
+  return out;
+}
+
+/** Whose personal inbox each shared inbox can become: an Owner's to see, as only an Owner makes one personal. */
+async function makePersonalStates(ctx: InboxContext, inboxIds: string[]): Promise<Map<string, MakePersonalState>> {
+  if (ctx.access.role !== 'owner' || inboxIds.length === 0) return new Map();
+  let readers: Map<string, InboxReaderLink[]>;
+  try {
+    readers = await inboxReaderLinks(ctx.service, inboxIds);
+  } catch (error) {
+    // An older database (no personal agents yet, team_members.delegate_of): nothing is offered, the list still loads.
+    if (isMissingSchema(error)) return new Map();
+    throw error;
+  }
+  return new Map(inboxIds.map((id) => [id, makePersonalState(readers.get(id) ?? [], ctx.memberId)]));
+}
+
+function withMakePersonal(inbox: InboxSettings, states: Map<string, MakePersonalState>): InboxSettings {
+  const state = states.get(inbox.id);
+  return state ? { ...inbox, make_personal: state } : inbox;
+}
+
+/** The database's refusal of pm.make_inbox_personal, in the app's words. */
+function makePersonalRefusal(error: { code?: string; message?: string }, inboxName: string): never {
+  const message = error.message ?? '';
+  if (message.includes('INBOX_NOT_FOUND')) throw new InboxError(404, 'Inbox not found');
+  if (message.includes('INBOX_ALREADY_PERSONAL')) throw new InboxError(409, "It is someone's personal inbox already.", 'already_personal');
+  if (message.includes('INBOX_PERSON_INVALID')) throw new InboxError(422, 'A personal inbox belongs to someone active on the team, never an agent or a guest.', 'person_invalid');
+  if (message.includes('INBOX_READERS_WOULD_LOSE_ACCESS')) {
+    throw new InboxError(409, `Someone was just added to ${inboxName} and would lose access. Check who reads it and try again.`, 'would_lose_access');
+  }
+  // The new code before its migration (20261212000000_inbox_make_personal.sql).
+  if (error.code === '42883' || error.code === 'PGRST202') throw new InboxError(409, 'Making an inbox personal needs the 20261212000000_inbox_make_personal migration first.');
+  throw error;
+}
+
+/**
+ * An Owner makes a shared inbox someone's personal inbox: a company agent
+ * that becomes that person's assistant reads only their personal inboxes,
+ * so the shared inbox only the two of them read becomes the person's own.
+ * Allowed only while everyone who reads it is that person or one of their own
+ * agents (409 would_lose_access names the others). Its mail, addresses and
+ * switches stay; the routing only a shared inbox uses (default assignee,
+ * default project, who gets its decisions) goes, as on a personal inbox made
+ * fresh. It cannot be undone from the app. Answers its health, as Settings
+ * shows someone's personal inbox.
+ */
+export async function makeInboxPersonal(ctx: InboxContext, inboxId: string, personId: string, door?: AuditDoor): Promise<PersonalInboxHealth> {
+  requireManage(ctx);
+  if (ctx.access.role !== 'owner') throw new InboxError(403, "Only an Owner makes a shared inbox someone's personal inbox.", 'owner_only');
+  const id = assertId(inboxId, 'inbox id');
+  const person = assertId(personId, 'person_id');
+  const row = await inboxRow(ctx.service, id);
+  if (!row) throw new InboxError(404, 'Inbox not found');
+  if (row.owner_member_id) throw new InboxError(409, "It is someone's personal inbox already.", 'already_personal');
+  const { data: who, error: whoError } = await ctx.service.from('team_members').select('id, name, role, status').eq('id', person).maybeSingle();
+  if (whoError) throw whoError;
+  const target = who as { id: string; name: string; role: string; status: string | null } | null;
+  if (!target) throw new InboxError(422, 'Choose someone on the team.', 'person_not_found');
+  if (target.role === 'agent') throw new InboxError(422, 'A personal inbox belongs to a person, never an agent.', 'person_is_agent');
+  if (target.role === 'guest') throw new InboxError(422, 'A personal inbox belongs to someone on the team, never a guest.', 'person_is_guest');
+  if ((target.status ?? 'active') !== 'active') throw new InboxError(422, `${target.name} is suspended.`, 'person_suspended');
+  const readers = (await inboxReaderLinks(ctx.service, [id])).get(id) ?? [];
+  const losing = losingAccess(readers, person);
+  if (losing.length) {
+    throw new InboxError(409, `${losingWords(losing)} would lose access. Take them out of ${row.name as string} first: only ${target.name} and ${target.name}'s own agents may read it.`, 'would_lose_access');
+  }
+  const { data, error } = await comms(ctx.service).rpc('make_inbox_personal', { p_inbox_id: id, p_person_id: person });
+  if (error) makePersonalRefusal(error as { code?: string; message?: string }, row.name as string);
+  const result = (data ?? {}) as { agent_ids?: string[] };
+  const { error: auditError } = await insertAuditRows(ctx.service, {
+    method: 'POST', ...auditDoorFields(door, `/api/workspace/email-inboxes/${id}/make-personal`), entity_type: 'inbox', entity_id: id, team_member_id: ctx.memberId,
+    before_snapshot: { owner_member_id: null }, after_snapshot: { owner_member_id: person, agent_ids: result.agent_ids ?? [] }, status_code: 200,
+  });
+  if (auditError) console.error('[inbox] make personal audit write failed', auditError);
+  return presentHealth({ ...row, owner_member_id: person }, target.name, await messageCount(ctx.service, id));
 }
 
 // -- Your own inbox ------------------------------------------------------------

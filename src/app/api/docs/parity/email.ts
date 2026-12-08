@@ -44,7 +44,7 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
   // ─── Shared inboxes ─────────────────────────────────────────────────
   {
     method: 'GET', path: '/api/v1/inbox/inboxes', group: GROUP, scopes: MANAGE_READ,
-    description: `${SETUP} Answers the shared inboxes in full (address, routing address, handler, who reads it, defaults, verified_at), personal inboxes by health only (Owners only: owner, on or off, counts, never their mail), relay_domain and owners_read_personal. MCP: list_email_inboxes.`,
+    description: `${SETUP} Answers the shared inboxes in full (address, routing address, handler, who reads it, defaults, verified_at), personal inboxes by health only (Owners only: owner, on or off, counts, never their mail), relay_domain and owners_read_personal. For an Owner each shared inbox also carries make_personal: { person_id, losing } (whose personal inbox it can become, and who would lose access). MCP: list_email_inboxes.`,
   },
   {
     method: 'POST', path: '/api/v1/inbox/inboxes', group: GROUP, scopes: MANAGE_WRITE,
@@ -62,6 +62,12 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
     description: "Turns someone's personal inbox off or on (when they leave, say); an Owner's key only (403 owner_only). Nothing else about it changes and its mail is never read. A shared inbox is 409: change it with PUT. Answers its health. MCP: set_personal_inbox_on.",
     params: [{ name: 'id', type: 'uuid', required: true, description: 'The personal inbox' }],
     body: [{ name: 'enabled', type: 'boolean', required: true, description: 'true on, false off' }],
+  },
+  {
+    method: 'POST', path: '/api/v1/inbox/inboxes/:id/make-personal', group: GROUP, scopes: [...MANAGE_WRITE, "an Owner's own key (anyone else: 403 owner_only)"],
+    description: "Makes a shared inbox someone's personal inbox, as Settings > Email does (a company agent becoming that person's assistant reads only their personal inboxes). Allowed only while everyone who reads it (its people and agents, its handlers, the people in its live member and handler groups) is that person or one of their own agents: otherwise 409 would_lose_access, naming who would. The person must be active on the team (422 person_is_agent, person_is_guest, person_suspended); a personal inbox is 409 already_personal. Its mail, addresses, switches and triage stay; its default assignee, default project and decision recipient go, as on a personal inbox made fresh; groups give way to rows for the person's agents in them. It cannot be undone from the app. Answers its health. MCP: make_email_inbox_personal.",
+    params: [{ name: 'id', type: 'uuid', required: true, description: 'The shared inbox' }],
+    body: [{ name: 'person_id', type: 'uuid', required: true, description: 'The person whose personal inbox it becomes' }],
   },
   {
     method: 'GET', path: '/api/v1/inbox/inboxes/:id/members', group: GROUP, scopes: ['inbound_email.manage or inbound_email.read on the key', 'the member manages shared inboxes, or is in this one'],

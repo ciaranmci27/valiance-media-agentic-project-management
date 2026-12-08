@@ -150,6 +150,39 @@ Migrations are applied in order and each is safe to re-run on its own, but
 never re-run `20261026091944_communications_schema.sql` after the migrations
 that follow it: it would put back its own versions of functions they replaced.
 
+## Making a shared inbox personal
+
+A personal agent (one bound to a person, `team_members.delegate_of`) reads
+only its person's personal inboxes, never a shared one. When a company agent
+becomes someone's assistant, the shared inbox only that person and the agent
+read becomes the person's own: Settings > Email > Team inboxes, the inbox's
+menu, "Make it <person>'s personal inbox" (an Owner only;
+`POST /api/v1/inbox/inboxes/:id/make-personal`, MCP
+`make_email_inbox_personal`).
+
+- It is allowed only while everyone who reads the inbox is that person or one
+  of their own agents: its people and agents (`inbox_access`), its handlers,
+  and the people in its live member and handler groups. Otherwise it is
+  refused (409 `would_lose_access`) and names who would lose access; Settings
+  shows the action greyed with the same names. The person must be active on
+  the team (never an agent or a guest). A personal inbox never goes back to
+  shared.
+- After it, the inbox is what a personal inbox made fresh would be: the
+  person's agents read it by name (an agent that read or handled it through a
+  group gets its own row, and the group rows go, so joining a group later
+  never opens someone's personal inbox), the person reads it as its owner
+  with no row of their own and is never its main handler, and its default
+  assignee, default project and decision recipient are cleared. Its mail,
+  addresses, aliases, switches and triage stay.
+- `pm.make_inbox_personal(inbox, person)` does it in one transaction and
+  checks the rule again. It is the only way a shared inbox gets an owner:
+  `inboxes_guard_personal` refuses the change from a person, and from the
+  server unless the function set `pm.inbox_make_personal` for that inbox.
+  Only the service role runs it; the server calls it for an Owner. Each
+  change writes an audit row (entity `inbox`, before and after owner).
+- The rule lives in `src/lib/communications/make-personal.ts` (shared by the
+  server and the screen) and in the function.
+
 ## How an email arrives
 
 1. Resend posts to `/api/inbound-email/resend`. `email/resend.ts` and
@@ -464,6 +497,9 @@ Permission names stay `inbound_email.*`, plus `communications.read` and
 `communications.manage`.
 
 ## Tests
+
+`npm run test:inbox-make-personal` covers making a shared inbox personal
+(the rule, the refusals, the guard, and who reads and triages it after).
 
 `npm run test:inbound-email` runs the library, ingest, retention, migration
 (applied twice, compared against `schema.sql`), scope, plans and meetings

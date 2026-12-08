@@ -381,6 +381,10 @@ export function inboxSettingsClient(isDemo: boolean) {
     switchPersonal(inboxId: string, enabled: boolean): Promise<PersonalInboxHealth> {
       return isDemo ? demoInboxSettings.switchPersonal(inboxId, enabled) : patch(`/api/workspace/email-inboxes/${inboxId}`, { enabled });
     },
+    /** An Owner makes a shared inbox someone's personal inbox. */
+    makePersonal(inboxId: string, personId: string): Promise<PersonalInboxHealth> {
+      return isDemo ? demoInboxSettings.makePersonal(inboxId, personId) : post(`/api/workspace/email-inboxes/${inboxId}/make-personal`, { person_id: personId });
+    },
     /** Whether Owners may read personal inboxes. */
     setPersonalPolicy(ownersRead: boolean): Promise<{ owners_read_personal: boolean }> {
       return isDemo ? demoInboxSettings.setPersonalPolicy(ownersRead) : put('/api/workspace/email-inboxes/personal-policy', { owners_read_personal: ownersRead });

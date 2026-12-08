@@ -64,6 +64,18 @@ export const EMAIL_TOOLS: PmTool[] = [
     request: ({ inbox_id, enabled }) => ({ params: { id: inbox_id }, body: { enabled } }),
   }),
   routeTool({
+    name: 'make_email_inbox_personal',
+    lead: "Make a shared inbox someone's personal inbox.",
+    progressLabel: 'Making an inbox personal',
+    detail: `person_id becomes its owner: an active person on the team, never an agent or a guest (422). Allowed only while everyone who reads it (its people and agents, its handlers, the people in its groups) is that person or one of their own agents: otherwise 409 would_lose_access names who would. Its mail, addresses and switches stay; its default assignee, default project and decision recipient go; its groups give way to rows for the person's agents in them. It cannot be undone from the app. An Owner's key only (403 owner_only). Answers its health, as for set_personal_inbox_on. ${MANAGE}`,
+    input: z.object({ inbox_id: inboxId, person_id: id('person_id') }).strict(),
+    permission: 'inbound_email.manage',
+    method: 'POST',
+    path: '/api/v1/inbox/inboxes/{id}/make-personal',
+    destructive: true,
+    request: ({ inbox_id, person_id }) => ({ params: { id: inbox_id }, body: { person_id } }),
+  }),
+  routeTool({
     name: 'set_owners_read_personal_inboxes',
     lead: 'Allow or stop Owners reading personal inboxes.',
     progressLabel: 'Setting owners read personal inboxes',

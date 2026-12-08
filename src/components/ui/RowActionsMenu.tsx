@@ -18,6 +18,11 @@ export interface RowAction {
   checked?: boolean;
   /** One short line under the label, in smaller grey text. */
   description?: string;
+  /**
+   * Not possible right now: shown muted and does nothing when chosen; its
+   * description says why. It stays focusable so the reason is read out.
+   */
+  disabled?: boolean;
 }
 
 interface RowActionsMenuProps {
@@ -148,17 +153,19 @@ export function RowActionsMenu({ actions, label = 'Row actions', triggerClassNam
                 type="button"
                 role={action.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
                 aria-checked={action.checked}
+                aria-disabled={action.disabled || undefined}
                 tabIndex={-1}
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  if (action.disabled) return;
                   if (action.checked === undefined) {
                     setOpen(false);
                     triggerRef.current?.focus();
                   }
                   action.onClick();
                 }}
-                className={`w-full flex gap-2 px-3 py-2 text-left text-sm transition-colors focus:outline-none focus-visible:bg-white/[0.06] ${action.description ? 'items-start' : 'items-center'} ${variantClass(action.variant)}`}
+                className={`w-full flex gap-2 px-3 py-2 text-left text-sm transition-colors focus:outline-none focus-visible:bg-white/[0.06] ${action.description ? 'items-start' : 'items-center'} ${action.disabled ? 'cursor-not-allowed text-zinc-500' : variantClass(action.variant)}`}
               >
                 {action.icon && <span className={`flex flex-shrink-0 ${action.description ? 'h-5 items-center' : ''}`}>{action.icon}</span>}
                 <span className="min-w-0 flex-1">

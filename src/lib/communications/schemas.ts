@@ -190,6 +190,10 @@ export const inboxMemberRemoveSchema = z.object({
 }).strict().refine((value) => !!value.member_id !== !!value.group_id, { message: 'Send member_id or group_id, one of them' });
 export type InboxMemberRemoveRequest = z.infer<typeof inboxMemberRemoveSchema>;
 
+/** Make a shared inbox this person's personal inbox (an Owner's action; it cannot be undone from the app). */
+export const makeInboxPersonalSchema = z.object({ person_id: z.uuid('person_id must be a UUID') }).strict();
+export type MakeInboxPersonalRequest = z.infer<typeof makeInboxPersonalSchema>;
+
 /** Whether Owners may read personal inboxes. */
 export const personalInboxPolicySchema = z.object({ owners_read_personal: z.boolean() }).strict();
 

@@ -9,6 +9,7 @@ import type { CandidateReason } from './mapping';
 import type { TriageCategory } from './outreach';
 import type { SenderStanding, SenderSignal } from './sender-standing';
 import type { MailHost } from '@/lib/email-home';
+import type { MakePersonalState } from './make-personal';
 
 /**
  * Views (where a thread lives: Inbox, FYI, Updates, Codes, Filtered), then
@@ -648,6 +649,12 @@ export interface InboxSettings {
   /** Who gets its decisions (a member, or every member of a group); both null: the workspace Owner. */
   decision_member_id: string | null;
   decision_group_id: string | null;
+  /**
+   * A shared inbox, for an Owner only: whose personal inbox it can become
+   * and who would lose access (Make it personal). Left out for anyone else,
+   * for a personal inbox, and by older servers.
+   */
+  make_personal?: MakePersonalState;
 }
 
 /** One handler of an inbox: a member or a group; only a member is ever the primary. */

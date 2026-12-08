@@ -6,6 +6,7 @@ import { IconButton } from '@/components/ui/IconButton';
 import { Badge } from '@/components/ui/Badge';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { CopyValueButton, relativeTime } from '@/components/settings/EmailConnectChecklist';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { TRIAGE_MODE_OPTIONS, handlerSentence } from '@/components/settings/email/InboxForm';
@@ -37,6 +38,7 @@ export function InboxCard({
   onEdit,
   onToggle,
   onMembers,
+  moreActions = [],
 }: {
   inbox: InboxSettings;
   team: TeamMember[];
@@ -52,6 +54,8 @@ export function InboxCard({
   onToggle: () => void;
   /** Opens its members (people and groups, member or handler). */
   onMembers?: () => void;
+  /** Rarer actions, in its menu (an Owner's Make it personal). */
+  moreActions?: RowAction[];
 }) {
   const memberName = (id: string) => team.find((m) => m.id === id)?.name ?? 'Unknown member';
   const handler = inbox.handler_member_id ? team.find((m) => m.id === inbox.handler_member_id) ?? null : null;
@@ -124,6 +128,7 @@ export function InboxCard({
               aria-label={`Receive mail for ${inbox.name}`}
             />
           </Tooltip>
+          {moreActions.length > 0 && <RowActionsMenu actions={moreActions} label={`More for ${inbox.name}`} />}
         </div>
       </div>
 

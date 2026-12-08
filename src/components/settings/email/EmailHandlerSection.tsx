@@ -1,10 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, Inbox, Loader2, Plus } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Inbox, Loader2, Plus, UserCheck } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import Modal from '@/components/ui/Modal';
+import { Select } from '@/components/ui/inputs/Select';
+import type { RowAction } from '@/components/ui/RowActionsMenu';
 import { toast } from '@/components/ui/Toast';
 import { CopyValueButton, EmailConnectChecklist } from '@/components/settings/EmailConnectChecklist';
 import { InboxCard, inboxEditButtonId, inboxRowId } from '@/components/settings/email/InboxCard';
@@ -32,6 +35,7 @@ import { allGroupsRead } from '@/lib/reads';
 import { useDemo } from '@/lib/demo-context';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
 import type { InboxSettings, InboxSettingsList } from '@/lib/communications/inbox-types';
+import { losingWords } from '@/lib/communications/make-personal';
 
 /**
  * Settings > Email > Shared inboxes: each shared inbox with its handler,
@@ -55,8 +59,9 @@ function domainsOf(data: InboxSettingsList): string[] {
 export function EmailHandlerSection() {
   const { isDemoMode } = useDemo();
   const { team, visibleProjects: projects, emailsRefreshSignal } = useApp();
-  // Only an Owner chooses who gets an inbox's decisions.
-  const isOwner = useAuth().access?.role === 'owner';
+  // Only an Owner chooses who gets an inbox's decisions, and makes an inbox someone's personal inbox.
+  const auth = useAuth();
+  const isOwner = auth.access?.role === 'owner';
   const { show } = useSettingsAccess();
   /** The inbox whose members are open in the side panel. */
   const [membersOf, setMembersOf] = useState<InboxSettings | null>(null);
@@ -91,6 +96,11 @@ export function EmailHandlerSection() {
   const [form, setForm] = useState<InboxFormState>(() => emptyInboxForm([]));
   const [errors, setErrors] = useState<InboxFormErrors>({});
   const [saving, setSaving] = useState(false);
+
+  /** Make it personal: the inbox and its person while choosing one (picker) or confirming. */
+  const [personalPick, setPersonalPick] = useState<{ inbox: InboxSettings; personId: string } | null>(null);
+  const [personalConfirm, setPersonalConfirm] = useState<{ inbox: InboxSettings; personId: string } | null>(null);
+  const [makingPersonal, setMakingPersonal] = useState(false);
 
   // ─── Fetch ──────────────────────────────────────────────────────────────────
 
@@ -288,6 +298,50 @@ export function EmailHandlerSection() {
     }
   };
 
+  // ─── Make it personal ───────────────────────────────────────────────────────
+
+  const memberName = (id: string) => team.find((m) => m.id === id)?.name ?? 'Someone';
+  /** Whose inbox, in words: "your" for the signed-in Owner. */
+  const whose = (personId: string) => (personId === auth.teamMemberId ? 'your' : `${memberName(personId)}'s`);
+  const personOptions = useMemo(() => team
+    .filter((m) => (m.role === 'owner' || m.role === 'admin' || m.role === 'member') && m.status !== 'suspended')
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((m) => ({ value: m.id, label: m.id === auth.teamMemberId ? `${m.name} (you)` : m.name })), [team, auth.teamMemberId]);
+
+  /** An Owner's menu on a shared inbox: make it someone's personal inbox, or why it cannot be yet. */
+  const personalActions = (inbox: InboxSettings): RowAction[] => {
+    const state = inbox.make_personal;
+    if (!isOwner || !state) return [];
+    const label = state.person_id ? `Make it ${whose(state.person_id)} personal inbox` : "Make it someone's personal inbox";
+    const icon = <UserCheck size={14} aria-hidden="true" />;
+    if (state.losing.length) {
+      return [{ label, icon, disabled: true, onClick: () => {}, description: `${losingWords(state.losing)} would lose access. Take them out first.` }];
+    }
+    return [{
+      label,
+      icon,
+      onClick: () => (state.person_id ? setPersonalConfirm({ inbox, personId: state.person_id }) : setPersonalPick({ inbox, personId: '' })),
+    }];
+  };
+
+  /** The confirm closes at once; the toast says how it went. */
+  const handleMakePersonal = async (target: { inbox: InboxSettings; personId: string }) => {
+    if (makingPersonal) return;
+    const { inbox, personId } = target;
+    setMakingPersonal(true);
+    try {
+      await client.makePersonal(inbox.id, personId);
+      setInboxes((list) => list.filter((item) => item.id !== inbox.id));
+      announceInboxChange();
+      toast('success', `${inbox.name} is now ${whose(personId)} personal inbox`);
+      void load(true);
+    } catch (error) {
+      toast('error', errorMessage(error, 'Could not make it personal'));
+    } finally {
+      setMakingPersonal(false);
+    }
+  };
+
   // ─── Render ─────────────────────────────────────────────────────────────────
 
   if (loading) {
@@ -381,6 +435,7 @@ export function EmailHandlerSection() {
                 onEdit={() => openForm(inbox)}
                 onToggle={() => requestToggle(inbox)}
                 onMembers={() => setMembersOf(inbox)}
+                moreActions={personalActions(inbox)}
               />
             ))}
           </ul>
@@ -471,6 +526,44 @@ export function EmailHandlerSection() {
         title={`Turn off ${offTarget?.name ?? 'this inbox'}?`}
         message={`Mail sent to ${offTarget?.address ?? 'it'}, and to your addresses that deliver to it, is dropped while it is off, not queued. Mail already in it stays. You can turn it back on any time.`}
         confirmLabel="Turn off"
+        variant="danger"
+      />
+
+      <Modal
+        isOpen={!!personalPick}
+        onClose={() => setPersonalPick(null)}
+        title="Choose its person"
+        size="sm"
+        primaryAction={{
+          label: 'Continue',
+          disabled: !personalPick?.personId,
+          onClick: () => {
+            if (!personalPick?.personId) return;
+            setPersonalConfirm(personalPick);
+            setPersonalPick(null);
+          },
+        }}
+      >
+        <Select
+          label="Whose personal inbox"
+          value={personalPick?.personId ?? ''}
+          onChange={(personId) => setPersonalPick((current) => (current ? { ...current, personId } : current))}
+          options={personOptions}
+          placeholder="Choose someone"
+          searchable
+          helperText="Nobody reads it yet, so it can become anyone's."
+        />
+      </Modal>
+
+      <ConfirmDialog
+        isOpen={!!personalConfirm}
+        onClose={() => setPersonalConfirm(null)}
+        onConfirm={() => { if (personalConfirm) void handleMakePersonal(personalConfirm); }}
+        title="Make it personal?"
+        message={personalConfirm
+          ? `${personalConfirm.inbox.name} becomes ${whose(personalConfirm.personId)} personal inbox. Only ${personalConfirm.personId === auth.teamMemberId ? 'you and your' : `${memberName(personalConfirm.personId)} and their`} own agents read it. Its mail and addresses stay; who new work goes to, its default project and who gets its decisions are cleared. This cannot be undone from here.`
+          : ''}
+        confirmLabel="Make personal"
         variant="danger"
       />
     </section>
