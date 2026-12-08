@@ -113,3 +113,40 @@ export async function loadAccessibleMessage(
   if (!granted.includes(data.inbox_id)) throw notFound('Email');
   return data as AccessibleMessage;
 }
+
+/**
+ * A conversation's newest readable email, for a pasted conversation id (an
+ * Inbox link's ?thread=). The same rule as an email by id: the conversation's
+ * inbox must be one the key reads, and an email still receiving is skipped.
+ * null when there is no such conversation, the key cannot read it, or it has
+ * no complete email yet, so the caller answers the same 404 as an unknown id.
+ */
+export async function loadLatestAccessibleThreadMessage(
+  supabase: SupabaseClient,
+  memberId: string,
+  access: AccessContext,
+  conversationId: string,
+): Promise<AccessibleMessage | null> {
+  const id = assertUuid(conversationId, 'id');
+  const { data: conversation, error } = await comms(supabase)
+    .from('conversations')
+    .select('id, inbox_id')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!conversation) return null;
+  const granted = await memberInboxIds(supabase, memberId, access);
+  if (!granted.includes(conversation.inbox_id)) return null;
+  const { data: latest, error: latestError } = await comms(supabase)
+    .from('messages')
+    .select('id, inbox_id, thread_id, status, channel')
+    .eq('thread_id', id)
+    .neq('status', 'receiving')
+    .in('inbox_id', granted)
+    .order('received_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (latestError) throw latestError;
+  return (latest as AccessibleMessage | null) ?? null;
+}

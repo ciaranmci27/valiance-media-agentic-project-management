@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.112 (2026-12-08)
+
+### Added
+
+- `GET /api/v1/inbox/messages/{id}` (and its older path `/api/v1/inbound-emails/{id}`) and the MCP tool `get_email` take a conversation id as well as an email id, so a pasted Inbox link's `?thread=` opens. A conversation answers its newest email that is not still receiving, exactly as that email's own id would. A conversation in an inbox the key cannot read, or with no complete email yet, is the same 404 as an unknown id.
+
 ## 2.0.111 (2026-12-08)
 
 ### Added
