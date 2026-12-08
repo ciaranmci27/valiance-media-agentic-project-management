@@ -74,7 +74,7 @@ export async function rotateApiKey(
   actor: RotateActor,
   keyId: string,
   input: { overlap_hours?: number },
-  /** aiServerAgent: the AI server key rotating a runtime-hosted company agent's key (lib/api/ai-server.ts checked both). */
+  /** aiServerAgent: the AI server key rotating the key of an agent it serves, company or assistant (lib/api/ai-server.ts checked both). */
   options: { aiServerAgent?: boolean } = {},
 ): Promise<RotatedKey> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(keyId)) throw notFound('API key');
@@ -121,8 +121,9 @@ export async function rotateApiKey(
   await revokeRotatedKeys(service);
   const secret = generateApiKey();
   const expiresAt = await rotatedKeyExpiry(service, { team_member_id: old.team_member_id, created_at: old.created_at, expires_at: old.expires_at }, actor.granter.access);
-  // The AI server key rotating a company agent's key: the successor is its own from now on (a takeover
-  // of a hand-made key included), so revoking the AI server key or moving the agent off revokes it.
+  // The AI server key rotating an agent's key: the successor is its own from now on (a takeover of a
+  // hand-made key included), so revoking the AI server key or moving the agent off revokes it, and the
+  // runtime's beat owns the agent's health row.
   const { data: newId, error: rotateError } = await service.rpc(options.aiServerAgent ? 'rotate_api_key_with_lineage' : 'rotate_api_key', {
     p_key_id: keyId,
     p_key_prefix: secret.slice(0, 15),

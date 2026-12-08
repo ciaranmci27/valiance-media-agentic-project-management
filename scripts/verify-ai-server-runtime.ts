@@ -279,6 +279,14 @@ async function main() {
     const tickedCollect = await collect(assistant);
     check('company only: an assistant ticked by name is listed and served (409 key_exists, not 404)', ticked.status === 200 && ticked.body.data.some((a: Loose) => a.id === assistant)
       && tickedCollect.status === 409 && reason(tickedCollect) === 'key_exists', { ticked: ticked.body, tickedCollect: tickedCollect.body });
+    // Taking over an assistant's hand-made key (a fleet move): the successor is the AI server key's, so its beat owns the health row.
+    const [collected] = await q<Loose>('SELECT id, scopes FROM pm.api_keys WHERE team_member_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1', [assistant]);
+    await q('UPDATE pm.api_keys SET revoked_at = now() WHERE id = $1', [collected.id]);
+    const handMade = keyRows.get(await key(assistant, collected.scopes))!;
+    const assistantMove = await call(rotateRoute.POST, 'POST', `/api/v1/ai-server/agents/${assistant}/key/rotate`, { id: assistant }, ai, { overlap_hours: 0 });
+    const [movedRow] = await q<Loose>('SELECT created_by_key_id, rotated_from FROM pm.api_keys WHERE id = $1', [assistantMove.body?.data?.key?.id]);
+    check('company only: taking over a ticked assistant\'s hand-made key records the AI server key (created_by_key_id)', assistantMove.status === 201
+      && movedRow?.rotated_from === handMade && movedRow?.created_by_key_id === aiId, { assistantMove: assistantMove.body, movedRow });
     await q("UPDATE pm.api_keys SET host_agent_ids = '{}' WHERE id = $1", [aiId]);
     const noCompany = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
     check('company off too: nothing is listed', noCompany.status === 200 && noCompany.body.data.length === 0, noCompany.body);

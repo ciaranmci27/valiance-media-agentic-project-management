@@ -435,7 +435,7 @@ export async function collectAiServerAgentKey(service: SupabaseClient, caller: A
     const newest = ((live ?? []) as Row[]).filter(liveKey)[0];
     if (!newest) throw new ApiError(409, 'CONFLICT', `${agent.name} has no key to rotate: collect one first`, { reason: 'no_key' });
     const rotated = await rotateApiKey(service, { caller, granter, apiKeyId: caller.apiKeyId, endpoint, via: 'rest' }, newest.id, { overlap_hours: input.overlap_hours },
-      { aiServerAgent: !agent.delegate_of });
+      { aiServerAgent: true });
     return { key: rotated.key, secret: rotated.secret, left_out: [] as string[], replaced_key_id: rotated.previous.id, old_key_expires_at: rotated.previous.expires_at };
   }
 

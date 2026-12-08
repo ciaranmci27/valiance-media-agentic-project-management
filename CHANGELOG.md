@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.123 (2026-12-08)
+
+### Changed
+
+- The AI server rotating an assistant's key (a takeover of a hand-made key included) now records the AI server key as its maker, as it already did for company agents. Revoking the AI server key revokes it, and the assistant's own runtime heartbeat owns its health row instead of reading offline.
+
 ## 2.0.122 (2026-12-08)
 
 ### Added
