@@ -1118,6 +1118,11 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
   const [copies, setCopies] = useState<{ draft: number | ''; over: number }>(() => ({ draft: savedCopies, over: savedCopies }));
   if (copies.over !== savedCopies) setCopies(copies.draft === copies.over ? { draft: savedCopies, over: savedCopies } : { draft: copies.draft, over: savedCopies });
   const copiesDirty = canManage && copies.draft !== '' && copies.draft !== savedCopies;
+  // Stream replies: for whoever may manage it; on unless switched off.
+  const savedStream = agent.stream_replies !== false;
+  const [stream, setStream] = useState(() => ({ draft: savedStream, over: savedStream }));
+  if (stream.over !== savedStream) setStream(stream.draft === stream.over ? { draft: savedStream, over: savedStream } : { draft: stream.draft, over: savedStream });
+  const streamDirty = canManage && stream.draft !== savedStream;
   // Its time zone (v1 time entries sent without one use it): the store's row, saved through the member update.
   const savedZone = team.find((m) => m.id === agent.id)?.timezone || 'UTC';
   const [zone, setZone] = useState(() => ({ draft: savedZone, over: savedZone }));
@@ -1137,7 +1142,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
   })), [zone.draft]);
   const profileDirty = !sameProfileForm(draft, saved);
   const limitsDirty = showLimits && canEditLimits && !sameLimits(limits.draft, savedLimits);
-  const dirty = profileDirty || limitsDirty || copiesDirty || zoneDirty || levelDirty;
+  const dirty = profileDirty || limitsDirty || copiesDirty || streamDirty || zoneDirty || levelDirty;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
@@ -1158,6 +1163,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
     setForm(startProfileForm(saved));
     setLimits({ draft: savedLimits, over: savedLimits });
     setCopies({ draft: savedCopies, over: savedCopies });
+    setStream({ draft: savedStream, over: savedStream });
     setZone({ draft: savedZone, over: savedZone });
     setLevel({ draft: savedLevel, over: savedLevel });
   };
@@ -1169,7 +1175,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
     try {
       if (zoneDirty && !(await updateTeamMember(agent.id, { timezone: zone.draft }))) throw new Error('Its time zone did not save');
       if (levelDirty && level.draft) await saveAgentAutonomy(agent.id, level.draft);
-      if (profileDirty || limitsDirty || copiesDirty) await patchAgent(agent.id, {
+      if (profileDirty || limitsDirty || copiesDirty || streamDirty) await patchAgent(agent.id, {
         ...(profileDirty ? {
           name: submitted.name,
           title: submitted.title || null,
@@ -1179,6 +1185,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
         } : {}),
         ...(limitsDirty ? { limits: limitsBody(limits.draft) } : {}),
         ...(copiesDirty ? { max_copies: copies.draft } : {}),
+        ...(streamDirty ? { stream_replies: stream.draft } : {}),
       });
       if (profileDirty) setForm((f) => savedProfileForm(f, submitted));
       toast('success', 'Saved');
@@ -1248,6 +1255,7 @@ function RulesAndPowers({ detail, canManage, canEditLimits, canEditZone, onDirty
               disabled: !mayChangeAutonomy(autonomyView),
               request: <AutonomyRequest agentId={agent.id} view={autonomyView} isDemo={isDemoMode} />,
             } : undefined}
+            streamReplies={{ value: stream.draft, onChange: (on) => setStream((s) => ({ ...s, draft: on })), disabled: !canManage }}
           />
         </Card>
       </div>

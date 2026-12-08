@@ -9,6 +9,18 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.113 (2026-12-08)
+
+### Added
+
+- Agents' replies in Telegram, Slack and Discord show as they are written: one message, edited in place at most every 2 seconds (3 in a Telegram group), the first post after a sentence or 1.5 seconds. When a platform refuses or rate limits an edit, the reply goes out as one new message instead. On by default; Stream replies on an agent's Rules tab turns it off.
+- `stream_replies` on `PATCH /api/v1/agents/{id}`, the agent view and the MCP tool `update_agent`.
+- The chat start call takes `stream_modes: ["edit"]` and answers `stream_mode`, `edit_every_ms` and `first_hold_ms`. Older runtimes keep `stream: false` and typing.
+
+### Database
+
+- 20261212300000_chat_stream_edits.sql
+
 ## 2.0.112 (2026-12-08)
 
 ### Added

@@ -19,6 +19,11 @@
  *   where webhooks are refused, a private reply by DM, a reply in a thread.
  * - 429: Discord's retry_after is waited and the call tried again; a long
  *   one is refused as rate_limited.
+ * - Streaming a reply: send says how it went (bot or webhook); edit PATCHes
+ *   the draft the same way (the bold name line as the bot, the asker's
+ *   mention through a webhook, thread_id in a thread), never waits out a
+ *   429 (rate_limited with retryAfterMs), refuses text over one message
+ *   before calling; remove DELETEs it, a message already gone is fine.
  *
  *   npm run -s test:discord-chat
  */
@@ -142,7 +147,10 @@ function installDiscord() {
     if (method === 'POST' && /^\/webhooks\/\d+\/[^/?]+\?wait=true/.test(path)) return json({ id: `66600000000000${++seq}` });
     if (method === 'POST' && /^\/channels\/[^/]+\/messages$/.test(path)) return json({ id: `77700000000000${++seq}` });
     if (method === 'POST' && path === '/users/@me/channels') return json({ id: `DM${body.recipient_id}`, type: 1 });
+    if (method === 'DELETE' && path.includes('/messages/9990')) return json({ message: 'Unknown Message', code: 10008 }, 404);
     if (method === 'DELETE' && path.startsWith('/webhooks/')) return new Response(null, { status: 204 });
+    if (method === 'DELETE' && /^\/channels\/\d+\/messages\/\d+$/.test(path)) return new Response(null, { status: 204 });
+    if (method === 'PATCH' && /\/messages\/\d+(\?|$)/.test(path)) return json({ id: path.split('/messages/')[1].split('?')[0], content: body?.content });
     return json({ message: 'Unknown', code: 0 }, 404);
   };
 }
@@ -221,6 +229,66 @@ async function rateLimitChecks() {
   limits.length = 0;
 }
 
+async function streamEditChecks() {
+  installDiscord();
+  const edit = discordAdapter.streamEdit;
+  check('stream: Discord can edit, at most every 2 s, with room for the name line', !!edit && edit.gapMs(true) === 2000 && edit.gapMs(false) === 2000 && edit.maxChars <= 1900, edit && { maxChars: edit.maxChars });
+  if (!edit) return;
+  const bot = { bot_token: COMPANY_TOKEN };
+  const as = { username: 'Finance *Bot*', iconUrl: FINANCE_AVATAR };
+
+  calls.length = 0;
+  const asBot = await discordAdapter.send(bot, { conversationId: GEN, threadId: null, text: 'Working', as });
+  check('stream: a send as the bot says via bot', asBot.via === 'bot' && !!asBot.externalMessageId, asBot);
+  const hooked = { bot_token: COMPANY_TOKEN, use_webhooks: '1', [`webhook:${OPS}`]: '555000000000000099/hooksecret99' };
+  const viaHook = await discordAdapter.send(hooked, { conversationId: OPS, threadId: null, text: 'Working', as });
+  check('stream: a send through the channel webhook says via webhook', viaHook.via === 'webhook' && !!viaHook.externalMessageId, viaHook);
+
+  calls.length = 0;
+  await edit.edit(bot, { conversationId: GEN, threadId: null, messageId: '777000000000001', via: 'bot' }, { conversationId: GEN, threadId: null, text: 'Working on it, nearly', as });
+  const patched = calls[0];
+  check('stream: a bot draft is PATCHed as the bot, the bold name line kept', calls.length === 1 && patched.method === 'PATCH' && patched.path === `/channels/${GEN}/messages/777000000000001`
+    && patched.auth === `Bot ${COMPANY_TOKEN}` && patched.body?.content === '**Finance Bot**\nWorking on it, nearly' && patched.body?.allowed_mentions?.parse?.[0] === 'users', patched);
+
+  calls.length = 0;
+  await edit.edit(bot, { conversationId: GEN, threadId: THREAD, messageId: '777000000000002', via: 'bot' }, { conversationId: GEN, threadId: THREAD, text: 'In the thread' });
+  check('stream: a bot draft in a thread is edited in the thread', calls[0]?.path === `/channels/${THREAD}/messages/777000000000002` && calls[0]?.body?.content === 'In the thread', calls[0]);
+
+  calls.length = 0;
+  await edit.edit(hooked, { conversationId: OPS, threadId: null, messageId: '666000000000001', via: 'webhook' }, { conversationId: OPS, threadId: null, replyTo: '400000000000000001', replyToUser: ANA, text: 'Here you go', as });
+  const hookEdit = calls[0];
+  check('stream: a webhook draft is PATCHed through the webhook, the asker still mentioned, no bot token', hookEdit?.method === 'PATCH'
+    && hookEdit.path === '/webhooks/555000000000000099/hooksecret99/messages/666000000000001' && hookEdit.auth === ''
+    && hookEdit.body?.content === `<@${ANA}> Here you go` && JSON.stringify(hookEdit.body?.allowed_mentions) === JSON.stringify({ parse: [], users: [ANA] }), hookEdit);
+
+  calls.length = 0;
+  await edit.edit(hooked, { conversationId: OPS, threadId: THREAD, messageId: '666000000000002', via: 'webhook' }, { conversationId: OPS, threadId: THREAD, text: 'Threaded', as });
+  check('stream: a webhook draft in a thread names thread_id', calls[0]?.path === `/webhooks/555000000000000099/hooksecret99/messages/666000000000002?thread_id=${THREAD}`, calls[0]);
+
+  calls.length = 0; slept.length = 0;
+  limits.push(0.5);
+  const limited = await edit.edit(bot, { conversationId: GEN, threadId: null, messageId: '777000000000003', via: 'bot' }, { conversationId: GEN, threadId: null, text: 'x' }).then(() => null, (error) => error);
+  check('stream: a 429 on an edit is rate_limited at once, with the wait, never slept on', limited instanceof ChatProviderError && limited.code === 'rate_limited'
+    && limited.retryAfterMs === 500 && slept.length === 0 && calls.length === 1, { code: limited?.code, wait: limited?.retryAfterMs, slept, calls: calls.length });
+  limits.length = 0;
+
+  calls.length = 0;
+  const long = await edit.edit(bot, { conversationId: GEN, threadId: null, messageId: '777000000000004', via: 'bot' }, { conversationId: GEN, threadId: null, text: 'a'.repeat(1990), as }).then(() => null, (error) => error);
+  check('stream: text over one message is refused before calling', long instanceof ChatProviderError && long.code === 'too_long' && calls.length === 0, long?.code);
+
+  const gone = await edit.edit(bot, { conversationId: OPS, threadId: null, messageId: '666000000000003', via: 'webhook' }, { conversationId: OPS, threadId: null, text: 'x', as }).then(() => null, (error) => error);
+  check('stream: a webhook draft whose webhook is not cached fails as webhook_gone', gone instanceof ChatProviderError && gone.code === 'webhook_gone', gone?.code);
+
+  calls.length = 0;
+  await edit.remove(bot, { conversationId: GEN, threadId: null, messageId: '777000000000005', via: 'bot' });
+  await edit.remove(hooked, { conversationId: OPS, threadId: THREAD, messageId: '666000000000004', via: 'webhook' });
+  check('stream: remove DELETEs the bot message, and the webhook message in its thread', calls.length === 2
+    && calls[0].method === 'DELETE' && calls[0].path === `/channels/${GEN}/messages/777000000000005` && calls[0].auth === `Bot ${COMPANY_TOKEN}`
+    && calls[1].method === 'DELETE' && calls[1].path === `/webhooks/555000000000000099/hooksecret99/messages/666000000000004?thread_id=${THREAD}`, calls);
+  const already = await edit.remove(bot, { conversationId: GEN, threadId: null, messageId: '999000000000000', via: 'bot' }).then(() => 'ok', (error) => error);
+  check('stream: removing a draft already gone is fine', already === 'ok', already?.code);
+}
+
 // ── Seed ─────────────────────────────────────────────────────────────────
 
 const CHAT_SCOPES = ['notifications.manage_own', 'projects.read', 'tasks.read', 'agents.act_for'];
@@ -268,6 +336,7 @@ async function seed(db: PGlite) {
 async function main() {
   pureChecks();
   await rateLimitChecks();
+  await streamEditChecks();
 
   const db = await createFullSchemaDatabase();
   const s = await seed(db);

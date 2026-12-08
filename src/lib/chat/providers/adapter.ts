@@ -127,7 +127,63 @@ export interface SendResult {
   externalMessageId: string | null;
   /** Credentials the send changed (Discord caches a channel's webhook): the caller stores them sealed. */
   credentials?: ChatCredentials;
+  /**
+   * How the first message went out: through a channel webhook under the
+   * agent's name (Discord), or as the bot (every other send). A streamed
+   * draft keeps it (chat_messages.stream_draft.via) so its edits go the
+   * same way. Left out: bot.
+   */
+  via?: 'bot' | 'webhook';
 }
+
+/**
+ * A reply being streamed: the message the app sent with the first text,
+ * which later text edits in place. conversationId and threadId are where it
+ * was sent (after openDirect, for a private answer); messageId is the
+ * provider's id for it (SendResult.externalMessageId); via is SendResult.via.
+ * Never a token: a Discord webhook's token stays in the sealed credentials.
+ */
+export interface StreamDraft {
+  conversationId: string;
+  threadId: string | null;
+  messageId: string;
+  via: 'bot' | 'webhook';
+  /** The message it was sent under (OutboundMessage.replyTo), when it started a thread or replied to one. */
+  replyTo?: string | null;
+}
+
+/**
+ * Editing a reply in place while an agent writes it (lib/chat/stream.ts).
+ * The first text goes out with send (exactly where the reply goes); edit
+ * then replaces the draft's text, formatted exactly as send formats the same
+ * message (Slack's quiet broadcasts, Discord's bold name line as the bot),
+ * so pass the same OutboundMessage as the send, with the new text.
+ *
+ * Calls never wait out a rate limit and give up after
+ * STREAM_EDIT_TIMEOUT_MS. A refusal is a ChatProviderError: code
+ * 'rate_limited' (with retryAfterMs when the provider said how long) or the
+ * provider's own code; the caller stops streaming and falls back to one
+ * final message. An edit to the same text the message already has
+ * (Telegram's "message is not modified") is success, and so is removing a
+ * draft that is already gone.
+ */
+export interface StreamEdit {
+  /**
+   * The most text one edited message holds, with room for what send adds
+   * (Discord's name line): longer text goes as this much in the draft and
+   * the rest as new messages.
+   */
+  maxChars: number;
+  /** The least time between two edits of one message, in ms (Telegram waits longer in a group). */
+  gapMs(direct: boolean): number;
+  /** Replaces the draft's text with message.text. */
+  edit(credentials: ChatCredentials, draft: StreamDraft, message: OutboundMessage): Promise<void>;
+  /** Deletes the draft (best effort for the caller: a failure is a ChatProviderError it may swallow). */
+  remove(credentials: ChatCredentials, draft: StreamDraft): Promise<void>;
+}
+
+/** A stream edit or removal gives up after this long: nothing waits on a slow provider. */
+export const STREAM_EDIT_TIMEOUT_MS = 3_000;
 
 export interface ConnectResult {
   credentials: ChatCredentials;
@@ -222,11 +278,17 @@ export interface ChatAdapter {
   };
   markWorking?(credentials: ChatCredentials, target: { conversationId: string; messageId: string }): Promise<void>;
   clearWorking?(credentials: ChatCredentials, target: { conversationId: string; messageId: string }, outcome: 'replied' | 'handled' | 'released'): Promise<boolean>;
+  /** Streaming a reply by editing one message as the agent writes it. Left out: the reply goes once, whole. */
+  streamEdit?: StreamEdit;
 }
 
-/** A provider refused or failed: code is the provider's own error word, never a token. */
+/**
+ * A provider refused or failed: code is the provider's own error word, never
+ * a token. A rate limit is code 'rate_limited', with retryAfterMs when the
+ * provider said how long to wait (stream edits; other calls may leave it out).
+ */
 export class ChatProviderError extends Error {
-  constructor(public provider: string, public code: string, message: string) {
+  constructor(public provider: string, public code: string, message: string, public retryAfterMs: number | null = null) {
     super(message);
   }
 }
@@ -249,20 +311,42 @@ export async function postForm(provider: string, url: string, params: Record<str
 }
 
 async function post(provider: string, url: string, body: string, headers: Record<string, string>): Promise<Record<string, unknown>> {
+  return (await postFull(provider, url, body, headers, TIMEOUT_MS)).json;
+}
+
+/**
+ * POSTs JSON for a stream edit: it gives up after STREAM_EDIT_TIMEOUT_MS and
+ * keeps the HTTP status and Retry-After, so a rate limit (Slack answers
+ * HTTP 429) is told apart. Never retries.
+ */
+export async function postJsonQuick(provider: string, url: string, body: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: Record<string, unknown>; retryAfterMs: number | null }> {
+  return postFull(provider, url, JSON.stringify(body), { 'Content-Type': 'application/json; charset=utf-8', ...headers }, STREAM_EDIT_TIMEOUT_MS);
+}
+
+/** Seconds as a provider gives them (a number or a header), in whole ms; null when it gave none. */
+export function secondsToMs(value: unknown): number | null {
+  const seconds = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN;
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds * 1000) : null;
+}
+
+async function postFull(provider: string, url: string, body: string, headers: Record<string, string>, timeoutMs: number) {
   let response: Response;
   try {
     response = await chatHttp.fetch(url, {
       method: 'POST',
       headers,
       body,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     throw new ChatProviderError(provider, 'network', `Could not reach ${provider}`);
   }
   const json = await response.json().catch(() => null) as Record<string, unknown> | null;
-  if (!json) throw new ChatProviderError(provider, `http_${response.status}`, `${provider} answered ${response.status}`);
-  return json;
+  if (!json) {
+    if (response.status === 429) throw new ChatProviderError(provider, 'rate_limited', `${provider} is rate limiting this bot`, secondsToMs(response.headers.get('retry-after')));
+    throw new ChatProviderError(provider, `http_${response.status}`, `${provider} answered ${response.status}`);
+  }
+  return { status: response.status, json, retryAfterMs: secondsToMs(response.headers.get('retry-after')) };
 }
 
 /** Equal strings, in constant time. */

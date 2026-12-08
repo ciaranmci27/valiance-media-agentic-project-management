@@ -17,6 +17,12 @@
  *   request); GET .../attachments/{n} proxies the bytes without a token or
  *   provider address in any answer, only for the routed agent, never past
  *   20 MB.
+ * - Streaming a reply (Telegram and Slack; Discord in test:discord-chat):
+ *   edit replaces the draft's text the way send formats it, "not modified"
+ *   is success, a 429 is rate_limited with the provider's wait, a call gives
+ *   up after 3 s; remove deletes the draft, one already gone is fine.
+ *   The agent's stream_replies setting: on by default, changed by whoever
+ *   may manage it, shown in the agent view.
  *
  *   npm run -s test:chat-outbound
  */
@@ -33,7 +39,7 @@ import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
 import { slackAdapter, slackSignature } from '../src/lib/chat/providers/slack';
 import { telegramAdapter } from '../src/lib/chat/providers/telegram';
 import { discordAdapter, relaySignatureHeader, RELAY_SIGNATURE_HEADER } from '../src/lib/chat/providers/discord';
-import { chatHttp, type ParsedInbound } from '../src/lib/chat/providers/adapter';
+import { chatHttp, ChatProviderError, type ParsedInbound } from '../src/lib/chat/providers/adapter';
 import { routeCompany, type CompanyAgent } from '../src/lib/chat/inbound';
 import { webhookTransport } from '../src/lib/webhooks/target';
 import { CHAT_ATTACHMENT_MAX_BYTES } from '../src/lib/chat/types';
@@ -242,6 +248,94 @@ async function pureChecks() {
     && quiet.link_names === false && !/<!(?!date\^)/.test(quiet.text), quiet);
 }
 
+// ── Streaming edits ──────────────────────────────────────────────────────
+
+/** Answers each provider call from a script, in order, and records it. */
+function scripted(answers: (() => Response | Promise<Response>)[]) {
+  const seen: { url: string; body: Loose; auth: string; signal: AbortSignal | null }[] = [];
+  chatHttp.fetch = async (input, init) => {
+    seen.push({ url: String(input), body: JSON.parse(String(init?.body ?? '{}')), auth: new Headers(init?.headers).get('authorization') ?? '', signal: init?.signal ?? null });
+    const next = answers.shift();
+    if (!next) throw new Error('unexpected call');
+    return next();
+  };
+  return seen;
+}
+const reply = (value: unknown, status = 200, headers: Record<string, string> = {}) => () => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', ...headers } });
+const fails = <T>(promise: Promise<T>) => promise.then(() => null, (error: unknown) => error as ChatProviderError);
+
+async function streamEditChecks() {
+  const tgEdit = telegramAdapter.streamEdit;
+  const slackEdit = slackAdapter.streamEdit;
+  check('stream: Telegram edits every 2 s privately, 3 s in a group; Slack every 2 s', tgEdit?.gapMs(true) === 2000 && tgEdit?.gapMs(false) === 3000
+    && slackEdit?.gapMs(true) === 2000 && slackEdit?.gapMs(false) === 2000 && tgEdit.maxChars <= 4096 && slackEdit.maxChars <= 40000, { tg: tgEdit?.maxChars, slack: slackEdit?.maxChars });
+  if (!tgEdit || !slackEdit) return;
+  const tg = { bot_token: TELEGRAM_TOKEN };
+  const tgDraft = { conversationId: '-100555', threadId: '7', messageId: '5011', via: 'bot' as const };
+
+  let seen = scripted([reply({ ok: true, result: { message_id: 5011 } })]);
+  await tgEdit.edit(tg, tgDraft, { conversationId: '-100555', threadId: '7', text: 'Half way there' });
+  check('stream: Telegram edits the draft with editMessageText', seen.length === 1 && seen[0].url.endsWith('/editMessageText')
+    && seen[0].body.chat_id === '-100555' && seen[0].body.message_id === 5011 && seen[0].body.text === 'Half way there' && !('reply_markup' in seen[0].body), seen[0]?.body);
+
+  seen = scripted([reply({ ok: false, error_code: 400, description: 'Bad Request: message is not modified: specified new message content and reply markup are exactly the same' }, 400)]);
+  const same = await fails(tgEdit.edit(tg, tgDraft, { conversationId: '-100555', threadId: '7', text: 'Half way there' }));
+  check('stream: Telegram "message is not modified" is success', same === null && seen.length === 1, same?.message);
+
+  scripted([reply({ ok: false, error_code: 429, description: 'Too Many Requests: retry after 7', parameters: { retry_after: 7 } }, 429)]);
+  const tgLimited = await fails(tgEdit.edit(tg, tgDraft, { conversationId: '-100555', threadId: '7', text: 'More' }));
+  check('stream: a Telegram 429 is rate_limited with its retry_after', tgLimited instanceof ChatProviderError && tgLimited.code === 'rate_limited' && tgLimited.retryAfterMs === 7000, tgLimited && { code: tgLimited.code, wait: tgLimited.retryAfterMs });
+
+  scripted([reply({ ok: false, error_code: 400, description: 'Bad Request: message to edit not found' }, 400)]);
+  const tgGone = await fails(tgEdit.edit(tg, tgDraft, { conversationId: '-100555', threadId: '7', text: 'More' }));
+  check('stream: a Telegram refusal is its error code', tgGone instanceof ChatProviderError && tgGone.code === '400' && tgGone.retryAfterMs === null, tgGone?.code);
+
+  seen = scripted([]);
+  const tgLong = await fails(tgEdit.edit(tg, tgDraft, { conversationId: '-100555', threadId: '7', text: 'x'.repeat(tgEdit.maxChars + 1) }));
+  check('stream: Telegram text over one message is refused before calling', tgLong?.code === 'too_long' && seen.length === 0, tgLong?.code);
+
+  seen = scripted([reply({ ok: true, result: true }), reply({ ok: false, error_code: 400, description: 'Bad Request: message to delete not found' }, 400)]);
+  await tgEdit.remove(tg, tgDraft);
+  const tgRemovedTwice = await fails(tgEdit.remove(tg, tgDraft));
+  check('stream: Telegram removes the draft with deleteMessage; one already gone is fine', seen.length === 2 && seen[0].url.endsWith('/deleteMessage')
+    && seen[0].body.chat_id === '-100555' && seen[0].body.message_id === 5011 && tgRemovedTwice === null, { seen, tgRemovedTwice });
+
+  // A provider that never answers: the edit gives up after 3 s, never the 10 s a send waits.
+  seen = scripted([() => new Promise<Response>((_resolve, reject) => {
+    const signal = seen[seen.length - 1]?.signal;
+    signal?.addEventListener('abort', () => reject(signal.reason));
+  })]);
+  const started = Date.now();
+  // AbortSignal.timeout does not keep the process alive by itself: this does, while the edit waits.
+  const alive = setTimeout(() => undefined, 10_000);
+  const slow = await fails(tgEdit.edit(tg, tgDraft, { conversationId: '-100555', threadId: '7', text: 'Slow' }));
+  clearTimeout(alive);
+  const took = Date.now() - started;
+  check('stream: an edit gives up after 3 s', slow instanceof ChatProviderError && slow.code === 'network' && took >= 2900 && took < 4500, { code: slow?.code, took });
+
+  const slack = { bot_token: COMPANY_TOKEN };
+  const slackDraft = { conversationId: 'C1', threadId: '1800000000.000001', messageId: '1800000000.000009', via: 'bot' as const };
+  seen = scripted([reply({ ok: true, ts: '1800000000.000009' })]);
+  await slackEdit.edit(slack, slackDraft, { conversationId: 'C1', threadId: '1800000000.000001', text: 'Heads up <!channel>, <@U0ANA001> has it', as: { username: 'Nova', iconUrl: null } });
+  check('stream: Slack edits with chat.update, broadcasts quiet as in send', seen.length === 1 && seen[0].url.endsWith('/chat.update') && seen[0].auth === `Bearer ${COMPANY_TOKEN}`
+    && seen[0].body.channel === 'C1' && seen[0].body.ts === '1800000000.000009' && seen[0].body.text === 'Heads up @channel, <@U0ANA001> has it' && seen[0].body.link_names === false, seen[0]?.body);
+
+  scripted([reply({ ok: false, error: 'ratelimited' }, 429, { 'retry-after': '2' })]);
+  const slackLimited = await fails(slackEdit.edit(slack, slackDraft, { conversationId: 'C1', threadId: null, text: 'More' }));
+  check('stream: a Slack 429 is rate_limited with its Retry-After', slackLimited instanceof ChatProviderError && slackLimited.code === 'rate_limited' && slackLimited.retryAfterMs === 2000, slackLimited && { code: slackLimited.code, wait: slackLimited.retryAfterMs });
+
+  scripted([reply({ ok: false, error: 'cant_update_message' })]);
+  const slackRefused = await fails(slackEdit.edit(slack, slackDraft, { conversationId: 'C1', threadId: null, text: 'More' }));
+  check('stream: a Slack refusal is its error word', slackRefused instanceof ChatProviderError && slackRefused.code === 'cant_update_message', slackRefused?.code);
+
+  seen = scripted([reply({ ok: true }), reply({ ok: false, error: 'message_not_found' }), reply({ ok: false, error: 'cant_delete_message' })]);
+  await slackEdit.remove(slack, slackDraft);
+  const slackGone = await fails(slackEdit.remove(slack, slackDraft));
+  const slackCant = await fails(slackEdit.remove(slack, slackDraft));
+  check('stream: Slack removes the draft with chat.delete; one already gone is fine, a refusal is not', seen[0]?.url.endsWith('/chat.delete')
+    && seen[0].body.channel === 'C1' && seen[0].body.ts === '1800000000.000009' && slackGone === null && slackCant?.code === 'cant_delete_message', { seen, slackCant: slackCant?.code });
+}
+
 // ── The migration ────────────────────────────────────────────────────────
 
 async function migrationChecks() {
@@ -348,6 +442,7 @@ async function seed(db: PGlite) {
 }
 
 async function main() {
+  await streamEditChecks();
   await pureChecks();
   await migrationChecks();
 
@@ -662,6 +757,21 @@ async function main() {
     check('discord: an expired CDN link is refreshed with the bot token and proxied', discordFetched.status === 200 && discordBytes.equals(VOICE_BYTES)
       && refresh?.auth === `Bot ${DISCORD_TOKEN}` && refresh.body?.attachment_urls?.[0] === DISCORD_OLD_URL && leaks(headerText(discordFetched.headers)).length === 0,
     { status: discordFetched.status, calls: providerCalls.map((c) => c.url) });
+
+    // ── Stream replies, the agent's setting ────────────────────────────
+    const agentRoute = await import('../src/app/api/workspace/agents/[id]/route');
+    const v1Agent = await import('../src/app/api/v1/agents/[id]/route');
+    const streamColumn = async () => (await s.q<{ on: boolean }>('SELECT agent_stream_replies AS on FROM pm.team_members WHERE id = $1', [s.finance]))[0]?.on;
+    const fresh = await session(agentRoute.GET, 'GET', `/api/workspace/agents/${s.finance}`, { id: s.finance });
+    check('stream setting: on by default, in the agent view', fresh.status === 200 && fresh.body?.data?.agent?.stream_replies === true, fresh.body?.data?.agent ?? fresh.body);
+    const off = await session(agentRoute.PATCH, 'PATCH', `/api/workspace/agents/${s.finance}`, { id: s.finance }, { stream_replies: false });
+    check('stream setting: a person who manages it switches it off, alone in the body', off.status === 200 && off.body?.data?.agent?.stream_replies === false && (await streamColumn()) === false, off.body);
+    const wrong = await session(agentRoute.PATCH, 'PATCH', `/api/workspace/agents/${s.finance}`, { id: s.finance }, { stream_replies: 'no' });
+    check('stream setting: only true or false', wrong.status === 422 && wrong.body?.error?.details?.fields?.stream_replies !== undefined && (await streamColumn()) === false, wrong.body);
+    const byOps = await read(await v1Agent.PATCH(request('PATCH', `/api/v1/agents/${s.finance}`, s.keys.ops, { stream_replies: true }), { params: Promise.resolve({ id: s.finance }) } as never));
+    check('stream setting: a key that may not manage it changes nothing', byOps.status === 403 && (await streamColumn()) === false, byOps.body);
+    const on = await session(agentRoute.PATCH, 'PATCH', `/api/workspace/agents/${s.finance}`, { id: s.finance }, { stream_replies: true });
+    check('stream setting: and back on', on.status === 200 && on.body?.data?.agent?.stream_replies === true && (await streamColumn()) === true, on.body);
 
     // ── MCP and logs ───────────────────────────────────────────────────
     const tools = async (memberId: string, scopes: string[]) => toolsFor({ access: (await resolveMemberAccess(service, memberId))!, scopes, readOnly: false, profile: 'generic' }).map((t) => t.name);

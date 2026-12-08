@@ -125,6 +125,12 @@ export const patchAgentSchema = z.object({
   /** Copies of it that may hold work at once, 1 to 100 (a person who may manage it). */
   max_copies: z.number().int().min(1).max(100).optional(),
   /**
+   * Show its chat replies as they are written (whoever may manage it): in
+   * Telegram, Slack and Discord the reply is one message edited as the words
+   * arrive. Off: the whole reply goes once, when it is done. On by default.
+   */
+  stream_replies: z.boolean().optional(),
+  /**
    * Run it on the AI server (a workspace Owner, a company agent only). On:
    * the AI server lists it and collects its key, replacing its newest key
    * made by hand within a minute (the rest keep working until revoked). Off:

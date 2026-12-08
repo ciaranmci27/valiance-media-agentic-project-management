@@ -409,6 +409,8 @@ function agentView(row: Row) {
     paused_at: (row.agent_paused_at as string | null | undefined) ?? null,
     /** Copies of it that may hold work at once (1 on a database before the setting). */
     max_copies: Number(row.agent_max_copies ?? 1) || 1,
+    /** Its chat replies show as they are written in Telegram, Slack and Discord (true on a database before the setting). */
+    stream_replies: row.agent_stream_replies !== false,
     /** When it was retired (it is suspended too); null while it is not, or on a database before retiring. */
     retired_at: (row.retired_at as string | null | undefined) ?? null,
     /** Runs on the AI server, which collects its key (false on a database before it). */
@@ -548,8 +550,11 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
 export async function patchAgent(service: SupabaseClient, caller: AgentCaller, agentId: string, body: PatchAgent) {
   requireAgentsEnabled(caller.access);
   const before = await loadAgentRow(service, agentId);
-  const touchesProfile = ['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'paused'].some((field) => (body as Row)[field] !== undefined);
+  const touchesProfile = ['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'paused', 'stream_replies'].some((field) => (body as Row)[field] !== undefined);
   if (touchesProfile) await requireManageAgent(service, caller, agentId);
+  if (body.stream_replies !== undefined && !('agent_stream_replies' in before)) {
+    throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Streaming replies works once the database update 20261212300000_chat_stream_edits.sql is applied', { reason: 'migration_pending' });
+  }
   // Copies at once: a person who may manage it, never an agent (not even its
   // orchestrator): how many of itself an agent runs is a person's decision.
   if (body.max_copies !== undefined) {
@@ -586,6 +591,7 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
     ...(body.paused === true && !before.agent_paused_at ? { agent_paused_at: new Date().toISOString(), agent_paused_by: caller.memberId } : {}),
     ...(body.paused === false && before.agent_paused_at ? { agent_paused_at: null, agent_paused_by: null } : {}),
     ...(body.max_copies !== undefined ? { agent_max_copies: body.max_copies } : {}),
+    ...(body.stream_replies !== undefined ? { agent_stream_replies: body.stream_replies } : {}),
     // Its hand-made keys stay as they are: the Owner revokes them when the AI server has its own.
     ...(body.runtime_hosted !== undefined ? { runtime_hosted: body.runtime_hosted } : {}),
   };

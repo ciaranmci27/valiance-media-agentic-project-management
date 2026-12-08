@@ -2364,7 +2364,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'update_agent',
     lead: "Change an agent's name, rules, owners, limits or pause.",
     progressLabel: 'Updating an agent',
-    detail: "For an Owner, team.manage or one of the agent's owners (403 not_agent_owner otherwise). Send only what changes: name, title, description, avatar_url, agent_role (null clears it), rules (self_assign, close_policy, create_policy, escalate_to, escalate_to_group). owner_ids replaces its owners (people, never agents) and owner_group_ids its owner groups (any member manages it); both are for an Owner or one of its owners. limits (max_concurrent_runs, rate_per_minute, budget_usd, budget_tokens, budget_period, max_run_spend_cents, write_rate_per_minute, send_rate_per_minute; null clears one) is a workspace Owner's only (403 owner_only). paused true stops its writes (reads, heartbeats and telemetry go on; other writes answer 423 agent_paused), false resumes it. max_copies (1 to 100): copies of it that may hold work at once (a run, a claim or a running timer per instance_id), for a person who may manage it, never an agent (403 people_only). runtime_hosted (a workspace Owner only, a company agent only): true runs it on the AI server, which lists it and collects its key; its newest key made by hand stops working within a minute, when the AI server replaces it with its own (other keys made by hand keep working until revoked). false stops the AI server listing it and revokes the keys it collected. Keys stay create_api_key's.",
+    detail: "For an Owner, team.manage or one of the agent's owners (403 not_agent_owner otherwise). Send only what changes: name, title, description, avatar_url, agent_role (null clears it), rules (self_assign, close_policy, create_policy, escalate_to, escalate_to_group). owner_ids replaces its owners (people, never agents) and owner_group_ids its owner groups (any member manages it); both are for an Owner or one of its owners. limits (max_concurrent_runs, rate_per_minute, budget_usd, budget_tokens, budget_period, max_run_spend_cents, write_rate_per_minute, send_rate_per_minute; null clears one) is a workspace Owner's only (403 owner_only). paused true stops its writes (reads, heartbeats and telemetry go on; other writes answer 423 agent_paused), false resumes it. max_copies (1 to 100): copies of it that may hold work at once (a run, a claim or a running timer per instance_id), for a person who may manage it, never an agent (403 people_only). stream_replies (default true; for whoever may manage it): its replies in Telegram, Slack and Discord show as they are written, one message edited as it writes; false sends each reply once, whole. runtime_hosted (a workspace Owner only, a company agent only): true runs it on the AI server, which lists it and collects its key; its newest key made by hand stops working within a minute, when the AI server replaces it with its own (other keys made by hand keep working until revoked). false stops the AI server listing it and revokes the keys it collected. Keys stay create_api_key's.",
     input: z.object({
       agent_id: id('agent_id'),
       name: z.string().min(1).max(100).optional(),
@@ -2384,9 +2384,10 @@ export const PM_TOOLS: PmTool[] = [
       limits: agentLimitsPatchSchema.optional(),
       paused: z.boolean().optional(),
       max_copies: z.number().int().min(1).max(100).optional(),
+      stream_replies: z.boolean().optional().describe('Show its replies in Telegram, Slack and Discord as they are written (one message edited as it writes); false sends each reply once, whole'),
       runtime_hosted: z.boolean().optional().describe('A workspace Owner only: true runs this company agent on the AI server (its newest key made by hand stops working within a minute, when the AI server replaces it with its own (other keys made by hand keep working until revoked)), false stops the AI server listing it and revokes the keys it collected'),
     }).strict().refine(
-      atLeastOne(['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'owner_ids', 'owner_group_ids', 'limits', 'paused', 'max_copies', 'runtime_hosted']),
+      atLeastOne(['name', 'title', 'description', 'avatar_url', 'agent_role', 'rules', 'owner_ids', 'owner_group_ids', 'limits', 'paused', 'max_copies', 'stream_replies', 'runtime_hosted']),
       'Send at least one field to change',
     ),
     permission: 'team.read',
@@ -2795,12 +2796,13 @@ export const PM_TOOLS: PmTool[] = [
     name: 'start_chat_message',
     lead: 'Start answering a chat message, with its history and pass.',
     progressLabel: 'Starting an answer',
-    detail: 'One call instead of claim, read, conversation and pass: claims the message (and its conversation) for your worker (instance), the same lease as claim_chat_message (409 claimed_by_other, message_done; 409 message_stopped when the person stopped it), and answers its status, conversation (as get_chat_conversation), act_for (the pass for the person when you are a company agent answering one, as minting with its act_for body; null otherwise, act_for_error when it cannot), attempt, and stream: whether post_chat_progress is taken for this answer (in-app chat only, never for a reply an approval would hold or that would be refused; stream_reason says why not). Send the pass as X-Act-For when you finish.',
+    detail: 'One call instead of claim, read, conversation and pass: claims the message (and its conversation) for your worker (instance), the same lease as claim_chat_message (409 claimed_by_other, message_done; 409 message_stopped when the person stopped it), and answers its status, conversation (as get_chat_conversation), act_for (the pass for the person when you are a company agent answering one, as minting with its act_for body; null otherwise, act_for_error when it cannot), attempt, and stream: whether post_chat_progress is taken for this answer (never for a reply an approval would hold or that would be refused; stream_reason says why not: channel, stream_replies_off, held, act_for_required, connection_off, realtime_off). In the app it streams live. In Telegram, Slack and Discord it streams only when you send stream_modes ["edit"] and the agent\'s stream_replies is on: then stream_mode is edit, with edit_every_ms (the least time between edits) and first_hold_ms (hold the first post until a sentence ends, at most this long). Send the pass as X-Act-For when you finish.',
     input: z.object({
       message_id: id('message_id'),
       instance: z.string().min(1).max(100).describe('Your worker answering it'),
       lease_minutes: z.number().int().min(1).max(240).optional(),
       history_limit: z.number().int().min(1).max(200).optional(),
+      stream_modes: z.array(z.string().min(1).max(32)).max(8).optional().describe('Ways you can stream besides the app: ["edit"] to stream a chat app reply by editing one message'),
     }).strict(),
     permission: 'notifications.manage_own',
     agentsOnly: true,
@@ -2814,7 +2816,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'post_chat_progress',
     lead: 'Show the person your answer as you write it.',
     progressLabel: 'Sharing progress',
-    detail: 'Only after start_chat_message answered stream true, with its instance and attempt. kind delta: delta is new text at offset of the current segment; kind checkpoint: text is the whole current segment and steps every step so far (send one every 2.5 seconds and at each step change). segment goes up by one when a tool call starts. Steps: { id, tool, status running|done|failed, started_at, ms, label, object }, never arguments. Nothing is saved: finish_chat_message saves the answer. At most 4 a second per message (429 progress_rate_limited, retry_after_ms). 409 not_streaming (why), claim_expired, stale_attempt.',
+    detail: 'Only after start_chat_message answered stream true, with its instance and attempt. kind delta: delta is new text at offset of the current segment; kind checkpoint: text is the whole current segment and steps every step so far (send one every 2.5 seconds and at each step change). segment goes up by one when a tool call starts. Steps: { id, tool, status running|done|failed, started_at, ms, label, object }, never arguments. Nothing is saved: finish_chat_message saves the answer. stream_mode edit (a chat app): send checkpoints only, with the current segment\'s text: the first sends the message where the reply goes, later ones edit it; a delta, empty text, the same text, a post inside edit_every_ms or over the connection\'s edit budget answers sent false. A refused or rate limited edit is 409 not_streaming (why edit_failed): stop posting and finish. At most 4 a second per message (429 progress_rate_limited, retry_after_ms). 409 not_streaming (why), claim_expired, stale_attempt.',
     input: z.object({
       message_id: id('message_id'),
       instance: z.string().min(1).max(100),
@@ -2839,7 +2841,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'finish_chat_message',
     lead: 'Finish answering a chat message: reply and save steps.',
     progressLabel: 'Finishing an answer',
-    detail: 'The reply, with exactly reply_in_chat\'s rules (a company request needs X-Act-For for its sender), plus steps (the newest 30 kept) and worked_ms saved on the reply, and your lease let go. outcome failed without text posts nothing and marks the message handled (for a stopped or failed turn). Usage is reported as before. Answers reply_in_chat\'s fields, steps_saved and released.',
+    detail: 'The reply, with exactly reply_in_chat\'s rules (a company request needs X-Act-For for its sender), plus steps (the newest 30 kept) and worked_ms saved on the reply, and your lease let go. outcome failed without text posts nothing and marks the message handled (for a stopped or failed turn). A streamed chat app answer: the message is edited to the final text (longer than one message: the rest follows as new messages); when the edit fails it is deleted and the reply sent once; with outcome failed and no text, or when an approval holds the reply (202), it is deleted. Usage is reported as before. Answers reply_in_chat\'s fields, steps_saved and released.',
     input: z.object({
       message_id: id('message_id'),
       instance: z.string().min(1).max(100),

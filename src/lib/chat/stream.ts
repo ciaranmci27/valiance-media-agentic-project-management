@@ -16,7 +16,13 @@ import { getServiceClient } from '@/lib/api/supabase-service';
 import { APP_CHAT_PROVIDER } from './app-chat';
 import { chatClaim, chatRuntimePending, CONVERSATION_MESSAGES_DEFAULT, CONVERSATION_MESSAGES_MAX, getChatConversation, heldError } from './claims';
 import { loadConnection } from './connections';
-import { loadOwn, markMessageHandled, recordChatReply, requireCaller, type ChatCaller } from './messages';
+import {
+  dropStreamDraftFor, editStreamDraft, loadOwn, markMessageHandled, recordChatReply, recordStreamDraft, removeStreamDraft, requireCaller, sendStreamDraft,
+  streamDraftOf, streamTarget,
+  type ChatCaller, type StreamTarget,
+} from './messages';
+import { chatAdapter, ChatProviderError } from './providers';
+import type { StreamDraft } from './providers/adapter';
 import { chatStepsSchema, normalizeSteps, type ChatStep } from './steps';
 import { signalWorkingAfterLease } from './working';
 
@@ -41,9 +47,18 @@ import { signalWorkingAfterLease } from './working';
  * - stop (POST .../stop): the person who sent it asks to stop; its worker
  *   hears chat.stop on its event feed and the open screens hear it live.
  *
- * Streaming is the app's own chat only (a channel shows the whole reply as
- * before), and only where Realtime is set up (pm.chat_live_ready); anywhere
- * else start answers stream false and everything works as before. Server only.
+ * In the app's own chat an answer streams only where Realtime is set up
+ * (pm.chat_live_ready). In a chat app (Telegram, Slack, Discord) it streams
+ * by editing one message (2026-12-12): a runtime that asks for it
+ * (stream_modes ["edit"]) gets stream_mode edit when the adapter can edit
+ * and the agent's stream_replies setting is on. Its first checkpoint sends
+ * the draft where the reply goes (one guarded write keeps it on the
+ * request, chat_messages.stream_draft); later checkpoints edit it, at most
+ * once per the platform's gap and within a budget per connection (over
+ * either, a post is skipped quietly); finish edits it to the final text. A
+ * refused or rate limited edit answers 409 not_streaming (why edit_failed)
+ * and finish falls back to one new message. Anywhere else start answers
+ * stream false and everything works as before. Server only.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field
@@ -69,9 +84,27 @@ export const LIVE_CHAT = {
   notReadyCacheMs: 60_000,
   /** The longest text one segment, delta or checkpoint carries. */
   textMax: 20_000,
+  /** Edit mode: how long the runtime holds the first post for a sentence to end. */
+  firstHoldMs: 1_500,
+  /** Edit mode: edits of streamed replies a minute per connection, per server (Slack allows about 50 a minute per workspace); past it a post is skipped. */
+  editsPerMinute: { slack: 40, telegram: 120, discord: 120 } as Record<string, number>,
+  editsPerMinuteDefault: 60,
+  /**
+   * Edit mode: how much sooner than the platform's gap an edit is still
+   * taken. The runtime posts exactly edit_every_ms after its previous post
+   * started, and the gap here is measured when a post arrives, so network
+   * jitter would otherwise drop every other edit. The platform limits have
+   * room for this (Telegram's own limit is about one edit a second).
+   */
+  editGapToleranceMs: 300,
+  /** Edit mode: how long a streamed answer's draft and opened connection are kept on a server. */
+  draftCacheMs: 10 * 60_000,
 } as const;
 
-export type StreamReason = 'realtime_off' | 'held' | 'act_for_required' | 'connection_off' | 'channel';
+export type StreamReason = 'realtime_off' | 'held' | 'act_for_required' | 'connection_off' | 'channel' | 'stream_replies_off';
+
+/** How a streaming answer is shown: live on the app's screens, or by editing one message in a chat app. */
+export type StreamMode = 'realtime' | 'edit';
 
 // ── Small bounded caches ─────────────────────────────────────────────────
 
@@ -132,8 +165,36 @@ interface StreamState {
   refusal: StreamReason | null;
   /** Whether a step may name what it read (a person's own chat). */
   personal: boolean;
+  /** Edit mode: where the draft goes and what edits it (opened credentials). Null in the app's own chat. */
+  target: StreamTarget | null;
+  /** Edit mode: the draft recorded on the request when this was read. */
+  storedDraft: StreamDraft | null;
 }
 const states = new TtlCache<StreamState>(LIVE_CHAT.cacheEntries, LIVE_CHAT.leaseCacheMs);
+
+/** Edit mode: a streamed answer's draft on this server, kept across lease checks. */
+interface DraftState {
+  target: StreamTarget;
+  draft: StreamDraft | null;
+  /** When the last send or edit started, and its text. */
+  lastAt: number;
+  lastText: string;
+  /** A send or edit is under way: a post meanwhile is skipped. */
+  busy: boolean;
+  /** An edit was refused or rate limited: later posts are refused; finish falls back. */
+  broken: boolean;
+  /** finish is under way: a late post never overwrites the reply. */
+  finishing: boolean;
+  /**
+   * The first draft's guarded write, while it is under way. finish waits
+   * for it (one database write, never the provider's send), so it reads
+   * the draft when the write wins and the draft is never recorded after.
+   */
+  recording: Promise<unknown> | null;
+}
+const drafts = new TtlCache<DraftState>(LIVE_CHAT.cacheEntries, LIVE_CHAT.draftCacheMs);
+/** Edit mode: each connection's recent edits, for its budget. */
+const edits = new TtlCache<number[]>(LIVE_CHAT.cacheEntries, 60_000);
 /** Requests finished on this server: a late post is refused at once. */
 const finished = new TtlCache<true>(LIVE_CHAT.cacheEntries, 10 * 60_000);
 /** Each message's recent progress posts, for the rate limit. */
@@ -145,6 +206,8 @@ export function resetLiveChatCaches(): void {
   states.clear();
   finished.clear();
   posts.clear();
+  drafts.clear();
+  edits.clear();
   ready = null;
 }
 
@@ -200,19 +263,38 @@ export async function broadcastChat(topic: string, event: string, payload: Recor
 
 /**
  * Why an answer may not stream (null: it may), from what the reply would
- * meet: a channel (only the app streams), a connection switched off, a
- * reply an approval would hold (the agent's autonomy asks before internal
- * writes), a company agent answering a person with no pass, or no Realtime.
+ * meet: a channel that cannot stream (a chat app streams only by editing,
+ * when the runtime asked for it and the adapter can), the agent's
+ * stream_replies off, a connection switched off, a reply an approval would
+ * hold (the agent's autonomy asks before internal writes), a company agent
+ * answering a person with no pass, or (in the app) no Realtime.
  */
 function streamRefusal(input: {
   provider: string | null; enabled: boolean; memberId: string | null; asksBeforeReply: boolean; needsPass: boolean; hasPass: boolean; live: boolean;
+  /** A chat app: the runtime asked for edit mode and the adapter edits. */
+  editable: boolean;
+  /** The agent's stream_replies (null: a database without it, so a chat app never streams). */
+  streamReplies: boolean | null;
 }): StreamReason | null {
-  if (input.provider !== APP_CHAT_PROVIDER || !input.memberId) return 'channel';
+  const app = input.provider === APP_CHAT_PROVIDER;
+  if (app ? !input.memberId : !input.editable || input.streamReplies === null) return 'channel';
+  if (!app && !input.streamReplies) return 'stream_replies_off';
   if (!input.enabled) return 'connection_off';
   if (input.asksBeforeReply) return 'held';
   if (input.needsPass && !input.hasPass) return 'act_for_required';
-  if (!input.live) return 'realtime_off';
+  if (app && !input.live) return 'realtime_off';
   return null;
+}
+
+/** The agent's stream_replies, name and avatar (one read beside start's others); stream_replies null on a database before 20261212300000. */
+async function agentStreamSettings(service: SupabaseClient, agentId: string): Promise<{ streamReplies: boolean | null; me: Row | null }> {
+  const { data, error } = await service.from('team_members').select('name, avatar, agent_stream_replies').eq('id', agentId).maybeSingle();
+  if (error) {
+    if (error.code === '42703' || error.code === 'PGRST204') return { streamReplies: null, me: null };
+    throw error;
+  }
+  const row = data as Row | null;
+  return { streamReplies: row ? row.agent_stream_replies !== false : null, me: row };
 }
 
 const askedBeforeReply = (level: string | null | undefined) => level === 'ask_all';
@@ -225,6 +307,8 @@ export const chatStartSchema = z.object({
   lease_minutes: z.number().int().min(1).max(MAX_LEASE_MINUTES).optional(),
   /** How many of the conversation's newest messages to answer with (default 50, at most 200). */
   history_limit: z.number().int().min(1).max(CONVERSATION_MESSAGES_MAX).optional(),
+  /** The ways this runtime can stream besides the app's own: "edit" (a chat app's message edited as it writes). Unknown ones are ignored. */
+  stream_modes: z.array(z.string().min(1).max(32)).max(8).optional(),
 }).strict();
 export type ChatStartInput = z.infer<typeof chatStartSchema>;
 
@@ -286,12 +370,14 @@ export async function startChatMessage(service: SupabaseClient, caller: ChatStar
   }
   const conversationId = (claim.conversation_id as string | null) ?? null;
   const limit = input.history_limit ?? CONVERSATION_MESSAGES_DEFAULT;
+  const wantsEdit = input.stream_modes?.includes('edit') === true;
   // Everything else the answer needs, together.
-  const [connection, conversation, autonomy, live] = await Promise.all([
+  const [connection, conversation, autonomy, live, settings] = await Promise.all([
     loadConnection(service, message.connection_id),
     conversationId ? getChatConversation(service, agentId, conversationId, limit) : Promise.resolve(null),
     autonomyStatus(service, agentId),
     liveChatReady(service),
+    wantsEdit ? agentStreamSettings(service, agentId) : Promise.resolve({ streamReplies: null, me: null }),
   ]);
   const provider = String(connection?.provider ?? '');
   const company = connection?.kind === 'company';
@@ -323,16 +409,21 @@ export async function startChatMessage(service: SupabaseClient, caller: ChatStar
     }
   }
   const asksBeforeReply = autonomy.asks_for.includes(2);
-  const refusal = streamRefusal({
+  const editable = wantsEdit && provider !== APP_CHAT_PROVIDER && !!chatAdapter(provider)?.streamEdit;
+  let refusal = streamRefusal({
     provider, enabled: !!connection && connection.enabled !== false, memberId: message.member_id ?? null,
-    asksBeforeReply, needsPass, hasPass: !!actFor, live,
+    asksBeforeReply, needsPass, hasPass: !!actFor, live, editable, streamReplies: settings.streamReplies,
   });
+  // A chat app's answer streams by editing: where its draft goes, and the opened credentials, now.
+  const target = refusal === null && editable && connection ? await streamTarget(connection, message, settings.me) : null;
+  if (refusal === null && editable && !target) refusal = 'channel';
   // This server takes the answer's progress posts without reading again for a while.
   states.set(messageId, {
     status: String(claim.status ?? message.status), memberId: message.member_id ?? null, agentId, conversationId,
     instance: input.instance, claimedAt: claim.claimed_at ?? null, expiresAt: claim.expires_at ?? null, stopRequested: false,
-    refusal, personal: !company || message.is_direct === true,
+    refusal, personal: !company || message.is_direct === true, target, storedDraft: streamDraftOf(message.stream_draft),
   });
+  if (target) adoptDraft(messageId, target, streamDraftOf(message.stream_draft));
   finished.delete(messageId);
   // As /claim: the person sees the agent working on a chat app (typing, Slack's reaction), after the answer.
   // In the app, chat_start already set the timeline's Thinking in its one write.
@@ -341,7 +432,8 @@ export async function startChatMessage(service: SupabaseClient, caller: ChatStar
   if (!message.member_id) afterResponse('outside content mark', () => markOutsideContent(service, agentId));
   logAudit(service, {
     method: 'POST', endpoint: `/api/v1/chat/messages/${messageId}/start`, entityType: 'chat_message', entityId: messageId, apiKeyId: caller.keyId, teamMemberId: agentId,
-    requestBody: { instance: input.instance, lease_minutes: input.lease_minutes ?? 30 }, afterSnapshot: { stream: refusal === null, stream_reason: refusal }, statusCode: 200,
+    requestBody: { instance: input.instance, lease_minutes: input.lease_minutes ?? 30, ...(input.stream_modes ? { stream_modes: input.stream_modes } : {}) },
+    afterSnapshot: { stream: refusal === null, stream_reason: refusal, ...(target ? { stream_mode: 'edit' } : {}) }, statusCode: 200,
   });
   return {
     claimed: true as const,
@@ -355,6 +447,8 @@ export async function startChatMessage(service: SupabaseClient, caller: ChatStar
     ...(actForError ? { act_for_error: actForError } : {}),
     stream: refusal === null,
     ...(refusal ? { stream_reason: refusal } : {}),
+    // Edit mode: checkpoints only, the first held for a sentence (first_hold_ms), then at most one every edit_every_ms.
+    ...(target ? { stream_mode: 'edit' as StreamMode, edit_every_ms: target.edit.gapMs(target.direct), first_hold_ms: LIVE_CHAT.firstHoldMs } : {}),
   };
 }
 
@@ -383,9 +477,11 @@ export const chatProgressSchema = z.object({
 });
 export type ChatProgressInput = z.infer<typeof chatProgressSchema>;
 
-const notStreaming = (reason: StreamReason | 'stopped') => new ApiError(409, 'CONFLICT', reason === 'stopped'
+const notStreaming = (reason: StreamReason | 'stopped' | 'edit_failed', extra: Row = {}) => new ApiError(409, 'CONFLICT', reason === 'stopped'
   ? 'The person stopped this answer: stop the turn and finish with what you have, or release it.'
-  : 'This answer does not stream: send the whole reply with finish (or /reply).', { reason: 'not_streaming', why: reason });
+  : reason === 'edit_failed'
+    ? 'The chat app refused or rate limited the edit: stop posting progress and send the whole reply with finish.'
+    : 'This answer does not stream: send the whole reply with finish (or /reply).', { reason: 'not_streaming', why: reason, ...extra });
 
 /** The request's stream state: cached for at most leaseCacheMs, else one read (pm.chat_stream_state). */
 async function streamState(service: SupabaseClient, agentId: string, messageId: string): Promise<StreamState | null> {
@@ -402,19 +498,123 @@ async function streamState(service: SupabaseClient, agentId: string, messageId: 
   const row = data as Row | null;
   if (!row) return null;
   const company = row.kind === 'company';
+  // A chat app streams by editing (a database before 20261212300000 answers no stream_replies: it never does).
+  const app = row.provider === APP_CHAT_PROVIDER;
+  const editable = !app && !!chatAdapter(String(row.provider ?? ''))?.streamEdit;
+  const streamReplies = typeof row.stream_replies === 'boolean' ? row.stream_replies : null;
+  let refusal = streamRefusal({
+    provider: row.provider ?? null, enabled: row.enabled !== false, memberId: row.member_id ?? null,
+    asksBeforeReply: askedBeforeReply(row.autonomy), needsPass: company && !!row.member_id && row.personal_agent !== true, hasPass: row.pass === true, live,
+    editable, streamReplies,
+  });
+  const storedDraft = streamDraftOf(row.stream_draft);
+  // The draft's connection is opened once per answer on this server, not at every lease check.
+  let target: StreamTarget | null = null;
+  if (refusal === null && editable) {
+    target = drafts.get(messageId)?.target ?? await streamTarget(
+      { id: row.connection_id, provider: row.provider, kind: row.kind, credentials: row.credentials },
+      { conversation_id: row.conversation_id, thread_id: row.thread_id ?? null, external_message_id: row.external_message_id ?? null, external_user_id: row.external_user_id ?? null, is_direct: row.is_direct },
+      { name: row.agent_name, avatar: row.agent_avatar },
+    );
+    if (!target) refusal = 'channel';
+  }
   const state: StreamState = {
     status: String(row.status), memberId: row.member_id ?? null, agentId, conversationId: row.chat_conversation_id ?? null,
     instance: row.claim_instance ?? null, claimedAt: row.claimed_at ?? null, expiresAt: row.claim_expires_at ?? null,
     stopRequested: !!row.stop_requested_at,
-    refusal: streamRefusal({
-      provider: row.provider ?? null, enabled: row.enabled !== false, memberId: row.member_id ?? null,
-      asksBeforeReply: askedBeforeReply(row.autonomy), needsPass: company && !!row.member_id && row.personal_agent !== true, hasPass: row.pass === true, live,
-    }),
+    refusal,
     // The app's own chat is always the person's own (a DM); elsewhere a company channel is everyone's.
-    personal: row.provider === APP_CHAT_PROVIDER || !company,
+    personal: app || !company,
+    target,
+    storedDraft,
   };
   states.set(messageId, state);
+  if (target) adoptDraft(messageId, target, storedDraft);
   return state;
+}
+
+/** This server's draft state for a streamed answer, taking the draft recorded on the request when it has none yet. */
+function adoptDraft(messageId: string, target: StreamTarget, stored: StreamDraft | null): DraftState {
+  const known = drafts.get(messageId);
+  if (known) {
+    if (!known.draft && stored) known.draft = stored;
+    drafts.set(messageId, known);
+    return known;
+  }
+  const fresh: DraftState = { target, draft: stored, lastAt: 0, lastText: '', busy: false, broken: false, finishing: false, recording: null };
+  drafts.set(messageId, fresh);
+  return fresh;
+}
+
+/** Edit mode: takes one edit from the connection's budget a minute, or answers false when it is spent. */
+function spendEdit(target: StreamTarget): boolean {
+  const now = Date.now();
+  const limit = LIVE_CHAT.editsPerMinute[target.provider] ?? LIVE_CHAT.editsPerMinuteDefault;
+  const recent = (edits.get(target.connectionId) ?? []).filter((at) => now - at < 60_000);
+  if (recent.length >= limit) return false;
+  recent.push(now);
+  edits.set(target.connectionId, recent);
+  return true;
+}
+
+/**
+ * Edit mode: a checkpoint's text into the chat app. The first non-empty
+ * text sends the draft where the reply goes; later text edits it, at most
+ * once per the platform's gap (less editGapToleranceMs), within the
+ * connection's budget, and only when the text changed (otherwise skipped:
+ * sent false). Deltas and steps are not shown there. A refused or rate
+ * limited send or edit is 409 not_streaming (why edit_failed); finish then
+ * falls back to a new message. A first draft that lands after its answer
+ * finished is removed and never recorded.
+ */
+async function postEditProgress(service: SupabaseClient, messageId: string, state: StreamState, input: ChatProgressInput) {
+  const skipped = { ok: true as const, sent: false };
+  const text = input.kind === 'checkpoint' ? input.text ?? '' : '';
+  if (!text.trim()) return skipped;
+  const target = state.target!;
+  const entry = adoptDraft(messageId, target, state.storedDraft);
+  if (entry.finishing || entry.busy) return skipped;
+  if (entry.broken) throw notStreaming('edit_failed');
+  const now = Date.now();
+  const gap = target.edit.gapMs(target.direct) - LIVE_CHAT.editGapToleranceMs;
+  if (entry.draft && (text === entry.lastText || now - entry.lastAt < gap || !spendEdit(target))) return skipped;
+  entry.busy = true;
+  entry.lastAt = now;
+  let answered = false;
+  try {
+    if (entry.draft) {
+      await editStreamDraft(entry.target, entry.draft, text);
+    } else {
+      const sent = await sendStreamDraft(service, entry.target, text);
+      // The answer finished on this server while the draft was on its way (finish saw no draft): it goes, never recorded.
+      if (entry.finishing || finished.get(messageId)) {
+        await removeStreamDraft(entry.target, sent);
+        return skipped;
+      }
+      // Set in the same tick as the check above: a finish from now on waits for this write.
+      const recording = recordStreamDraft(service, entry.target, messageId, sent);
+      entry.recording = recording;
+      try {
+        const recorded = await recording;
+        if (recorded) entry.draft = recorded;
+        else answered = true;
+      } finally {
+        entry.recording = null;
+      }
+    }
+    if (!answered) entry.lastText = text;
+  } catch (error) {
+    entry.broken = true;
+    const provider = error instanceof ChatProviderError ? { code: error.code, ...(error.retryAfterMs !== null ? { retry_after_ms: error.retryAfterMs } : {}) } : { code: 'error' };
+    if (!(error instanceof ChatProviderError)) console.error('[chat] stream edit failed', (error as { code?: string })?.code ?? 'error');
+    throw notStreaming('edit_failed', { provider });
+  } finally {
+    entry.busy = false;
+    if (!finished.get(messageId)) drafts.set(messageId, entry);
+  }
+  // Answered on another server meanwhile: the draft was removed; nothing is left to stream.
+  if (answered) throw new ApiError(409, 'CONFLICT', 'This message is answered: there is nothing left to stream.', { reason: 'message_done' });
+  return { ok: true as const, sent: true };
 }
 
 /** At most progressPerSecond posts per message per second on this server; how long to wait, or 0. */
@@ -460,6 +660,7 @@ export async function postChatProgress(service: SupabaseClient, agentId: string,
   }
   if (state.stopRequested) throw notStreaming('stopped');
   if (state.refusal) throw notStreaming(state.refusal);
+  if (state.target) return postEditProgress(service, messageId, state, input);
   const steps = input.steps ? normalizeSteps(input.steps, { personal: state.personal, labels: await progressLabels() }) : undefined;
   const sent = await broadcastChat(chatTopic(state.memberId!, agentId), 'progress', {
     message_id: messageId, conversation_id: state.conversationId, attempt: input.attempt, seq: input.seq, kind: input.kind,
@@ -504,29 +705,43 @@ export async function finishChatMessage(service: SupabaseClient, caller: ChatCal
   let message: Row;
   let provider: string;
   let stepsSaved: ChatStep[] | null = null;
-  if (input.text) {
-    // The object a step names is kept only in a person's own chat: known once the reply knows where it goes.
-    const recorded = await recordChatReply(service, caller, messageId, {
-      text: input.text, instance_id: input.instance,
-      ...(input.in_thread !== undefined ? { in_thread: input.in_thread } : {}),
-      ...(input.also_send_to_channel !== undefined ? { also_send_to_channel: input.also_send_to_channel } : {}),
-      ...(input.private !== undefined ? { private: input.private } : {}),
-    }, {
-      steps: input.steps ? (stepsSaved = await stepsFor(service, messageId, input.steps, labelsMap)) : null,
-      workedMs: input.worked_ms ?? null,
-      release: true,
-    });
-    sent = recorded.sent;
-    message = recorded.message;
-    provider = recorded.provider;
-    replyId = recorded.sent.id;
-  } else {
-    sent = await markMessageHandled(service, caller, messageId, input.instance);
-    message = await loadOwn(service, caller.memberId, messageId);
-    provider = '';
+  // A progress post on this server never edits over the reply from here on.
+  const draft = drafts.get(messageId);
+  if (draft) draft.finishing = true;
+  // A first draft being recorded right now: the reply waits for that one write, then reads it and edits it.
+  if (draft?.recording) await draft.recording.catch(() => null);
+  try {
+    if (input.text) {
+      // The object a step names is kept only in a person's own chat: known once the reply knows where it goes.
+      const recorded = await recordChatReply(service, caller, messageId, {
+        text: input.text, instance_id: input.instance,
+        ...(input.in_thread !== undefined ? { in_thread: input.in_thread } : {}),
+        ...(input.also_send_to_channel !== undefined ? { also_send_to_channel: input.also_send_to_channel } : {}),
+        ...(input.private !== undefined ? { private: input.private } : {}),
+      }, {
+        steps: input.steps ? (stepsSaved = await stepsFor(service, messageId, input.steps, labelsMap)) : null,
+        workedMs: input.worked_ms ?? null,
+        release: true,
+        // An edit failed or timed out here: a late one could still land, so the reply never goes into the draft.
+        ...(draft?.broken ? { dropDraft: true } : {}),
+      });
+      sent = recorded.sent;
+      message = recorded.message;
+      provider = recorded.provider;
+      replyId = recorded.sent.id;
+    } else {
+      sent = await markMessageHandled(service, caller, messageId, input.instance);
+      message = await loadOwn(service, caller.memberId, messageId);
+      provider = '';
+    }
+  } catch (error) {
+    // Not finished (refused, held by a lease): progress may go on.
+    if (draft) draft.finishing = false;
+    throw error;
   }
   finished.set(messageId, true);
   states.delete(messageId);
+  drafts.delete(messageId);
   // The app's reply let its lease go in the same write; anywhere else it goes now.
   if (provider !== APP_CHAT_PROVIDER) await releaseLeases(service, caller.memberId, message, input.instance);
   if (message.member_id) {
@@ -540,6 +755,23 @@ export async function finishChatMessage(service: SupabaseClient, caller: ChatCal
     });
   }
   return { ...sent, steps_saved: stepsSaved?.length ?? 0, released: true };
+}
+
+/**
+ * An approval held a finish (202): the reply is not posted yet, so a
+ * streamed draft goes (after the answer) and this server stops editing it.
+ * When the approval passes, the held finish sends the reply as a new message.
+ */
+export function finishHeld(agentId: string, messageId: string): void {
+  if (!UUID.test(messageId) || !UUID.test(agentId)) return;
+  const entry = drafts.get(messageId);
+  if (entry) entry.finishing = true;
+  const recording = entry?.recording ?? null;
+  afterResponse('stream draft after a held finish', async () => {
+    // A first draft being recorded right now is removed with the rest.
+    if (recording) await recording.catch(() => null);
+    await dropStreamDraftFor(getServiceClient(), agentId, messageId);
+  });
 }
 
 /** The steps as stored: the request's own chat decides whether a step may name what it read. */

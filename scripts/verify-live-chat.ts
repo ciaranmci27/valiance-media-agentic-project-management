@@ -24,6 +24,24 @@
  *   with nobody on it, handled at once.
  * - MCP: every tool has a short progress label; start, progress and finish
  *   work through it; stop refuses an agent.
+ * - Chat apps (Telegram here, its API stubbed): the stream edits migration,
+ *   safe twice. start answers stream_mode edit only to a runtime that asks
+ *   (stream_modes) and only while the agent's stream_replies is on. The
+ *   first checkpoint sends the draft where the reply goes and records it
+ *   once; deltas, empty text, the same text and posts inside the edit gap
+ *   are skipped; later text edits the draft with no database read on a warm
+ *   server; a cold server edits the recorded draft; a draft another server
+ *   recorded first wins. The per connection budget skips quietly. A refused
+ *   edit is 409 not_streaming (edit_failed). finish edits the draft to the
+ *   final text (long text: the rest as new messages); a short rate limit is
+ *   waited out once, a long one removes the draft and sends one message. A
+ *   failed turn and a held finish (202) remove the draft. A post up to
+ *   300 ms early (jitter) is taken. A slow first send that lands after its
+ *   answer finished (here, after a failed turn, or on another server) is
+ *   deleted and never recorded. A reply with in_thread false does not go
+ *   into a draft that replied to the request. A draft recorded between
+ *   finish's read and its replied or handled write is deleted; after a
+ *   failed edit, finish never edits the draft (it goes, the reply is new).
  *
  *   npm run -s test:live-chat
  */
@@ -49,6 +67,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const APP_KEY = 'a'.repeat(64);
 const SCOPES = ['notifications.manage_own', 'projects.read', 'tasks.read'];
 const MIGRATION = readFileSync(new URL('../supabase/migrations/20261211000000_live_chat.sql', import.meta.url), 'utf8');
+const EDITS_MIGRATION = readFileSync(new URL('../supabase/migrations/20261212300000_chat_stream_edits.sql', import.meta.url), 'utf8');
 
 // Supabase's Realtime pieces the policy needs (realtime.messages and realtime.topic()), as the hosted schema has them.
 const REALTIME_STUB = `
@@ -83,6 +102,9 @@ async function seed(db: PGlite) {
   const ben = await member('Ben', 'member');
   const atlas = await member('Atlas', 'agent');
   await q("UPDATE pm.team_members SET autonomy = 'autonomous' WHERE id = $1", [atlas]);
+  // Relay answers in Telegram (the edit mode checks), on its own so its autonomy can change.
+  const relay = await member('Relay', 'agent');
+  await q("UPDATE pm.team_members SET autonomy = 'autonomous' WHERE id = $1", [relay]);
   const nova = (await q<{ id: string }>("INSERT INTO pm.team_members (name, email, role, delegate_of, assistant_template) VALUES ('Nova', 'nova@example.com', 'agent', $1, 'personal-assistant') RETURNING id", [ana]))[0].id;
   // Nova's person asked it to check before every internal change: its replies wait on an approval.
   await q("UPDATE pm.team_members SET autonomy = 'ask_all' WHERE id = $1", [nova]);
@@ -96,14 +118,14 @@ async function seed(db: PGlite) {
   };
   const keys = {
     ana: await key(ana, SCOPES), ben: await key(ben, SCOPES),
-    atlas: await key(atlas, [...SCOPES, 'agents.act_for']), nova: await key(nova, SCOPES),
+    atlas: await key(atlas, [...SCOPES, 'agents.act_for']), nova: await key(nova, SCOPES), relay: await key(relay, SCOPES),
   };
   // Every write to a person's timeline, counted (what live sync echoes to their screens).
   await db.exec(`CREATE TABLE public.timeline_writes (at timestamptz DEFAULT clock_timestamp(), member_id uuid, agent_id uuid, row jsonb);
     CREATE FUNCTION public.count_timeline_write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
     BEGIN INSERT INTO public.timeline_writes (member_id, agent_id, row) VALUES (NEW.member_id, NEW.agent_id, to_jsonb(NEW)); RETURN NULL; END $$;
     CREATE TRIGGER count_timeline_write AFTER INSERT OR UPDATE ON pm.chat_timelines FOR EACH ROW EXECUTE FUNCTION public.count_timeline_write();`);
-  return { q, ana, ben, atlas, nova, keys, users };
+  return { q, ana, ben, atlas, nova, relay, keys, users };
 }
 
 async function main() {
@@ -118,6 +140,13 @@ async function main() {
   const grants = (await db.query<Loose>(`SELECT p.proname, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon
     FROM pg_proc p WHERE p.pronamespace = 'pm'::regnamespace AND p.proname IN ('chat_start', 'chat_stream_state', 'chat_record_app_reply', 'chat_live_ready')`)).rows;
   check('migration: the four new functions are the server\'s alone', grants.length === 4 && grants.every((g: Loose) => !g.auth && !g.anon), grants);
+  let editsTwice = true;
+  try { await db.exec(EDITS_MIGRATION); await db.exec(EDITS_MIGRATION); } catch (error) { editsTwice = false; check('stream edits migration: runs twice', false, String(error)); }
+  const editColumns = (await db.query<Loose>(`SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns
+    WHERE table_schema = 'pm' AND ((table_name = 'team_members' AND column_name = 'agent_stream_replies') OR (table_name = 'chat_messages' AND column_name = 'stream_draft')) ORDER BY 1`)).rows;
+  check('stream edits migration: safe twice; team_members.agent_stream_replies boolean not null default true, chat_messages.stream_draft jsonb', editsTwice
+    && editColumns.length === 2 && editColumns[0].table_name === 'chat_messages' && editColumns[0].data_type === 'jsonb' && editColumns[0].is_nullable === 'YES'
+    && editColumns[1].data_type === 'boolean' && editColumns[1].is_nullable === 'NO' && editColumns[1].column_default === 'true', editColumns);
 
   const realFetch = globalThis.fetch;
   const server = await startFakePostgrest(db);
@@ -190,6 +219,8 @@ async function main() {
     await db.exec(REALTIME_STUB);
     await db.exec(MIGRATION);
     await db.exec(MIGRATION);
+    // The later migration again, as a database that took them in order has it (chat_stream_state's newer fields).
+    await db.exec(EDITS_MIGRATION);
     const policy = (await db.query<Loose>("SELECT policyname, cmd, roles::text AS roles FROM pg_policies WHERE schemaname = 'realtime' AND tablename = 'messages'")).rows;
     check('migration with Realtime: one SELECT policy "pm: chat progress" for authenticated, no insert policy, safe twice', policy.length === 1
       && policy[0].policyname === 'pm: chat progress' && policy[0].cmd === 'SELECT' && /authenticated/.test(policy[0].roles), policy);
@@ -383,6 +414,326 @@ async function main() {
     check('MCP: start_chat_message and post_chat_progress work as REST', mcpStart?.ok === true && mcpStart.data?.stream === true && mcpProgress?.ok === true && mcpProgress.data?.sent === true, { mcpStart, mcpProgress });
     const mcpStop = await viaMcp('stop_chat_message', s.keys.atlas, { message_id: mcpMessage }, s.atlas);
     check('MCP: stop_chat_message refuses an agent (people_only)', JSON.stringify(mcpStop ?? {}).includes('people_only'), mcpStop);
+    // ── Chat apps: the reply streams by editing one message ─────────────
+    const { sealCredentials } = await import('../src/lib/chat/connections');
+    const tg: { method: string; body: Loose }[] = [];
+    const tgQueue: Record<string, Loose[]> = {};
+    // How long Telegram takes to answer the next call of a method (a slow send), in ms.
+    const tgDelay: Record<string, number[]> = {};
+    let tgMessageId = 500;
+    const plainStub = chatHttp.fetch;
+    chatHttp.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = String(input).split('/').pop() ?? '';
+      tg.push({ method, body: JSON.parse(String(init?.body ?? '{}')) });
+      const answer = tgQueue[method]?.shift() ?? (method === 'sendMessage' ? { ok: true, result: { message_id: ++tgMessageId } } : { ok: true, result: true });
+      const delay = tgDelay[method]?.shift();
+      if (delay) await sleep(delay);
+      return new Response(JSON.stringify(answer), { status: answer.error_code ?? 200, headers: { 'content-type': 'application/json' } });
+    };
+    const tgCalls = (method: string, from = 0) => tg.slice(from).filter((c) => c.method === method);
+    const tgBot = (await s.q<{ id: string }>("INSERT INTO pm.chat_connections (provider, external_workspace_id, display_name, credentials, kind) VALUES ('telegram', '1001', 'Stream bot', 'pm1:pending', 'company') RETURNING id"))[0].id;
+    await s.q('UPDATE pm.chat_connections SET credentials = $2 WHERE id = $1', [tgBot, sealCredentials(tgBot, { bot_token: 'TG-TOKEN', secret_token: 's' })]);
+    let tgExternal = 70;
+    const tgAsk = async (direct = true) => (await s.q<{ id: string }>(`INSERT INTO pm.chat_messages (connection_id, direction, status, conversation_id, external_message_id, external_user_id, is_direct, agent_id, text, is_request)
+      VALUES ($1, 'inbound', 'pending', $2, $3, '4242', $4, $5, 'How is the launch going?', true) RETURNING id`, [tgBot, direct ? '4242' : '-300', String(++tgExternal), direct, s.relay]))[0].id;
+    const startEdit = (id: string, modes?: string[]) => call(startRoute.POST, `/api/v1/chat/messages/${id}/start`, s.keys.relay, { instance: 'r1', ...(modes ? { stream_modes: modes } : {}) }, id);
+    const checkpoint = (id: string, at: number, seq: number, text: string) => progress(s.keys.relay, id, { instance: 'r1', attempt: at, seq, kind: 'checkpoint', text, steps: [] });
+    const finishEdit = (id: string, body: Loose) => finish(s.keys.relay, id, { instance: 'r1', ...body });
+    const draftOf = async (id: string) => (await s.q('SELECT stream_draft FROM pm.chat_messages WHERE id = $1', [id]))[0]?.stream_draft ?? null;
+    const gap = () => sleep(2_100);
+    const tgLimited = (seconds: number) => ({ ok: false, error_code: 429, description: `Too Many Requests: retry after ${seconds}`, parameters: { retry_after: seconds } });
+
+    const unasked = await startEdit(await tgAsk());
+    check('edit mode: a runtime that does not ask keeps stream false (channel), as before', unasked.status === 200 && unasked.body?.data?.stream === false
+      && unasked.body.data.stream_reason === 'channel' && unasked.body.data.stream_mode === undefined, unasked.body?.data);
+    await s.q('UPDATE pm.team_members SET agent_stream_replies = false WHERE id = $1', [s.relay]);
+    const off = await startEdit(await tgAsk(), ['edit']);
+    await s.q('UPDATE pm.team_members SET agent_stream_replies = true WHERE id = $1', [s.relay]);
+    check('edit mode: with the agent\'s stream_replies off, stream false (stream_replies_off)', off.status === 200 && off.body?.data?.stream === false
+      && off.body.data.stream_reason === 'stream_replies_off', off.body?.data);
+    const appAsk = await send(s.atlas, 'Asked by a new runtime');
+    const appEdit = await call(startRoute.POST, `/api/v1/chat/messages/${appAsk}/start`, s.keys.atlas, { instance: 'w1', stream_modes: ['edit'] }, appAsk);
+    check('edit mode: the app\'s own chat still streams live (no stream_mode)', appEdit.status === 200 && appEdit.body?.data?.stream === true && appEdit.body.data.stream_mode === undefined, appEdit.body?.data);
+
+    const one = await tgAsk();
+    const oneStart = await startEdit(one, ['edit', 'something_later']);
+    const a1 = oneStart.body?.data?.attempt as number;
+    check('edit mode: asked for, a chat app answer streams by editing (stream_mode edit, edit_every_ms 2000 in a private chat, first_hold_ms 1500; unknown modes ignored)',
+      oneStart.status === 200 && oneStart.body.data.stream === true && oneStart.body.data.stream_reason === undefined && oneStart.body.data.stream_mode === 'edit'
+      && oneStart.body.data.edit_every_ms === 2000 && oneStart.body.data.first_hold_ms === 1500, oneStart.body?.data);
+    const groupStart = await startEdit(await tgAsk(false), ['edit']);
+    check('edit mode: a group waits longer between edits (edit_every_ms 3000)', groupStart.body?.data?.stream_mode === 'edit' && groupStart.body.data.edit_every_ms === 3000, groupStart.body?.data);
+
+    // What start does after its answer (typing, the audit log) and the key's first full check are done before counting.
+    await settle();
+    const mark = tg.length;
+    const delta = await progress(s.keys.relay, one, { instance: 'r1', attempt: a1, seq: 1, kind: 'delta', offset: 0, delta: 'Going' });
+    await settle();
+    const quietAt = dbCalls;
+    const blank = await checkpoint(one, a1, 2, '  ');
+    check('edit mode: a delta and empty text are taken and skipped (sent false): nothing sent, nothing read', delta.status === 200 && delta.body?.data?.sent === false
+      && blank.status === 200 && blank.body?.data?.sent === false && tg.length === mark && dbCalls === quietAt, { delta: delta.body, blank: blank.body, tg: tg.slice(mark), reads: dbCalls - quietAt });
+    const firstAt = dbCalls;
+    const firstPost = await checkpoint(one, a1, 3, 'The launch is on track.');
+    const firstWrites = dbCalls - firstAt;
+    const sent1 = tgCalls('sendMessage', mark);
+    const stored = await draftOf(one);
+    check('edit mode: the first text goes where the reply goes and is recorded as the draft in one write', firstPost.status === 200 && firstPost.body?.data?.sent === true
+      && sent1.length === 1 && String(sent1[0].body.chat_id) === '4242' && sent1[0].body.text === 'The launch is on track.' && firstWrites === 1
+      && stored?.message_id === String(tgMessageId) && stored.conversation_id === '4242' && stored.via === 'bot', { first: firstPost.body, sent1, stored, firstWrites });
+    const draftId = tgMessageId;
+    const early = await checkpoint(one, a1, 4, 'The launch is on track. Two');
+    check('edit mode: inside the edit gap a post is skipped (sent false), nothing sent', early.status === 200 && early.body?.data?.sent === false && tg.length === mark + 1, { early: early.body, tg: tg.slice(mark) });
+    await gap();
+    const warmAt = dbCalls;
+    const second = await checkpoint(one, a1, 5, 'The launch is on track. Two tasks left.');
+    const edits1 = tgCalls('editMessageText', mark);
+    check('edit mode: after the gap the draft is edited in place, with no database read on a warm server', second.status === 200 && second.body?.data?.sent === true
+      && edits1.length === 1 && edits1[0].body.message_id === draftId && String(edits1[0].body.chat_id) === '4242' && edits1[0].body.text === 'The launch is on track. Two tasks left.'
+      && dbCalls === warmAt, { second: second.body, edits1, reads: dbCalls - warmAt });
+    await gap();
+    const same = await checkpoint(one, a1, 6, 'The launch is on track. Two tasks left.');
+    check('edit mode: the same text again is skipped', same.body?.data?.sent === false && tgCalls('editMessageText', mark).length === 1, same.body);
+    resetLiveChatCaches();
+    const cold = await checkpoint(one, a1, 7, 'The launch is on track. Two tasks left: QA and docs.');
+    const edits2 = tgCalls('editMessageText', mark);
+    check('edit mode: a server that did not see start edits the recorded draft (never a second message)', cold.status === 200 && cold.body?.data?.sent === true
+      && edits2.length === 2 && edits2[1].body.message_id === draftId && tgCalls('sendMessage', mark).length === 1, { cold: cold.body, edits2 });
+    const badDraft = await s.q("UPDATE pm.chat_messages SET stream_draft = '{\"via\": \"bot\"}'::jsonb WHERE id = $1", [one]).then(() => false, () => true);
+    check('edit mode: a draft without its message id is refused by the database', badDraft);
+    const final1 = 'The launch is on track: QA and docs are left, both due Friday.';
+    const done1 = await finishEdit(one, { attempt: a1, text: final1 });
+    const edits3 = tgCalls('editMessageText', mark);
+    const reply1 = (await s.q('SELECT external_message_id, status FROM pm.chat_messages WHERE reply_to_id = $1', [one]))[0];
+    const asked1Row = (await s.q('SELECT status FROM pm.chat_messages WHERE id = $1', [one]))[0];
+    check('finish: the draft is edited to the final text at once (never held for the gap), no new message; the reply records the draft', done1.status === 201
+      && edits3.length === 3 && edits3[2].body.message_id === draftId && edits3[2].body.text === final1 && tgCalls('sendMessage', mark).length === 1
+      && reply1?.external_message_id === String(draftId) && reply1.status === 'sent' && asked1Row?.status === 'replied', { done1: done1.body, edits3: edits3.slice(2), reply1 });
+
+    // finish: a short rate limit is waited out; long text fills the draft and the rest goes as new messages.
+    const two = await tgAsk();
+    const a2 = (await startEdit(two, ['edit'])).body?.data?.attempt as number;
+    const mark2 = tg.length;
+    await checkpoint(two, a2, 1, 'Writing the long report.');
+    const draft2 = tgMessageId;
+    tgQueue.editMessageText = [tgLimited(1)];
+    const long = `${'word '.repeat(1000)}end`;
+    const waitedFrom = Date.now();
+    const done2 = await finishEdit(two, { attempt: a2, text: long });
+    const waited = Date.now() - waitedFrom;
+    const e2 = tgCalls('editMessageText', mark2);
+    const s2 = tgCalls('sendMessage', mark2);
+    check('finish: a 1 second rate limit is waited out once; long text fills the draft (4000 or fewer) and the rest is a new message', done2.status === 201
+      && waited >= 1000 && e2.length === 2 && e2[1].body.message_id === draft2 && e2[1].body.text.length <= 4000 && s2.length === 2
+      && `${e2[1].body.text} ${s2[1].body.text}` === long && tgCalls('deleteMessage', mark2).length === 0, { status: done2.status, waited, edits: e2.length, sends: s2.length });
+
+    // finish: a long rate limit removes the draft and sends the reply once.
+    const three = await tgAsk();
+    const a3 = (await startEdit(three, ['edit'])).body?.data?.attempt as number;
+    const mark3 = tg.length;
+    await checkpoint(three, a3, 1, 'Checking.');
+    const draft3 = tgMessageId;
+    tgQueue.editMessageText = [tgLimited(30)];
+    const done3 = await finishEdit(three, { attempt: a3, text: 'All checks passed.' });
+    const deleted3 = tgCalls('deleteMessage', mark3);
+    const s3 = tgCalls('sendMessage', mark3);
+    const reply3 = (await s.q('SELECT external_message_id FROM pm.chat_messages WHERE reply_to_id = $1', [three]))[0];
+    check('finish: a long rate limit falls back: the draft is deleted, then the reply is sent as one new message', done3.status === 201
+      && tgCalls('editMessageText', mark3).length === 1 && deleted3.length === 1 && deleted3[0].body.message_id === draft3
+      && s3.length === 2 && s3[1].body.text === 'All checks passed.' && reply3?.external_message_id === String(tgMessageId)
+      && tg.findIndex((c, i) => i >= mark3 && c.method === 'deleteMessage') < tg.findIndex((c, i) => i >= mark3 + 2 && c.method === 'sendMessage'), { done3: done3.body, deleted3, sends: s3.length, reply3 });
+
+    // progress: a refused edit stops the stream; a failed turn with no text removes the draft.
+    const four = await tgAsk();
+    const a4 = (await startEdit(four, ['edit'])).body?.data?.attempt as number;
+    const mark4 = tg.length;
+    await checkpoint(four, a4, 1, 'Starting.');
+    const draft4 = tgMessageId;
+    await gap();
+    tgQueue.editMessageText = [tgLimited(5)];
+    const refusedEdit = await checkpoint(four, a4, 2, 'Starting. More.');
+    const refusedAgain = await checkpoint(four, a4, 3, 'Starting. More. Again.');
+    check('progress: a rate limited edit is 409 not_streaming (why edit_failed); later posts are refused without calling Telegram', refusedEdit.status === 409
+      && reason(refusedEdit) === 'not_streaming' && refusedEdit.body.error.details.why === 'edit_failed' && refusedAgain.status === 409
+      && refusedAgain.body?.error?.details?.why === 'edit_failed' && tgCalls('editMessageText', mark4).length === 1, { refusedEdit: refusedEdit.body, refusedAgain: refusedAgain.body });
+    const failed4 = await finishEdit(four, { attempt: a4, outcome: 'failed' });
+    await settle();
+    const deleted4 = tgCalls('deleteMessage', mark4);
+    check('finish failed without text: handled, and the draft is deleted (after the answer) and forgotten', failed4.status === 200
+      && deleted4.length === 1 && deleted4[0].body.message_id === draft4 && (await draftOf(four)) === null, { failed4: failed4.body, deleted4 });
+
+    // Two servers: a draft another server recorded firstPost wins; this one's message goes.
+    const five = await tgAsk();
+    const a5 = (await startEdit(five, ['edit'])).body?.data?.attempt as number;
+    await s.q('UPDATE pm.chat_messages SET stream_draft = $2::jsonb WHERE id = $1', [five, JSON.stringify({ message_id: '9001', conversation_id: '4242', thread_id: null, via: 'bot' })]);
+    const mark5 = tg.length;
+    const raced = await checkpoint(five, a5, 1, 'First words.');
+    const ours = tgMessageId;
+    const deleted5 = tgCalls('deleteMessage', mark5);
+    check('edit mode: when another server recorded a draft first, this server\'s message is deleted and the recorded one kept', raced.status === 200
+      && tgCalls('sendMessage', mark5).length === 1 && deleted5.length === 1 && deleted5[0].body.message_id === ours && (await draftOf(five))?.message_id === '9001', { raced: raced.body, deleted5 });
+    // The budget per connection: spent, a post is skipped quietly.
+    const budget = LIVE_CHAT.editsPerMinute as Record<string, number>;
+    const kept = budget.telegram;
+    budget.telegram = 0;
+    await gap();
+    const overBudget = await checkpoint(five, a5, 2, 'First words. More.');
+    budget.telegram = kept;
+    const inBudget = await checkpoint(five, a5, 3, 'First words. More words.');
+    const e5 = tgCalls('editMessageText', mark5);
+    check('edit mode: over the connection\'s edit budget a post is skipped quietly; within it, the winning draft is edited', overBudget.status === 200
+      && overBudget.body?.data?.sent === false && inBudget.body?.data?.sent === true && e5.length === 1 && e5[0].body.message_id === 9001, { overBudget: overBudget.body, inBudget: inBudget.body, e5 });
+
+    // An approval holds the finish (202): the draft goes.
+    const six = await tgAsk();
+    const viaMcpStart = await viaMcp('start_chat_message', s.keys.relay, { message_id: six, instance: 'r1', stream_modes: ['edit'] }, s.relay);
+    const a6 = viaMcpStart?.data?.attempt as number;
+    check('MCP: start_chat_message takes stream_modes and answers stream_mode edit', viaMcpStart?.ok === true && viaMcpStart.data?.stream_mode === 'edit', viaMcpStart);
+    const mark6 = tg.length;
+    await checkpoint(six, a6, 1, 'Almost there.');
+    const draft6 = tgMessageId;
+    await s.q("UPDATE pm.team_members SET autonomy = 'ask_all' WHERE id = $1", [s.relay]);
+    const held = await finishEdit(six, { attempt: a6, text: 'Here is the answer.' });
+    await settle();
+    await s.q("UPDATE pm.team_members SET autonomy = 'autonomous' WHERE id = $1", [s.relay]);
+    const deleted6 = tgCalls('deleteMessage', mark6);
+    check('finish held by an approval (202): the draft is deleted and forgotten, nothing edited', held.status === 202 && deleted6.length === 1
+      && deleted6[0].body.message_id === draft6 && tgCalls('editMessageText', mark6).length === 0 && (await draftOf(six)) === null, { held: held.status, deleted6 });
+
+    // The runtime posts exactly edit_every_ms after its last post started: a post that arrives a little early is still taken.
+    const nine = await tgAsk();
+    const a9 = (await startEdit(nine, ['edit'])).body?.data?.attempt as number;
+    const mark9 = tg.length;
+    await checkpoint(nine, a9, 1, 'Counting.');
+    await sleep(2_000 - 250);
+    const nearGap = await checkpoint(nine, a9, 2, 'Counting. Twelve so far.');
+    check('edit mode: a post up to 300 ms before the gap (network jitter) is taken, not dropped', nearGap.status === 200 && nearGap.body?.data?.sent === true
+      && tgCalls('editMessageText', mark9).length === 1, { nearGap: nearGap.body, edits: tgCalls('editMessageText', mark9).length });
+    await finishEdit(nine, { attempt: a9, text: 'Twelve.' });
+
+    // A slow first send (Telegram took 1.5 s): the runtime gave up waiting and finished meanwhile. One message stays.
+    const seven = await tgAsk();
+    const a7 = (await startEdit(seven, ['edit'])).body?.data?.attempt as number;
+    await settle();
+    const mark7 = tg.length;
+    const draft7 = tgMessageId + 1;
+    tgDelay.sendMessage = [1_500];
+    const slow7 = checkpoint(seven, a7, 1, 'Looking into it.');
+    await sleep(300);
+    const done7 = await finishEdit(seven, { attempt: a7, text: 'All good: nothing is late.' });
+    const late7 = await slow7;
+    await settle();
+    const sends7 = tgCalls('sendMessage', mark7);
+    const deleted7 = tgCalls('deleteMessage', mark7);
+    const reply7 = (await s.q('SELECT external_message_id FROM pm.chat_messages WHERE reply_to_id = $1', [seven]))[0];
+    check('slow first draft: a finish meanwhile sends the reply; the draft that lands later is deleted and never recorded (one message stays)', done7.status === 201
+      && late7.status === 200 && late7.body?.data?.sent === false && sends7.length === 2 && deleted7.length === 1 && deleted7[0].body.message_id === draft7
+      && reply7?.external_message_id === String(draft7 + 1) && (await draftOf(seven)) === null, { done7: done7.status, late7: late7.body, sends: sends7.length, deleted7, reply7, draft: await draftOf(seven) });
+
+    // The same with a failed turn: nothing is posted and the late draft goes.
+    const eight = await tgAsk();
+    const a8 = (await startEdit(eight, ['edit'])).body?.data?.attempt as number;
+    await settle();
+    const mark8 = tg.length;
+    const draft8 = tgMessageId + 1;
+    tgDelay.sendMessage = [1_500];
+    const slow8 = checkpoint(eight, a8, 1, 'Trying.');
+    await sleep(300);
+    const failed8 = await finishEdit(eight, { attempt: a8, outcome: 'failed' });
+    await slow8;
+    await settle();
+    const deleted8 = tgCalls('deleteMessage', mark8);
+    check('slow first draft: a failed turn meanwhile leaves no message (the late draft is deleted, nothing recorded)', failed8.status === 200
+      && tgCalls('sendMessage', mark8).length === 1 && deleted8.length === 1 && deleted8[0].body.message_id === draft8 && (await draftOf(eight)) === null,
+    { failed8: failed8.body, deleted8, draft: await draftOf(eight) });
+
+    // Finished on another server (this one never heard): the request is answered, so the guarded write refuses the late draft.
+    const ten = await tgAsk();
+    const a10 = (await startEdit(ten, ['edit'])).body?.data?.attempt as number;
+    await settle();
+    const mark10 = tg.length;
+    const draft10 = tgMessageId + 1;
+    tgDelay.sendMessage = [1_000];
+    const slow10 = checkpoint(ten, a10, 1, 'On it.');
+    await sleep(300);
+    await s.q("UPDATE pm.chat_messages SET status = 'replied', handled_at = now() WHERE id = $1", [ten]);
+    const late10 = await slow10;
+    const deleted10 = tgCalls('deleteMessage', mark10);
+    check('slow first draft: answered on another server meanwhile, the late draft is deleted, not recorded, and progress hears message_done', late10.status === 409
+      && reason(late10) === 'message_done' && deleted10.length === 1 && deleted10[0].body.message_id === draft10 && (await draftOf(ten)) === null,
+    { late10: late10.body, deleted10, draft: await draftOf(ten) });
+
+    // in_thread false: the draft replied to the request in the group, the reply goes on its own, so the draft goes and the reply is sent.
+    const eleven = await tgAsk(false);
+    const a11 = (await startEdit(eleven, ['edit'])).body?.data?.attempt as number;
+    const mark11 = tg.length;
+    await checkpoint(eleven, a11, 1, 'Checking the group.');
+    const draft11 = tgMessageId;
+    const stored11 = await draftOf(eleven);
+    const done11 = await finishEdit(eleven, { attempt: a11, text: 'Posted on its own.', in_thread: false });
+    const sends11 = tgCalls('sendMessage', mark11);
+    const deleted11 = tgCalls('deleteMessage', mark11);
+    check('in_thread false after a draft that replied to the request: the draft is deleted and the reply sent on its own, not edited in', done11.status === 201
+      && sends11.length === 2 && sends11[0].body.reply_parameters !== undefined && stored11?.reply_to === sends11[0].body.reply_parameters?.message_id?.toString()
+      && sends11[1].body.text === 'Posted on its own.' && sends11[1].body.reply_parameters === undefined
+      && deleted11.length === 1 && deleted11[0].body.message_id === draft11 && tgCalls('editMessageText', mark11).length === 0,
+    { done11: done11.status, sends11, deleted11, stored11 });
+
+    // An edit failed here (it may still land late): finish never edits the draft; it goes and the reply is sent as a new message.
+    const fourteen = await tgAsk();
+    const a14 = (await startEdit(fourteen, ['edit'])).body?.data?.attempt as number;
+    const mark14 = tg.length;
+    await checkpoint(fourteen, a14, 1, 'Reading the notes.');
+    const draft14 = tgMessageId;
+    await gap();
+    tgQueue.editMessageText = [tgLimited(5)];
+    const broken14 = await checkpoint(fourteen, a14, 2, 'Reading the notes. Three found.');
+    const done14 = await finishEdit(fourteen, { attempt: a14, text: 'Three notes, all about the launch.' });
+    const sends14 = tgCalls('sendMessage', mark14);
+    const deleted14 = tgCalls('deleteMessage', mark14);
+    const reply14 = (await s.q('SELECT external_message_id FROM pm.chat_messages WHERE reply_to_id = $1', [fourteen]))[0];
+    check('finish after a failed edit: the draft is deleted and the reply sent as a new message, never edited in', broken14.status === 409 && done14.status === 201
+      && tgCalls('editMessageText', mark14).length === 1 && deleted14.length === 1 && deleted14[0].body.message_id === draft14
+      && sends14.length === 2 && sends14[1].body.text === 'Three notes, all about the launch.' && reply14?.external_message_id === String(tgMessageId),
+    { done14: done14.status, edits: tgCalls('editMessageText', mark14).length, deleted14, sends: sends14.length, reply14 });
+
+    // Another server's slow first draft is recorded after finish read the request and before it marked it answered
+    // (a trigger writes it in that window): the reply's own write sees it, and it is deleted.
+    await db.exec(`CREATE TABLE public.late_drafts (id uuid PRIMARY KEY, draft jsonb NOT NULL);
+      CREATE FUNCTION public.land_late_draft() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.status IN ('pending', 'notified') AND NEW.status IN ('replied', 'handled') AND NEW.stream_draft IS NULL THEN
+          NEW.stream_draft := (SELECT draft FROM public.late_drafts WHERE id = NEW.id);
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER land_late_draft BEFORE UPDATE ON pm.chat_messages FOR EACH ROW EXECUTE FUNCTION public.land_late_draft();`);
+    const lateDraft = (id: string, messageId: string) => s.q('INSERT INTO public.late_drafts (id, draft) VALUES ($1, $2::jsonb)',
+      [id, JSON.stringify({ message_id: messageId, conversation_id: '4242', thread_id: null, via: 'bot' })]);
+    const twelve = await tgAsk();
+    const a12 = (await startEdit(twelve, ['edit'])).body?.data?.attempt as number;
+    await settle();
+    const mark12 = tg.length;
+    await lateDraft(twelve, '9200');
+    const done12 = await finishEdit(twelve, { attempt: a12, text: 'The final answer.' });
+    await settle();
+    const deleted12 = tgCalls('deleteMessage', mark12);
+    check('finish: a draft recorded between finish\'s read and its replied write is deleted after the answer and forgotten', done12.status === 201
+      && tgCalls('sendMessage', mark12).length === 1 && deleted12.length === 1 && deleted12[0].body.message_id === 9200 && (await draftOf(twelve)) === null,
+    { done12: done12.status, deleted12, draft: await draftOf(twelve) });
+    const thirteen = await tgAsk();
+    const a13 = (await startEdit(thirteen, ['edit'])).body?.data?.attempt as number;
+    await settle();
+    const mark13 = tg.length;
+    await lateDraft(thirteen, '9201');
+    const failed13 = await finishEdit(thirteen, { attempt: a13, outcome: 'failed' });
+    await settle();
+    const deleted13 = tgCalls('deleteMessage', mark13);
+    check('finish failed: a draft recorded between its read and its handled write is deleted after the answer and forgotten', failed13.status === 200
+      && tgCalls('sendMessage', mark13).length === 0 && deleted13.length === 1 && deleted13[0].body.message_id === 9201 && (await draftOf(thirteen)) === null,
+    { failed13: failed13.body, deleted13, draft: await draftOf(thirteen) });
+    chatHttp.fetch = plainStub;
+
     // ── The private topic policy (last, once nothing else uses the database) ──
     await sleep(500);
     // What Realtime does when someone joins a private topic: reads realtime.messages as them with the topic set.

@@ -13,8 +13,10 @@ export const dynamic = 'force-dynamic';
  * the act-for pass for a company agent answering a person (as POST
  * /api/v1/delegations mints; null otherwise, with act_for_error when it
  * cannot), attempt, and stream: whether progress posts are taken (in-app
- * chat only, never for a reply that would be held or refused, and only
- * where Realtime is set up; stream_reason says why not). 409
+ * chat over Realtime; Telegram, Slack and Discord as one message edited in
+ * place when stream_modes includes "edit" and the agent's stream_replies is
+ * on, answering stream_mode "edit", edit_every_ms and first_hold_ms; never
+ * for a reply that would be held or refused; stream_reason says why not). 409
  * message_stopped when the person stopped it (it is marked handled).
  * The answer holds the pass, shown once: never cached, no Idempotency-Key.
  *

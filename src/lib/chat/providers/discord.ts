@@ -1,7 +1,8 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import {
   attachmentKindFor, chatHttp, ChatProviderError, cleanFileName, cleanMimeType, countOrNull, downloadCapped, safeEqual, tooLarge,
-  type ChatAdapter, type ChatCredentials, type InboundAttachment, type OutboundMessage, type ParsedInbound, type SendResult,
+  STREAM_EDIT_TIMEOUT_MS,
+  type ChatAdapter, type ChatCredentials, type InboundAttachment, type OutboundMessage, type ParsedInbound, type SendResult, type StreamDraft,
 } from './adapter';
 
 /**
@@ -67,6 +68,13 @@ import {
  *
  * Working: POST /channels/{id}/typing shows "<bot> is typing..." for about
  * 10 seconds; an agent's worker repeats it (lib/chat/working.ts).
+ *
+ * Streaming: a reply is edited in place at most every 2 seconds, the way it
+ * was sent: PATCH /channels/{c}/messages/{m} as the bot (the bold name line
+ * kept), or PATCH /webhooks/{id}/{token}/messages/{m} through the channel's
+ * webhook (?thread_id= in a thread). Edits never wait out a 429: it is
+ * rate_limited with Discord's retry_after. A draft is removed with DELETE on
+ * the same path; one already gone (Unknown Message) is fine.
  */
 
 const DISCORD_API = 'https://discord.com/api/v10';
@@ -113,7 +121,7 @@ export function relaySignatureHeader(secret: string, body: string, timestampSeco
 interface Answer { status: number; json: Loose; }
 
 /** One Discord call, rate limits honoured; never throws a raw network error or names the token. */
-async function call(method: string, path: string, options: { token?: string; body?: unknown; noRetry?: boolean } = {}): Promise<Answer> {
+async function call(method: string, path: string, options: { token?: string; body?: unknown; noRetry?: boolean; timeoutMs?: number } = {}): Promise<Answer> {
   const url = path.startsWith('https://') ? path : `${DISCORD_API}${path}`;
   for (let attempt = 0; ; attempt++) {
     let response: Response;
@@ -126,7 +134,7 @@ async function call(method: string, path: string, options: { token?: string; bod
           ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
       });
     } catch {
       throw new ChatProviderError('discord', 'network', 'Could not reach Discord');
@@ -136,7 +144,8 @@ async function call(method: string, path: string, options: { token?: string; bod
     const seconds = Number(json?.retry_after ?? response.headers.get('retry-after') ?? NaN);
     const waitMs = Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : MAX_RETRY_WAIT_MS + 1;
     if (options.noRetry || attempt >= MAX_RETRIES || waitMs > MAX_RETRY_WAIT_MS) {
-      throw new ChatProviderError('discord', 'rate_limited', `Discord is rate limiting this bot. Try again in ${Number.isFinite(seconds) ? Math.ceil(seconds) : 'a few'} seconds.`);
+      throw new ChatProviderError('discord', 'rate_limited', `Discord is rate limiting this bot. Try again in ${Number.isFinite(seconds) ? Math.ceil(seconds) : 'a few'} seconds.`,
+        Number.isFinite(seconds) && seconds >= 0 ? waitMs : null);
     }
     await discordTiming.sleep(waitMs);
   }
@@ -165,6 +174,22 @@ const ALLOWED_MENTIONS = { parse: ['users'], replied_user: true } as const;
 
 const webhookKey = (channelId: string) => `webhook:${channelId}`;
 
+/**
+ * Where a streamed draft is edited or deleted: the bot's channel message (in
+ * the thread, when it is in one), or the channel webhook's message (thread_id
+ * in the query). A webhook draft whose webhook is no longer cached fails.
+ */
+function draftPath(credentials: ChatCredentials, draft: StreamDraft): { path: string; token?: string } {
+  if (!SNOWFLAKE.test(draft.messageId)) throw new ChatProviderError('discord', 'bad_message', 'Discord message ids are numbers');
+  if (draft.via === 'webhook') {
+    const hook = cachedWebhook(credentials, draft.conversationId);
+    if (!hook || !('id' in hook)) throw new ChatProviderError('discord', 'webhook_gone', 'The channel webhook the reply went through is gone');
+    const query = draft.threadId ? `?thread_id=${encodeURIComponent(draft.threadId)}` : '';
+    return { path: `/webhooks/${hook.id}/${hook.token}/messages/${draft.messageId}${query}` };
+  }
+  return { path: `/channels/${draft.threadId ?? draft.conversationId}/messages/${draft.messageId}`, token: credentials.bot_token };
+}
+
 /** The channel's cached webhook: its id and token, refused (and when), or nothing yet. */
 function cachedWebhook(credentials: ChatCredentials, channelId: string): { id: string; token: string } | { refusedAt: number } | null {
   const value = credentials[webhookKey(channelId)];
@@ -174,11 +199,25 @@ function cachedWebhook(credentials: ChatCredentials, channelId: string): { id: s
   return first && second ? { id: first, token: second } : null;
 }
 
+/** The text send posts, with its link as a masked link on its own line. */
+const withLink = (message: OutboundMessage): OutboundMessage => (message.link
+  ? { ...message, text: `${message.text}\n[${message.link.label.replace(/[[\]\\]/g, '')}](<${message.link.url}>)` }
+  : message);
+
+/** A bot post's text: the agent's name, when given, leads in bold. */
+const botText = (message: OutboundMessage) => (message.as ? `**${plainName(message.as.username)}**\n${message.text}` : message.text);
+
+/** A webhook post's text and who it pings: a webhook cannot reply, so an answer mentions the asker. */
+function webhookText(message: OutboundMessage): { text: string; mention: string | null } {
+  const mention = !message.threadId && message.replyTo && message.replyToUser && SNOWFLAKE.test(message.replyToUser) ? message.replyToUser : null;
+  return { text: mention ? `<@${mention}> ${message.text}` : message.text, mention };
+}
+
 /** Posts as the bot: a reply references the message; the agent's name, when given, leads in bold. */
 async function sendAsBot(credentials: ChatCredentials, message: OutboundMessage): Promise<string | null> {
   const target = message.threadId ?? message.conversationId;
   const replyTo = !message.threadId && message.replyTo && SNOWFLAKE.test(message.replyTo) ? message.replyTo : null;
-  const text = message.as ? `**${plainName(message.as.username)}**\n${message.text}` : message.text;
+  const text = botText(message);
   let first: string | null = null;
   for (const [index, content] of parts(text).entries()) {
     const answer = await call('POST', `/channels/${target}/messages`, {
@@ -197,8 +236,7 @@ async function sendAsBot(credentials: ChatCredentials, message: OutboundMessage)
 
 /** Posts through the channel's webhook under the agent's name and avatar; null when the webhook is gone. */
 async function sendAsWebhook(hook: { id: string; token: string }, message: OutboundMessage & { as: NonNullable<OutboundMessage['as']> }): Promise<string | null | 'gone'> {
-  const mention = !message.threadId && message.replyTo && message.replyToUser && SNOWFLAKE.test(message.replyToUser) ? message.replyToUser : null;
-  const text = mention ? `<@${mention}> ${message.text}` : message.text;
+  const { text, mention } = webhookText(message);
   const query = `?wait=true${message.threadId ? `&thread_id=${encodeURIComponent(message.threadId)}` : ''}`;
   let first: string | null = null;
   for (const content of parts(text)) {
@@ -301,11 +339,9 @@ export const discordAdapter: ChatAdapter = {
   },
 
   async send(credentials, original): Promise<SendResult> {
-    const message: OutboundMessage = original.link
-      ? { ...original, text: `${original.text}\n[${original.link.label.replace(/[[\]\\]/g, '')}](<${original.link.url}>)` }
-      : original;
+    const message = withLink(original);
     const useWebhook = !!message.as && credentials.use_webhooks === '1' && !message.direct;
-    if (!useWebhook) return { externalMessageId: await sendAsBot(credentials, message) };
+    if (!useWebhook) return { externalMessageId: await sendAsBot(credentials, message), via: 'bot' };
 
     const as = message.as!;
     const channelId = message.conversationId;
@@ -326,12 +362,41 @@ export const discordAdapter: ChatAdapter = {
     }
     if ('id' in hook) {
       const sent = await sendAsWebhook(hook, { ...message, as });
-      if (sent !== 'gone') return { externalMessageId: sent, ...(changed ? { credentials: changed } : {}) };
+      if (sent !== 'gone') return { externalMessageId: sent, via: 'webhook', ...(changed ? { credentials: changed } : {}) };
       const rest = { ...(changed ?? credentials) };
       delete rest[webhookKey(channelId)];
       changed = rest;
     }
-    return { externalMessageId: await sendAsBot(credentials, message), ...(changed ? { credentials: changed } : {}) };
+    return { externalMessageId: await sendAsBot(credentials, message), via: 'bot', ...(changed ? { credentials: changed } : {}) };
+  },
+
+  streamEdit: {
+    // Room for the bold name line (at most 80 characters) or a webhook's mention of the asker.
+    maxChars: DISCORD_MAX - 100,
+    gapMs: () => 2_000,
+    async edit(credentials, draft, original) {
+      const message = withLink(original);
+      const target = draftPath(credentials, draft);
+      const { text, mention } = draft.via === 'webhook' ? webhookText(message) : { text: botText(message), mention: null };
+      if (text.length > DISCORD_MAX) throw new ChatProviderError('discord', 'too_long', 'The text is longer than one Discord message');
+      const answer = await call('PATCH', target.path, {
+        ...(target.token ? { token: target.token } : {}),
+        body: {
+          content: text,
+          allowed_mentions: draft.via === 'webhook' ? (mention ? { parse: [], users: [mention] } : { parse: ['users'] }) : ALLOWED_MENTIONS,
+        },
+        noRetry: true,
+        timeoutMs: STREAM_EDIT_TIMEOUT_MS,
+      });
+      if (!ok(answer)) throw refused(answer, 'Discord did not change the message');
+    },
+    async remove(credentials, draft) {
+      const target = draftPath(credentials, draft);
+      const answer = await call('DELETE', target.path, { ...(target.token ? { token: target.token } : {}), noRetry: true, timeoutMs: STREAM_EDIT_TIMEOUT_MS });
+      // Unknown Message: already gone.
+      if (answer.status === 404 || answer.json?.code === 10008) return;
+      if (answer.status < 200 || answer.status >= 300) throw refused(answer, 'Discord did not delete the message');
+    },
   },
 
   async openDirect(credentials, userId) {

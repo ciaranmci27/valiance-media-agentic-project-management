@@ -104,10 +104,21 @@ A company chat request from a person needs a pass to act for them (`act_for_requ
 A chat request in the app can stream: the person sees the answer as it is written, with the steps the agent takes, and can stop it. Three calls with the agent's own key replace claim, read, typing, pass and reply:
 
 1. `POST /api/v1/chat/messages/{id}/start` with `{ instance }`: claims the message and its conversation, and answers its status, the conversation history, the act-for pass (`act_for`, for a company agent answering a person), `attempt` and `stream`. `409 message_stopped`: the person stopped it; skip it.
-2. While `stream` is true, `POST /api/v1/chat/messages/{id}/progress` with `{ instance, attempt, seq, kind, ... }`: a `delta` (new text at `offset` of the current segment, counted in UTF-16 units) or a `checkpoint` (the whole segment's `text` and every step so far, every 2.5 seconds and at each step change). `segment` goes up by one when a tool call starts. At most 4 posts a second per message; nothing is saved. When `stream` is false (`stream_reason`: a chat app, an approval would hold the reply, no Realtime), skip progress and send typing as in step 5.
+2. While `stream` is true, `POST /api/v1/chat/messages/{id}/progress` with `{ instance, attempt, seq, kind, ... }`: a `delta` (new text at `offset` of the current segment, counted in UTF-16 units) or a `checkpoint` (the whole segment's `text` and every step so far, every 2.5 seconds and at each step change). `segment` goes up by one when a tool call starts. At most 4 posts a second per message; nothing is saved. When `stream` is false (`stream_reason`: a chat app, an approval would hold the reply, no Realtime), skip progress and send typing as in step 5. A chat app can stream too: see the next section.
 3. `POST /api/v1/chat/messages/{id}/finish` with `{ instance, attempt, text, steps, worked_ms }` and `X-Act-For` when start gave a pass: the reply, with /reply's rules, its steps and working time saved, and the lease let go. A failed or stopped turn with nothing written sends `outcome: "failed"` without text: the request is marked handled.
 
 Read `chat.stop` on the event feed by name (`types=chat.message,chat.stop`; it is never in the default list): the person pressed Stop. Interrupt the turn, then finish with what it has or release it. A step is `{ id, tool, status, started_at, ms }`; the app words it from the tool's `progress_label`, and never shows arguments. An app without these routes answers 404 for start: use claim and reply as above.
+
+### Answer live in Telegram, Slack and Discord
+
+A chat app answer streams by editing one message as it is written. Send `stream_modes: ["edit"]` with start. When the adapter can edit and the agent's `stream_replies` setting is on (the default; anyone who may manage the agent turns it off on its Rules tab, `PATCH /api/v1/agents/{id}` or MCP `update_agent`), start answers `stream: true`, `stream_mode: "edit"`, `edit_every_ms` and `first_hold_ms`. Otherwise it answers `stream: false` (`stream_reason` `channel` or `stream_replies_off`) and the answer goes once, whole, as before.
+
+1. Keep typing going while the turn runs, as in step 5: an edited message does not show typing.
+2. Post checkpoints only, with the current segment's text (no announce post for empty text). Hold the first until a sentence ends (`.`, `!` or `?` and then a space, or a line break) or `first_hold_ms` after the first text, whichever comes first. Then post at most once every `edit_every_ms` (2 seconds; 3 in a Telegram group). The first checkpoint sends the message where the reply goes; later ones edit it. A post the app skips answers `sent: false` (the same text, too soon, or over the connection's edit budget: Slack allows about 40 edits a minute per workspace).
+3. `409 not_streaming` with `why: "edit_failed"`: the chat app refused or rate limited the edit. Stop posting and finish as usual.
+4. finish edits the message to the final text at once, never waiting for the gap. Text longer than one message (Telegram 4096, Discord 2000) fills the message and the rest follows as new messages. When the final edit fails, the app deletes the streamed message and sends the reply as one new message. A failed turn with no text, or a reply an approval holds (202), deletes it.
+
+An app before this answers `422` to `stream_modes`: start again without it, and remember not to send it to that app.
 
 ### 7. Load the context pack
 

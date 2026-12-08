@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import {
-  attachmentKindFor, ChatProviderError, cleanFileName, cleanMimeType, countOrNull, downloadCapped, postForm, postJson, safeEqual, tooLarge,
-  type ChatAdapter, type ChatCredentials, type InboundAttachment, type ParsedInbound,
+  attachmentKindFor, ChatProviderError, cleanFileName, cleanMimeType, countOrNull, downloadCapped, postForm, postJson, postJsonQuick, safeEqual, tooLarge,
+  type ChatAdapter, type ChatCredentials, type InboundAttachment, type OutboundMessage, type ParsedInbound,
 } from './adapter';
 
 /**
@@ -37,6 +37,12 @@ import {
  * Broadcast mentions in what is sent (<!channel>, <!here>, <!everyone>,
  * <!subteam^...>) become plain text, so an agent never notifies a whole
  * channel or group; a person's <@U...> stays, which replies use on purpose.
+ *
+ * Streaming: a reply is edited in place (chat.update, the same text rules as
+ * postMessage) at most every 2 seconds per message; chat.update allows
+ * about 50 a minute per workspace, so the caller keeps a budget. A 429
+ * (HTTP, or error ratelimited) is rate_limited with Slack's Retry-After. A
+ * draft is removed with chat.delete; one already gone is fine.
  */
 
 const SLACK_API = 'https://slack.com/api';
@@ -57,6 +63,26 @@ type Loose = any;
 const auth = (credentials: ChatCredentials) => ({ Authorization: `Bearer ${credentials.bot_token}` });
 const refused = (answer: Record<string, unknown>, what: string) =>
   new ChatProviderError('slack', String(answer.error ?? 'failed'), `${what}: ${String(answer.error ?? 'failed')}`);
+
+/** What send puts in a message's text, and what a stream edit puts back: broadcasts quiet, the link on its own line. */
+const sentText = (message: OutboundMessage) => (message.link
+  ? `${quietBroadcasts(message.text)}\n<${message.link.url}|${slackEscape(message.link.label)}>`
+  : quietBroadcasts(message.text));
+
+type StreamAnswer = Record<string, unknown> & { retryAfterMs: number | null; status: number };
+
+/** A stream call: quick, never waits out a rate limit, and keeps the status so a 429 is told apart. */
+async function streamCall(credentials: ChatCredentials, method: string, body: Record<string, unknown>): Promise<StreamAnswer> {
+  const answer = await postJsonQuick('slack', `${SLACK_API}/${method}`, body, auth(credentials));
+  return { ...answer.json, retryAfterMs: answer.retryAfterMs, status: answer.status };
+}
+
+function streamRefused(answer: StreamAnswer, what: string): ChatProviderError {
+  if (answer.status === 429 || answer.error === 'ratelimited' || answer.error === 'rate_limited') {
+    return new ChatProviderError('slack', 'rate_limited', `${what}: Slack is rate limiting this app`, answer.retryAfterMs);
+  }
+  return refused(answer, what);
+}
 
 export const slackAdapter: ChatAdapter = {
   provider: 'slack',
@@ -113,7 +139,7 @@ export const slackAdapter: ChatAdapter = {
 
   async send(credentials, message) {
     const threadTs = message.threadId ?? message.replyTo ?? null;
-    const text = message.link ? `${quietBroadcasts(message.text)}\n<${message.link.url}|${slackEscape(message.link.label)}>` : quietBroadcasts(message.text);
+    const text = sentText(message);
     const answer = await postJson('slack', `${SLACK_API}/chat.postMessage`, {
       channel: message.conversationId,
       text,
@@ -169,6 +195,20 @@ export const slackAdapter: ChatAdapter = {
       channel: input.conversationId, ts: input.messageId, text: slackEscape(input.text), blocks: [],
     }, auth(credentials));
     if (answer.ok !== true) throw refused(answer, 'Slack did not change the message');
+  },
+
+  streamEdit: {
+    // chat.update keeps 40,000 characters, as postMessage does (send never splits); room for the link line.
+    maxChars: 39_000,
+    gapMs: () => 2_000,
+    async edit(credentials, draft, message) {
+      const answer = await streamCall(credentials, 'chat.update', { channel: draft.conversationId, ts: draft.messageId, text: sentText(message), link_names: false });
+      if (answer.ok !== true) throw streamRefused(answer, 'Slack did not change the message');
+    },
+    async remove(credentials, draft) {
+      const answer = await streamCall(credentials, 'chat.delete', { channel: draft.conversationId, ts: draft.messageId });
+      if (answer.ok !== true && answer.error !== 'message_not_found') throw streamRefused(answer, 'Slack did not delete the message');
+    },
   },
 
   // Slack bots cannot type. While an agent works, its request carries an

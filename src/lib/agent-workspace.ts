@@ -101,6 +101,8 @@ export interface AgentDetail {
     delegate_of?: string | null;
     /** Copies of it that may hold work at once. */
     max_copies?: number;
+    /** Its chat replies show as they are written in Telegram, Slack and Discord (on by default). */
+    stream_replies?: boolean;
     /** When it was retired (it is suspended too); null while it is not. */
     retired_at?: string | null;
     /** Runs on the AI server, which collects its key; false: connected by hand. */

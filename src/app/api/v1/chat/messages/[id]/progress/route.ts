@@ -40,9 +40,11 @@ const checked = withApi<ChatProgressInput, { id: string }>(async ({ supabase, pa
  * worker's lease (instance, attempt; 409 claim_expired, claimed_by_other,
  * stale_attempt), and the same gates as a reply: 409 not_streaming when the
  * answer does not stream (why: channel, held, act_for_required,
- * connection_off, realtime_off, stopped). At most 4 posts a second per
- * message (429 progress_rate_limited with retry_after_ms). Writes nothing;
- * answers { ok, sent } (sent: Realtime took it).
+ * connection_off, realtime_off, stopped, stream_replies_off, edit_failed).
+ * In Telegram, Slack and Discord only checkpoints count: the first sends a
+ * draft where the reply goes, later ones edit it, at most one edit per gap
+ * (others answer sent false). At most 4 posts a second per message (429
+ * progress_rate_limited with retry_after_ms). Answers { ok, sent }.
  *
  * Permission: notifications.manage_own, with the AI agents module on. Agents only.
  */

@@ -1,9 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext } from '@/lib/access-control';
+import { afterResponse } from '@/lib/api/after-response';
 import { ApiError, forbidden, notFound } from '@/lib/api/errors';
 import { assistantPending, missingAssistantSchema } from '@/lib/api/assistant';
 import { connectionKind, loadConnection, openCredentials, storeCredentials } from './connections';
 import { chatAdapter, ChatProviderError } from './providers';
+import type { ChatAdapter, ChatCredentials, OutboundMessage, SendResult, StreamDraft, StreamEdit } from './providers/adapter';
 import { CHAT_ATTACHMENT_KINDS, type AssistantChatMessage, type ChatActFor, type ChatAttachmentView, type ChatChannelInfo, type ChatConnectionKind, type ChatReplyInput } from './types';
 import { assertChatLease, ensureConversation, messageLease } from './claims';
 import { clearWorkingAfter } from './working';
@@ -45,6 +47,8 @@ const MESSAGE_COLUMNS = `${MEDIA_COLUMNS}, chat_conversation_id, claim_instance,
 const APP_COLUMNS = `${MESSAGE_COLUMNS}, app_context`;
 /** With what an in-app message quotes (20261206500000). */
 const QUOTE_COLUMNS = `${APP_COLUMNS}, quotes`;
+/** With the streamed reply's draft (20261212300000). */
+const STREAM_COLUMNS = `${QUOTE_COLUMNS}, stream_draft`;
 /** Earlier messages in the conversation the webhook and the poll carry. */
 export const THREAD_CONTEXT = 10;
 
@@ -64,7 +68,8 @@ const missingColumn = (error: { code?: string } | null | undefined) => !!error &
  * message then reads as a request).
  */
 async function selectMessages(build: (columns: string) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>): Promise<Row[]> {
-  let { data, error } = await build(QUOTE_COLUMNS);
+  let { data, error } = await build(STREAM_COLUMNS);
+  if (missingColumn(error)) ({ data, error } = await build(QUOTE_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(APP_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(MESSAGE_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(MEDIA_COLUMNS));
@@ -466,6 +471,12 @@ export interface ChatReplyExtras {
   workedMs?: number | null;
   /** Let go of the worker's lease on the request and its conversation, with the reply. */
   release?: boolean;
+  /**
+   * The streamed draft is not edited: it goes and the reply is sent as a
+   * new message (an edit failed or timed out on this server, so a late
+   * partial edit could still land over the final text).
+   */
+  dropDraft?: boolean;
 }
 
 /**
@@ -518,27 +529,22 @@ export async function recordChatReply(
   const credentials = openCredentials(connection as { id: string; credentials: string });
   const goesPrivate = input.private === true && !direct;
   if (goesPrivate && !message.external_user_id) throw new ApiError(409, 'CONFLICT', 'This message has no sender to answer privately', { reason: 'no_sender' });
-  const as = me ? { username: String((me as Row).name ?? 'Agent'), iconUrl: iconUrl((me as Row).avatar) } : null;
+  // A streamed answer's draft (lib/chat/stream.ts): the reply edits it to the final text.
+  const draft = adapter.streamEdit ? streamDraftOf(message.stream_draft) : null;
 
+  // Where it is recorded when the provider refuses before the placement is known (opening a DM).
   let conversationId = message.conversation_id as string;
   let threadId: string | null = input.in_thread === false ? null : message.thread_id ?? null;
   let replyTo: string | null = null;
   let externalId: string | null = null;
   let failure: ChatProviderError | null = null;
   try {
-    if (goesPrivate) {
-      conversationId = await adapter.openDirect(credentials, message.external_user_id);
-      threadId = null;
-    } else if (!direct && input.in_thread !== false && !threadId) {
-      // A channel answer starts a thread on the message it answers.
-      replyTo = message.external_message_id ?? null;
-    }
-    const sent = await adapter.send(credentials, {
-      conversationId, threadId, replyTo, text: input.text, as,
-      broadcast: !goesPrivate && !direct && input.also_send_to_channel === true,
-      direct: direct || goesPrivate,
-      replyToUser: replyTo ? message.external_user_id ?? null : null,
-    });
+    const { outbound } = await replyPlacement(adapter, credentials, message, input, direct, me);
+    ({ conversationId, threadId } = outbound);
+    replyTo = outbound.replyTo ?? null;
+    const sent = draft && adapter.streamEdit && !extras.dropDraft && sameSpot(draft, outbound)
+      ? await finishStreamDraft(adapter, adapter.streamEdit, credentials, draft, outbound, input.text)
+      : await sendInsteadOfDraft(adapter, credentials, draft, { ...outbound, text: input.text });
     externalId = sent.externalMessageId;
     // Discord made or dropped a channel webhook: kept sealed for the next reply.
     if (sent.credentials) await storeCredentials(service, connection.id, credentials, sent.credentials);
@@ -560,11 +566,297 @@ export async function recordChatReply(
   if (failure) {
     throw new ApiError(502, 'BAD_GATEWAY', failure.message, { reason: 'provider_refused', provider: failure.provider, code: failure.code });
   }
-  await service.from('chat_messages').update({ status: 'replied', handled_at: new Date().toISOString() }).eq('id', message.id);
+  const answered = await answerRequest(service, message.id, 'replied');
+  // A draft recorded after this reply read the request (another server's slow first send): not the reply, so it goes, after the answer.
+  if (answered.draft && answered.draft.messageId !== draft?.messageId) {
+    const late = { ...message, stream_draft: draftRow(answered.draft) };
+    afterResponse('late stream draft removal', () => dropStreamDraft(service, late));
+  }
   // Slack's "working" reaction on the request becomes a tick, best effort, after the answer.
   clearWorkingAfter(service, message, 'replied');
   const sent: ChatReplySent = { id: (data as Row).id, status: 'sent', external_message_id: externalId, reply_to: message.id, conversation_id: conversationId, private: goesPrivate };
   return { sent, message, provider: String(connection.provider), direct };
+}
+
+// ── Where a reply goes, and a streamed reply's draft ──────────────────────
+
+/** Who a reply appears from, where the provider lets a bot say (Slack, a Discord channel webhook). */
+const senderOf = (me: Row | null): OutboundMessage['as'] => (me ? { username: String(me.name ?? 'Agent'), iconUrl: iconUrl(me.avatar) } : null);
+
+/** Where a reply goes and how send posts it, without the text. */
+export interface ReplyPlacement {
+  outbound: Omit<OutboundMessage, 'text'>;
+  goesPrivate: boolean;
+}
+
+/**
+ * Where a reply to this request goes (recordChatReply's rules), for a reply
+ * and for a streamed answer's draft alike:
+ * - private: to the sender by DM (Slack opens it; Telegram's is the user).
+ * - otherwise where it was said: in its thread unless in_thread is false; a
+ *   company answer to a top-level channel message starts a thread on it,
+ *   and also_send_to_channel shows it in the channel too (Slack).
+ * Only a private answer calls the provider (to open the DM).
+ */
+export async function replyPlacement(
+  adapter: ChatAdapter,
+  credentials: ChatCredentials,
+  message: Row,
+  input: Pick<ChatReplyInput, 'in_thread' | 'private' | 'also_send_to_channel'>,
+  direct: boolean,
+  me: Row | null,
+): Promise<ReplyPlacement> {
+  const goesPrivate = input.private === true && !direct;
+  if (goesPrivate && !message.external_user_id) throw new ApiError(409, 'CONFLICT', 'This message has no sender to answer privately', { reason: 'no_sender' });
+  let conversationId = message.conversation_id as string;
+  let threadId: string | null = input.in_thread === false ? null : message.thread_id ?? null;
+  let replyTo: string | null = null;
+  if (goesPrivate) {
+    conversationId = await adapter.openDirect(credentials, message.external_user_id);
+    threadId = null;
+  } else if (!direct && input.in_thread !== false && !threadId) {
+    // A channel answer starts a thread on the message it answers.
+    replyTo = message.external_message_id ?? null;
+  }
+  return {
+    goesPrivate,
+    outbound: {
+      conversationId, threadId, replyTo, as: senderOf(me),
+      broadcast: !goesPrivate && !direct && input.also_send_to_channel === true,
+      direct: direct || goesPrivate,
+      replyToUser: replyTo ? message.external_user_id ?? null : null,
+    },
+  };
+}
+
+/** A request's stored draft (chat_messages.stream_draft), or null. */
+export function streamDraftOf(value: unknown): StreamDraft | null {
+  if (!value || typeof value !== 'object') return null;
+  const stored = value as Row;
+  if (typeof stored.message_id !== 'string' || !stored.message_id || typeof stored.conversation_id !== 'string') return null;
+  return {
+    conversationId: stored.conversation_id, threadId: typeof stored.thread_id === 'string' ? stored.thread_id : null,
+    messageId: stored.message_id, via: stored.via === 'webhook' ? 'webhook' : 'bot',
+    replyTo: typeof stored.reply_to === 'string' ? stored.reply_to : null,
+  };
+}
+
+const draftRow = (draft: StreamDraft) => ({
+  message_id: draft.messageId, conversation_id: draft.conversationId, thread_id: draft.threadId, via: draft.via, reply_to: draft.replyTo ?? null,
+});
+
+/**
+ * Whether a reply goes where the draft is: the same conversation, thread
+ * and message it answers under. A private answer, a Slack broadcast or a
+ * reply with in_thread false (no longer under the request, where the draft
+ * is) does not: the draft goes and the reply is sent.
+ */
+const sameSpot = (draft: StreamDraft, outbound: Omit<OutboundMessage, 'text'>) => !outbound.broadcast
+  && draft.conversationId === outbound.conversationId && (draft.threadId ?? null) === (outbound.threadId ?? null)
+  && (draft.replyTo ?? null) === (outbound.replyTo ?? null);
+
+/**
+ * Text cut for one edited message: all of it when it fits, else up to the
+ * last line break or space before max (a hard cut when there is none near),
+ * never inside a character. The rest goes as new messages.
+ */
+export function splitForEdit(text: string, max: number): [string, string] {
+  if (text.length <= max) return [text, ''];
+  let cut = text.lastIndexOf('\n', max);
+  if (cut < max * 0.6) cut = text.lastIndexOf(' ', max);
+  if (cut < max * 0.6) cut = max;
+  const code = text.charCodeAt(cut - 1);
+  if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+  return [text.slice(0, cut).trimEnd(), text.slice(cut).trimStart()];
+}
+
+/** The longest wait for a rate limit the final edit takes before it falls back to a new message. */
+export const FINAL_EDIT_WAIT_MAX_MS = 2_000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Removes a draft; a failure is logged, never thrown (the draft is a preview). */
+async function removeDraftQuietly(edit: StreamEdit, credentials: ChatCredentials, draft: StreamDraft): Promise<void> {
+  try {
+    await edit.remove(credentials, draft);
+  } catch (error) {
+    console.error('[chat] stream draft could not be removed', (error as { code?: string })?.code ?? 'error');
+  }
+}
+
+/** A reply where no draft can take it: the draft (if any) goes first, then the reply is sent as before. */
+async function sendInsteadOfDraft(adapter: ChatAdapter, credentials: ChatCredentials, draft: StreamDraft | null, message: OutboundMessage): Promise<SendResult> {
+  if (draft && adapter.streamEdit) await removeDraftQuietly(adapter.streamEdit, credentials, draft);
+  return adapter.send(credentials, message);
+}
+
+/**
+ * The reply into its streamed draft: the draft is edited to the final text
+ * (at once, never held for the edit gap). Text over one message's limit:
+ * the first part in the draft, the rest sent as new messages. A rate limit
+ * of FINAL_EDIT_WAIT_MAX_MS or less is waited out once; any other failure
+ * removes the draft (best effort) and sends the whole reply as one new
+ * message. Answers the draft's id when it carries the reply.
+ */
+async function finishStreamDraft(
+  adapter: ChatAdapter, edit: StreamEdit, credentials: ChatCredentials, draft: StreamDraft, outbound: Omit<OutboundMessage, 'text'>, text: string,
+): Promise<SendResult> {
+  const [head, rest] = splitForEdit(text, edit.maxChars);
+  let edited = false;
+  for (let attempt = 0; attempt < 2 && !edited; attempt++) {
+    try {
+      await edit.edit(credentials, draft, { ...outbound, text: head });
+      edited = true;
+    } catch (error) {
+      const wait = error instanceof ChatProviderError && error.code === 'rate_limited' ? error.retryAfterMs : null;
+      if (attempt === 0 && wait !== null && wait <= FINAL_EDIT_WAIT_MAX_MS) {
+        await sleep(wait);
+        continue;
+      }
+      console.error('[chat] final stream edit failed: sending the reply as a new message', (error as { code?: string })?.code ?? 'error');
+      break;
+    }
+  }
+  if (!edited) return sendInsteadOfDraft(adapter, credentials, draft, { ...outbound, text });
+  if (!rest) return { externalMessageId: draft.messageId };
+  const more = await adapter.send(credentials, { ...outbound, text: rest });
+  return { externalMessageId: draft.messageId, ...(more.credentials ? { credentials: more.credentials } : {}) };
+}
+
+/** What a streamed answer edits with: the adapter, the opened credentials and where its draft goes. */
+export interface StreamTarget {
+  provider: string;
+  connectionId: string;
+  adapter: ChatAdapter;
+  edit: StreamEdit;
+  credentials: ChatCredentials;
+  outbound: Omit<OutboundMessage, 'text'>;
+  /** A one-to-one chat (the edit gap is shorter there on Telegram). */
+  direct: boolean;
+}
+
+/**
+ * The stream target for a request in a chat app whose adapter edits, from
+ * its row, its connection (with sealed credentials) and the agent's name
+ * and avatar: where a default reply goes (no private, in its thread). Null
+ * when the provider cannot edit or the credentials cannot be read. Calls no
+ * provider.
+ */
+export async function streamTarget(connection: Row, message: Row, me: Row | null): Promise<StreamTarget | null> {
+  const adapter = chatAdapter(String(connection.provider ?? ''));
+  if (!adapter?.streamEdit || typeof connection.credentials !== 'string') return null;
+  let credentials: ChatCredentials;
+  try {
+    credentials = openCredentials(connection as { id: string; credentials: string });
+  } catch {
+    return null;
+  }
+  const direct = connectionKind(connection) === 'personal' || message.is_direct === true;
+  const { outbound } = await replyPlacement(adapter, credentials, message, {}, direct, me);
+  return { provider: adapter.provider, connectionId: String(connection.id), adapter, edit: adapter.streamEdit, credentials, outbound, direct };
+}
+
+/**
+ * Marks a request replied or handled and answers the draft on its row as
+ * that write found it. A draft's guarded write (recordStreamDraft) needs the
+ * request unanswered, so it either commits before this one (and is
+ * answered here) or is refused after it: never left beside the reply. A
+ * database before 20261212300000 has no draft column: the plain write.
+ */
+async function answerRequest(service: SupabaseClient, id: string, status: 'replied' | 'handled'): Promise<{ error: { code?: string } | null; draft: StreamDraft | null }> {
+  const update = { status, handled_at: new Date().toISOString() };
+  const { data, error } = await service.from('chat_messages').update(update).eq('id', id).select('stream_draft');
+  if (error && (error.code === '42703' || error.code === 'PGRST204')) {
+    const { error: plainError } = await service.from('chat_messages').update(update).eq('id', id);
+    return { error: plainError, draft: null };
+  }
+  return { error, draft: streamDraftOf(((data ?? []) as Row[])[0]?.stream_draft) };
+}
+
+/** A request still waiting for its answer: only then may a draft be recorded on it. */
+const UNANSWERED = ['pending', 'notified'];
+
+/**
+ * Sends a streamed answer's first text where the reply goes (the provider
+ * call only: recordStreamDraft keeps it). Throws a ChatProviderError when
+ * the provider refuses.
+ */
+export async function sendStreamDraft(service: SupabaseClient, target: StreamTarget, text: string): Promise<StreamDraft> {
+  const sent = await target.adapter.send(target.credentials, { ...target.outbound, text: splitForEdit(text, target.edit.maxChars)[0] });
+  if (sent.credentials) {
+    // Discord made or dropped a channel webhook: kept sealed for the next reply.
+    await storeCredentials(service, target.connectionId, target.credentials, sent.credentials);
+    target.credentials = sent.credentials;
+  }
+  if (!sent.externalMessageId) throw new ChatProviderError(target.provider, 'no_message_id', `${target.provider} did not say which message it sent`);
+  return {
+    conversationId: target.outbound.conversationId, threadId: target.outbound.threadId, messageId: sent.externalMessageId, via: sent.via ?? 'bot',
+    replyTo: target.outbound.replyTo ?? null,
+  };
+}
+
+/**
+ * Records a sent draft on its request in one guarded write: only while the
+ * request has none and is still unanswered. When another server's draft got
+ * there first, ours is removed and theirs answered. When the request was
+ * answered meanwhile (a finish on another server sent the reply as a new
+ * message), ours is removed and the answer is null: there is nothing left
+ * to stream.
+ */
+export async function recordStreamDraft(service: SupabaseClient, target: StreamTarget, messageId: string, draft: StreamDraft): Promise<StreamDraft | null> {
+  const { data, error } = await service.from('chat_messages').update({ stream_draft: draftRow(draft) })
+    .eq('id', messageId).is('stream_draft', null).in('status', UNANSWERED).select('id');
+  if (!error && ((data ?? []) as Row[]).length === 1) return draft;
+  // Not recorded: another server's draft is the one, the request is answered (or the database cannot keep one). Ours goes.
+  await removeDraftQuietly(target.edit, target.credentials, draft);
+  if (error) throw error;
+  const { data: row, error: readError } = await service.from('chat_messages').select('status, stream_draft').eq('id', messageId).maybeSingle();
+  if (readError) throw readError;
+  if (!UNANSWERED.includes(String((row as Row | null)?.status ?? ''))) return null;
+  const theirs = streamDraftOf((row as Row | null)?.stream_draft);
+  if (!theirs) throw new ChatProviderError(target.provider, 'no_draft', 'The streamed message could not be recorded');
+  return theirs;
+}
+
+/** Removes a draft this server sent and never recorded (its answer finished meanwhile). Best effort; never throws. */
+export async function removeStreamDraft(target: StreamTarget, draft: StreamDraft): Promise<void> {
+  await removeDraftQuietly(target.edit, target.credentials, draft);
+}
+
+/** Edits a streamed answer's draft to the text so far (cut to one message). Throws a ChatProviderError when refused or rate limited. */
+export async function editStreamDraft(target: StreamTarget, draft: StreamDraft, text: string): Promise<void> {
+  await target.edit.edit(target.credentials, draft, { ...target.outbound, text: splitForEdit(text, target.edit.maxChars)[0] });
+}
+
+/**
+ * Removes a request's streamed draft, if it has one, and forgets it: for an
+ * answer that will not come there (a failed turn with no text, a reply an
+ * approval holds). Best effort; never throws.
+ */
+export async function dropStreamDraft(service: SupabaseClient, message: Row): Promise<void> {
+  const draft = streamDraftOf(message.stream_draft);
+  if (!draft) return;
+  try {
+    const connection = await loadConnection(service, message.connection_id);
+    const adapter = connection ? chatAdapter(String(connection.provider)) : null;
+    if (connection && adapter?.streamEdit) {
+      await removeDraftQuietly(adapter.streamEdit, openCredentials(connection as { id: string; credentials: string }), draft);
+    }
+    await service.from('chat_messages').update({ stream_draft: null }).eq('id', message.id);
+  } catch (error) {
+    console.error('[chat] stream draft could not be dropped', (error as { code?: string })?.code ?? 'error');
+  }
+}
+
+/** dropStreamDraft for a request routed to this agent, by id (after an approval held its reply). */
+export async function dropStreamDraftFor(service: SupabaseClient, agentId: string, messageId: string): Promise<void> {
+  let message: Row;
+  try {
+    message = await loadOwn(service, agentId, messageId);
+  } catch {
+    return;
+  }
+  await dropStreamDraft(service, message);
 }
 
 /** The live chat columns a reply carries, when finish sends them (absent before 20261211000000_live_chat.sql: the insert retries without). */
@@ -619,9 +911,13 @@ export async function markMessageHandled(service: SupabaseClient, caller: ChatCa
   if (message.is_request === false) throw notARequest();
   if (message.status === 'replied' || message.status === 'handled') return { id: message.id, status: message.status };
   await assertChatLease(service, message, caller.memberId, instanceId);
-  const { error } = await service.from('chat_messages').update({ status: 'handled', handled_at: new Date().toISOString() }).eq('id', message.id);
+  const { error, draft } = await answerRequest(service, message.id, 'handled');
   if (error) fail(error);
   // Nothing is posted for a request handled without a reply; Slack's "working" reaction just comes off.
   clearWorkingAfter(service, message, 'handled');
+  // A streamed answer that ends without one: its draft goes, after the answer. The one on the row as it was
+  // marked, so a draft recorded after this read the request (another server's slow first send) goes too.
+  const showing = draft ? { ...message, stream_draft: draftRow(draft) } : message;
+  if (showing.stream_draft) afterResponse('stream draft removal', () => dropStreamDraft(service, showing));
   return { id: message.id, status: 'handled' };
 }

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
-  ChatProviderError, cleanFileName, cleanMimeType, countOrNull, downloadCapped, postJson, safeEqual, tooLarge,
-  type ChatAdapter, type ConnectResult, type InboundAttachment, type ParsedInbound,
+  ChatProviderError, cleanFileName, cleanMimeType, countOrNull, downloadCapped, postJson, postJsonQuick, safeEqual, secondsToMs, tooLarge,
+  type ChatAdapter, type ChatCredentials, type ConnectResult, type InboundAttachment, type ParsedInbound,
 } from './adapter';
 
 /**
@@ -25,6 +25,12 @@ import {
  *
  * Working: sendChatAction typing shows "typing..." for about 5 seconds; an
  * agent's worker repeats it (lib/chat/working.ts).
+ *
+ * Streaming: a reply is edited in place (editMessageText) at most every 2
+ * seconds in a private chat and every 3 in a group, inside Telegram's limits
+ * (about one message a second per chat, 20 a minute per group). The same
+ * text again ("message is not modified") is success; a 429 is rate_limited
+ * with Telegram's retry_after. A draft is removed with deleteMessage.
  */
 
 const TELEGRAM_API = 'https://api.telegram.org';
@@ -43,6 +49,22 @@ export function newTelegramSecret(): string {
 function refused(answer: Record<string, unknown>, what: string): ChatProviderError {
   const code = String(answer.error_code ?? 'failed');
   return new ChatProviderError('telegram', code, `${what}: ${typeof answer.description === 'string' ? answer.description.slice(0, 200) : code}`);
+}
+
+/** A stream call's refusal: a 429 is rate_limited with Telegram's retry_after. */
+function streamRefused(answer: Record<string, unknown>, what: string): ChatProviderError {
+  if (answer.error_code === 429) {
+    const wait = secondsToMs((answer.parameters as Loose)?.retry_after);
+    return new ChatProviderError('telegram', 'rate_limited', `${what}: Telegram is rate limiting this bot`, wait);
+  }
+  return refused(answer, what);
+}
+
+const description = (answer: Record<string, unknown>) => (typeof answer.description === 'string' ? answer.description : '').toLowerCase();
+
+/** Stream calls: Telegram answers 200 or a JSON refusal; never waits out a limit. */
+async function streamCall(credentials: ChatCredentials, method: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return (await postJsonQuick('telegram', botUrl(credentials.bot_token, method), body)).json;
 }
 
 export const telegramAdapter: ChatAdapter = {
@@ -164,6 +186,27 @@ export const telegramAdapter: ChatAdapter = {
       reply_markup: { inline_keyboard: [] },
     });
     if (answer.ok !== true) throw refused(answer, 'Telegram did not change the message');
+  },
+
+  streamEdit: {
+    maxChars: TELEGRAM_MAX,
+    gapMs: (direct) => (direct ? 2_000 : 3_000),
+    async edit(credentials, draft, message) {
+      if (!/^\d+$/.test(draft.messageId)) throw new ChatProviderError('telegram', 'bad_message', 'Telegram message ids are numbers');
+      if (message.text.length > TELEGRAM_MAX) throw new ChatProviderError('telegram', 'too_long', 'The text is longer than one Telegram message');
+      const answer = await streamCall(credentials, 'editMessageText', {
+        chat_id: draft.conversationId, message_id: Number(draft.messageId), text: message.text,
+        ...(message.link ? { reply_markup: { inline_keyboard: [[{ text: message.link.label, url: message.link.url }]] } } : {}),
+      });
+      if (answer.ok === true || description(answer).includes('message is not modified')) return;
+      throw streamRefused(answer, 'Telegram did not change the message');
+    },
+    async remove(credentials, draft) {
+      if (!/^\d+$/.test(draft.messageId)) return;
+      const answer = await streamCall(credentials, 'deleteMessage', { chat_id: draft.conversationId, message_id: Number(draft.messageId) });
+      if (answer.ok === true || description(answer).includes('message to delete not found')) return;
+      throw streamRefused(answer, 'Telegram did not delete the message');
+    },
   },
 
   // "typing..." under the chat's name for about 5 seconds (or until the bot sends a message).

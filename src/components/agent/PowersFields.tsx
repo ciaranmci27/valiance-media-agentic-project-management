@@ -113,8 +113,10 @@ const GROUP_PREFIX = 'group:';
  * asks them. It escalates to a person or a group, never both: picking one
  * clears the other. With `autonomy`, a first row says how much it asks
  * before it acts (the levels the viewer may choose, plus the current one).
+ * With `streamReplies`, a switch for showing its chat replies as they are
+ * written (the agent's profile; hiring leaves it on).
  */
-export function RulesFields({ value, onChange, people, groups = [], disabled, escalateDefaultLabel, escalation: fixedEscalation, taskRules = true, autonomy }: {
+export function RulesFields({ value, onChange, people, groups = [], disabled, escalateDefaultLabel, escalation: fixedEscalation, taskRules = true, autonomy, streamReplies }: {
   value: AgentRulesDraft;
   onChange: (rules: AgentRulesDraft) => void;
   /** Who it may escalate to: people on the team. */
@@ -130,6 +132,8 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
   taskRules?: boolean;
   /** How much it asks: the chosen level, the levels this viewer may set, and whether they may change it. */
   autonomy?: { value: AutonomyLevel; /** The level saved now: offered even when this viewer could not choose it. */ saved: AutonomyLevel; maySet: readonly AutonomyLevel[]; onChange: (level: AutonomyLevel) => void; disabled?: boolean; /** On the row's right: Request full autonomy, or that it was asked. */ request?: ReactNode };
+  /** Stream replies (agent_stream_replies, on by default): its replies in Telegram, Slack and Discord show as they are written. */
+  streamReplies?: { value: boolean; onChange: (on: boolean) => void; disabled?: boolean };
 }) {
   const escalation = value.agent_escalate_to_group ? `${GROUP_PREFIX}${value.agent_escalate_to_group}` : value.agent_escalate_to ?? '';
   const choose = (v: string) => onChange(v.startsWith(GROUP_PREFIX)
@@ -186,6 +190,17 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
         />
       </div>
       </>)}
+      {streamReplies && (
+        <div className="px-4 py-3.5">
+          <Toggle
+            checked={streamReplies.value}
+            onChange={streamReplies.onChange}
+            label="Stream replies"
+            description="Show the reply as it is written in Telegram, Slack and Discord."
+            disabled={streamReplies.disabled}
+          />
+        </div>
+      )}
       <div className="px-4 py-3.5">
         {fixedEscalation ? (
           <div>
