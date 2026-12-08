@@ -73,6 +73,52 @@ export async function isAiServerKey(db: SupabaseClient, keyId: string): Promise<
   return (data as Row | null)?.ai_server === true;
 }
 
+/**
+ * Whether a live AI server key made this key (its created_by_key_id): the
+ * keys the AI server collects and rotates for the agents it runs carry that
+ * lineage. False before the migration.
+ */
+export async function keyMadeByAiServer(db: SupabaseClient, keyId: string): Promise<boolean> {
+  const { data, error } = await db.from('api_keys').select('created_by_key_id').eq('id', keyId).maybeSingle();
+  if (error) {
+    if (missingRuntimeSchema(error) || /created_by_key_id/.test(error.message ?? '')) return false;
+    throw error;
+  }
+  const maker = (data as Row | null)?.created_by_key_id as string | null | undefined;
+  return maker ? (await liveAiServerKeyIds(db, [maker])).has(maker) : false;
+}
+
+/**
+ * The agents among these that an AI server serves by key: each one's newest
+ * live key was made by a live AI server key. Empty before the migration.
+ */
+export async function agentsKeyedByAiServer(db: SupabaseClient, memberIds: string[]): Promise<Set<string>> {
+  if (memberIds.length === 0) return new Set();
+  const { data, error } = await db.from('api_keys').select('team_member_id, created_by_key_id, revoked_at, expires_at, created_at')
+    .in('team_member_id', memberIds).is('revoked_at', null).order('created_at', { ascending: false });
+  if (error) {
+    if (missingRuntimeSchema(error) || /created_by_key_id/.test(error.message ?? '')) return new Set();
+    throw error;
+  }
+  const newest = new Map<string, string | null>();
+  for (const key of ((data ?? []) as Row[]).filter(liveKey)) {
+    if (!newest.has(key.team_member_id)) newest.set(key.team_member_id as string, (key.created_by_key_id as string | null) ?? null);
+  }
+  const makers = [...new Set([...newest.values()].filter((id): id is string => !!id))];
+  const servers = await liveAiServerKeyIds(db, makers);
+  return new Set([...newest].filter(([, maker]) => !!maker && servers.has(maker)).map(([memberId]) => memberId));
+}
+
+async function liveAiServerKeyIds(db: SupabaseClient, keyIds: string[]): Promise<Set<string>> {
+  if (keyIds.length === 0) return new Set();
+  const { data, error } = await db.from('api_keys').select('id, ai_server, revoked_at, expires_at').in('id', keyIds);
+  if (error) {
+    if (missingRuntimeSchema(error)) return new Set();
+    throw error;
+  }
+  return new Set(((data ?? []) as Row[]).filter((key) => key.ai_server === true && liveKey(key)).map((key) => key.id as string));
+}
+
 /** Whether a route asks for one of the permissions an AI server key passes. */
 export const aiServerRoute = (required: readonly string[]) => required.some((p) => (AI_SERVER_ROUTE_PERMISSIONS as readonly string[]).includes(p));
 

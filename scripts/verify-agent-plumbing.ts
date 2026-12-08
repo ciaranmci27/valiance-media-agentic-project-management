@@ -6,7 +6,10 @@
  *   (up, working, turn start kept within a turn, interval remembered, note
  *   replaced, container kept); another member's id, a person and an interval
  *   out of range are refused; history records a row without a container;
- *   staleness is judged per agent from its promised interval.
+ *   staleness is judged per agent from its promised interval. An agent the
+ *   AI server runs (runtime_hosted): its own beat writes the whole row over a
+ *   publisher's and clears the container; the publisher's reports for it are
+ *   skipped and named in the answer.
  * - Idempotency-Key on POSTs: a retry replays the first answer without a
  *   second task; another body is 422; a request still running is 409, and
  *   one left running for 10 minutes is taken over; error answers are not
@@ -69,6 +72,8 @@ async function seed(db: PGlite) {
   const morgan = await member('Morgan', 'member');
   const pat = await member('Pat', 'member');
   const publisher = await member('Publisher', 'admin');
+  const hosted = await member('Hosted');
+  await q('UPDATE pm.team_members SET runtime_hosted = true WHERE id = $1', [hosted]);
   await q('UPDATE pm.team_members SET agent_escalate_to = $1, agent_close_policy = $2 WHERE id = $3', [morgan, 'review', builder]);
   const project = async (name: string, members: string[]) => {
     const id = (await q<{ id: string }>('INSERT INTO pm.projects (name, description) VALUES ($1, $2) RETURNING id', [name, `${name} for Acme`]))[0].id;
@@ -94,7 +99,21 @@ async function seed(db: PGlite) {
     morgan: await key(morgan, WORK_SCOPES),
     pat: await key(pat, WORK_SCOPES),
     publisher: await key(publisher, ['agents.manage']),
+    hosted: await key(hosted, ['agent_activity.write']),
   };
+  // Two personal assistants: one the AI server serves (its key made by a live AI server key),
+  // one still on a fleet host (a key made by hand).
+  const assistant = async (name: string, person: string) => (await q<{ id: string }>(`INSERT INTO pm.team_members (name, email, role, delegate_of, assistant_template)
+    VALUES ($1, $2, 'agent', $3, 'personal-assistant') RETURNING id`, [name, `${name.toLowerCase()}@agents.invalid`, person]))[0].id;
+  const served = await assistant('Served', morgan);
+  const fleetAssistant = await assistant('FleetAssistant', pat);
+  const aiServerKeyId = (await q<{ id: string }>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, ai_server)
+    VALUES ('AI server key', 'pk_live', $1, $2, ARRAY['agents.host'], 'scoped', true) RETURNING id`, [createHash('sha256').update(randomUUID()).digest('hex'), owner]))[0].id;
+  const servedSecret = `pk_live_${randomUUID().replace(/-/g, '')}`;
+  await q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, created_by_key_id)
+    VALUES ('Served key', 'pk_live', $1, $2, ARRAY['agent_activity.write'], 'scoped', $3)`, [createHash('sha256').update(servedSecret).digest('hex'), served, aiServerKeyId]);
+  await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'agent_activity.write', 'api', 'allow') ON CONFLICT DO NOTHING`, [served]);
+  Object.assign(keys, { served: servedSecret, fleetAssistant: await key(fleetAssistant, ['agent_activity.write']) });
   const task = async (projectId: string, title: string, assignees: string[] = [], fields: Record<string, unknown> = {}) => {
     const columns = ['project_id', 'title', ...Object.keys(fields)];
     const values = [projectId, title, ...Object.values(fields)];
@@ -103,7 +122,7 @@ async function seed(db: PGlite) {
     for (const m of assignees) await q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [id, m]);
     return id;
   };
-  return { q, owner, builder, planner, cron, reader, morgan, pat, publisher, apex, queue, keys, task };
+  return { q, owner, builder, planner, cron, reader, morgan, pat, publisher, hosted, served, fleetAssistant, aiServerKeyId, apex, queue, keys: keys as typeof keys & { served: string; fleetAssistant: string }, task };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the answers are untyped JSON read field by field
@@ -140,7 +159,8 @@ async function main() {
 
   const db = await createFullSchemaDatabase();
   const s = await seed(db);
-  const server = await startFakePostgrest(db);
+  // strictColumns: a column the table lacks answers 42703, as PostgREST does (the pre-migration checks rely on it).
+  const server = await startFakePostgrest(db, { strictColumns: true });
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key' });
   try {
     const healthRoute = await import('../src/app/api/v1/agents/health/route');
@@ -185,7 +205,8 @@ async function main() {
       reports: [{ member_id: s.planner, container: 'planner', container_running: true, turn_running: false }],
     });
     const plannerRow = await health(s.planner);
-    check('publisher: the body it sends today is accepted as before', published.status === 200 && published.body.data?.reported === 1 && !!published.body.data?.reported_at, published);
+    check('publisher: the body it sends today is accepted as before', published.status === 200 && published.body.data?.reported === 1 && !!published.body.data?.reported_at
+      && JSON.stringify(published.body.data?.skipped) === '[]', published);
     check('publisher: the row holds what it reported, with the one-minute beat', plannerRow?.container === 'planner' && plannerRow.container_running === true
       && plannerRow.turn_running === false && plannerRow.expected_interval_seconds === 60 && plannerRow.status_note === null, plannerRow);
     await publish(s.keys.publisher, { reports: [{ member_id: s.planner, container: 'planner', container_running: false, turn_running: false }] });
@@ -277,6 +298,83 @@ async function main() {
     const mcpBeat = await runTool(s.keys.cron, s.cron, 'heartbeat', { working: true, status_note: 'Reviewing the PR' });
     check('MCP: heartbeat reports the key\'s own row', mcpBeat?.ok === true && mcpBeat.data?.member_id === s.cron && mcpBeat.data?.working === true
       && mcpBeat.data?.publisher_reports === false && (await health(s.cron))?.status_note === 'Reviewing the PR', mcpBeat);
+
+    // --- Heartbeats: an agent the AI server runs -------------------------------------------------
+    // A publisher's row left from before (it reported the runtime's agents for them): its container
+    // reads down, and its last beat is an hour old.
+    const hourAgo = new Date(Date.now() - 3600_000).toISOString();
+    await s.q(`INSERT INTO pm.agent_health (member_id, container, container_running, turn_running, reported_at)
+      VALUES ($1, 'agent-runtime', false, false, $2)`, [s.hosted, hourAgo]);
+    const runtimeTurn = '2026-12-08T09:15:00.000Z';
+    const hostedBeat = await beat(s.keys.hosted, { working: true, turn_started_at: runtimeTurn, expected_interval_seconds: 60, status_note: 'On the AI server' });
+    const hostedRow = await health(s.hosted);
+    check('runtime-hosted: its own beat is the authority over a publisher\'s row', hostedBeat.status === 200 && hostedBeat.body.data?.publisher_reports === false
+      && hostedBeat.body.data?.working === true && Date.parse(hostedBeat.body.data?.turn_started_at) === Date.parse(runtimeTurn), hostedBeat.body);
+    check('runtime-hosted: the whole row is written and the stale container cleared', hostedRow?.container === null && hostedRow.container_running === true
+      && hostedRow.turn_running === true && Date.parse(hostedRow.turn_started_at) === Date.parse(runtimeTurn)
+      && Math.abs(new Date(hostedRow.reported_at).getTime() - Date.now()) < 60_000 && hostedRow.status_note === 'On the AI server', hostedRow);
+    const hostedIdle = await beat(s.keys.hosted, { working: false, expected_interval_seconds: 60, status_note: 'On the AI server' });
+    check('runtime-hosted: the turn ending clears it', hostedIdle.body.data?.working === false && (await health(s.hosted))?.turn_running === false
+      && (await health(s.hosted))?.turn_started_at === null, hostedIdle.body);
+    const hostedBefore = await health(s.hosted);
+    const plannerSeen = await health(s.planner);
+    const mixed = await publish(s.keys.publisher, { reports: [
+      { member_id: s.hosted, container: 'agent-runtime', container_running: false, turn_running: false },
+      { member_id: s.planner, container: 'planner', container_running: true, turn_running: false },
+    ] });
+    check('publisher: an agent the AI server runs is skipped and named, the rest written', mixed.status === 200 && mixed.body.data?.reported === 1
+      && JSON.stringify(mixed.body.data?.skipped) === JSON.stringify([{ member_id: s.hosted, reason: 'runtime_hosted' }])
+      && Date.parse((await health(s.planner))?.reported_at) >= Date.parse(plannerSeen?.reported_at), mixed.body);
+    check('publisher: and nothing is written for it', JSON.stringify(await health(s.hosted)) === JSON.stringify(hostedBefore), [hostedBefore, await health(s.hosted)]);
+    const onlyHosted = await publish(s.keys.publisher, { reports: [{ member_id: s.hosted, container: 'agent-runtime', container_running: false, turn_running: false }] });
+    check('publisher: a batch of only runtime-hosted agents writes nothing and answers 200', onlyHosted.status === 200 && onlyHosted.body.data?.reported === 0
+      && onlyHosted.body.data?.skipped?.length === 1 && JSON.stringify(await health(s.hosted)) === JSON.stringify(hostedBefore), onlyHosted.body);
+    await s.q('UPDATE pm.team_members SET runtime_hosted = false WHERE id = $1', [s.hosted]);
+    await publish(s.keys.publisher, { reports: [{ member_id: s.hosted, container: 'hosted', container_running: true, turn_running: false }] });
+    const movedOff = await beat(s.keys.hosted, { working: true, status_note: 'Back on its own host' });
+    check('runtime-hosted: moved off the AI server, a publisher\'s row wins again', movedOff.body.data?.publisher_reports === true
+      && (await health(s.hosted))?.container === 'hosted' && (await health(s.hosted))?.turn_running === false, movedOff.body);
+
+    // An install may deploy this release before applying the AI server migration: without runtime_hosted both doors still work.
+    await s.q('ALTER TABLE pm.team_members RENAME COLUMN runtime_hosted TO runtime_hosted_pending');
+    try {
+      const earlyBeat = await beat(s.keys.hosted, { working: false, status_note: 'Before the AI server update' });
+      check('before the AI server migration: a heartbeat still answers, the publisher row still wins', earlyBeat.status === 200
+        && earlyBeat.body.data?.publisher_reports === true, [earlyBeat.status, earlyBeat.body]);
+      const earlyPublish = await publish(s.keys.publisher, { reports: [{ member_id: s.hosted, container: 'hosted', container_running: true, turn_running: false }] });
+      check('before the AI server migration: the publisher still reports', earlyPublish.status === 200 && earlyPublish.body.data?.reported === 1
+        && (earlyPublish.body.data?.skipped ?? []).length === 0, [earlyPublish.status, earlyPublish.body]);
+    } finally {
+      await s.q('ALTER TABLE pm.team_members RENAME COLUMN runtime_hosted_pending TO runtime_hosted');
+    }
+
+    // --- Heartbeats: a personal assistant, served by an AI server key or not ------------------------
+    for (const [id, container] of [[s.served, 'agent-runtime'], [s.fleetAssistant, 'fleet-assistant']] as const) {
+      await s.q(`INSERT INTO pm.agent_health (member_id, container, container_running, turn_running, reported_at)
+        VALUES ($1, $2, false, false, $3)`, [id, container, hourAgo]);
+    }
+    const servedBeat = await beat(s.keys.served, { working: true, turn_started_at: runtimeTurn, expected_interval_seconds: 60, status_note: 'On the AI server' });
+    const servedRow = await health(s.served);
+    check('assistant, key made by the AI server key: its beat overrides the publisher row and clears the container', servedBeat.status === 200
+      && servedBeat.body.data?.publisher_reports === false && servedRow?.container === null && servedRow.container_running === true && servedRow.turn_running === true
+      && Math.abs(new Date(servedRow.reported_at).getTime() - Date.now()) < 60_000, { beat: servedBeat.body, row: servedRow });
+    const fleetBeat = await beat(s.keys.fleetAssistant, { working: true, status_note: 'On its fleet host' });
+    const fleetRow = await health(s.fleetAssistant);
+    check('assistant, key made by hand: the publisher row still wins (note only)', fleetBeat.status === 200 && fleetBeat.body.data?.publisher_reports === true
+      && fleetRow?.container === 'fleet-assistant' && fleetRow.turn_running === false && fleetRow.status_note === 'On its fleet host'
+      && at(fleetRow.reported_at) === at(hourAgo), { beat: fleetBeat.body, row: fleetRow });
+    const servedBefore = await health(s.served);
+    const assistants = await publish(s.keys.publisher, { reports: [
+      { member_id: s.served, container: 'agent-runtime', container_running: false, turn_running: false },
+      { member_id: s.fleetAssistant, container: 'fleet-assistant', container_running: true, turn_running: false },
+    ] });
+    check('publisher: skips the assistant the AI server key serves, writes the other', assistants.status === 200 && assistants.body.data?.reported === 1
+      && JSON.stringify(assistants.body.data?.skipped) === JSON.stringify([{ member_id: s.served, reason: 'ai_server_key' }])
+      && JSON.stringify(await health(s.served)) === JSON.stringify(servedBefore) && (await health(s.fleetAssistant))?.container_running === true, assistants.body);
+    await s.q('UPDATE pm.api_keys SET revoked_at = now() WHERE id = $1', [s.aiServerKeyId]);
+    const afterRevoke = await publish(s.keys.publisher, { reports: [{ member_id: s.served, container: 'agent-runtime', container_running: true, turn_running: false }] });
+    check('publisher: once that AI server key is revoked, the assistant is the publisher\'s again', afterRevoke.body.data?.reported === 1
+      && JSON.stringify(afterRevoke.body.data?.skipped) === '[]' && (await health(s.served))?.container === 'agent-runtime', afterRevoke.body);
 
     // --- Per-agent staleness -------------------------------------------------------------------
     const now = Date.now();

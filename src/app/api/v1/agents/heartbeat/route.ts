@@ -5,6 +5,7 @@ import { requireAgentsEnabled } from '@/lib/api/agents';
 import { forbidden } from '@/lib/api/errors';
 import { heartbeatStaleAfterSeconds } from '@/lib/agent-status';
 import { liveInstances, recordInstance } from '@/lib/api/agent-instances';
+import { keyMadeByAiServer, missingRuntimeSchema } from '@/lib/api/ai-server';
 
 /**
  * An agent's own heartbeat, for any harness: a container fleet, a cron job,
@@ -22,6 +23,14 @@ import { liveInstances, recordInstance } from '@/lib/api/agent-instances';
  * self-report writes only status_note (reported_at does not move) and
  * answers publisher_reports: true.
  *
+ * Except for an agent the AI server runs: a company agent set to run there
+ * (team_members.runtime_hosted), or any agent beating with a key a live AI
+ * server key made (created_by_key_id: the keys the AI server collects, such
+ * as a personal assistant's). The runtime beats for it with its own key
+ * every minute, and that beat is the authority. It writes the whole row and clears a container a publisher left
+ * there, so a dead or retired publisher can never make it read offline (the
+ * publisher's reports for it are skipped, on POST /api/v1/agents/health).
+ *
  * A worker of a pool sends instance_id: its own beat is kept on its own
  * (pm.agent_instances), and the agent reads working while any live worker
  * is; the answer carries live_instances (count and working).
@@ -30,7 +39,7 @@ import { liveInstances, recordInstance } from '@/lib/api/agent-instances';
  * reports only itself (another member_id is refused); agents.manage stays
  * the publisher's, on /api/v1/agents/health.
  */
-export const POST = withApi<AgentHeartbeat>(async ({ supabase, body, access, teamMemberId }) => {
+export const POST = withApi<AgentHeartbeat>(async ({ supabase, body, access, teamMemberId, apiKeyId }) => {
   requireAgentsEnabled(access);
   if (body.member_id && body.member_id !== teamMemberId) {
     throw forbidden('An agent reports only its own heartbeat', {
@@ -43,19 +52,27 @@ export const POST = withApi<AgentHeartbeat>(async ({ supabase, body, access, tea
   }
 
   const now = new Date().toISOString();
-  const { data: previous, error: previousError } = await supabase
-    .from('agent_health')
-    .select('container, turn_running, turn_started_at')
-    .eq('member_id', teamMemberId)
-    .maybeSingle();
+  const [{ data: previous, error: previousError }, { data: member, error: memberError }, keyedByAiServer] = await Promise.all([
+    supabase
+      .from('agent_health')
+      .select('container, turn_running, turn_started_at')
+      .eq('member_id', teamMemberId)
+      .maybeSingle(),
+    supabase.from('team_members').select('runtime_hosted').eq('id', teamMemberId).maybeSingle(),
+    keyMadeByAiServer(supabase, apiKeyId),
+  ]);
   if (previousError) throw previousError;
+  // Before the AI server migration there is no runtime_hosted: no agent is runtime-hosted yet.
+  if (memberError && !missingRuntimeSchema(memberError)) throw memberError;
 
   // A row with a container is a fleet publisher's: its container, turn,
   // interval and reported_at are the publisher's facts, from the host. The
   // agent's own beat writes only its note, so a dead publisher still reads
   // offline after its three minutes while the agent keeps beating, and a beat
-  // never clears a turn the host sees running.
-  const publisherRow = !!previous?.container;
+  // never clears a turn the host sees running. An agent the AI server runs is
+  // the exception: its runtime's beat is the authority and clears the container.
+  const runtimeHosted = member?.runtime_hosted === true || keyedByAiServer;
+  const publisherRow = !!previous?.container && !runtimeHosted;
   // A worker's own beat is kept on its own; the agent works while any live worker does.
   let pool: { count: number; working: number } | null = null;
   if (body.instance_id) {
@@ -85,6 +102,8 @@ export const POST = withApi<AgentHeartbeat>(async ({ supabase, body, access, tea
       reported_at: now,
       status_note: body.status_note ?? null,
       ...(body.expected_interval_seconds !== undefined ? { expected_interval_seconds: body.expected_interval_seconds } : {}),
+      // The AI server's beat owns the row: a publisher's stale container goes.
+      ...(runtimeHosted ? { container: null } : {}),
     };
   }
 
@@ -107,7 +126,7 @@ export const POST = withApi<AgentHeartbeat>(async ({ supabase, body, access, tea
     status_note: data.status_note,
     // True when a fleet publisher reports this agent: working, its turn and
     // the interval and reported_at stay the publisher's; only the note
-    // came from this beat.
+    // came from this beat. Never for an agent the AI server runs.
     publisher_reports: publisherRow,
     // A worker's beat: which one, and how many of the agent's workers are live and working.
     ...(body.instance_id ? { instance_id: body.instance_id, live_instances: pool } : {}),

@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.122 (2026-12-08)
+
+### Added
+
+- Agent runtime: every agent the AI server hosts sends its own heartbeat each minute with its own key, saying whether a chat, scheduled or work turn is running and since when, so it shows online and working in the app like any other agent.
+- Agent runtime: the image carries `dbus` and `gnome-keyring`, so a slot tool that keeps a sign-in in the Secret Service can start a private keyring inside its own tool call.
+
+### Changed
+
+- An agent the AI server runs (a company agent set to `runtime_hosted`, or one whose key a live AI server key made) owns its health row: its own heartbeat writes the whole row and clears a container a fleet publisher left, and `POST /api/v1/agents/health` skips reports for it, listing them in the answer's new `skipped`. Other agents are unchanged.
+
 ## 2.0.121 (2026-12-08)
 
 ### Added

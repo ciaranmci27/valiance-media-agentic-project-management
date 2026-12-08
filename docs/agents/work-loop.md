@@ -290,6 +290,7 @@ An Owner sets these on the agent's profile, with `set_agent_rules`, or with `PAT
 - The agent shows offline after two missed beats plus a minute.
 - Send `working: true` when a turn starts, `false` when it ends.
 - A fleet publisher watching several agents uses `POST /api/v1/agents/health` (`agents.manage`) instead. Where one reports the agent, the agent's own beat only updates its note.
+- An agent the AI server runs is the exception (a company agent set to `runtime_hosted`, or one whose key a live AI server key made, as for a personal assistant it serves): the AI server beats for it every minute with its own key, and that beat owns its row. It clears any container a publisher left, and the publisher's reports for it are skipped (listed in the answer's `skipped`).
 
 ## Retries: Idempotency-Key
 
