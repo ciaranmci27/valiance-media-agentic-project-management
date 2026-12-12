@@ -534,7 +534,20 @@ async function collectOnce(service: SupabaseClient, caller: AiServerCaller, gran
 
 // ── Heartbeat and status ────────────────────────────────────────────────
 
+// A runtime always supplies a turn start when busy. Explicit fields avoid
+// reading previous health or accepting a different publisher's attributes.
+const batchedBeat = z.object({
+  member_id: z.string().uuid(),
+  receipt: z.string().min(1).max(512),
+  working: z.boolean(),
+  turn_started_at: z.string().datetime({ offset: true }).optional(),
+  status_note: z.string().trim().min(1).max(280),
+  expected_interval_seconds: z.literal(60),
+}).strict().refine((row) => row.working === !!row.turn_started_at);
+
 export const aiServerHeartbeatSchema = z.object({
+  agent_beats: z.array(batchedBeat).min(1).max(64).refine((rows) =>
+    new Set(rows.map((row) => row.member_id.toLowerCase())).size === rows.length).optional(),
   version: z.string().trim().max(50).optional(),
   provider: z.string().trim().max(40).optional(),
   provider_ready: z.boolean(),

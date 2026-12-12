@@ -67,8 +67,8 @@ async function main() {
     await turn('2026-11-30T10:00:00Z', { reply: { afterMs: 20_000, worked: 18_000, steps: [2000, 2000, 2000, 2000] } });
     await turn('2026-12-01T10:00:00Z', { agentId: other, reply: { afterMs: 1, worked: 1 } }); // another agent's
     // After (2026-12-08 to 2026-12-22).
-    await turn('2026-12-09T10:00:00Z', { reply: { afterMs: 2000, worked: 1500 }, usage: [{ input_tokens: 10_000, rounds: 1, tools_offered: 26, first_text_ms: 900 }] });
-    await turn('2026-12-10T10:00:00Z', { reply: { afterMs: 3000, worked: 2500 }, usage: [{ input_tokens: 12_000, rounds: 1, tools_offered: 26 }] });
+    await turn('2026-12-09T10:00:00Z', { reply: { afterMs: 2000, worked: 1500 }, usage: [{ input_tokens: 10_000, rounds: 1, tools_offered: 26, first_text_ms: 900, process_ready_ms: 45, agent_setup_ms: 110, queue_ms: 0, claim_ms: 100 }] });
+    await turn('2026-12-10T10:00:00Z', { reply: { afterMs: 3000, worked: 2500 }, usage: [{ input_tokens: 12_000, rounds: 1, tools_offered: 26, queue_ms: 100, claim_ms: 300 }] });
     await turn('2026-12-11T10:00:00Z', { reply: { afterMs: 5000, worked: 4000, steps: [1000] } });
     await turn('2026-12-12T10:00:00Z', { status: 'pending' });
     await turn('2026-12-13T10:00:00Z', { status: 'handled' });
@@ -102,6 +102,10 @@ async function main() {
     check('after: 0 steps with the runtime\'s measures', a['0 steps'].count === 2 && a['0 steps'].reply.median === 2500 && a['0 steps'].toolsOffered === 26
       && a['0 steps'].firstText === 900 && a['0 steps'].inputTokens === 11_000, a['0 steps']);
     check('after: steps not recorded still has its reply time, but no model time', a['steps not recorded'].count === 1 && a['steps not recorded'].reply.median === 7000 && a['steps not recorded'].model.median === null, a['steps not recorded']);
+    check('timing: measure count, median and p95 include zero, leave out unknowns and never add overlapping spans',
+      a.all.timings?.queue_ms?.count === 2 && a.all.timings.queue_ms.median === 50 && a.all.timings.queue_ms.p95 === 95
+        && a.all.timings.process_ready_ms.count === 1 && a.all.timings.agent_setup_ms.median === 110
+        && a.all.timings.delivery_ms.count === 0 && a.all.timings.delivery_ms.p95 === null, a.all);
     const text = formatReport(agent, parseSwitch('2026-12-08')!, periods);
     check('format: both periods, every bucket, and the small-sample warning', /BEFORE: 2026-11-24 to 2026-12-08 \(6 requests; 1 stopped/.test(text) && /AFTER:/.test(text)
       && /1-2 steps\s+2\s+50%\s+10\.0s \/ 10\.0s/.test(text) && /Fewer than 30 answered turns/.test(text), text);

@@ -772,10 +772,14 @@ async function main() {
     const withProvider = await post(s.keys.builder, { activity_type: 'usage.recorded', payload: { ...oldUsage, source_usage_id: 'live-2', provider: 'anthropic' } });
     check('provider: usage.recorded keeps provider', withProvider.status === 201 && withProvider.body.data?.metadata?.provider === 'anthropic', withProvider.body);
     // Turn timing (lean profiles, 2026-12): the runtime's measures ride on usage.recorded for scripts/report-turn-times.ts.
-    const timed = await post(s.keys.builder, { activity_type: 'usage.recorded', payload: { ...oldUsage, source_usage_id: 'live-3', session_id: 'chat-abc', first_text_ms: 2400, rounds: 3, tools_offered: 26 } });
+    const timed = await post(s.keys.builder, { activity_type: 'usage.recorded', payload: { ...oldUsage, source_usage_id: 'live-3', session_id: 'chat-abc', first_text_ms: 2400, queue_ms: 0, claim_ms: 80, process_ready_ms: 500, agent_setup_ms: 450, prepare_ms: 70, runner_ms: 5000, delivery_ms: 125, rounds: 3, tools_offered: 26 } });
     check('timing: usage.recorded keeps first_text_ms, rounds and tools_offered', timed.status === 201 && timed.body.data?.metadata?.first_text_ms === 2400
       && timed.body.data.metadata.rounds === 3 && timed.body.data.metadata.tools_offered === 26, timed.body);
-    const badTiming = await Promise.all([{ first_text_ms: -1 }, { rounds: 1.5 }, { tools_offered: 'many' }].map((bad, i) =>
+    const spans = timed.body.data?.metadata;
+    check('timing: queue, claim, preparation, process, agent setup, runner and delivery survive validation',
+      spans?.queue_ms === 0 && spans.claim_ms === 80 && spans.prepare_ms === 70 && spans.process_ready_ms === 500
+        && spans.agent_setup_ms === 450 && spans.runner_ms === 5000 && spans.delivery_ms === 125, spans);
+    const badTiming = await Promise.all([{ queue_ms: 86_400_001 }, { first_text_ms: -1 }, { rounds: 1.5 }, { tools_offered: 'many' }].map((bad, i) =>
       post(s.keys.builder, { activity_type: 'usage.recorded', payload: { ...oldUsage, source_usage_id: `live-bad-${i}`, ...bad } })));
     check('timing: a negative, fractional or non-number measure is 422', badTiming.every((r) => r.status === 422), badTiming.map((r) => r.status));
     const oldTurn = { source_turn_id: 'live-t', origin: 'scheduled', duration_ms: 1000, started_at: '2026-11-24T10:00:00+00:00', finished_at: '2026-11-24T10:00:01+00:00', outcome: 'work' };

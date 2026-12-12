@@ -1,3 +1,4 @@
+import { verifyRuntimeWake } from "./verify-runtime-wake";
 /**
  * Long-poll and the event feed (20261127001100_event_feed.sql,
  * lib/api/long-poll.ts, GET /api/v1/events, GET /api/v1/chat/messages?wait=,
@@ -172,6 +173,7 @@ async function startProxy(): Promise<{ url: string; close: () => Promise<void> }
 }
 
 async function main() {
+  await verifyRuntimeWake();
   const proxy = await startProxy();
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: proxy.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key' });
   await migrationChecks();

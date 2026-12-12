@@ -2804,6 +2804,7 @@ export const PM_TOOLS: PmTool[] = [
       instance: z.string().min(1).max(100).describe('Your worker answering it'),
       lease_minutes: z.number().int().min(1).max(240).optional(),
       history_limit: z.number().int().min(1).max(200).optional(),
+      dispatch: z.boolean().optional().describe('Include the routed message and require it to be first in the conversation queue (409 earlier_request otherwise)'),
       stream_modes: z.array(z.string().min(1).max(32)).max(8).optional().describe('Ways you can stream besides the app: ["edit"] to stream a chat app reply by editing one message'),
     }).strict(),
     permission: 'notifications.manage_own',

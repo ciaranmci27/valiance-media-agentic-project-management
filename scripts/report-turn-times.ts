@@ -46,6 +46,12 @@ interface UsageRow {
   metadata: Record<string, unknown>;
 }
 
+// Parent and child clocks have separate origins. Process startup and agent
+// setup are inside runner_ms, and first_text_ms includes agent setup.
+const TIMINGS = ['queue_ms', 'claim_ms', 'prepare_ms', 'process_ready_ms', 'agent_setup_ms', 'first_text_ms', 'runner_ms', 'delivery_ms'] as const;
+type Timing = typeof TIMINGS[number];
+type Span = { count: number; median: number | null; p95: number | null };
+
 export interface Summary {
   count: number;
   failed: number;
@@ -57,6 +63,7 @@ export interface Summary {
   rounds: number | null;
   toolsOffered: number | null;
   firstText: number | null;
+  timings: Record<Timing, Span>;
 }
 
 export interface Period {
@@ -95,6 +102,7 @@ interface Turn {
   replyMs: number | null;
   workedMs: number | null;
   modelMs: number | null;
+  lastUsage?: Record<string, unknown>;
   usage: { input: number | null; rounds: number | null; tools: number | null; firstText: number | null };
 }
 
@@ -113,6 +121,10 @@ function summarize(turns: Turn[]): Summary {
     rounds: median((t) => t.usage.rounds),
     toolsOffered: median((t) => t.usage.tools),
     firstText: median((t) => t.usage.firstText),
+    timings: Object.fromEntries(TIMINGS.map((name) => {
+      const ms = values((turn) => count(turn.lastUsage?.[name]));
+      return [name, { count: ms.length, median: percentile(ms, 0.5), p95: percentile(ms, 0.95) }];
+    })) as Record<Timing, Span>,
   };
 }
 
@@ -177,6 +189,7 @@ async function period(query: Query, agentId: string, label: Period['label'], fro
       replyMs: hasReply && row.replied_at ? new Date(row.replied_at).getTime() - new Date(row.asked_at).getTime() : null,
       workedMs: worked,
       modelMs: worked !== null && steps ? Math.max(0, worked - stepMs) : null,
+      lastUsage: last,
       usage: {
         input: spent.length ? spent.reduce((total, m) => total + (count(m.input_tokens) ?? 0), 0) : null,
         rounds: count(last?.rounds),
@@ -221,6 +234,15 @@ export function formatReport(agentId: string, switchAt: Date, periods: Period[])
         + `${`${seconds(s.reply.median)} / ${seconds(s.reply.p90)}`.padEnd(16)}${`${seconds(s.worked.median)} / ${seconds(s.worked.p90)}`.padEnd(16)}`
         + `${`${seconds(s.model.median)} / ${seconds(s.model.p90)}`.padEnd(16)}${plain(s.inputTokens).padStart(10)}${plain(s.rounds).padStart(8)}`
         + `${plain(s.toolsOffered).padStart(7)}${seconds(s.firstText).padStart(10)}`);
+    }
+    for (const bucket of BUCKETS) {
+      const spans = p.buckets[bucket].timings;
+      const measured = TIMINGS.filter((name) => spans[name].count);
+      if (!measured.length) continue;
+      out.push(`  ${bucket} (median/p95 ms, n): ` + measured.map((name) => {
+        const s = spans[name];
+        return `${name} ${s.median}/${s.p95} (${s.count})`;
+      }).join(', '));
     }
     if (p.buckets.all.count - p.buckets.all.failed < 30) out.push(`  Fewer than 30 answered turns: read these figures as a hint, not a result.`);
   }

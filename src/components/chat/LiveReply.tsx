@@ -3,6 +3,7 @@
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Square } from 'lucide-react';
 import type { AppChatAgent } from '@/lib/chat/app-chat';
+import { observeAnswer } from '@/lib/chat/chat-timings';
 import { liveView, type LiveEntry } from '@/lib/chat/live-stream';
 import { stopLiveAnswer, type LiveStore } from '@/lib/chat/live-subscribe';
 import { formatWorked } from '@/lib/chat/live-steps';
@@ -68,7 +69,6 @@ function useSecondsSince(since: string | null, on: boolean): number | null {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!since || !on) return;
-    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [since, on]);
@@ -89,8 +89,13 @@ export const LiveReply = memo(function LiveReply({ agent, store, thinking, worki
   onFinal: () => void;
 }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const answerRef = useRef<HTMLDivElement>(null);
   const saved = useMemo(() => savedOf(items), [items]);
   const entry = liveEntryToShow(state.entries, saved);
+
+  const requestId = entry?.messageId ?? null;
+  const answer = entry?.segments[entry.segment];
+  useEffect(() => observeAnswer(requestId, answerRef.current), [requestId, answer]);
 
   // The saved reply is in: the entry goes (and every later event for it).
   useEffect(() => {
@@ -172,11 +177,11 @@ export const LiveReply = memo(function LiveReply({ agent, store, thinking, worki
               : <div className={dim}><StepItems steps={entry.steps} notes={view.steps.map((s) => s.note)} /></div>
           )}
           {view.answer && (
-            <div className={`min-w-0 max-w-full select-text rounded-md text-sm leading-relaxed text-zinc-200 ${dim}`}>
+            <div ref={answerRef} className={`min-w-0 max-w-full select-text rounded-md text-sm leading-relaxed text-zinc-200 ${dim}`}>
               <ChatMarkdown text={view.answer} streaming />
             </div>
           )}
-          {between && <ThinkingLine since={view.steps.length ? null : workingSince} />}
+          {between && <ThinkingLine key={workingSince} since={view.steps.length ? null : workingSince} />}
           <div className="flex h-7 min-w-0 items-center gap-2 text-[11px] text-zinc-500">
             {line && <span role="status">{line}</span>}
             {live && !asked && (
@@ -207,7 +212,7 @@ function ThinkingRow({ agent, since, withAvatar }: { agent: AppChatAgent; since:
   return (
     <div className="chat-typing-in flex items-center gap-3" aria-busy="true">
       {withAvatar && <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" />}
-      <span className="flex h-7 items-center"><ThinkingLine since={since} /></span>
+      <span className="flex h-7 items-center"><ThinkingLine key={since} since={since} /></span>
       <span className="sr-only" role="status" aria-live="polite">{agent.name} is thinking</span>
     </div>
   );

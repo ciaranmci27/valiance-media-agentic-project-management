@@ -428,6 +428,34 @@ export async function listAssistantMessages(
   return { messages: presented.map((message, index) => ({ ...message, thread: threads[index] })) };
 }
 
+/**
+ * A feed wake may arrive twice or out of order. Use only the row loaded by
+ * loadOwn, the same safe projection as the inbox, and its oldest-first
+ * order. The conversation lease in chat_start still arbitrates races.
+ */
+export async function dispatchRequest(service: SupabaseClient, row: Row): Promise<AssistantChatMessage> {
+  const cutoff = new Date(Date.now() - 24 * 3600_000).toISOString();
+  if (!(row.status === 'pending' || row.status === 'notified'
+      || (row.status === 'unanswered' && Date.parse(row.created_at) > Date.parse(cutoff)))) {
+    throw new ApiError(409, 'CONFLICT', 'This request is no longer pending.', { reason: 'message_done' });
+  }
+  await withConversations(service, [row]);
+  const checkOrder = async () => {
+    if (!row.chat_conversation_id) return;
+    const { data, error } = await service.from('chat_messages').select('id')
+      .eq('chat_conversation_id', row.chat_conversation_id).eq('agent_id', row.agent_id)
+      .eq('direction', 'inbound').eq('is_request', true)
+      .or(`status.eq.pending,status.eq.notified,and(status.eq.unanswered,created_at.gt.${cutoff})`)
+      .order('created_at').order('id').limit(1);
+    if (error) fail(error);
+    if (data?.[0]?.id !== row.id) {
+      throw new ApiError(409, 'CONFLICT', 'Read pending requests in order for this conversation.', { reason: 'earlier_request' });
+    }
+  };
+  const [found] = await Promise.all([lookups(service, [row]), checkOrder()]);
+  return present(row, found);
+}
+
 /** One message routed to this agent, with its text and the thread so far. Anyone else's reads as missing. */
 export async function getAssistantMessage(
   service: SupabaseClient,

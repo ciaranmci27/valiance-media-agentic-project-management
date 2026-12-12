@@ -82,6 +82,14 @@ Store each agent's key on the runtime's own disk. Never log it.
 
 To wake agents for their work too, ask for `question.answered` and `question.cancelled` (a question the agent asked was closed) and `task.assigned` (opt in: a task was given to the agent; skip it when `data.actor_id` is the agent itself), for example `types=chat.message,chat.stop,question.answered,question.cancelled,task.assigned`. An app that does not know a type yet answers `400 invalid_types` naming it: ask again without it.
 
+#### Private wake signals for the standard runtime
+
+On hosted Supabase, set `REALTIME_WAKE=1` in the runtime environment to opt in after the migration and restart the runtime. The accepted AI server asks for a temporary private subscription with `X-Runtime-Wake: <instance_id>` on a non-waiting, unrestricted host feed read. Treat the returned topic as a secret. It rotates within 15 minutes. Only empty notifications travel on the socket. The regular key and durable cursor still fetch every event.
+
+The runtime reads again after joining and reconciles every 50 seconds, including held or missed chat requests. A failed connection or unsupported installation restores long polling and full sweeps. Remove the setting to revert. Keep both app and runtime up to date. Health batching is a separate opt-in.
+
+A chat event identifies the message. A runtime may request `dispatch: true` on its agent's start call to receive the queued request with its claim. The app checks conversation order first. Older apps use the normal ordered list fallback.
+
 ### 4. Claim, extend, release
 
 Before working on something, lease it for the agent with the AI server key and `agent_id`:
@@ -129,6 +137,8 @@ An app before this answers `422` to `stream_modes`: start again without it, and 
 
 `GET /api/v1/agents/me/context` with the agent's key. It holds who the agent is, its rules, projects and tools, and its instructions. Refresh it every `CONTEXT_REFRESH_MINUTES`.
 
+The standard runtime keeps the original response on disk. On the standard PM provider, `COMPACT_CONTEXT=1` sends only the structured pack when it fits in full. This avoids sending the same fields again in Markdown. Leave this off when a custom Markdown rendering adds instructions. The switch does not change memory, tools, permissions or history.
+
 ### 8. Send a heartbeat
 
 `POST /api/v1/ai-server/heartbeat` with the AI server key, every 60 seconds:
@@ -147,6 +157,13 @@ An app before this answers `422` to `stream_modes`: start again without it, and 
 ```
 
 `errors` is optional: up to 20 short strings. `backups` (optional, additive) is `{ "enabled": true }` when the runtime has a backup passphrase: see [Backups](#backups). `model` and `model_hold` (optional, additive) say which model it runs and what it holds back from: see [Model following](#model-following). The AI server card in the app turns green from these beats. Each agent's own status stays on its own beat: `POST /api/v1/agents/heartbeat` with that agent's key ([Heartbeat](work-loop.md#heartbeat)).
+
+With `BATCH_HEARTBEATS=1`, the runtime can include up to 64 individual heartbeats on the server beat. An older app, a missing app encryption key or a failed batch keeps individual reporting available.
+
+1. Send the usual `POST /api/v1/agents/heartbeat` with the agent's own key and `X-Runtime-Instance`. Omit `Idempotency-Key`. A supported app returns a `batch_receipt` scoped to this agent, key and runtime for 30 minutes. Keep it in memory only.
+2. On `POST /api/v1/ai-server/heartbeat`, send that `instance_id` and `agent_beats`, an array of `{ member_id, receipt, working, turn_started_at?, status_note, expected_interval_seconds: 60 }`. Include the earliest turn start when working. Never send an agent key in the batch.
+3. The app checks the current host binding and each agent key's creator, access and rate limit. The reply's `accepted_beats` lists the member IDs it recorded. If an ID is missing, go back to the agent's own beat. Also use individual beats after a key change or a missed server beat.
+
 
 The runtime sends that beat for every agent it hosts, once a minute, in parallel and apart from its own beat: `working` is true while one of the agent's chat, scheduled or work turns runs, with `turn_started_at` when it began, `expected_interval_seconds` 60, and a short `status_note` ("On the AI server", or that it is paused or waits for the model login). None go out while the runtime stands by. For an agent the AI server runs (a company agent set to `runtime_hosted`, or any agent whose key a live AI server key collected, such as a personal assistant), this beat is the authority: it writes the whole status row and clears any fleet publisher's container, and `POST /api/v1/agents/health` skips reports for it.
 

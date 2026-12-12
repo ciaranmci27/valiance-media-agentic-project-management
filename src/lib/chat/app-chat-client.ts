@@ -5,6 +5,7 @@ import { setReadData, peekRead } from '@/lib/query-cache';
 import { cancel, dismissFailure, enqueue, outboxEntries, registerOutboxKind, retry, useOutboxKind, type OutboxEntry } from '@/lib/action-outbox';
 import { appChatThreadRead, appChatUnreadRead, appChatsRead, APP_CHAT_TABLES } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
+import { chatTimings } from './chat-timings';
 import { excerptInMessageWords } from './plain-text';
 import type { AppChatContext, AppChatMessageView, AppChatQuoteView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread, AppChatTopicStart, AppChatTopics } from './app-chat';
 import type { AppChatFileInput, AppChatFileView } from './app-files-shared';
@@ -100,6 +101,7 @@ registerOutboxKind(CHAT_KIND, {
     const item = metaOf(entry);
     const sent = data as { message?: AppChatMessageView } | null;
     if (!item || !sent?.message) return;
+    chatTimings.ack(item.clientId, sent.message.id, performance.now());
     // Its photos keep their local previews until the thread brings their links.
     placeSaved(item.agentId, { ...sent.message, attachments: sent.message.attachments.map((file) => (file.url ? file : { ...file, url: item.previews?.[file.index]?.url ?? null })) });
   },
@@ -131,6 +133,7 @@ export function sendAppChat(agentId: string, text: string, context: AppChatConte
     ...(extra.files?.length ? { files: extra.files, previews: extra.previews ?? [] } : {}),
     ...(extra.retryOf ? { retryOf: extra.retryOf, previews: extra.previews ?? [] } : {}) };
   // Shown inline as Not sent when refused, so no toast while this screen waits on it.
+  if (!document.hidden) chatTimings.send(item.clientId, performance.now());
   enqueue({ kind: CHAT_KIND, action: 'send', targets: [item.clientId], url: CHAT_URL, body: bodyOf(item), tables: [...APP_CHAT_TABLES], label: 'Message', silent: true, meta: item as unknown as Record<string, unknown> });
 }
 
@@ -139,7 +142,10 @@ const entryOf = (clientId: string) => outboxEntries().find((entry) => entry.kind
 /** Tries a message that was not sent again, with the same client id, so it is never sent twice. */
 export function retryAppChat(clientId: string): void {
   const entry = entryOf(clientId);
-  if (entry) void retry(entry.key);
+  if (entry) {
+    if (!document.hidden) chatTimings.send(clientId, performance.now());
+    void retry(entry.key);
+  }
 }
 
 /** A message the server refused, taken back out of the thread to edit: its words, quotes and chips. Null when it is gone. */

@@ -101,6 +101,7 @@ const turnLabel = {
 export const TURN_LABEL_FIELDS = Object.keys(turnLabel) as (keyof typeof turnLabel)[];
 
 const looseId = text(300);
+const timingMs = z.number().int().min(0).max(86_400_000).optional();
 
 /** The publisher's own checkpoint key for an event beside turns: its identity. */
 const sourceRef = { source_ref: z.string().min(1).max(500).optional() };
@@ -171,7 +172,16 @@ export const AGENT_EVENT_SCHEMAS = {
     // when the publisher measured it: milliseconds from the turn's start to
     // its first streamed answer text, the model calls it made, and how many
     // tools the model was offered. Optional: older payloads carry none.
-    first_text_ms: z.number().int().min(0).max(86_400_000).optional(),
+    first_text_ms: timingMs,
+    // Optional chat timings on the same usage event. Process readiness and
+    // agent setup are inside runner_ms, not additional work after it.
+    queue_ms: timingMs,
+    claim_ms: timingMs,
+    prepare_ms: timingMs,
+    process_ready_ms: timingMs,
+    agent_setup_ms: timingMs,
+    runner_ms: timingMs,
+    delivery_ms: timingMs,
     rounds: z.number().int().min(0).max(10_000).optional(),
     tools_offered: z.number().int().min(0).max(10_000).optional(),
   }),

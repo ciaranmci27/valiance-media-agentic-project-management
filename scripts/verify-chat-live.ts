@@ -16,6 +16,7 @@
  *
  *   npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-chat-live.ts
  */
+import { ChatTimings } from '../src/lib/chat/chat-timings';
 import { LIVE_CLOSED_MAX, LIVE_EMPTY, liveReduce, liveReduceAll, liveView, type LiveAction, type LivePayload, type LiveState, type LiveStep } from '../src/lib/chat/live-stream';
 import { formatWorked, splitToolName, stepLine, stepWords, workedSummary } from '../src/lib/chat/live-steps';
 
@@ -34,6 +35,29 @@ const checkpoint = (seq: number, text: string, extra: Partial<LivePayload> = {})
 const run = (...actions: LiveAction[]) => liveReduceAll(LIVE_EMPTY, actions);
 const answer = (state: LiveState, id = M) => (state.entries[id] ? liveView(state.entries[id]).answer : null);
 const step = (id: string, tool: string, status: LiveStep['status'], extra: Partial<LiveStep> = {}): LiveStep => ({ id, tool, status, started_at: '2026-12-07T10:00:00Z', ...extra });
+
+// A live answer and the saved row can both paint. The same request counts once.
+{
+  const times = new ChatTimings();
+  times.send('client1', 10);
+  times.send('client2', 100);
+  times.ack('client2', M2, 110);
+  times.ack('client1', M, 130);
+  check('paint: old messages are ignored', times.painted('history', 150) === null);
+  const first = times.painted(M, 1010);
+  check('paint: pair each request with its own send and acknowledgement, with no ids in the sample',
+    first?.start === 10 && first.ackMs === 120 && first.duration === 1000 && Object.keys(first).length === 3, first);
+  check('paint: saved after live counts once', times.painted(M, 1050) === null);
+  check('paint: unrelated overlapping request stays intact', times.painted(M2, 1110)?.ackMs === 10);
+  times.send('failed', 2000);
+  times.send('failed', 5000);
+  times.ack('failed', M, 5050);
+  check('paint: retry from the outbox starts a new clock', times.painted(M, 5200)?.duration === 200);
+  times.send('hidden', 8000);
+  times.ack('hidden', M, 8100);
+  times.clear();
+  check('paint: no stale sample on return from background', times.painted(M, 10000) === null);
+}
 
 // ── Deltas, order and gaps.
 {

@@ -162,8 +162,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'ai_setup_confirms',
       // A subtask an agent handed to another, and an Owner's own agent profiles and templates.
       'task_delegations', 'mcp_profile_rows', 'agent_template_rows',
-      // The event feed a harness long-polls, its retention mark and its open waits.
-      'event_feed', 'event_feed_state', 'event_feed_waits',
+      // The event feed a harness long-polls, its retention mark, open waits and runtime wake leases.
+      'event_feed', 'event_feed_state', 'event_feed_waits', 'runtime_wakes',
       // The workers behind an agent (a pool), and chat conversations its workers lease.
       'agent_instances', 'chat_conversations',
       // An AI server's heartbeats, the key collects in progress, and its encrypted backups.

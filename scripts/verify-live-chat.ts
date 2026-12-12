@@ -210,7 +210,14 @@ async function main() {
 
     // ── No Realtime: start says so, nothing streams ─────────────────────
     const quiet = await send(s.atlas, 'What is due this week?');
-    const noRealtime = await start(s.keys.atlas, quiet, 'w1');
+    const dispatch = (key: string, id: string) => call(startRoute.POST, `/api/v1/chat/messages/${id}/start`, key, { instance: 'w1', dispatch: true }, id);
+    const wrongOwner = await dispatch(s.keys.nova, quiet);
+    check('dispatch: a different agent cannot claim or read the request', wrongOwner.status === 404 && !wrongOwner.body?.data, wrongOwner.status);
+    const noRealtime = await dispatch(s.keys.atlas, quiet);
+    const routed = noRealtime.body?.data?.message;
+    check('dispatch: the claim carries the mapped request, its person, conversation and act-for body', routed?.id === quiet
+      && routed.text === 'What is due this week?' && routed.claim?.instance_id === 'w1' && routed.chat_conversation_id && routed.person?.id === s.ana
+      && routed.act_for?.body?.external_id === s.ana && typeof noRealtime.body.data.act_for?.token === 'string', noRealtime.status);
     check('start without Realtime: claimed, stream false (realtime_off)', noRealtime.status === 200 && noRealtime.body?.data?.claimed === true
       && noRealtime.body.data.stream === false && noRealtime.body.data.stream_reason === 'realtime_off', noRealtime.body);
     await call(releaseRoute.POST, `/api/v1/chat/messages/${quiet}/release`, s.keys.atlas, { instance_id: 'w1' }, quiet);
@@ -228,10 +235,14 @@ async function main() {
 
     // ── start: one call, one timeline write ─────────────────────────────
     const asked = await send(s.atlas, 'Find the budget task');
+    const later = await dispatch(s.keys.atlas, asked);
+    check('dispatch: a late event cannot jump ahead of an older unanswered request', later.status === 409 && reason(later) === 'earlier_request'
+      && (await s.q('SELECT claim_instance FROM pm.chat_messages WHERE id = $1', [asked]))[0]?.claim_instance === null, later.status);
     const before = await timelineWrites();
     const started = await start(s.keys.atlas, asked, 'w1');
     const afterStart = await timelineWrites();
     const d = started.body?.data;
+    check('start: existing clients do not receive the extra copy', !!d && !('message' in d));
     const row = (await s.q('SELECT claimed_at, claim_instance, chat_conversation_id FROM pm.chat_messages WHERE id = $1', [asked]))[0];
     const conv = (await s.q('SELECT holder_agent_id, holder_instance FROM pm.chat_conversations WHERE id = $1', [row.chat_conversation_id]))[0];
     check('start: claims the message and its conversation for the worker, answers status, history, the pass and stream true', started.status === 200

@@ -282,7 +282,7 @@ async function findLiveKey(supabase: SupabaseClient, by: 'key_hash' | 'id', valu
  * successor), linked to an active member, the workspace API on, and for an
  * agent the AI agents module on. Answers the member's access.
  */
-async function checkLiveKey(supabase: SupabaseClient, keyRow: LiveKeyRow): Promise<AccessContext> {
+export async function checkLiveKey(supabase: SupabaseClient, keyRow: LiveKeyRow): Promise<AccessContext> {
   if (keyRow.disabled_at) throw unauthorized('API key is disabled', { reason: 'api_key_disabled' });
   if (keyRow.expires_at && new Date(keyRow.expires_at).getTime() <= Date.now()) {
     throw unauthorized('API key is expired', { reason: 'api_key_expired' });

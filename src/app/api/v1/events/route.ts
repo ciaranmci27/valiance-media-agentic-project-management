@@ -1,3 +1,4 @@
+import { runtimeWake } from '@/lib/api/runtime-wake';
 import { NextResponse } from 'next/server';
 import { withApi } from '@/lib/api/middleware';
 import { requireAgentsEnabled } from '@/lib/api/agents';
@@ -32,7 +33,7 @@ export const maxDuration = 60;
  * Permission: per type, that of the read it extends (any one opens the
  * route), or agents.host for a host key, with the AI agents module on.
  */
-export const GET = withApi(async ({ supabase, searchParams, access, scopes, teamMemberId, apiKeyId, signal }) => {
+export const GET = withApi(async ({ supabase, searchParams, access, scopes, teamMemberId, apiKeyId, signal, headers }) => {
   requireAgentsEnabled(access);
   const host = isHostKey(scopes);
   const query = parseFeedQuery(searchParams, access, scopes, { host });
@@ -88,10 +89,16 @@ export const GET = withApi(async ({ supabase, searchParams, access, scopes, team
     }
   }
 
+  // Only a runtime requesting a non-waiting catch-up needs its wake lease.
+  const instance = headers.get('X-Runtime-Wake');
+  const wake = host && instance && wait === 0 && !query.agents
+    ? await runtimeWake(supabase, apiKeyId, instance) : null;
+
   return NextResponse.json({
     success: true,
     data: page.events,
     meta: {
+      ...(wake ? { runtime_wake: wake } : {}),
       next_cursor: encodeFeedCursor(page.cursor),
       has_more: page.has_more,
       count: page.events.length,

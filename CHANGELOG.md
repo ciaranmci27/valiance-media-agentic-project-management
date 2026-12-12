@@ -9,6 +9,23 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.126 (2026-12-12)
+
+### Added
+
+- Chat timings for the browser and runtime. See [Measuring chat speed](docs/agents/chat-timing.md).
+- Optional private wake signals, batched health reports and compact setup context for the AI server. See [The agent runtime](docs/agents/runtime.md).
+
+### Changed
+
+- Chat can claim the next request from its event without listing two queues. First words can stream immediately after the thinking indicator. Older runtimes can still poll.
+- Voice transcription can use name hints inside the standard context response.
+- The runtime reserves warm process slots during startup. Scheduled jobs no longer evict a different agent's waiting chat process.
+
+### Database
+
+- 20261212700000_runtime_wake.sql
+
 ## 2.0.125 (2026-12-12)
 
 ### Added

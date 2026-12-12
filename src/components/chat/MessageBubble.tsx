@@ -1,9 +1,10 @@
 'use client';
 
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Clock, Pencil, RefreshCw } from 'lucide-react';
 import type { QuestionView } from '@/lib/questions';
 import { idsIn, type AppChatAgent, type AppChatMessageView, type AppChatQuoteView, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
+import { observeAnswer } from '@/lib/chat/chat-timings';
 import { discardAppChat, retryAppChat } from '@/lib/chat/app-chat-client';
 import { APP_CHAT_FILES_GONE } from '@/lib/chat/app-files-shared';
 import { sendFailure, singleRecord, splitQuote } from '@/lib/chat/chat-ui';
@@ -207,6 +208,9 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
   pinned: boolean;
   queued: boolean;
 }) {
+  const answerRef = useRef<HTMLDivElement>(null);
+  const answered = !mine && message.from === 'agent' ? message.reply_to : null;
+  useEffect(() => observeAnswer(answered, answerRef.current), [answered, message.text]);
   const pointsAt = useMemo(() => {
     if (mine) return [];
     const ids = new Set(idsIn(message.text));
@@ -272,7 +276,7 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
           )}
           {quotes.length > 0 && <MessageQuotes quotes={quotes} onJump={actions.jumpToQuote} quotable={canQuote} />}
           {showText && (
-            <div data-quotable={canQuote ? '' : undefined} data-search-text="" className={quotes.length ? 'mt-1.5' : ''}>
+            <div ref={answerRef} data-quotable={canQuote ? '' : undefined} data-search-text="" className={quotes.length ? 'mt-1.5' : ''}>
               {mine
                 ? <ChatMarkdown plain text={legacy.rest} expanded={current} />
                 : <ChatMarkdown text={message.text} refs={refs} skip={questionIds} expanded={current || streamed} />}

@@ -153,10 +153,10 @@ async function main() {
       VALUES ($1, $2, 'agent', $3, $4, $5, $6) RETURNING id`, [name, `${name.toLowerCase()}@example.com`, extra.delegateOf ?? null, extra.delegateOf ? 'personal-assistant' : null,
       extra.runtime ?? false, extra.template ?? null]))[0].id;
   const keyRows = new Map<string, string>();
-  const key = async (memberId: string, scopes: string[], extra = '') => {
+  const key = async (memberId: string, scopes: string[], extra = '', maker: string | null = null) => {
     const secret = `pk_live_${randomUUID().replace(/-/g, '')}`;
-    const id = (await q<{ id: string }>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions)
-      VALUES ('Key', 'pk_live', $1, $2, $3, 'scoped') RETURNING id`, [sha(secret), memberId, scopes]))[0].id;
+    const id = (await q<{ id: string }>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, created_by_key_id)
+      VALUES ('Key', 'pk_live', $1, $2, $3, 'scoped', $4) RETURNING id`, [sha(secret), memberId, scopes, maker]))[0].id;
     await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
       SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [memberId, scopes]);
     if (extra) await q(`UPDATE pm.api_keys SET ${extra} WHERE id = $1`, [id]);
@@ -166,7 +166,12 @@ async function main() {
   await q('UPDATE pm.business_settings SET assistants_enabled = true');
 
   // strictColumns: a column the table lacks answers 42703, as PostgREST does (the pre-migration checks rely on it).
-  const server = await startFakePostgrest(db, { handle: authStandIn(db), strictColumns: true });
+  const handle = authStandIn(db);
+  let requests = 0;
+  const server = await startFakePostgrest(db, { handle: (request, response, url) => {
+    requests++;
+    return handle(request, response, url);
+  }, strictColumns: true });
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key' });
   try {
     const { createPmClient } = await import('../src/lib/supabase/pm-client');
@@ -619,6 +624,58 @@ async function main() {
     check('runtime: once the accepted one has been quiet, another takes over on its own', takeover.status === 200, takeover.body);
     const sameAgain = await call(keyRoute.POST, 'POST', `/api/v1/ai-server/agents/${pausedOne}/key`, { id: pausedOne }, ai, undefined, { 'x-runtime-instance': 'server-c' });
     check('runtime: and its own collects go through', sameAgain.status === 201, sameAgain.body);
+
+    // A batch can only continue health the runtime reported with each agent's own key.
+    process.env.APP_ENCRYPTION_KEY = sha(randomUUID());
+    const agentBeat = await import('../src/app/api/v1/agents/heartbeat/route');
+    const individual = (secret: string, instance = 'server-c') => call(agentBeat.POST, 'POST', '/api/v1/agents/heartbeat', {}, secret,
+      { working: false, expected_interval_seconds: 60 }, { 'x-runtime-instance': instance });
+    const beatIds = await Promise.all(['Wren', 'Alex', 'Sam', 'Toby'].map((n) => agentRow(n, { runtime: true })));
+    const keys = await Promise.all(beatIds.map((id) => key(id, ['tasks.read'], '', aiId)));
+    const serverBeatRequests = requests;
+    await beatAs('server-c');
+    const replies = await Promise.all(keys.map((k) => individual(k)));
+    const standaloneRequests = requests - serverBeatRequests;
+    const rows = replies.map((r, i) => ({
+      member_id: beatIds[i], receipt: r.body?.data?.batch_receipt, working: true, turn_started_at: '2026-12-01T01:00:00Z',
+      expected_interval_seconds: 60, status_note: 'On the AI server',
+    }));
+    check('health: individually authenticated agent beats receive runtime-bound receipts', rows.every((r) => !!r.receipt));
+    const batch = (agent_beats: unknown[]) => call(heartbeatRoute.POST, 'POST', '/api/v1/ai-server/heartbeat',
+      {}, ai, { ...beat, instance_id: 'server-c', agent_beats });
+    const beforeBatch = requests;
+    const together = await batch(rows);
+    const batchRequests = requests - beforeBatch;
+    check('health: the server confirms each agent without extra database load', together.status === 200 &&
+      together.body?.data?.accepted_beats?.length === 4 && batchRequests < standaloneRequests, { batchRequests, standaloneRequests });
+    const working = await q<Loose>('SELECT * FROM pm.agent_health WHERE member_id = ANY($1) AND turn_running', [beatIds]);
+    check('health: working and started at survive the batch', working.length === 4 &&
+      working.every((row) => Date.parse(row.turn_started_at) === Date.parse(rows[0].turn_started_at)));
+    const duplicate = await batch([rows[0], rows[0]]);
+    check('health: no duplicate beats', duplicate.status === 422 || duplicate.status === 400);
+    const crossed = await batch([{ ...rows[0], receipt: rows[1].receipt }, rows[2]]);
+    check('health: a receipt for someone else is ignored without losing its neighbours',
+      crossed.body?.data?.accepted_beats?.join() === beatIds[2]);
+    const differentRuntime = await individual(keys[0], 'server-a');
+    const invalid = await batch([{ ...rows[0], receipt: differentRuntime.body?.data?.batch_receipt },
+      { ...rows[1], receipt: 'unrecognized' }]);
+    check('health: another runtime and a malformed receipt are ignored', invalid.body?.data?.accepted_beats?.length === 0);
+    const keyIds = keys.map((k) => keyRows.get(k));
+    const { seal } = await import('../src/lib/crypto/app-key');
+    const expiredBeat = seal('agent-beat', JSON.stringify({ keyId: keyIds[0], until: Date.now() - 1 }),
+      JSON.stringify([beatIds[0], 'server-c']));
+    const oldReceipt = await batch([{ ...rows[0], receipt: expiredBeat }]);
+    check('health: expired receipts require a new agent beat', oldReceipt.body?.data?.accepted_beats?.length === 0);
+    await batch(rows);
+    await q('UPDATE pm.api_keys SET paused_at = now() WHERE id = $1', [keyIds[0]]);
+    await q('UPDATE pm.api_keys SET revoked_at = now() WHERE id = $1', [keyIds[1]]);
+    await q('UPDATE pm.team_members SET runtime_hosted = false WHERE id = $1', [beatIds[2]]);
+    await q("UPDATE pm.api_keys SET scopes = '{}' WHERE id = $1", [keyIds[3]]);
+    const denied = await batch(rows.map((r) => ({ ...r, working: false, turn_started_at: undefined })));
+    check('health: paused, revoked, unbound and downscoped keys can no longer beat',
+      denied.status === 200 && denied.body?.data?.accepted_beats?.length === 0 &&
+      (await q('SELECT * FROM pm.agent_health WHERE member_id = ANY($1) AND turn_running', [beatIds])).length === 4);
+    delete process.env.APP_ENCRYPTION_KEY;
 
     // ── Assistants off ──────────────────────────────────────────────────
     await q('UPDATE pm.business_settings SET assistants_enabled = false');

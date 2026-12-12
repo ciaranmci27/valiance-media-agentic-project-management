@@ -17,7 +17,7 @@ import { APP_CHAT_PROVIDER } from './app-chat';
 import { chatClaim, chatRuntimePending, CONVERSATION_MESSAGES_DEFAULT, CONVERSATION_MESSAGES_MAX, getChatConversation, heldError } from './claims';
 import { loadConnection } from './connections';
 import {
-  dropStreamDraftFor, editStreamDraft, loadOwn, markMessageHandled, recordChatReply, recordStreamDraft, removeStreamDraft, requireCaller, sendStreamDraft,
+  dispatchRequest, dropStreamDraftFor, editStreamDraft, loadOwn, markMessageHandled, recordChatReply, recordStreamDraft, removeStreamDraft, requireCaller, sendStreamDraft,
   streamDraftOf, streamTarget,
   type ChatCaller, type StreamTarget,
 } from './messages';
@@ -307,6 +307,8 @@ export const chatStartSchema = z.object({
   lease_minutes: z.number().int().min(1).max(MAX_LEASE_MINUTES).optional(),
   /** How many of the conversation's newest messages to answer with (default 50, at most 200). */
   history_limit: z.number().int().min(1).max(CONVERSATION_MESSAGES_MAX).optional(),
+  /** A feed wake asks for the request as well, only when first in its conversation. */
+  dispatch: z.boolean().optional(),
   /** The ways this runtime can stream besides the app's own: "edit" (a chat app's message edited as it writes). Unknown ones are ignored. */
   stream_modes: z.array(z.string().min(1).max(32)).max(8).optional(),
 }).strict();
@@ -350,6 +352,7 @@ export async function startChatMessage(service: SupabaseClient, caller: ChatStar
   if (message.is_request === false) {
     throw new ApiError(409, 'CONFLICT', 'This message is context from a channel you listen to, not a request: it is never answered', { reason: 'not_a_request' });
   }
+  const request = input.dispatch ? await dispatchRequest(service, message) : null;
   const { data, error } = await service.rpc('chat_start', {
     p_message: messageId, p_agent: agentId, p_instance: input.instance, p_lease_minutes: input.lease_minutes ?? 30,
   });
@@ -435,13 +438,16 @@ export async function startChatMessage(service: SupabaseClient, caller: ChatStar
     requestBody: { instance: input.instance, lease_minutes: input.lease_minutes ?? 30, ...(input.stream_modes ? { stream_modes: input.stream_modes } : {}) },
     afterSnapshot: { stream: refusal === null, stream_reason: refusal, ...(target ? { stream_mode: 'edit' } : {}) }, statusCode: 200,
   });
+  const lease = { agent_id: agentId, instance_id: input.instance, claimed_at: claim.claimed_at ?? null, expires_at: claim.expires_at };
+  const status = String(claim.status ?? message.status);
   return {
     claimed: true as const,
+    ...(request ? { message: { ...request, chat_conversation_id: conversationId, claim: lease, status } } : {}),
     renewed: claim.outcome === 'renewed',
     attempt: attemptOf(claim.claimed_at),
     instance: input.instance,
-    claim: { agent_id: agentId, instance_id: input.instance, claimed_at: claim.claimed_at ?? null, expires_at: claim.expires_at },
-    status: String(claim.status ?? message.status),
+    claim: lease,
+    status,
     conversation,
     act_for: actFor,
     ...(actForError ? { act_for_error: actForError } : {}),

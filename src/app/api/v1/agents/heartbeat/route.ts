@@ -1,3 +1,4 @@
+import { heartbeatReceipt } from '@/lib/api/heartbeat-batch';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { agentHeartbeatSchema, type AgentHeartbeat } from '@/lib/schemas';
@@ -39,7 +40,7 @@ import { keyMadeByAiServer, missingRuntimeSchema } from '@/lib/api/ai-server';
  * reports only itself (another member_id is refused); agents.manage stays
  * the publisher's, on /api/v1/agents/health.
  */
-export const POST = withApi<AgentHeartbeat>(async ({ supabase, body, access, teamMemberId, apiKeyId }) => {
+export const POST = withApi<AgentHeartbeat>(async ({ supabase, body, access, teamMemberId, apiKeyId, headers }) => {
   requireAgentsEnabled(access);
   if (body.member_id && body.member_id !== teamMemberId) {
     throw forbidden('An agent reports only its own heartbeat', {
@@ -116,7 +117,9 @@ export const POST = withApi<AgentHeartbeat>(async ({ supabase, body, access, tea
     .single();
   if (error) throw error;
 
+  const receipt = keyedByAiServer && !body.instance_id ? heartbeatReceipt(teamMemberId, apiKeyId, headers) : null;
   return success({
+    ...(receipt ? { batch_receipt: receipt } : {}),
     member_id: data.member_id,
     working: data.turn_running,
     turn_started_at: data.turn_started_at,
