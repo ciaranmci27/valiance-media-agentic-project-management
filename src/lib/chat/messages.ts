@@ -49,6 +49,8 @@ const APP_COLUMNS = `${MESSAGE_COLUMNS}, app_context`;
 const QUOTE_COLUMNS = `${APP_COLUMNS}, quotes`;
 /** With the streamed reply's draft (20261212300000). */
 const STREAM_COLUMNS = `${QUOTE_COLUMNS}, stream_draft`;
+/** With what its voice notes said (20261212600000). */
+const TRANSCRIPT_COLUMNS = `${STREAM_COLUMNS}, transcript`;
 /** Earlier messages in the conversation the webhook and the poll carry. */
 export const THREAD_CONTEXT = 10;
 
@@ -68,7 +70,8 @@ const missingColumn = (error: { code?: string } | null | undefined) => !!error &
  * message then reads as a request).
  */
 async function selectMessages(build: (columns: string) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>): Promise<Row[]> {
-  let { data, error } = await build(STREAM_COLUMNS);
+  let { data, error } = await build(TRANSCRIPT_COLUMNS);
+  if (missingColumn(error)) ({ data, error } = await build(STREAM_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(QUOTE_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(APP_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(MESSAGE_COLUMNS));
@@ -212,6 +215,8 @@ function present(row: Row, found: Lookups): AssistantChatMessage {
     channel: channelInfo(row, kind, found.channels),
     act_for: actForOf(row, kind, found.identities, connection?.provider),
     attachments: attachmentViews(row),
+    // What its voice notes said, as the agent's runtime heard them (null when none, or before the update).
+    transcript: typeof row.transcript === 'string' ? row.transcript : null,
     // On an inbound message, reply_to_id names the started message it answers.
     in_reply_to: row.direction === 'inbound' ? row.reply_to_id ?? null : null,
     chat_conversation_id: row.chat_conversation_id ?? null,
@@ -270,7 +275,7 @@ async function withConversations(service: SupabaseClient, rows: Row[]): Promise<
   }
 }
 
-type ThreadItem = { id: string; direction: string; text: string; created_at: string; is_request?: boolean };
+type ThreadItem = { id: string; direction: string; text: string; transcript: string | null; created_at: string; is_request?: boolean };
 
 /**
  * The conversation before a message, oldest first, for context. A personal
@@ -291,7 +296,8 @@ async function threadBefore(service: SupabaseClient, message: Row, kind: ChatCon
   // A DM is one person's: their current topic decides what came before (a company channel is everyone's, so it never resets).
   const direct = kind === 'personal' || message.is_direct === true;
   const topic = await topicContext(service, {
-    memberId: direct ? message.member_id : null, agentId: message.agent_id, rows: rows.filter(keep), columns: QUOTE_COLUMNS, keep, answering: { id: message.id, created_at: message.created_at },
+    // Earlier messages carried from before a new topic: read with their transcripts once the database has them (the message itself was read so).
+    memberId: direct ? message.member_id : null, agentId: message.agent_id, rows: rows.filter(keep), columns: 'transcript' in message ? `${QUOTE_COLUMNS}, transcript` : QUOTE_COLUMNS, keep, answering: { id: message.id, created_at: message.created_at },
     scoped: (query) => {
       let narrowed = query.eq('connection_id', message.connection_id).eq('conversation_id', message.conversation_id);
       narrowed = message.thread_id ? narrowed.eq('thread_id', message.thread_id) : narrowed.is('thread_id', null);
@@ -300,7 +306,10 @@ async function threadBefore(service: SupabaseClient, message: Row, kind: ChatCon
   });
   return [...topic.rows.slice(0, THREAD_CONTEXT), ...topic.carried].filter((row) => row.id !== message.id && Date.parse(row.created_at) <= Date.parse(message.created_at))
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || String(a.id).localeCompare(String(b.id)))
-    .map((row) => ({ id: row.id, direction: row.direction, text: composeQuotedText(row), created_at: row.created_at, ...(kind === 'company' ? { is_request: row.is_request !== false } : {}) }));
+    .map((row) => ({
+      id: row.id, direction: row.direction, text: composeQuotedText(row), transcript: typeof row.transcript === 'string' ? row.transcript : null,
+      created_at: row.created_at, ...(kind === 'company' ? { is_request: row.is_request !== false } : {}),
+    }));
 }
 
 /**

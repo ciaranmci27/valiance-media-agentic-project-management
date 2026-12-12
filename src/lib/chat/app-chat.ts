@@ -289,6 +289,8 @@ export interface AppChatMessageView {
   client_id: string | null;
   /** Files with the message: kind, name, mime_type, size and url (a signed link for an hour, or the person's file route). */
   attachments: AppChatFileView[];
+  /** Your message's voice notes and audio files as the agent heard them; null when none. Left out by an older server. */
+  transcript?: string | null;
   /** An agent's saved answer (live chat): the steps it took, newest 30, and how long it worked; null when not stored. Left out on a database without them. */
   steps?: ChatStep[] | null;
   worked_ms?: number | null;

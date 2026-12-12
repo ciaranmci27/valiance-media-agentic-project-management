@@ -29,6 +29,8 @@ function sameMessage(a: AppChatMessageView, b: AppChatMessageView): boolean {
   if (a.id !== b.id || a.text !== b.text || a.status !== b.status || a.hold !== b.hold || a.at !== b.at || a.reply_to !== b.reply_to) return false;
   if ((a.quotes?.length ?? 0) !== (b.quotes?.length ?? 0) || (a.refs?.length ?? 0) !== (b.refs?.length ?? 0)) return false;
   if ((a.link?.path ?? null) !== (b.link?.path ?? null)) return false;
+  // A voice note's transcript arrives after the note itself.
+  if ((a.transcript ?? null) !== (b.transcript ?? null)) return false;
   const files = (m: AppChatMessageView) => (m.attachments ?? []).map((f) => `${f.name}:${f.size}`).join('|');
   return files(a) === files(b);
 }

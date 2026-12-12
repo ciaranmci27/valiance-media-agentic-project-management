@@ -126,7 +126,7 @@ const LEAN_ROLES: Array<{ profile: string; template?: string; extraScopes?: stri
     needs: ['get_my_status', 'heartbeat', 'start_run', 'update_run', 'finish_run', 'log_activity', 'request_approval', 'ask_human'] },
 ];
 const RUNTIME_PLUMBING = ['list_chat_messages', 'get_chat_message', 'reply_in_chat', 'send_chat_message', 'mark_chat_handled', 'claim_chat_message', 'start_chat_message', 'post_chat_progress',
-  'finish_chat_message', 'extend_chat_message_claim', 'release_chat_message', 'get_chat_conversation', 'claim_chat_conversation', 'extend_chat_conversation_claim',
+  'finish_chat_message', 'save_chat_transcript', 'extend_chat_message_claim', 'release_chat_message', 'get_chat_conversation', 'claim_chat_conversation', 'extend_chat_conversation_claim',
   'release_chat_conversation', 'send_chat_typing', 'get_events', 'heartbeat'];
 /** What the runtime does itself: no lean profile lists these (reading and answering chat stay with the assistant, heartbeat with the bookkeeper). */
 const NEVER_LEAN = RUNTIME_PLUMBING.filter((name) => !['list_chat_messages', 'get_chat_message', 'reply_in_chat', 'send_chat_message', 'heartbeat'].includes(name));

@@ -198,6 +198,9 @@ export const CONVERSATION_MESSAGES_MAX = 200;
 
 const CONVERSATION_COLUMNS = 'id, connection_id, conversation_id, thread_key, holder_agent_id, holder_instance, claimed_at, claim_expires_at, summary, summary_updated_at, summary_by, created_at, last_message_at';
 const ROW_COLUMNS = 'id, direction, status, conversation_id, thread_id, external_message_id, member_id, agent_id, is_request, is_direct, text, created_at, attachments, reply_to_id, chat_conversation_id, claim_instance, claimed_at, claim_expires_at, dedupe_key';
+/** With what its voice notes said (20261212600000). */
+const TRANSCRIPT_ROW_COLUMNS = `${ROW_COLUMNS}, transcript`;
+const missingColumn = (error: { code?: string } | null | undefined) => !!error && (error.code === '42703' || error.code === 'PGRST204');
 
 /**
  * One conversation for an agent that has a message routed to it there: its
@@ -222,11 +225,15 @@ export async function getChatConversation(service: SupabaseClient, agentId: stri
   const { data: connection, error: connectionError } = await service.from('chat_connections').select('id, provider, kind').eq('id', c.connection_id).maybeSingle();
   if (connectionError) throw connectionError;
   const company = (connection as Row | null)?.kind === 'company';
-  const { data: rows, error: rowsError } = await service.from('chat_messages').select(ROW_COLUMNS)
+  const recent = (columns: string) => service.from('chat_messages').select(columns)
     .eq('connection_id', c.connection_id).eq('conversation_id', c.conversation_id)
     .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(CONVERSATION_MESSAGES_MAX * 3);
+  // With transcripts once the database has them.
+  let columns = TRANSCRIPT_ROW_COLUMNS;
+  let { data: rows, error: rowsError } = await recent(columns);
+  if (missingColumn(rowsError)) ({ data: rows, error: rowsError } = await recent(columns = ROW_COLUMNS));
   if (rowsError) throw rowsError;
-  const all = (rows ?? []) as Row[];
+  const all = (rows ?? []) as unknown as Row[];
   const direct = all.some((row) => row.direction === 'inbound' && row.is_direct === true);
   const inThread = (row: Row) => (row.chat_conversation_id ? row.chat_conversation_id === id
     : threadKeyOf({ ...row, is_direct: row.is_direct ?? (direct ? true : null) }, company) === c.thread_key);
@@ -235,7 +242,7 @@ export async function getChatConversation(service: SupabaseClient, agentId: stri
   const inScope = all.filter((row) => inThread(row) && visible(row));
   const person = company && !direct ? null : (inScope.find((row) => row.direction === 'inbound' && row.member_id)?.member_id as string | undefined) ?? null;
   const topic = await topicContext(service, {
-    memberId: person, agentId, rows: inScope, columns: ROW_COLUMNS, keep: (row) => inThread(row) && visible(row),
+    memberId: person, agentId, rows: inScope, columns, keep: (row) => inThread(row) && visible(row),
     scoped: (query) => {
       const narrowed = query.eq('connection_id', c.connection_id).eq('conversation_id', c.conversation_id);
       return company ? narrowed.eq('agent_id', agentId) : narrowed;
@@ -276,6 +283,8 @@ export async function getChatConversation(service: SupabaseClient, agentId: stri
       is_request: row.direction === 'inbound' ? row.is_request !== false : undefined,
       in_reply_to: row.reply_to_id ?? null,
       attachments: row.direction === 'inbound' ? attachmentViews(row) : [],
+      // What its voice notes said, as the agent's runtime heard them (null when none).
+      transcript: typeof row.transcript === 'string' ? row.transcript as string : null,
       claim: row.direction === 'inbound' ? messageLease(row) : null,
     })),
   };

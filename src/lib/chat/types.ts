@@ -416,6 +416,8 @@ export interface AssistantChatMessage {
   act_for: ChatActFor | null;
   /** Files sent with it (photos, voice notes, documents), each fetched through its download path. Empty when none. */
   attachments: ChatAttachmentView[];
+  /** What its voice notes and audio files said, as kept with POST /api/v1/chat/messages/{id}/transcript. Null when none. */
+  transcript: string | null;
   /** The message an agent started (POST /api/v1/chat/messages) that this one answers, or null. */
   in_reply_to: string | null;
   /** The conversation it belongs to (a DM, or a thread in a channel): claim it whole, or read it with GET /api/v1/chat/conversations/{id}. Null before the database update. */

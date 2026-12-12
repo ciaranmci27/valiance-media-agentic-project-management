@@ -171,7 +171,7 @@ Who it may reach:
 
 People can send the bot photos, voice notes, audio, video and documents (Telegram, Slack and Discord). The message lists them as `attachments` (`index`, `kind`, `name`, `mime_type`, `size`, `duration_seconds`, `download`); `chat.message` says `has_attachments` and `attachment_count`. A file with no words is still a request. A caption is the message's text.
 
-The app stores only the provider's reference, never the bytes. The agent fetches a file with `GET /api/v1/chat/messages/{id}/attachments/{n}` and its own key; the app gets it from the provider and streams it through, so the bot token and the provider's address never leave the server. Only the agent the message was routed to can fetch it. Files over 20 MB are refused (`413 attachment_too_large`). Slack needs the `files:read` bot scope for this. Chat retention forgets file references with the text.
+The app stores only the provider's reference, never the bytes. The agent fetches a file with `GET /api/v1/chat/messages/{id}/attachments/{n}` and its own key; the app gets it from the provider and streams it through, so the bot token and the provider's address never leave the server. Only the agent the message was routed to can fetch it. Files over 20 MB are refused (`413 attachment_too_large`). Slack needs the `files:read` bot scope for this. Chat retention forgets file references with the text, and a voice note's transcript (kept with `POST /api/v1/chat/messages/{id}/transcript`) with it.
 
 ## When the agent will not answer
 

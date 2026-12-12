@@ -103,7 +103,10 @@ function pureChecks() {
       && changed[0].after.trim() === "UPDATE pm.chat_messages SET text = '', quotes = NULL WHERE id IN ("
       && changed[1].after.trim() === "WHERE (m.text <> '' OR m.quotes IS NOT NULL) AND m.created_at < v_cutoff", changed);
     const schema = readFileSync(join(__dirname, '..', 'supabase', 'schema.sql'), 'utf8');
-    check('retention: schema.sql ends with the same definition', retentionBody(schema) === now);
+    // A later migration that redefines it again (20261212600000_chat_transcripts.sql) is the one schema.sql ends with.
+    const newest = readdirSync(MIGRATIONS).filter((file) => file.endsWith('.sql')).sort()
+      .map((file) => retentionBody(readFileSync(join(MIGRATIONS, file), 'utf8'))).filter((body): body is string => !!body).pop();
+    check('retention: schema.sql ends with the newest migration\'s definition', retentionBody(schema) === newest);
   });
 }
 

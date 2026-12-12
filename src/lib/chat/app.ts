@@ -103,10 +103,27 @@ async function hasLiveColumns(service: SupabaseClient): Promise<boolean> {
   return liveColumns.ok;
 }
 
-/** The columns a message is read with: with quotes, steps, worked_ms and stop_requested_at once the database has them. */
+/** Whether chat_messages has transcript (20261212600000, voice note transcripts): checked as quotes are. */
+let transcriptColumn: { ok: boolean; at: number } | null = null;
+async function hasTranscript(service: SupabaseClient): Promise<boolean> {
+  if (transcriptColumn && (transcriptColumn.ok || Date.now() - transcriptColumn.at < 60_000)) return transcriptColumn.ok;
+  const { error } = await service.from('chat_messages').select('transcript').limit(1);
+  if (error && !missingColumn(error)) fail(error);
+  transcriptColumn = { ok: !error, at: Date.now() };
+  return transcriptColumn.ok;
+}
+
+/** For tests: check the database's chat columns again on the next read. */
+export function resetAppChatColumnChecks(): void {
+  quotesColumn = null;
+  liveColumns = null;
+  transcriptColumn = null;
+}
+
+/** The columns a message is read with: with quotes, steps, worked_ms, stop_requested_at and transcript once the database has them. */
 const rowColumns = async (service: SupabaseClient) => {
-  const [quotes, live] = await Promise.all([hasQuotes(service), hasLiveColumns(service)]);
-  return `${ROW_COLUMNS}${quotes ? ', quotes' : ''}${live ? ', steps, worked_ms, stop_requested_at' : ''}`;
+  const [quotes, live, transcript] = await Promise.all([hasQuotes(service), hasLiveColumns(service), hasTranscript(service)]);
+  return `${ROW_COLUMNS}${quotes ? ', quotes' : ''}${live ? ', steps, worked_ms, stop_requested_at' : ''}${transcript ? ', transcript' : ''}`;
 };
 
 function fail(error: { code?: string; message?: string } | null | undefined): never {
@@ -507,6 +524,8 @@ function presentMessage(row: Row, connections: Map<string, { provider: string; k
     reply_to: !mine ? row.reply_to_id ?? null : null,
     client_id: clientId,
     attachments: appChatFileViews(row),
+    // What your voice notes said, as the agent heard them (null when none, or before the update).
+    transcript: typeof row.transcript === 'string' ? row.transcript : null,
     // An agent's saved answer: the steps it took, how long it worked and whether the person stopped it part way (live chat), once the database has them.
     ...(!mine && row.steps !== undefined ? { steps: Array.isArray(row.steps) ? row.steps as ChatStep[] : null, worked_ms: typeof row.worked_ms === 'number' ? row.worked_ms : null, stopped: !!row.stop_requested_at } : {}),
   };

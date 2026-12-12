@@ -96,6 +96,7 @@ import * as chatMessageReply from '@/app/api/v1/chat/messages/[id]/reply/route';
 import * as chatMessageStart from '@/app/api/v1/chat/messages/[id]/start/route';
 import * as chatMessageProgress from '@/app/api/v1/chat/messages/[id]/progress/route';
 import * as chatMessageFinish from '@/app/api/v1/chat/messages/[id]/finish/route';
+import * as chatMessageTranscript from '@/app/api/v1/chat/messages/[id]/transcript/route';
 import * as chatMessageHandled from '@/app/api/v1/chat/messages/[id]/handled/route';
 // Agent runtime: chat leases, conversations, host keys.
 import * as chatMessageClaim from '@/app/api/v1/chat/messages/[id]/claim/route';
@@ -271,6 +272,8 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/chat/messages/{id}/start': chatMessageStart,
   '/api/v1/chat/messages/{id}/progress': chatMessageProgress,
   '/api/v1/chat/messages/{id}/finish': chatMessageFinish,
+  // Voice note transcripts, kept with the message.
+  '/api/v1/chat/messages/{id}/transcript': chatMessageTranscript,
   '/api/v1/chat/conversations/{id}': chatConversation,
   '/api/v1/chat/conversations/{id}/claim': chatConversationClaim,
   '/api/v1/chat/conversations/{id}/extend': chatConversationExtend,

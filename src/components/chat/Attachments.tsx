@@ -1,7 +1,7 @@
 'use client';
 
-import { forwardRef, useRef, useState } from 'react';
-import { Download, Upload, X } from 'lucide-react';
+import { forwardRef, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Download, Upload, X } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { invalidateTables } from '@/lib/query-cache';
 import { APP_CHAT_TABLES } from '@/lib/reads';
@@ -18,7 +18,8 @@ import { addChatFiles, removeChatFile, retryChatFile, useChatTray, type TrayFile
  * the message box (each uploading as it is added, with Remove, and Retry
  * when it failed), and a message's files in the thread (photos as a grid
  * that opens the preview with previous and next, other files one row each,
- * downloaded with their name). The upload queue is lib/chat/app-files-client.ts.
+ * downloaded with their name), and under a voice note what the agent heard
+ * (its transcript). The upload queue is lib/chat/app-files-client.ts.
  */
 
 const MAX_MB = APP_CHAT_FILE_MAX_BYTES / (1024 * 1024);
@@ -274,5 +275,37 @@ function FileRow({ file, href }: { file: AppChatFileView; href: string | null })
     <a href={href} download={name} aria-label={`Download ${name}`} className={`${shape} transition-colors hover:bg-white/[0.07] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}>
       {body}
     </a>
+  );
+}
+
+/**
+ * What a message's voice notes said, as the agent heard them, under the
+ * voice note: quiet secondary words with a small Transcript label, folded to
+ * four lines with Show more when longer.
+ */
+export function MessageTranscript({ transcript, mine }: { transcript: string; mine: boolean }) {
+  const words = useRef<HTMLParagraphElement>(null);
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = words.current;
+    if (el && !open) setCut(el.scrollHeight > el.clientHeight + 1);
+  }, [open, transcript]);
+  return (
+    <div className={`flex w-[min(100%,320px)] flex-col gap-0.5 px-1 ${mine ? 'self-end' : 'self-start'}`}>
+      <span className="text-[11px] text-zinc-500">Transcript</span>
+      <p ref={words} className={`whitespace-pre-wrap break-words text-xs leading-relaxed text-zinc-400 ${open ? '' : 'line-clamp-4'}`}>{transcript}</p>
+      {(cut || open) && (
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+          className="inline-flex items-center gap-1 self-start rounded px-1 text-xs font-medium text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        >
+          {open ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+          {open ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </div>
   );
 }

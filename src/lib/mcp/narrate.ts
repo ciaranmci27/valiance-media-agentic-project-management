@@ -48,6 +48,7 @@ export const SILENT_WRITE_TOOLS: Readonly<Record<string, string>> = {
   start_chat_message: 'chat bookkeeping',
   post_chat_progress: 'chat progress',
   finish_chat_message: 'chat bookkeeping',
+  save_chat_transcript: 'chat bookkeeping',
   extend_chat_message_claim: 'a lease renewal',
   release_chat_message: 'chat bookkeeping',
   claim_chat_conversation: 'chat bookkeeping',

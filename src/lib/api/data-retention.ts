@@ -77,11 +77,12 @@ export async function retentionPreview(db: SupabaseClient, periods: Partial<Reco
           : key === 'agent_run_retention_days'
             ? db.from('agent_runs').select('id', head).neq('status', 'running').lt('finished_at', before)
             : key === 'chat_retention_days'
-              // The job blanks a message's text and its quotes (20261206500000_chat_quotes.sql).
-              ? db.from('chat_messages').select('id', head).or('text.neq.,quotes.not.is.null').lt('created_at', before)
+              // The job blanks a message's text, its quotes and its transcript (20261212600000_chat_transcripts.sql).
+              ? db.from('chat_messages').select('id', head).or('text.neq.,quotes.not.is.null,transcript.not.is.null').lt('created_at', before)
               : db.from('api_audit_log').select('id', head).lt('timestamp', before);
     let { count: rows, error } = await query;
-    // A database without quotes yet: the job blanks text only there.
+    // A database without transcripts yet: the job blanks text and quotes there; without quotes, text only.
+    if (error && key === 'chat_retention_days') ({ count: rows, error } = await db.from('chat_messages').select('id', head).or('text.neq.,quotes.not.is.null').lt('created_at', before));
     if (error && key === 'chat_retention_days') ({ count: rows, error } = await db.from('chat_messages').select('id', head).neq('text', '').lt('created_at', before));
     return error ? null : rows ?? 0;
   };

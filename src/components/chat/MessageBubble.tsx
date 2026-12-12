@@ -17,7 +17,7 @@ import { QuestionCard } from '@/components/questions/QuestionCard';
 import { openTask } from '@/lib/panels';
 import { ChatMarkdown, copyText } from './ChatMarkdown';
 import { ActionSheet, HoverActions, messageActions, useActionSheet, useLongPress, type MessageAction } from './MessageActions';
-import { MessageFiles } from './Attachments';
+import { MessageFiles, MessageTranscript } from './Attachments';
 import { MessageQuotes } from './MessageQuotes';
 import { QuoteReaderSheet } from './QuoteReaderSheet';
 import { RefCard } from './RefCard';
@@ -256,6 +256,7 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
       {!mine && message.steps && message.steps.length > 0 && <StepsFold steps={message.steps} workedMs={message.worked_ms} stopped={message.stopped} />}
       {!mine && message.stopped && !message.steps?.length && <span className="text-xs text-zinc-500">Stopped</span>}
       <MessageFiles messageId={message.delivery ? null : message.id} files={message.attachments} mine={mine} />
+      {message.transcript && <MessageTranscript transcript={message.transcript} mine={mine} />}
       {(message.text || quotes.length > 0 || !message.attachments.length) && (
         <div
           data-bubble=""

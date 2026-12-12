@@ -80,7 +80,7 @@ tag(1, 'report what it is doing', 'POST /agent-activities', 'POST /agents/heartb
 tag(1, 'back up the AI server', 'POST /ai-server/backups', 'POST /ai-server/backups/{id}/complete');
 tag(1, 'record its own run', 'POST /agents/runs', 'PATCH /agents/runs/{id}', 'POST /agents/runs/{id}/finish');
 tag(1, 'ask a question', 'POST /questions', 'POST /approvals', 'POST /questions/{id}/answer', 'POST /questions/{id}/cancel');
-tag(1, 'handle a chat message', 'POST /chat/messages/{id}/start', 'POST /chat/messages/{id}/progress', 'POST /chat/messages/{id}/stop', 'POST /chat/messages/{id}/claim', 'POST /chat/messages/{id}/extend', 'POST /chat/messages/{id}/release', 'POST /chat/messages/{id}/handled',
+tag(1, 'handle a chat message', 'POST /chat/messages/{id}/start', 'POST /chat/messages/{id}/progress', 'POST /chat/messages/{id}/transcript', 'POST /chat/messages/{id}/stop', 'POST /chat/messages/{id}/claim', 'POST /chat/messages/{id}/extend', 'POST /chat/messages/{id}/release', 'POST /chat/messages/{id}/handled',
   'POST /chat/conversations/{id}/claim', 'POST /chat/conversations/{id}/extend', 'POST /chat/conversations/{id}/release', 'POST /chat/conversations/{id}/typing',
   'POST /assistant/messages/{id}/handled', 'POST /chat/app/conversations/{id}/read', 'POST /chat/app/conversations/{id}/topics');
 // Minting a pass to act for the person who just wrote to it (and dropping it) is how an agent answers

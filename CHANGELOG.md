@@ -9,6 +9,17 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.125 (2026-12-12)
+
+### Added
+
+- A voice note keeps its transcript: the agent saves it with `POST /api/v1/chat/messages/{id}/transcript` (MCP `save_chat_transcript`) while it holds the message, every chat read carries `transcript`, the conversation history brings it back on the next message, and the app shows it under the voice note. Chat retention clears it with the text.
+- Agent runtime: voice notes are transcribed with voice activity detection (no invented words on silence) and a hint of the names in the agent's context, at most two at once (`VOICE_MAX_CONCURRENT`) with set CPU threads (`VOICE_CPU_THREADS`), inside one 3 minute budget that counts downloads. A voice note that could not be heard, sent without text, gets a fixed reply asking to send it again (or a shorter one) or type it.
+
+### Database
+
+- `20261212600000_chat_transcripts.sql`
+
 ## 2.0.124 (2026-12-11)
 
 ### Added
