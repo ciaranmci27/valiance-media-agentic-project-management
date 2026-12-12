@@ -102,6 +102,10 @@ function pureRules() {
   const noInbox = setupProgress(EMPTY_SETUP, { ...facts, inboxAvailable: false });
   check('rules: without the Inbox the inbox step is left out', noInbox.total === 4 && !noInbox.steps.some((step) => step.key === 'inbox'), noInbox);
   let stored = applySetupChange(EMPTY_SETUP, { step: 'meet', state: 'done' });
+  // The inbox is connected before the switches, so Sort my inbox can be turned on there.
+  const afterMeet = setupProgress(stored, facts);
+  check('rules: Your inbox comes right after Meet it, before What it may do', afterMeet.next === 'inbox'
+    && afterMeet.steps.map((step) => step.key).join(',') === 'meet,inbox,may_do,chat,try', afterMeet);
   stored = applySetupChange(stored, { step: 'may_do', state: 'done' });
   stored = applySetupChange(stored, { step: 'inbox', state: 'skipped' });
   const half = setupProgress(readSetup(JSON.parse(JSON.stringify(stored))), facts);

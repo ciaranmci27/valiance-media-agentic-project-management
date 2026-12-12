@@ -11,14 +11,15 @@ import type { AssistantSwitches } from '@/lib/assistant';
  *
  * The steps, one thing per screen (DESIGN.md Rule 18):
  * - meet: its name and what it is, and how it differs from company AI;
- * - may_do: what it may do for you (the five switches, plain words);
  * - inbox: connect your own inbox (optional: skip it, or it is done once you
- *   have one; left out when the workspace has no Inbox);
+ *   have one; left out when the workspace has no Inbox). It comes before
+ *   may_do, so Sort my inbox can be turned on there;
+ * - may_do: what it may do for you (the five switches, plain words);
  * - chat: where you talk to it: the app always, and a chat app if linked;
  * - try: three example requests that open the chat with the words filled in.
  */
 
-export const SETUP_STEPS = ['meet', 'may_do', 'inbox', 'chat', 'try'] as const;
+export const SETUP_STEPS = ['meet', 'inbox', 'may_do', 'chat', 'try'] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 export type SetupStepState = 'done' | 'skipped';
 

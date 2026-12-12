@@ -51,7 +51,7 @@ export const ASSISTANTS_ENDPOINTS: EndpointDoc[] = [
       { name: 'avatar_tone', type: 'number|null', required: false, description: '1 to 8' },
       { name: 'switches', type: 'object', required: false, description: 'sort_inbox, create_tasks, draft_replies, remind_me, remember: each true or false' },
       { name: 'paused', type: 'boolean', required: false, description: 'Pause or resume it' },
-      { name: 'setup', type: 'object', required: false, description: "The setup wizard's progress: { step: meet|may_do|inbox|chat|try, state: done|skipped|null } (only inbox and chat can be skipped; null clears it), or { reset: true } to start again. Read back as assistant.setup { steps, finished_at }" },
+      { name: 'setup', type: 'object', required: false, description: "The setup wizard's progress: { step: meet|inbox|may_do|chat|try, state: done|skipped|null } (only inbox and chat can be skipped; null clears it), or { reset: true } to start again. Read back as assistant.setup { steps, finished_at }" },
     ],
   },
   {

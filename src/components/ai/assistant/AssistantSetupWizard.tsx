@@ -28,8 +28,9 @@ type Assistant = NonNullable<MyAssistantView['assistant']>;
 
 /**
  * Setting up your own assistant, one thing per step, in the page body of AI >
- * Your assistant: meet it (its name), what it may do (the five switches),
- * your inbox (optional), where you talk to it, and three things to try. Each
+ * Your assistant: meet it (its name), your inbox (optional, first so Sort my
+ * inbox can be turned on next), what it may do (the five switches), where you
+ * talk to it, and three things to try. Each
  * step is saved as it is done (assistant_preferences.setup), so it resumes
  * where the person left it, on any device. Switches save at once, as on the
  * settings card.
@@ -134,7 +135,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
                       onChange={(value) => void flip(key, value)}
                       disabled={isDemo || noInbox}
                       label={SWITCH_WORDS[key].label}
-                      description={noInbox ? `${SWITCH_WORDS[key].help} Connect your inbox first.` : SWITCH_WORDS[key].help}
+                      description={noInbox ? `${SWITCH_WORDS[key].help} Connect your inbox to turn this on: one step back, or later in Settings > Email.` : SWITCH_WORDS[key].help}
                     />
                   </li>
                 );
