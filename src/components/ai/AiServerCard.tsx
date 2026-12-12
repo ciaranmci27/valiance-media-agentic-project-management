@@ -28,7 +28,7 @@ import type { ApiKey } from '@/lib/types';
 import { AgentServerDialog } from './AgentServerDialog';
 import { aiServerHealth, AiServerSetup } from './AiServerSetup';
 import { aiServerReadFor } from '@/lib/reads';
-import { AI_SERVER_DOCS_URL, aiServerDownSince, backupAlert, backupLine } from '@/lib/ai-server';
+import { AI_SERVER_DOCS_URL, aiServerDownSince, backupAlert, backupLine, modelHoldLine } from '@/lib/ai-server';
 import { HostAgentsModal } from './HostAgentsModal';
 
 /**
@@ -104,6 +104,9 @@ export function AiServerCard() {
   const backupWords = backupLine(server.data?.backup);
   const backupLate = aiServerDownSince(server.data) ? null : backupAlert(server.data?.backup);
   const docsUrl = server.data?.backup.state === 'off' ? `${AI_SERVER_DOCS_URL}#backups` : AI_SERVER_DOCS_URL;
+  // A newer model it holds back from: one more line under the Runtime line.
+  const holdLine = modelHoldLine(server.data?.heartbeat?.model_hold);
+  const runtimeLine = backupWords ? `${health.line} ${backupWords}` : health.line;
 
   // Fixed when the dialog opens, so its title and key name stay put once the new key lists.
   const [settingUp, setSettingUp] = useState<{ title: string; keyName: string } | null>(null);
@@ -194,7 +197,7 @@ export function AiServerCard() {
               <AiServerSetup key={wizard?.secret ?? 'setup'} view={server.data ?? null} reload={server.reload} startAt={wizard?.startAt ?? 0} initialSecret={wizard?.secret} onHostKey={setUp}
                 onDone={() => { setWizard(null); server.reload(); }} />
             ) : server.data ? (
-              <AiServerLine headingId="ai-server-runtime" title="Runtime" status={health.status} line={backupWords ? `${health.line} ${backupWords}` : health.line}
+              <AiServerLine headingId="ai-server-runtime" title="Runtime" status={health.status} line={holdLine ? <>{runtimeLine}<span className="mt-0.5 block">{holdLine}</span></> : runtimeLine}
                 action={isDemoMode ? undefined : <>
                   <a href={docsUrl} target="_blank" rel="noreferrer" className="rounded text-xs font-medium text-zinc-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">How it works</a>
                   <Button size="sm" variant="secondary" onClick={() => setWizard({ startAt: health.status === 'connected' ? 0 : 4 })}>{health.status === 'connected' ? 'Set up again' : 'Check'}</Button>

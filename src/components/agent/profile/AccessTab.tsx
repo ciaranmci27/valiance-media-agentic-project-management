@@ -15,6 +15,7 @@ import {
 } from '@/lib/agent-access-ui';
 import { groupTargetLabel } from '@/lib/groups';
 import { workspaceApi, type AgentDetail } from '@/lib/agent-workspace';
+import { RUNTIME_MODEL_PATTERN } from '@/lib/ai-server';
 import type { AgentAccessView } from '@/lib/api/agent-hierarchy';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -25,6 +26,7 @@ import { Pill } from '@/components/ui/Pill';
 import { SaveBar } from '@/components/ui/SaveBar';
 import { Select } from '@/components/ui/inputs/Select';
 import { MultiSelect } from '@/components/ui/inputs/MultiSelect';
+import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { toast } from '@/components/ui/Toast';
@@ -108,11 +110,14 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
     return (
       <AccessLayout
         main={(
-          <Card title="Who it works for" icon={<Users />} id="access-person">
-            <p className="text-sm text-zinc-300">
-              {person.name || 'One person'}&apos;s personal assistant. Only they can use it, and it never joins the company&apos;s agent team.
-            </p>
-          </Card>
+          <>
+            <Card title="Who it works for" icon={<Users />} id="access-person">
+              <p className="text-sm text-zinc-300">
+                {person.name || 'One person'}&apos;s personal assistant. Only they can use it, and it never joins the company&apos;s agent team.
+              </p>
+            </Card>
+            <AssistantRunsOnCard agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />
+          </>
         )}
         side={(
           <>
@@ -143,7 +148,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
             </>
           )}
 
-          <WhereItRunsCard agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} canChange={!isDemoMode && viewer?.role === 'owner'}
+          <WhereItRunsCard agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
             liveKeys={(detail.keys ?? []).filter((key) => !key.revoked_at && !key.collected_by_ai_server).length}
             serverKeys={(detail.keys ?? []).filter((key) => !key.revoked_at && key.collected_by_ai_server).length} />
 
@@ -420,8 +425,10 @@ function WhoCanUseCard({ access }: { access: AgentAccessView }) {
  * onto the AI server with keys made by hand asks first: the runtime replaces the
  * newest one within a minute (collect, 409 key_exists, rotate with no overlap).
  */
-function WhereItRunsCard({ agentId, name, runtimeHosted, canChange, liveKeys, serverKeys }: {
+function WhereItRunsCard({ agentId, name, runtimeHosted, model, canChange, liveKeys, serverKeys }: {
   agentId: string; name: string; runtimeHosted: boolean; canChange: boolean;
+  /** Its own model on the AI server (runtime_model); null: it follows the AI server's. */
+  model: string | null;
   /** Its live keys made by hand: moving it on replaces the newest within a minute (the runtime rotates it), so that asks first. */
   liveKeys: number;
   /** Its live keys the AI server collected: moving it off revokes them, which cannot be undone. */
@@ -431,6 +438,8 @@ function WhereItRunsCard({ agentId, name, runtimeHosted, canChange, liveKeys, se
   const [changed, setChanged] = useState<boolean | null>(null);
   const [confirmOff, setConfirmOff] = useState(false);
   const [confirmOn, setConfirmOn] = useState(false);
+  // Its model: only for an agent the AI server runs.
+  const modelForm = useRuntimeModelForm(agentId, model, canChange);
   const save = async (next: boolean, undo = false) => {
     setBusy(true);
     try {
@@ -447,21 +456,27 @@ function WhereItRunsCard({ agentId, name, runtimeHosted, canChange, liveKeys, se
     ? `Your AI server runs ${name} and gets its key itself.`
     : `${name} is connected by hand: you gave its key to the program that runs it.`;
   return (
-    <Card title="Where it runs" icon={<Server />} id="access-runs-on">
-      {canChange ? (
-        <Toggle checked={runtimeHosted} onChange={(next) => (!next && serverKeys > 0 ? setConfirmOff(true) : next && liveKeys > 0 ? setConfirmOn(true) : void save(next))} disabled={busy} size="sm"
-          label={runtimeHosted ? 'Runs on your AI server' : 'Connected by hand'} description={line} />
-      ) : (
-        <>
-          <p className="text-sm text-zinc-200">{runtimeHosted ? 'Runs on your AI server' : 'Connected by hand'}</p>
-          <p className="mt-0.5 text-xs text-zinc-400">{line}</p>
-        </>
-      )}
-      {changed !== null && changed === runtimeHosted && (
-        <UndoLine className="mt-3" busy={busy} onUndo={() => void save(!changed, true)}>
-          {changed ? 'Moved to your AI server. It picks it up within a minute.' : 'Your AI server no longer runs it.'}
-        </UndoLine>
-      )}
+    <Card title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
+      <div className="space-y-4 pb-4 lg:pb-5">
+        <div>
+          {canChange ? (
+            <Toggle checked={runtimeHosted} onChange={(next) => (!next && serverKeys > 0 ? setConfirmOff(true) : next && liveKeys > 0 ? setConfirmOn(true) : void save(next))} disabled={busy} size="sm"
+              label={runtimeHosted ? 'Runs on your AI server' : 'Connected by hand'} description={line} />
+          ) : (
+            <>
+              <p className="text-sm text-zinc-200">{runtimeHosted ? 'Runs on your AI server' : 'Connected by hand'}</p>
+              <p className="mt-0.5 text-xs text-zinc-400">{line}</p>
+            </>
+          )}
+          {changed !== null && changed === runtimeHosted && (
+            <UndoLine className="mt-3" busy={busy} onUndo={() => void save(!changed, true)}>
+              {changed ? 'Moved to your AI server. It picks it up within a minute.' : 'Your AI server no longer runs it.'}
+            </UndoLine>
+          )}
+        </div>
+        {runtimeHosted && modelForm.field}
+      </div>
+      {runtimeHosted && modelForm.bar}
       <ConfirmDialog
         isOpen={confirmOn}
         onClose={() => setConfirmOn(false)}
@@ -481,4 +496,66 @@ function WhereItRunsCard({ agentId, name, runtimeHosted, canChange, liveKeys, se
       />
     </Card>
   );
+}
+
+/**
+ * Where an assistant runs: always on your AI server, with its own model
+ * there for a workspace Owner to set.
+ */
+function AssistantRunsOnCard({ agentId, name, model, canChange }: { agentId: string; name: string; model: string | null; canChange: boolean }) {
+  const modelForm = useRuntimeModelForm(agentId, model, canChange);
+  return (
+    <Card title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
+      <div className="space-y-4 pb-4 lg:pb-5">
+        <div>
+          <p className="text-sm text-zinc-200">Runs on your AI server</p>
+          <p className="mt-0.5 text-xs text-zinc-400">Your AI server runs {name} and gets its key itself.</p>
+        </div>
+        {modelForm.field}
+      </div>
+      {modelForm.bar}
+    </Card>
+  );
+}
+
+/**
+ * The model an agent runs on the AI server (runtime_model), for an agent the
+ * AI server runs: a workspace Owner types a model id, saved with the bar
+ * (PATCH /api/workspace/agents/{id}, the app's PATCH /api/v1/agents/{id});
+ * empty clears it, so it follows the AI server's model. Anyone else reads it.
+ */
+function useRuntimeModelForm(agentId: string, saved: string | null, canChange: boolean): { field: ReactNode; bar: ReactNode } {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // What this save stored, until the agent's page reads it back.
+  const [stored, setStored] = useState<{ base: string | null; value: string | null } | null>(null);
+  const current = stored && stored.base === saved ? stored.value : saved;
+  const value = draft ?? current ?? '';
+  const next = value.trim();
+  const dirty = draft !== null && next !== (current ?? '');
+  const invalid = next !== '' && !RUNTIME_MODEL_PATTERN.test(next);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { runtime_model: next || null } });
+      invalidateTables(['team_members']);
+      setStored({ base: saved, value: next || null });
+      setDraft(null);
+      toast('success', 'Saved');
+    } catch (error) {
+      toast('error', error instanceof Error ? error.message : 'Could not save its model');
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!canChange) {
+    return { field: <p className="text-xs text-zinc-400">{current ? `Model: ${current}` : "Model: follows the AI server's model"}</p>, bar: null };
+  }
+  return {
+    field: (
+      <TextInput label="Model" value={value} onChange={setDraft} placeholder="Follows the AI server's model" size="sm" maxLength={100} spellCheck={false}
+        description="Leave it empty to follow the AI server's model." error={invalid ? 'Use letters, digits and . _ : / - only' : undefined} />
+    ),
+    bar: <SaveBar dirty={dirty} saving={busy} disabled={invalid} onDiscard={() => setDraft(null)} onSave={() => void save()} placement="panel" message={invalid ? 'Check the model id' : 'Its model is not saved'} />,
+  };
 }

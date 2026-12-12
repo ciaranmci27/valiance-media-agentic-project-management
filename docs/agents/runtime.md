@@ -54,6 +54,7 @@ Each item:
 | `needs_key` | `true` while it is active and has no live key; any live key, one made by hand included, makes it `false` |
 | `expires_at` | When its current key stops working: the newest live key no newer key replaced (a key in its rotation overlap is ignored). `null`: it never ends, or it has no key. Rotate before then |
 | `keys` | Its live keys (ids and dates, never a secret) |
+| `model` | Its own model, set by an Owner; `null`: run it on the AI server's model. See [Model following](#model-following) |
 
 A hand-hosted company agent is never listed, and its routes here answer `404`. While assistants are off, no assistant is listed or counted, and collecting an assistant's key answers `423 assistants_off`.
 
@@ -145,7 +146,7 @@ An app before this answers `422` to `stream_modes`: start again without it, and 
 }
 ```
 
-`errors` is optional: up to 20 short strings. `backups` (optional, additive) is `{ "enabled": true }` when the runtime has a backup passphrase: see [Backups](#backups). The AI server card in the app turns green from these beats. Each agent's own status stays on its own beat: `POST /api/v1/agents/heartbeat` with that agent's key ([Heartbeat](work-loop.md#heartbeat)).
+`errors` is optional: up to 20 short strings. `backups` (optional, additive) is `{ "enabled": true }` when the runtime has a backup passphrase: see [Backups](#backups). `model` and `model_hold` (optional, additive) say which model it runs and what it holds back from: see [Model following](#model-following). The AI server card in the app turns green from these beats. Each agent's own status stays on its own beat: `POST /api/v1/agents/heartbeat` with that agent's key ([Heartbeat](work-loop.md#heartbeat)).
 
 The runtime sends that beat for every agent it hosts, once a minute, in parallel and apart from its own beat: `working` is true while one of the agent's chat, scheduled or work turns runs, with `turn_started_at` when it began, `expected_interval_seconds` 60, and a short `status_note` ("On the AI server", or that it is paused or waits for the model login). None go out while the runtime stands by. For an agent the AI server runs (a company agent set to `runtime_hosted`, or any agent whose key a live AI server key collected, such as a personal assistant), this beat is the authority: it writes the whole status row and clears any fleet publisher's container, and `POST /api/v1/agents/health` skips reports for it.
 
@@ -186,6 +187,25 @@ Routes, all with the AI server key (`agents.host`; any other key gets `403 ai_se
 - **What people see.** The AI server card says "Last backup 3 h ago.", warns when the newest backup is more than 36 hours old (or, with backups on, none has been made 36 hours after the key was made), and says "Backups are off" when the heartbeat says no passphrase is set. `GET /api/v1/ai-server/status` (MCP `get_ai_server_status`) gives `backup: { state, last_at, size_bytes, kept }` with state `ok`, `late`, `none`, `off` or `unknown`.
 
 The standard runtime's side (what goes in a backup, the file format, and `runtime backup`, `runtime backups` and `runtime restore`) is in its README.
+
+### Model following
+
+The AI server moves to the provider's newest model on its own, and says which one it runs.
+
+- **`MODEL=auto`** follows the model the provider recommends (Codex: the top visible model in its catalog), checked every `MODEL_FOLLOW_MINUTES` (default 60). Before it moves, one plain reply and one tool call must pass through the runtime's own login; the move reaches each agent from its next turn, never mid-turn. **`MODEL=<id>`** runs that one model; the runtime never moves off it. `MODEL=auto` with a provider that has no catalog stops the runtime at start with a message.
+- **`MODEL_PRICE_CEILING`** (USD per million output tokens, default 40) caps what `auto` moves to: a model priced above it is held. A model with no public price yet is followed, and the move says so.
+- **Rollback.** `runtime model pin <id>` on the server runs every agent on that model, with no price check or test (a person's decision); `runtime model unpin` resumes following. `runtime model` shows the model, mode, pin and hold; `runtime model check --dry-run` runs the next check (catalog, price and the smoke test) in any mode and changes nothing: run it before setting `MODEL=auto`.
+- **One agent's own model.** An Owner sets it on the agent's Access tab ("Where it runs", Model), or with `PATCH /api/v1/agents/{id}` `{ "runtime_model": "<id>" }` (MCP `update_agent`), for a company agent that runs on the AI server or an assistant (`422 runtime_model_runtime_only` otherwise). `null` clears it. The runtime reads it as `model` on [its agents list](#1-list-its-agents): `null` runs the agent on the server's model.
+- **The heartbeat says what it runs.** `model` is the model in use now (at most 100 characters). `model_hold` is a newer model it holds back from, or `null`:
+
+```json
+{ "model": "gpt-5.5", "model_hold": { "model": "gpt-5.6", "reason": "price", "detail": "Priced above MODEL_PRICE_CEILING" } }
+```
+
+`reason` is one of `price` (above the price ceiling), `smoke` (failed its test on the runtime's login), `catalog` (the provider's model list is unreadable) or `unavailable` (not offered to this login); `detail` (optional) is at most 300 characters.
+
+- **What Owners hear.** A beat whose `model` differs from the last one stored tells every active Owner once in the app ("The AI server moved to gpt-5.5 (was gpt-5.4)."); the first model a server reports tells nobody. A new hold (another model or reason) tells them once too ("The AI server is holding gpt-5.6: above the price ceiling"). Beats that repeat what is stored tell nobody. The AI server card shows "Model: gpt-5.5." on the Runtime line, and the hold on the line under it.
+- **Older apps.** An older app refuses unknown heartbeat fields (`422 VALIDATION_ERROR`). The runtime then resends the beat without `model` and `model_hold`, and leaves them out for an hour.
 
 ### 9. Pause and retire
 
@@ -243,7 +263,9 @@ TZ=UTC
 | `PM_URL` | Yes | The app's base URL |
 | `AI_SERVER_KEY` | Yes | The AI server key |
 | `MODEL_PROVIDER` | Yes | `codex` (a ChatGPT login), `openai` or `anthropic` |
-| `MODEL` | No | The model to use; left out, the provider's default |
+| `MODEL` | Yes | The model to use, or `auto` to follow the provider's recommended model ([Model following](#model-following)) |
+| `MODEL_PRICE_CEILING` | No | With `auto`: USD per million output tokens (default 40); a model priced above it is held |
+| `MODEL_FOLLOW_MINUTES` | No | With `auto`: minutes between checks (default 60, 10 to 1440) |
 | `OPENAI_API_KEY` | Only for `openai` | Your OpenAI API key |
 | `ANTHROPIC_API_KEY` | Only for `anthropic` | Your Anthropic API key |
 | `REASONING_EFFORT` | No | Default `medium` |

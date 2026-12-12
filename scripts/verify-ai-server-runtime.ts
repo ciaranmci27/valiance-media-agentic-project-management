@@ -14,7 +14,12 @@
  *   with no key is 409 no_key; retired and paused agents are flagged and
  *   a retired one is refused; its host feed covers runtime agents.
  * - The heartbeat is stored and read back (REST and MCP); only the AI
- *   server key sends one.
+ *   server key sends one. Its model and model_hold are stored and read
+ *   back; a new model, or a new hold, tells the Owners once, however often
+ *   it is repeated (20261212500000_runtime_model.sql).
+ * - An agent's own model (runtime_model): an Owner sets it for an agent
+ *   the AI server runs, the agents list carries it as model, null clears
+ *   it; before the migration the list, the beat and the PATCH still answer.
  * - The agents.host-alone rule still holds for every ordinary host key,
  *   even one that also carries assistants.provision; the AI server key
  *   reaches nothing else and never acts for anyone.
@@ -80,6 +85,32 @@ async function migrationChecks() {
   await fresh.close();
 }
 
+const MODEL_MIGRATION = '20261212500000_runtime_model.sql';
+const MODEL_MIGRATION_SQL = readFileSync(join(__dirname, '..', 'supabase', 'migrations', MODEL_MIGRATION), 'utf8').replace(/\r\n/g, '\n');
+const MODEL_BANNER = `\n-- ============================================================\n-- AI SERVER MODEL (${MODEL_MIGRATION})\n-- ============================================================\n`;
+
+async function modelMigrationChecks() {
+  const at = SCHEMA_SQL.indexOf(MODEL_BANNER);
+  const next = SCHEMA_SQL.indexOf('\n-- ============================================================\n-- ', at + MODEL_BANNER.length);
+  check('model migration: schema.sql holds it word for word', at > 0 && SCHEMA_SQL.slice(at + MODEL_BANNER.length, next < 0 ? undefined : next).trim() === MODEL_MIGRATION_SQL.trim());
+  check('model migration: no em or en dash', !MODEL_MIGRATION_SQL.includes(String.fromCharCode(0x2013)) && !MODEL_MIGRATION_SQL.includes(String.fromCharCode(0x2014)));
+  const old = await createFullSchemaDatabase({ schemaSql: SCHEMA_SQL.slice(0, at) });
+  await old.exec('RESET ROLE');
+  const agent = (await old.query<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Bot', 'bot@example.com', 'agent') RETURNING id")).rows[0].id;
+  await applyMigrationsFrom(old, MODEL_MIGRATION);
+  const kept = (await old.query<Loose>('SELECT runtime_model FROM pm.team_members WHERE id = $1', [agent])).rows[0];
+  check('model migration: every agent follows the AI server (runtime_model null), and it runs twice', kept?.runtime_model === null, kept);
+  let refused = '';
+  try { await old.query("UPDATE pm.team_members SET runtime_model = 'gpt 5; drop' WHERE id = $1", [agent]); } catch (error) { refused = String(error); }
+  await old.query("UPDATE pm.team_members SET runtime_model = 'openai/gpt-5.5:latest' WHERE id = $1", [agent]);
+  check('model migration: runtime_model takes only a model id', /team_members_runtime_model_check/.test(refused), refused);
+  const fresh = await createFullSchemaDatabase();
+  const diff = diffSnapshots(await pmSnapshot(fresh), await pmSnapshot(old));
+  check('model migration: run on the schema before it, it matches schema.sql', diff.length === 0, diff.slice(0, 10));
+  await old.close();
+  await fresh.close();
+}
+
 /** Supabase Auth as hiring uses it: a login made for a new agent. */
 function authStandIn(db: PGlite) {
   return async (request: IncomingMessage, response: ServerResponse, url: URL) => {
@@ -101,6 +132,7 @@ function authStandIn(db: PGlite) {
 
 async function main() {
   await migrationChecks();
+  await modelMigrationChecks();
 
   const db = await createFullSchemaDatabase();
   const q = async <T = Loose>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
@@ -133,7 +165,8 @@ async function main() {
   };
   await q('UPDATE pm.business_settings SET assistants_enabled = true');
 
-  const server = await startFakePostgrest(db, { handle: authStandIn(db) });
+  // strictColumns: a column the table lacks answers 42703, as PostgREST does (the pre-migration checks rely on it).
+  const server = await startFakePostgrest(db, { handle: authStandIn(db), strictColumns: true });
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key' });
   try {
     const { createPmClient } = await import('../src/lib/supabase/pm-client');
@@ -372,6 +405,60 @@ async function main() {
     const viaMcp = outcomeResult(await tool.run(tool.input.parse({}) as Record<string, unknown>, routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), tool.write).structuredContent as Loose;
     check('mcp: get_ai_server_status reads the same', viaMcp?.data?.heartbeat?.version === '2.0.78', viaMcp);
 
+    // ── The model it runs ───────────────────────────────────────────────
+    const beatModel = (extra: Record<string, unknown>) => call(heartbeatRoute.POST, 'POST', '/api/v1/ai-server/heartbeat', {}, ai, { ...beat, ...extra });
+    const notices = (kind: 'model' | 'hold') => q<Loose>('SELECT user_id, title, message, category, link, is_read FROM pm.team_member_notifications WHERE entity_type = $1 AND entity_id = $2 ORDER BY created_at',
+      ['ai_server', `${aiId}:${kind}`]);
+    const firstModel = await beatModel({ model: 'gpt-5.4' });
+    check('model: the beat stores and answers its model, no hold', firstModel.status === 200 && firstModel.body.data.model === 'gpt-5.4' && firstModel.body.data.model_hold === null, firstModel.body);
+    check('model: the first model a server reports tells nobody', (await notices('model')).length === 0, await notices('model'));
+    const movedOn = await beatModel({ model: 'gpt-5.5' });
+    const movedNotices = await notices('model');
+    check('model: a new model tells each active Owner once, in the app', movedOn.status === 200 && movedNotices.length === 1 && movedNotices[0].user_id === owner
+      && movedNotices[0].title === 'The AI server moved to gpt-5.5 (was gpt-5.4).' && movedNotices[0].category === 'agent_activity' && movedNotices[0].link === '/ai?tab=setup#ai-server', movedNotices);
+    await q('UPDATE pm.team_member_notifications SET is_read = true WHERE entity_id = $1', [`${aiId}:model`]);
+    await beatModel({ model: 'gpt-5.5' });
+    await beatModel({ model: 'gpt-5.5' });
+    check('model: repeated beats on the same model never tell anyone again', (await notices('model')).length === 1, await notices('model'));
+    const held = await beatModel({ model: 'gpt-5.5', model_hold: { model: 'gpt-5.6', reason: 'price', detail: 'Priced above the ceiling' } });
+    check('model: the beat stores and answers its hold', held.status === 200 && held.body.data.model_hold?.model === 'gpt-5.6' && held.body.data.model_hold?.reason === 'price'
+      && held.body.data.model_hold?.detail === 'Priced above the ceiling', held.body);
+    const holdNotices = await notices('hold');
+    check('model: a new hold tells each active Owner once, in plain words', holdNotices.length === 1 && holdNotices[0].user_id === owner
+      && holdNotices[0].title === 'The AI server is holding gpt-5.6: above the price ceiling' && holdNotices[0].message === 'Priced above the ceiling', holdNotices);
+    await q('UPDATE pm.team_member_notifications SET is_read = true WHERE entity_id = $1', [`${aiId}:hold`]);
+    await beatModel({ model: 'gpt-5.5', model_hold: { model: 'gpt-5.6', reason: 'price', detail: 'Still priced above it' } });
+    check('model: the same hold again tells nobody', (await notices('hold')).length === 1, await notices('hold'));
+    await beatModel({ model: 'gpt-5.5', model_hold: { model: 'gpt-5.6', reason: 'smoke' } });
+    const smokeNotices = await notices('hold');
+    check('model: a hold for another reason tells them once more', smokeNotices.length === 2 && smokeNotices[1].title === "The AI server is holding gpt-5.6: failed its test on the runtime's login"
+      && smokeNotices[1].message === 'It stays on gpt-5.5.', smokeNotices);
+    // An unreadable model list names no newer model (the runtime sends the one it runs): never "holding" it.
+    await beatModel({ model: 'gpt-5.5', model_hold: { model: 'gpt-5.5', reason: 'catalog', detail: 'unreadable since 2026-12-11' } });
+    const catalogNotices = await notices('hold');
+    const { modelHoldLine } = await import('../src/lib/ai-server');
+    check('model: an unreadable model list says it cannot check, never that it holds the model it runs', catalogNotices.at(-1)?.title === "The AI server cannot check for a newer model: the provider's model list is unreadable"
+      && modelHoldLine({ model: 'gpt-5.5', reason: 'catalog', detail: null }) === "Cannot check for a newer model: the provider's model list is unreadable."
+      && modelHoldLine({ model: 'gpt-5.6', reason: 'price', detail: null }) === 'Not moving to gpt-5.6 yet: above the price ceiling.', catalogNotices);
+    await beatModel({ model: 'gpt-5.5', model_hold: { model: 'gpt-5.6', reason: 'smoke' } });
+    const badHold = await beatModel({ model: 'gpt-5.5', model_hold: { model: 'gpt-5.6', reason: 'mood' } });
+    check('model: a hold with an unknown reason is refused', badHold.status === 422 || badHold.status === 400, badHold.body);
+    const statusModel = await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, ownerKey);
+    check('model: the Owner reads the model and the hold on the status', statusModel.body?.data?.heartbeat?.model === 'gpt-5.5' && statusModel.body?.data?.heartbeat?.model_hold?.reason === 'smoke', statusModel.body);
+    // Before 20261212500000 the columns are missing: the beat is kept without them, and nobody is told.
+    await q('ALTER TABLE pm.ai_server_heartbeats RENAME COLUMN model TO model_pending');
+    await q('ALTER TABLE pm.ai_server_heartbeats RENAME COLUMN model_hold TO model_hold_pending');
+    try {
+      const oldBeat = await beatModel({ model: 'gpt-6', model_hold: { model: 'gpt-6.1', reason: 'catalog' } });
+      check('model, before the migration: the beat still lands, without the model', oldBeat.status === 200 && oldBeat.body.data.agents_hosted === 3 && oldBeat.body.data.model === null, oldBeat.body);
+    } finally {
+      await q('ALTER TABLE pm.ai_server_heartbeats RENAME COLUMN model_pending TO model');
+      await q('ALTER TABLE pm.ai_server_heartbeats RENAME COLUMN model_hold_pending TO model_hold');
+    }
+    check('model, before the migration: nobody is told', (await notices('model')).length === 1 && (await notices('hold')).length === 2);
+    // Back to a beat that says nothing of the model, as the rest of this run sends.
+    await beatModel({});
+
     // ── Hiring ──────────────────────────────────────────────────────────
     const hired = await call(hireRoute.POST, 'POST', '/api/v1/agents/hire', {}, ownerKey, { name: 'Nova', template_key: template.key, runtime_hosted: true });
     const novaId = hired.body?.data?.agent?.id;
@@ -443,6 +530,43 @@ async function main() {
     const viaTool = outcomeResult(await updateTool.run(updateTool.input.parse({ agent_id: handHosted, runtime_hosted: true }) as Record<string, unknown>,
       routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), updateTool.write).structuredContent as Loose;
     check('mcp: update_agent moves it too', viaTool?.data?.agent?.runtime_hosted === true, viaTool);
+
+    // ── An agent's own model ────────────────────────────────────────────
+    const modelOf = async (id: string) => ((await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai)).body.data ?? []).find((a: Loose) => a.id === id);
+    check('own model: the agents list carries model, null while it follows the AI server', (await modelOf(runner))?.model === null, await modelOf(runner));
+    const setModel = await patch(runner, ownerKey, { runtime_model: 'gpt-5.4-mini' });
+    const [runnerModel] = await q<Loose>('SELECT runtime_model FROM pm.team_members WHERE id = $1', [runner]);
+    check('own model: an Owner sets it on a runtime company agent', setModel.status === 200 && setModel.body.data.agent.runtime_model === 'gpt-5.4-mini' && runnerModel.runtime_model === 'gpt-5.4-mini', setModel.body);
+    check('own model: the agents list carries it', (await modelOf(runner))?.model === 'gpt-5.4-mini', await modelOf(runner));
+    const ofAssistant = await patch(assistant, ownerKey, { runtime_model: 'openai/gpt-5.5:latest' });
+    check('own model: an assistant may have one too', ofAssistant.status === 200 && (await modelOf(assistant))?.model === 'openai/gpt-5.5:latest', ofAssistant.body);
+    const badModel = await patch(runner, ownerKey, { runtime_model: 'gpt 5; rm' });
+    check('own model: a string that is not a model id is 422', badModel.status === 422, badModel.body);
+    const hal = await agentRow('Hal', { template: template.key });
+    const onHand = await patch(hal, ownerKey, { runtime_model: 'gpt-5.5' });
+    check('own model: a hand-hosted company agent is refused (runtime_model_runtime_only)', onHand.status === 422 && reason(onHand) === 'runtime_model_runtime_only', onHand.body);
+    const withMove = await patch(hal, ownerKey, { runtime_hosted: true, runtime_model: 'gpt-5.5' });
+    check('own model: sent with runtime_hosted: true, it is set with the move', withMove.status === 200 && withMove.body.data.agent.runtime_model === 'gpt-5.5', withMove.body);
+    const byAdminModel = await patch(runner, adminManager, { runtime_model: 'gpt-5.5' });
+    check('own model: only a workspace Owner sets it (owner_only)', byAdminModel.status === 403 && reason(byAdminModel) === 'owner_only', byAdminModel.body);
+    const cleared = await patch(runner, ownerKey, { runtime_model: null });
+    check('own model: null clears it, so it follows the AI server', cleared.status === 200 && cleared.body.data.agent.runtime_model === null && (await modelOf(runner))?.model === null, cleared.body);
+    const modelTool = outcomeResult(await updateTool.run(updateTool.input.parse({ agent_id: runner, runtime_model: 'gpt-5.5' }) as Record<string, unknown>,
+      routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), updateTool.write).structuredContent as Loose;
+    check('mcp: update_agent sets it too', modelTool?.data?.agent?.runtime_model === 'gpt-5.5', modelTool);
+    const audited = await q<Loose>("SELECT request_body FROM pm.api_audit_log WHERE endpoint = $1 AND request_body ? 'runtime_model'", [`/api/v1/agents/${runner}`]);
+    check('own model: audited', audited.length >= 2, audited);
+    // Before 20261212500000 the column is missing: the list still answers (every agent follows the AI server), and setting one waits for the update.
+    await q('ALTER TABLE pm.team_members RENAME COLUMN runtime_model TO runtime_model_pending');
+    try {
+      const oldList = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
+      check('own model, before the migration: the list still answers, every model null', oldList.status === 200 && oldList.body.data.length > 0 && oldList.body.data.every((a: Loose) => a.model === null), oldList.body);
+      const oldSet = await patch(runner, ownerKey, { runtime_model: 'gpt-5.5' });
+      check('own model, before the migration: setting one is 503 migration_pending', oldSet.status === 503 && reason(oldSet) === 'migration_pending', oldSet.body);
+    } finally {
+      await q('ALTER TABLE pm.team_members RENAME COLUMN runtime_model_pending TO runtime_model');
+    }
+    await patch(runner, ownerKey, { runtime_model: null });
 
     const runnerLive = async () => (await q('SELECT id FROM pm.api_keys WHERE team_member_id = $1 AND revoked_at IS NULL AND created_by_key_id = $2', [runner, aiId])).length;
     const livesBefore = await runnerLive();

@@ -281,7 +281,10 @@ export function aiServerHealth(view: AiServerView | null): { status: 'connected'
   const checks = liveChecks(view, null);
   if (aiServerWorking(checks)) {
     const beat = view?.heartbeat;
-    return { status: 'connected', line: `Running ${beat?.agents_hosted ?? 0} ${beat?.agents_hosted === 1 ? 'agent' : 'agents'}${beat?.version ? `, version ${beat.version}` : ''}.` };
+    return {
+      status: 'connected',
+      line: `Running ${beat?.agents_hosted ?? 0} ${beat?.agents_hosted === 1 ? 'agent' : 'agents'}${beat?.version ? `, version ${beat.version}` : ''}.${beat?.model ? ` Model: ${beat.model}.` : ''}`,
+    };
   }
   const problem = checks.find((check) => check.state === 'problem');
   if (problem) return { status: 'problem', line: `${problem.title}: ${problem.line}` };

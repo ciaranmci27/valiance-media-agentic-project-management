@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AGENT_CLOSE_POLICIES, AGENT_CREATE_POLICIES } from '@/lib/agent-rules';
 import { agentLimitsPatchSchema } from '@/lib/agent-limits';
+import { RUNTIME_MODEL_PATTERN } from '@/lib/ai-server';
 import { agentProfileSchema } from '@/lib/mcp/profiles';
 import { AGENT_ROLE_PATTERN, PROJECT_AGENT_INSTRUCTIONS_MAX, PROJECT_AGENT_STATUSES } from '@/lib/project-agents';
 import { BRIEF_ENTRY_MAX, BRIEF_SECTION_KEYS } from '@/lib/project-brief';
@@ -58,6 +59,9 @@ export function rulesColumnsFrom(rules: AgentRulesPatch | undefined) {
 const settingsSchema = z.record(z.string(), z.unknown());
 const instructionsSchema = z.string().max(PROJECT_AGENT_INSTRUCTIONS_MAX, `Instructions must be ${PROJECT_AGENT_INSTRUCTIONS_MAX} characters or fewer`);
 const templateKeySchema = z.string().trim().min(1).max(100);
+
+/** A model id as team_members.runtime_model allows it: letters, digits and . _ : / -, at most 100 characters. */
+export const runtimeModelSchema = z.string().trim().regex(RUNTIME_MODEL_PATTERN, 'A model id: letters, digits and . _ : / -, at most 100 characters');
 
 /** POST /api/workspace/agents: hire an agent in one call. */
 export const hireAgentSchema = z.object({
@@ -137,6 +141,12 @@ export const patchAgentSchema = z.object({
    * the AI server stops listing it and the keys it collected are revoked.
    */
   runtime_hosted: z.boolean().optional(),
+  /**
+   * Its own model on the AI server (a workspace Owner, an agent the AI
+   * server runs: a runtime-hosted company agent or an assistant). null
+   * clears it: it follows the AI server's model.
+   */
+  runtime_model: runtimeModelSchema.nullable().optional(),
 }).strict().refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one field to change');
 export type PatchAgent = z.infer<typeof patchAgentSchema>;
 

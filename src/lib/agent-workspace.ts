@@ -107,6 +107,8 @@ export interface AgentDetail {
     retired_at?: string | null;
     /** Runs on the AI server, which collects its key; false: connected by hand. */
     runtime_hosted?: boolean;
+    /** Its own model on the AI server; null: it follows the AI server's model. */
+    runtime_model?: string | null;
   };
   /** A personal agent's person, and when they paused it on My Assistant; null for a shared agent. */
   person?: { id: string; name: string; status: 'active' | 'suspended'; paused_at: string | null } | null;

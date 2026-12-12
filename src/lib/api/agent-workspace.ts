@@ -416,6 +416,8 @@ function agentView(row: Row) {
     retired_at: (row.retired_at as string | null | undefined) ?? null,
     /** Runs on the AI server, which collects its key (false on a database before it). */
     runtime_hosted: row.runtime_hosted === true,
+    /** Its own model on the AI server; null: it follows the AI server's model (and on a database before the setting). */
+    runtime_model: (row.runtime_model as string | null | undefined) ?? null,
   };
 }
 
@@ -576,6 +578,18 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
       throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Running an agent on the AI server works once the database update 20261205100000_ai_server_runtime.sql is applied', { reason: 'migration_pending' });
     }
   }
+  // Its model on the AI server: a workspace Owner's, for an agent the AI server runs (null clears it, for any agent).
+  if (body.runtime_model !== undefined) {
+    assertPersonCaller(caller.access);
+    if (caller.access.role !== 'owner') throw forbidden("Only a workspace Owner chooses an agent's model", { reason: 'owner_only' });
+    if (!('runtime_model' in before)) {
+      throw new ApiError(503, 'SERVICE_UNAVAILABLE', "Choosing an agent's model works once the database update 20261212500000_runtime_model.sql is applied", { reason: 'migration_pending' });
+    }
+    const runsOnServer = !!before.delegate_of || (body.runtime_hosted ?? before.runtime_hosted) === true;
+    if (body.runtime_model !== null && !runsOnServer) {
+      throw new ApiError(422, 'VALIDATION_ERROR', 'Only an agent the AI server runs has a model of its own: run it on the AI server first', { reason: 'runtime_model_runtime_only' });
+    }
+  }
   // Limits spend money and set how hard it may run: a workspace Owner's to set.
   if (body.limits !== undefined && caller.access.role !== 'owner') {
     throw forbidden("Only a workspace Owner sets an agent's limits", { reason: 'owner_only' });
@@ -595,6 +609,7 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
     ...(body.stream_replies !== undefined ? { agent_stream_replies: body.stream_replies } : {}),
     // Its hand-made keys stay as they are: the Owner revokes them when the AI server has its own.
     ...(body.runtime_hosted !== undefined ? { runtime_hosted: body.runtime_hosted } : {}),
+    ...(body.runtime_model !== undefined ? { runtime_model: body.runtime_model } : {}),
   };
   // Owners are checked (and refused) before anything changes.
   let owners: { added: string[]; removed: string[] } | null = null;

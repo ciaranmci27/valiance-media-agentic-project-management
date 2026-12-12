@@ -9,6 +9,18 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.124 (2026-12-11)
+
+### Added
+
+- Agent runtime: `MODEL=auto` follows the provider's recommended model on its own (Codex: the top model in its catalog), checked every `MODEL_FOLLOW_MINUTES` (default 60). A model priced above `MODEL_PRICE_CEILING` (USD per million output tokens, default 40) is held; a new model must pass one plain reply and one tool call on the runtime's login first; agents move from their next turn, never mid-turn. `runtime model pin <id>` and `unpin` roll back and resume; `runtime model check --dry-run` runs the next check, smoke test included, in any mode and changes nothing: run it before setting `MODEL=auto`. A fixed `MODEL` works as before.
+- One agent's own model on the AI server: an Owner sets it on the agent's Access tab ("Where it runs", Model), or with `PATCH /api/v1/agents/{id}` `runtime_model` (MCP `update_agent`). The AI server's agents list carries it as `model`.
+- The AI server heartbeat takes `model` and `model_hold`. The AI server card shows the model in use and any hold, and Owners are told once in the app when the model changes or a new model is held.
+
+### Database
+
+- `20261212500000_runtime_model.sql`
+
 ## 2.0.123 (2026-12-08)
 
 ### Changed

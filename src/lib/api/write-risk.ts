@@ -230,11 +230,11 @@ const PEOPLE_ONLY = new Set([
 /**
  * Writes a person alone makes when the body sets one of these fields (the
  * handler refuses an agent's key for them, 403 people_only): an agent's
- * copies at once and where it runs. Skipped by the gate the same way, by
+ * copies at once, where it runs and its model there. Skipped by the gate the same way, by
  * the body sent; verify-agent-autonomy keeps it in step with the code.
  */
 const PEOPLE_ONLY_FIELDS: Record<string, readonly string[]> = Object.fromEntries(Object.entries({
-  'PATCH /agents/{id}': ['max_copies', 'runtime_hosted'],
+  'PATCH /agents/{id}': ['max_copies', 'runtime_hosted', 'runtime_model'],
 }).map(([key, fields]) => [key.replace(' ', ` ${P}`), fields]));
 
 /**

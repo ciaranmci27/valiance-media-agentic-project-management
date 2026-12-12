@@ -38,7 +38,7 @@ export const DEMO_ASSISTANT_SERVICE: AssistantServiceView = {
 export function demoAiServerView(): AiServerView {
   const heartbeat = {
     version: '2.0.97', provider: 'codex', provider_ready: true, feed_connected: true, agents_hosted: 5, chat_workers: 3, errors: [],
-    reported_at: minutesAgo(0.5), instance_id: 'runtime-demo', rival: null, down_since: null, backups_enabled: true,
+    reported_at: minutesAgo(0.5), instance_id: 'runtime-demo', rival: null, down_since: null, backups_enabled: true, model: 'gpt-5.5', model_hold: null,
   };
   return {
     app_version: '2.0.97',

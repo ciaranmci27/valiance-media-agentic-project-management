@@ -2,7 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { API_ENDPOINT_PERMISSION_SET, apiScopesFor, isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { findAgentTemplate } from '@/lib/agent-templates';
-import { aiServerDownByKey, AI_SERVER_KEY_NEVER, AI_SERVER_ROUTE_PERMISSIONS, HEARTBEAT_STALE_SECONDS, type AiServerHeartbeat, type AiServerView } from '@/lib/ai-server';
+import {
+  aiServerDownByKey, AI_SERVER_KEY_NEVER, AI_SERVER_ROUTE_PERMISSIONS, HEARTBEAT_STALE_SECONDS, MODEL_HOLD_REASONS, MODEL_HOLD_WORDS,
+  type AiServerHeartbeat, type AiServerModelHold, type AiServerView, type ModelHoldReason,
+} from '@/lib/ai-server';
 import { currentVersion } from '@/lib/updates/config';
 import { API_KEY_COLUMNS } from '@/lib/supabase/queries';
 import type { ApiKey } from '@/lib/types';
@@ -19,6 +22,7 @@ import { readBackupSummary } from './ai-server-backups';
 import { readAssistantSettings } from './assistant';
 import { currentApiKeyId, currentAuditVia } from './request-context';
 import { hostKeyBinding } from './host-keys';
+import { upsertNotification } from './notifications';
 import { claimAssistantKey } from './personal-agents';
 import { readAll } from './read-all';
 import { agentsPauseState } from './workspace-controls';
@@ -273,9 +277,28 @@ export interface AiServerAgent {
   expires_at: string | null;
   /** Its live keys, never a secret; replaced: a newer key took over and this one ends at its overlap. */
   keys: { id: string; name: string; prefix: string; expires_at: string | null; last_used_at: string | null; created_at: string; replaced: boolean }[];
+  /** Its own model (team_members.runtime_model, an Owner's choice); null: it follows the AI server's model. */
+  model: string | null;
 }
 
-const AGENT_COLUMNS = 'id, name, role, status, delegate_of, assistant_template, agent_template_key, delegate_paused_at, agent_paused_at, retired_at, runtime_hosted, runtime_key_scopes, created_at';
+const AGENT_COLUMNS_BEFORE_MODEL = 'id, name, role, status, delegate_of, assistant_template, agent_template_key, delegate_paused_at, agent_paused_at, retired_at, runtime_hosted, runtime_key_scopes, created_at';
+const AGENT_COLUMNS = `${AGENT_COLUMNS_BEFORE_MODEL}, runtime_model`;
+
+/** The database has not had 20261212500000_runtime_model.sql yet: the column it adds is missing. */
+const missingRuntimeModel = (error: unknown) => {
+  const { code, message } = (error ?? {}) as { code?: string; message?: string };
+  return ['42703', 'PGRST204'].includes(code ?? '') && /runtime_model/.test(message ?? '');
+};
+
+/** A read of agents with their runtime_model, read without it (every agent follows the AI server) before 20261212500000. */
+async function withAgentColumns<T>(read: (columns: string) => PromiseLike<T>): Promise<T> {
+  try {
+    return await read(AGENT_COLUMNS);
+  } catch (error) {
+    if (!missingRuntimeModel(error)) throw error;
+    return read(AGENT_COLUMNS_BEFORE_MODEL);
+  }
+}
 
 /**
  * Every agent the AI server runs: each personal agent while assistants are
@@ -304,11 +327,11 @@ async function runtimeAgentRows(service: SupabaseClient, serves: AiServerServes)
   const assistantsOn = (serves.assistants || serves.listed.length > 0) && (await readAssistantSettings(service)).enabled;
   const [personal, company] = await Promise.all([
     assistantsOn
-      ? readAll<Row>((from, to) => service.from('team_members').select(AGENT_COLUMNS).eq('role', 'agent').not('delegate_of', 'is', null).order('id').range(from, to))
+      ? withAgentColumns((columns) => readAll<Row>((from, to) => service.from('team_members').select(columns).eq('role', 'agent').not('delegate_of', 'is', null).order('id').range(from, to)))
         .then((rows) => rows.filter((row) => servesAgent(serves, row)))
       : Promise.resolve([] as Row[]),
     serves.company
-      ? readAll<Row>((from, to) => service.from('team_members').select(AGENT_COLUMNS).eq('role', 'agent').is('delegate_of', null).eq('runtime_hosted', true).order('id').range(from, to))
+      ? withAgentColumns((columns) => readAll<Row>((from, to) => service.from('team_members').select(columns).eq('role', 'agent').is('delegate_of', null).eq('runtime_hosted', true).order('id').range(from, to)))
       : Promise.resolve([] as Row[]),
   ]).catch((error) => fail(error));
   return [...personal, ...company];
@@ -360,6 +383,7 @@ async function presentAgents(service: SupabaseClient, rows: Row[]): Promise<AiSe
       // The newest live key that nothing replaced: the one the runtime holds now.
       expires_at: agentKeys.filter((key) => !key.replaced).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.expires_at ?? null,
       keys: agentKeys,
+      model: (row.runtime_model as string | null | undefined) ?? null,
     };
   });
 }
@@ -413,7 +437,8 @@ export async function collectAiServerAgentKey(service: SupabaseClient, caller: A
   await requireAiServerKey(service, caller.apiKeyId);
   await requireAcceptedRuntime(service, caller.apiKeyId, instanceId);
   if (!UUID.test(agentId)) throw notFound('Agent');
-  const { data, error } = await service.from('team_members').select(AGENT_COLUMNS).eq('id', agentId).maybeSingle();
+  // Its model is the list's business, not the collect's: read without it.
+  const { data, error } = await service.from('team_members').select(AGENT_COLUMNS_BEFORE_MODEL).eq('id', agentId).maybeSingle();
   if (error) fail(error);
   const agent = data as Row | null;
   if (!agent || agent.role !== 'agent' || (!agent.delegate_of && agent.runtime_hosted !== true)) throw notFound('Agent');
@@ -521,8 +546,23 @@ export const aiServerHeartbeatSchema = z.object({
   instance_id: z.string().trim().min(1).max(100).optional(),
   /** Whether its backups are on (BACKUP_PASSPHRASE set). Sent once GET /api/v1/ai-server/backups has answered. */
   backups: z.object({ enabled: z.boolean() }).strict().optional(),
+  /** The model it runs now (MODEL=auto follows the provider's newest; docs/agents/runtime.md, Model following). */
+  model: z.string().trim().max(100).optional(),
+  /** The newer model it holds back from and why; null or left out when nothing is held. */
+  model_hold: z.object({
+    model: z.string().trim().min(1).max(100),
+    reason: z.enum(MODEL_HOLD_REASONS),
+    detail: z.string().trim().max(300).optional(),
+  }).strict().nullable().optional(),
 }).strict();
 export type AiServerHeartbeatInput = z.infer<typeof aiServerHeartbeatSchema>;
+
+/** A stored model_hold as the card reads it; null when there is none or it is not one. */
+function holdOf(value: unknown): AiServerModelHold | null {
+  const hold = value as Row | null | undefined;
+  if (!hold || typeof hold !== 'object' || typeof hold.model !== 'string' || !(MODEL_HOLD_REASONS as readonly string[]).includes(hold.reason)) return null;
+  return { model: hold.model, reason: hold.reason as ModelHoldReason, detail: typeof hold.detail === 'string' && hold.detail ? hold.detail : null };
+}
 
 const presentHeartbeat = (row: Row): AiServerHeartbeat => ({
   version: row.version ?? null,
@@ -535,6 +575,8 @@ const presentHeartbeat = (row: Row): AiServerHeartbeat => ({
   reported_at: row.reported_at,
   instance_id: row.instance_id ?? null,
   backups_enabled: typeof row.backups_enabled === 'boolean' ? row.backups_enabled : null,
+  model: typeof row.model === 'string' && row.model ? row.model : null,
+  model_hold: holdOf(row.model_hold),
   rival: row.rival_instance_id && row.rival_seen_at && Date.now() - new Date(row.rival_seen_at).getTime() <= HEARTBEAT_STALE_SECONDS * 1000
     ? { instance_id: row.rival_instance_id, seen_at: row.rival_seen_at } : null,
 });
@@ -600,17 +642,65 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
     reported_at: now,
     // null when the runtime does not say (an older runtime).
     backups_enabled: input.backups?.enabled ?? null,
+    model: input.model || null,
+    model_hold: input.model_hold ? { model: input.model_hold.model, reason: input.model_hold.reason, detail: input.model_hold.detail || null } : null,
   };
   const write = (values: Row) => service.from('ai_server_heartbeats').upsert(values, { onConflict: 'api_key_id' }).select().single();
   let { data, error } = await write(beat);
-  if (error && missingRuntimeSchema(error) && /backups_enabled/.test(error.message ?? '')) {
-    // Before 20261206900000 the column is missing: the beat is kept without it.
-    const older = { ...beat };
-    delete older.backups_enabled;
-    ({ data, error } = await write(older));
+  // A column a later migration adds is missing: the beat is kept without it
+  // (backups_enabled before 20261206900000, model and model_hold before 20261212500000).
+  for (let retry = 0; retry < 2 && error && missingRuntimeSchema(error); retry++) {
+    const message = error.message ?? '';
+    const missing = /backups_enabled/.test(message) ? ['backups_enabled'] : /model/.test(message) ? ['model', 'model_hold'] : [];
+    if (missing.length === 0 || missing.every((column) => !(column in beat))) break;
+    for (const column of missing) delete beat[column];
+    ({ data, error } = await write(beat));
   }
   if (error) fail(error);
-  return presentHeartbeat(data as Row);
+  const stored = data as Row;
+  // Only when the beat's model was kept: before the migration there is nothing to compare.
+  if ('model' in beat) await tellOwnersOfModel(service, caller.apiKeyId, row, beat);
+  return presentHeartbeat(stored);
+}
+
+/**
+ * Tells the workspace Owners in-app, once per change: the AI server moved to
+ * another model (never on its first model), or it holds back from a newer
+ * one for a new reason. A beat that repeats what was stored tells nobody.
+ * Never fails the beat.
+ */
+async function tellOwnersOfModel(service: SupabaseClient, apiKeyId: string, before: Row | null, beat: Row) {
+  const notes: { title: string; message: string | null; entityId: string }[] = [];
+  const was = typeof before?.model === 'string' && before.model ? before.model as string : null;
+  const now = beat.model as string | null;
+  if (was && now && was !== now) {
+    notes.push({ title: `The AI server moved to ${now} (was ${was}).`, message: 'Agents without a model of their own run on it now.', entityId: `${apiKeyId}:model` });
+  }
+  const held = holdOf(before?.model_hold);
+  const hold = holdOf(beat.model_hold);
+  if (hold && (held?.model !== hold.model || held?.reason !== hold.reason)) {
+    notes.push({
+      // An unreadable model list names no newer model (the runtime sends the one it runs).
+      title: hold.reason === 'catalog' ? `The AI server cannot check for a newer model: ${MODEL_HOLD_WORDS.catalog}` : `The AI server is holding ${hold.model}: ${MODEL_HOLD_WORDS[hold.reason]}`,
+      message: hold.detail ?? (now ? `It stays on ${now}.` : null),
+      entityId: `${apiKeyId}:hold`,
+    });
+  }
+  if (notes.length === 0) return;
+  try {
+    const { data: owners, error } = await service.from('team_members').select('id').eq('role', 'owner').eq('status', 'active');
+    if (error) throw error;
+    for (const owner of (owners ?? []) as Row[]) {
+      for (const note of notes) {
+        await upsertNotification(service, {
+          userId: owner.id as string, title: note.title.slice(0, 200), message: note.message?.slice(0, 500) ?? null, link: '/ai?tab=setup#ai-server',
+          entityType: 'ai_server', entityId: note.entityId, category: 'agent_activity',
+        });
+      }
+    }
+  } catch (error) {
+    console.error('[ai-server] could not tell the Owners about the model', error);
+  }
 }
 
 /**

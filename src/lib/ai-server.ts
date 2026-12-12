@@ -165,7 +165,38 @@ export interface AiServerHeartbeat {
   down_since?: string | null;
   /** Whether the runtime says its backups are on (BACKUP_PASSPHRASE set); null when it does not say. */
   backups_enabled?: boolean | null;
+  /** The model the runtime runs now; null when it does not say. */
+  model?: string | null;
+  /** The newer model it holds back from and why; null when nothing is held. */
+  model_hold?: AiServerModelHold | null;
 }
+
+/** Why the AI server holds back from a newer model (docs/agents/runtime.md, Model following). */
+export const MODEL_HOLD_REASONS = ['price', 'smoke', 'catalog', 'unavailable'] as const;
+export type ModelHoldReason = (typeof MODEL_HOLD_REASONS)[number];
+
+export interface AiServerModelHold {
+  model: string;
+  reason: ModelHoldReason;
+  detail: string | null;
+}
+
+/** A hold's reason in plain words, for the card and the Owners' notice. */
+export const MODEL_HOLD_WORDS: Record<ModelHoldReason, string> = {
+  price: 'above the price ceiling',
+  smoke: "failed its test on the runtime's login",
+  catalog: "the provider's model list is unreadable",
+  unavailable: 'not offered to this login',
+};
+
+/** The AI server card's hold line: the newer model it is not moving to yet, and why; null when nothing is held. An unreadable model list names no newer model. */
+export function modelHoldLine(hold: AiServerModelHold | null | undefined): string | null {
+  if (!hold) return null;
+  return hold.reason === 'catalog' ? `Cannot check for a newer model: ${MODEL_HOLD_WORDS.catalog}.` : `Not moving to ${hold.model} yet: ${MODEL_HOLD_WORDS[hold.reason]}.`;
+}
+
+/** A model id as team_members.runtime_model allows it (its CHECK). */
+export const RUNTIME_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
 
 /** The AI server's backups as the card reads them (backupState). */
 export interface AiServerBackup {
