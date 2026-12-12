@@ -67,6 +67,8 @@ export interface LiveEntry {
   /** Text by segment index. */
   segments: string[];
   steps: LiveStep[];
+  /** Segment of the first retained tool note, fixed until the next step list arrives. */
+  stepStart: number;
   /** Words were lost: deltas wait for the next checkpoint. */
   gap: boolean;
   phase: LivePhase;
@@ -97,7 +99,7 @@ const KINDS = new Set<LivePayload['kind']>(['delta', 'checkpoint', 'final', 'sto
 
 const fresh = (payload: LivePayload, attempt: number): LiveEntry => ({
   messageId: payload.message_id, conversationId: payload.conversation_id ?? null, attempt, seq: -1,
-  segment: 0, segments: [''], steps: [], gap: false, phase: 'live', replyId: null,
+  segment: 0, segments: [''], steps: [], stepStart: 0, gap: false, phase: 'live', replyId: null,
 });
 
 const withEntry = (state: LiveState, entry: LiveEntry): LiveState => ({ ...state, entries: { ...state.entries, [entry.messageId]: entry } });
@@ -145,25 +147,28 @@ function applyEvent(state: LiveState, payload: LivePayload): LiveState {
   if (entry && seq <= entry.seq) return state;
   if (!entry) entry = fresh(payload, attempt);
   const segment = Number.isInteger(payload.segment) && payload.segment! >= 0 ? payload.segment! : entry.segment;
-  const steps = stepsOf(payload.steps) ?? entry.steps;
+  const steps = stepsOf(payload.steps);
+  // The server keeps only the newest steps. Deltas may move to another
+  // segment before the checkpoint carrying that segment's steps arrives.
+  if (steps) entry = { ...entry, steps, stepStart: Math.max(0, segment - steps.length) };
 
   if (payload.kind === 'checkpoint') {
     const segments = segmentsTo(entry.segments, segment);
     segments[segment] = typeof payload.text === 'string' ? payload.text : '';
-    return withEntry(state, { ...entry, seq, segment, segments, steps, gap: false });
+    return withEntry(state, { ...entry, seq, segment, segments, gap: false });
   }
 
   // delta
   const words = typeof payload.delta === 'string' ? payload.delta : '';
-  if (segment < entry.segment) return withEntry(state, { ...entry, seq, steps });
-  if (entry.gap) return withEntry(state, { ...entry, seq, steps });
+  if (segment < entry.segment) return withEntry(state, { ...entry, seq });
+  if (entry.gap) return withEntry(state, { ...entry, seq });
   const moving = segment > entry.segment;
   const current = moving ? '' : entry.segments[segment] ?? '';
   const offset = Number.isInteger(payload.offset) && payload.offset! >= 0 ? payload.offset! : current.length;
-  if (offset > current.length) return withEntry(state, { ...entry, seq, steps, gap: true });
+  if (offset > current.length) return withEntry(state, { ...entry, seq, gap: true });
   const segments = moving ? segmentsTo(entry.segments, segment) : [...entry.segments];
   segments[segment] = current.slice(0, offset) + words;
-  return withEntry(state, { ...entry, seq, segment, segments, steps });
+  return withEntry(state, { ...entry, seq, segment, segments });
 }
 
 export function liveReduce(state: LiveState, action: LiveAction): LiveState {
@@ -191,7 +196,8 @@ export function liveView(entry: LiveEntry): { answer: string; steps: { step: Liv
   return {
     answer: entry.segments[entry.segment] ?? '',
     steps: entry.steps.map((step, index) => {
-      const note = index < entry.segment ? entry.segments[index]?.trim() : '';
+      const segment = entry.stepStart + index;
+      const note = segment < entry.segment ? entry.segments[segment]?.trim() : '';
       return { step, note: note || null };
     }),
   };

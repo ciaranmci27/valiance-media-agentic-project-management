@@ -164,6 +164,22 @@ export async function removeProject(supabase: SupabaseClient, id: string, actor?
 // TASKS
 // ============================================================
 
+/** Keep the same task visibility and comment ordering as the full board. */
+export async function fetchTaskComments(supabase: SupabaseClient, ids: string[]) {
+  const rows = await fetchAllRows<{ id: string; comments: Comment[] }>((from, to, count) => supabase
+    .from('tasks')
+    .select('id, comments:task_comments ( id, task_id, user_id, text, created_at )', { count })
+    .in('id', ids)
+    .is('deleted_at', null)
+    .is('comments.deleted_at', null)
+    .order('id')
+    .range(from, to));
+  return rows.map(row => ({
+    id: row.id,
+    comments: row.comments.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)),
+  }));
+}
+
 export async function fetchTasks(supabase: SupabaseClient) {
   const tasks = await fetchAllRows((from, to, count) => supabase
     .from('tasks')

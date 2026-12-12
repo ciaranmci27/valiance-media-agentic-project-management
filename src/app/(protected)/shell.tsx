@@ -129,6 +129,11 @@ function StoreGate({ children }: { children: React.ReactNode }) {
     setPanelNavigator((href) => router.push(href));
     return () => setPanelNavigator(null);
   }, [router]);
+  const { invoicesLoading } = useApp();
+  // Extensions and invoice detail pages keep the full-data contract.
+  const waitForInvoices = invoicesLoading && !(
+    ['/dashboard', '/my-tasks', '/projects', '/inbox', '/ai'].includes(pathname) || pathname.startsWith('/ai/')
+  );
   const ready = storeState === 'ready' && !gate.pending && !gate.redirect;
 
   return (
@@ -148,7 +153,9 @@ function StoreGate({ children }: { children: React.ReactNode }) {
             <DemoBanner />
             <LoadErrorBanner />
             <UpdateNotice />
-            {children}
+            {waitForInvoices ? (
+              <div role="status" className="p-6 text-sm text-zinc-400">Loading invoices</div>
+            ) : children}
           </main>
           <KeyboardShortcuts />
           <AskHost />

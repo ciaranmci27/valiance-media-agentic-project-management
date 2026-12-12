@@ -395,8 +395,9 @@ async function agentRowFor(service: SupabaseClient, personId: string, agentId: s
 
 // ── Timelines ────────────────────────────────────────────────────────────
 
-async function timelinesOf(service: SupabaseClient, personId: string): Promise<Map<string, Row>> {
-  const { data, error } = await service.from('chat_timelines').select('agent_id, last_message_at, read_at, typing_until').eq('member_id', personId);
+async function timelinesOf(service: SupabaseClient, personId: string, agentId?: string): Promise<Map<string, Row>> {
+  const query = service.from('chat_timelines').select('agent_id, last_message_at, read_at, typing_until').eq('member_id', personId);
+  const { data, error } = await (agentId ? query.eq('agent_id', agentId) : query);
   if (error) fail(error);
   return new Map(((data ?? []) as Row[]).map((row) => [row.agent_id as string, row]));
 }
@@ -531,6 +532,7 @@ function presentMessage(row: Row, connections: Map<string, { provider: string; k
   };
 }
 
+const SEARCH_COLUMNS = 'id, connection_id, direction, created_at, agent_id, is_request, is_direct, reply_to_id, dedupe_key, text';
 const ROW_COLUMNS = 'id, connection_id, direction, status, text, created_at, member_id, agent_id, is_request, is_direct, reply_to_id, handled_at, dedupe_key, attachments, app_context';
 
 // ── What a message points at (@-mentions) ────────────────────────────────
@@ -852,6 +854,52 @@ async function refItemsFor(service: SupabaseClient, person: AppChatPerson, rows:
 
 // ── Reads ────────────────────────────────────────────────────────────────
 
+type Connections = Awaited<ReturnType<typeof allConnections>>;
+
+const appIdsOf = (connections: Connections) =>
+  [...connections].filter(([, c]) => c.provider === APP_CHAT_PROVIDER).map(([id]) => id);
+
+// A stable boundary even when an import or batch of replies shares a timestamp.
+function pastRow(row: Row, ascending = false) {
+  const op = ascending ? 'gt' : 'lt';
+  return `created_at.${op}."${row.created_at}",and(created_at.${op}e."${row.created_at}",id.${op}.${row.id})`;
+}
+
+/** Read the newest visible messages. For previews, remove each satisfied agent before
+ * continuing so one busy conversation never crowds out a quieter one. Resolve
+ * legacy replies against their DM parent before the database limits the page. */
+async function timelineRows(service: SupabaseClient, personId: string, agentIds: string[], connections: Connections,
+  options: { previews: true } | { limit: number; cursor?: Row; ascending?: boolean }) {
+  if (!agentIds.length || !connections.size) return [];
+  const preview = 'previews' in options;
+  const columns = preview ? `${SEARCH_COLUMNS}, status, handled_at, attachments${await hasQuotes(service) ? ', quotes' : ''}` : await rowColumns(service);
+  const directIds = [...connections].filter(([, c]) => c.provider === APP_CHAT_PROVIDER || c.kind === 'personal').map(([id]) => id);
+  const eligible = ['is_direct.is.true', 'and(direction.eq.outbound,is_direct.is.null,parent.not.is.null)'];
+  if (directIds.length) eligible.push(`connection_id.in.(${directIds.join(',')})`);
+  const pending = new Set(agentIds);
+  const rows: Row[] = [];
+  const take = preview ? Math.min(100, Math.max(16, agentIds.length * 2)) : options.limit * 2 + 1;
+  let cursor = preview ? undefined : options.cursor;
+  const ascending = !preview && !!options.ascending;
+  while (pending.size) {
+    let query = service.from('chat_messages').select(`${columns},parent:reply_to_id(is_direct)`)
+      .eq('parent.is_direct', true).eq('member_id', personId).in('agent_id', [...pending])
+      .eq('is_request', true).or(eligible.join(','));
+    if (cursor) query = query.or(pastRow(cursor, ascending));
+    const { data, error } = await query.order('created_at', { ascending }).order('id', { ascending }).limit(take);
+    if (error) fail(error);
+    const batch = (data ?? []) as Row[];
+    const direct = new Set<string>(batch.filter(row => row.parent?.is_direct === true).map(row => row.reply_to_id));
+    for (const row of batch) {
+      if (!inTimeline(row, connections, direct) || (preview && !pending.delete(row.agent_id))) continue;
+      rows.push(row);
+    }
+    if (batch.length < take || (!preview && rows.length > options.limit)) break;
+    cursor = batch[batch.length - 1];
+  }
+  return rows;
+}
+
 /**
  * The person's chats: every agent they may write to (their assistant first),
  * the last message with each, and how many answers are unread; and
@@ -861,27 +909,18 @@ async function refItemsFor(service: SupabaseClient, person: AppChatPerson, rows:
  */
 export async function listAppChats(service: SupabaseClient, person: AppChatPerson): Promise<{ chats: AppChatSummary[]; open_agent_id: string | null }> {
   assertAppPerson(person);
-  const [{ assistant, company }, timelines, appIds, connections] = await Promise.all([
-    reachableRows(service, person.id), timelinesOf(service, person.id), appConnectionIds(service), allConnections(service),
+  const [{ assistant, company }, timelines, connections] = await Promise.all([
+    reachableRows(service, person.id), timelinesOf(service, person.id), allConnections(service),
   ]);
   const entries = [...(assistant ? [{ row: assistant, kind: 'assistant' as const }] : []), ...company.map((row) => ({ row, kind: 'company' as const }))];
   const ids = entries.map((entry) => entry.row.id as string);
-  const working = await workingUntil(service, person.id, ids, appIds, timelines);
-  const agents = await presentAgents(service, entries, working, person);
-
-  // The newest messages with these agents, to find each one's last message.
-  const last = new Map<string, AppChatMessageView>();
-  if (ids.length) {
-    const { data, error } = await service.from('chat_messages').select(await rowColumns(service)).eq('member_id', person.id).in('agent_id', ids)
-      .order('created_at', { ascending: false }).limit(Math.min(40 * ids.length, 1000));
-    if (error) fail(error);
-    const direct = await directRequestsOf(service, (data ?? []) as Row[], connections);
-    for (const row of (data ?? []) as Row[]) {
-      if (last.has(row.agent_id) || !inTimeline(row, connections, direct)) continue;
-      last.set(row.agent_id, presentMessage(row, connections));
-    }
-  }
-  const unread = await unreadCounts(service, person.id, ids, appIds, timelines);
+  const appIds = appIdsOf(connections);
+  const [agents, previews, unread] = await Promise.all([
+    workingUntil(service, person.id, ids, appIds, timelines).then((working) => presentAgents(service, entries, working, person)),
+    timelineRows(service, person.id, ids, connections, { previews: true }),
+    unreadCounts(service, person.id, ids, appIds, timelines),
+  ]);
+  const last = new Map(previews.map((row) => [row.agent_id, presentMessage(row, connections)]));
   const chats: AppChatSummary[] = agents.map((agent) => {
     const message = last.get(agent.id);
     return {
@@ -909,17 +948,25 @@ export function defaultOpenChat(chats: readonly Pick<AppChatSummary, 'agent' | '
 async function unreadCounts(service: SupabaseClient, personId: string, agentIds: string[], appIds: string[], timelines: Map<string, Row>): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   if (agentIds.length === 0 || appIds.length === 0) return out;
-  const reads = agentIds.map((id) => timelines.get(id)?.read_at ?? null);
-  const since = reads.some((at) => at === null) ? null : reads.reduce((min, at) => (at! < min! ? at : min), reads[0]);
-  let query = service.from('chat_messages').select('agent_id, created_at').eq('member_id', personId).eq('direction', 'outbound')
-    .in('connection_id', appIds).in('agent_id', agentIds);
-  if (since) query = query.gt('created_at', since);
-  const { data, error } = await query.order('created_at', { ascending: false }).limit(1000);
-  if (error) fail(error);
-  for (const row of (data ?? []) as Row[]) {
-    const read = timelines.get(row.agent_id)?.read_at;
-    if (read && row.created_at <= read) continue;
-    out.set(row.agent_id, (out.get(row.agent_id) ?? 0) + 1);
+  // Filter each conversation at its own read mark in SQL. Bound URL length
+  // for large teams, and only ask for another page on a genuinely full one.
+  for (let start = 0; start < agentIds.length; start += 40) {
+    const filters = agentIds.slice(start, start + 40).map((id) => {
+      const read = timelines.get(id)?.read_at;
+      return read ? `and(agent_id.eq.${id},created_at.gt."${read}")` : `agent_id.eq.${id}`;
+    });
+    let before: Row | undefined;
+    for (;;) {
+      let query = service.from('chat_messages').select('id, agent_id, created_at').eq('member_id', personId).eq('direction', 'outbound')
+        .in('connection_id', appIds).or(filters.join(','));
+      if (before) query = query.or(pastRow(before));
+      const { data, error } = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1000);
+      if (error) fail(error);
+      const batch = (data ?? []) as Row[];
+      for (const row of batch) out.set(row.agent_id, (out.get(row.agent_id) ?? 0) + 1);
+      if (batch.length < 1000) break;
+      before = batch[batch.length - 1];
+    }
   }
   return out;
 }
@@ -963,7 +1010,7 @@ function examplesFor(row: Row, kind: 'assistant' | 'company'): string[] {
 /** One timeline: the person's messages with an agent across channels, newest page first (before: a message id to page back from). */
 export async function getAppThread(service: SupabaseClient, person: AppChatPerson, agentId: string, options: { before?: string | null; limit?: number; around?: string | null; since?: string | null } = {}): Promise<AppChatThread | AppChatAroundPage | AppChatThreadSince> {
   assertAppPerson(person);
-  const [target, reachable, timelines, appIds, connections] = await Promise.all([
+  const [target, reachable, timelines, connections] = await Promise.all([
     agentFor(service, person.id, agentId).catch(async (error) => {
       // A company agent no longer reachable keeps its history readable.
       if (!(error instanceof ApiError) || error.statusCode !== 403) throw error;
@@ -971,8 +1018,9 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
       return { row: data as Row, kind: 'company' as const };
     }),
     UUID.test(agentId) ? personMayReach(service, agentId, person.id) : Promise.resolve(false),
-    timelinesOf(service, person.id), appConnectionIds(service), allConnections(service),
+    timelinesOf(service, person.id, agentId), allConnections(service),
   ]);
+  const appIds = appIdsOf(connections);
   if (target.kind === 'company' && !reachable) {
     const { data: any } = await service.from('chat_messages').select('id').eq('member_id', person.id).eq('agent_id', agentId).limit(1);
     if (!(any ?? []).length) throw notFound('Agent');
@@ -980,18 +1028,16 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   if (options.around) return aroundPage(service, person, agentId, options.around, { target, timelines, appIds, connections });
   if (options.since) return sinceChanges(service, person, agentId, options.since, { target, timelines, appIds, connections });
   const limit = Math.min(Math.max(options.limit ?? APP_CHAT_PAGE, 1), 100);
-  let query = service.from('chat_messages').select(await rowColumns(service)).eq('member_id', person.id).eq('agent_id', agentId);
+  let before: Row | undefined;
   if (options.before) {
     if (!UUID.test(options.before)) throw notFound('Message');
-    const { data: anchor } = await service.from('chat_messages').select('created_at, member_id').eq('id', options.before).maybeSingle();
-    if (!anchor || (anchor as Row).member_id !== person.id) throw notFound('Message');
-    query = query.lt('created_at', (anchor as Row).created_at);
+    const { data: anchor, error } = await service.from('chat_messages').select('id, created_at').eq('id', options.before)
+      .eq('member_id', person.id).eq('agent_id', agentId).maybeSingle();
+    if (error) fail(error);
+    if (!anchor) throw notFound('Message');
+    before = anchor;
   }
-  // Read a little past the page: channel messages are left out after.
-  const { data, error } = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit * 2 + 1);
-  if (error) fail(error);
-  const direct = await directRequestsOf(service, (data ?? []) as Row[], connections);
-  const rows = ((data ?? []) as Row[]).filter((row) => inTimeline(row, connections, direct));
+  const rows = await timelineRows(service, person.id, [agentId], connections, { limit, cursor: before });
   const page = rows.slice(0, limit);
   const asked = askedIn(rows);
   const leaseSince = new Map<string, string>();
@@ -1002,7 +1048,7 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   return {
     agent,
     messages,
-    has_more: rows.length > limit || (data ?? []).length > limit * 2,
+    has_more: rows.length > limit,
     read_at: timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
     working_since: working.get(agentId) ? leaseSince.get(agentId) ?? null : null,
@@ -1082,20 +1128,13 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
   if (anchorError) fail(anchorError);
   const anchor = anchorData as Row | null;
   if (!anchor || anchor.member_id !== person.id || anchor.agent_id !== agentId) throw notFound('Message');
-  const base = () => service.from('chat_messages').select(columns).eq('member_id', person.id).eq('agent_id', agentId);
-  const [older, newer] = await Promise.all([
-    base().lt('created_at', anchor.created_at).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(AROUND_BEFORE * 2 + 1),
-    base().gte('created_at', anchor.created_at).neq('id', anchor.id).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(AROUND_AFTER * 2 + 1),
+  if (!inTimeline(anchor, at.connections, await directRequestsOf(service, [anchor], at.connections))) throw notFound('Message');
+  const [before, after] = await Promise.all([
+    timelineRows(service, person.id, [agentId], at.connections, { limit: AROUND_BEFORE, cursor: anchor }),
+    timelineRows(service, person.id, [agentId], at.connections, { limit: AROUND_AFTER, cursor: anchor, ascending: true }),
   ]);
-  if (older.error) fail(older.error);
-  if (newer.error) fail(newer.error);
-  const all = [...((older.data ?? []) as Row[]), anchor, ...((newer.data ?? []) as Row[])];
-  const direct = await directRequestsOf(service, all, at.connections);
-  const keep = (row: Row) => inTimeline(row, at.connections, direct);
-  const before = ((older.data ?? []) as Row[]).filter(keep);
-  const after = ((newer.data ?? []) as Row[]).filter(keep);
   const rows = [...before.slice(0, AROUND_BEFORE).reverse(), anchor, ...after.slice(0, AROUND_AFTER)];
-  const asked = askedIn(all);
+  const asked = askedIn([...before, anchor, ...after]);
   const leaseSince = new Map<string, string>();
   const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines, leaseSince);
   const [agent] = await presentAgents(service, [at.target], working, person);
@@ -1104,8 +1143,8 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
   return {
     agent,
     messages,
-    has_more: before.length > AROUND_BEFORE || (older.data ?? []).length > AROUND_BEFORE * 2,
-    has_newer: after.length > AROUND_AFTER || (newer.data ?? []).length > AROUND_AFTER * 2,
+    has_more: before.length > AROUND_BEFORE,
+    has_newer: after.length > AROUND_AFTER,
     read_at: at.timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
     working_since: working.get(agentId) ? leaseSince.get(agentId) ?? null : null,
@@ -1120,7 +1159,6 @@ const SEARCH_PAGE = 1000;
 /** At most this many matching ids go back (hits); results shows the first SEARCH_RESULTS. */
 const SEARCH_HITS = 500;
 const SEARCH_RESULTS = 30;
-const SEARCH_COLUMNS = 'id, connection_id, direction, created_at, agent_id, is_request, is_direct, reply_to_id, dedupe_key, text';
 
 /**
  * Searches the person's own messages and the answers to them, across agents

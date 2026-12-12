@@ -141,10 +141,11 @@ export type ExtraHandler = (request: IncomingMessage, response: ServerResponse, 
  * One `or` part: a plain `col.op.value`, or an `and(...)` group of them, as
  * PostgREST nests them.
  */
-function orPart(part: string, params: unknown[]): string {
+function orPart(part: string, params: unknown[], exists: Map<string, string>): string {
   const group = /^and\((.*)\)$/.exec(part);
-  if (group) return "(" + splitSelect(group[1]).map((inner) => orPart(inner, params)).join(" AND ") + ")";
+  if (group) return "(" + splitSelect(group[1]).map((inner) => orPart(inner, params, exists)).join(" AND ") + ")";
   const [col, ...rest] = part.split(".");
+  if (rest.join(".") === "not.is.null" && exists.has(col)) return exists.get(col)!;
   return filter(col, rest.join("."), params);
 }
 
@@ -274,6 +275,7 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
         const select = parseSelect(url.searchParams.get("select"));
         // `alias.column=op.value` filters an embed: its rows, or with !inner the
         // parent rows that have a match, as PostgREST does.
+        const orGroups: string[][] = [];
         const embedFilters = new Map<string, Array<[string, string]>>();
         for (const [key, value] of url.searchParams) {
           if (key === "select") continue;
@@ -299,7 +301,7 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
           else if (key === "or") {
             // Split at top-level commas: `col.not.in.(a,b)` keeps its list.
             const parts = splitSelect(value.replace(/^\(|\)$/g, ""));
-            where.push("(" + parts.map((part) => orPart(part, params)).join(" OR ") + ")");
+            orGroups.push(parts);
           } else where.push(filter(key, value, params));
         }
         // strictColumns: a selected column the table lacks answers 42703, as
@@ -355,16 +357,28 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
             }
           };
           const joins = new Map<string, Join>();
+          const exists = new Map<string, string>();
           for (const embed of select.embeds) {
-            joins.set(embed.key, await relation(rest, embed));
+            // A self-reference named by its column embeds the referenced parent.
+            if (!embed.hint && embed.table.endsWith("_id")) {
+              const key = await fk(rest, rest, null);
+              if (key?.from_col === embed.table) {
+                embed.table = rest;
+                joins.set(embed.key, { childCol: key.to_col, parentCol: key.from_col, many: false });
+              }
+            }
+            if (!joins.has(embed.key)) joins.set(embed.key, await relation(rest, embed));
             const filters = embedFilters.get(embed.key) ?? [];
-            if (embed.inner) {
+            if (embed.inner || orGroups.some(parts => parts.some(part => part.includes(embed.key + ".not.is.null")))) {
               const join = joins.get(embed.key)!;
               const conditions = filters.map(([column, expression]) => filter(column, expression, params));
-              where.push(`EXISTS (SELECT 1 FROM ${schema}.${ident(embed.table)} WHERE ${ident(join.childCol)}::text = ${schema}.${table}.${ident(join.parentCol)}::text${
-                conditions.map((condition) => ` AND ${condition}`).join("")})`);
+              const matched = `EXISTS (SELECT 1 FROM ${schema}.${ident(embed.table)} AS linked WHERE linked.${ident(join.childCol)}::text = ${schema}.${table}.${ident(join.parentCol)}::text${
+                conditions.map((condition) => ` AND ${condition}`).join("")})`;
+              if (embed.inner) where.push(matched);
+              exists.set(embed.key, matched);
             }
           }
+          for (const parts of orGroups) where.push("(" + parts.map(part => orPart(part, params, exists)).join(" OR ") + ")");
           const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";
           const found = (await db.query<Record<string, unknown>>(`SELECT * FROM ${schema}.${table}${whereSql}${order} LIMIT ${limit} OFFSET ${offset}`, params)).rows;
           await attach(rest, found, select.embeds, joins, embedFilters);

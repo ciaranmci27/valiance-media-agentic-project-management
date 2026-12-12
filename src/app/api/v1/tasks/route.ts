@@ -23,36 +23,56 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
   const projectId = searchParams.get('project_id');
   const assigneeId = searchParams.get('assignee_id');
 
+  const dispatch = searchParams.get('dispatch_for');
+  if (dispatch !== null && (!UUID.test(dispatch) || searchParams.size !== 1)) {
+    throw badRequest('dispatch_for must be a single member uuid, without other filters');
+  }
+  const allProjects = accessAllows(access, 'projects.read_all', 'api');
+  if (!allProjects && access.project_ids.length === 0) {
+    return dispatch ? success({ in_review: [], in_progress: [], todo: [] }) : paginated([], { page, limit, total: 0 });
+  }
+  // Both list forms exclude trashed projects and children of trashed parents.
+  // The home project stays hidden in projects-only mode unless explicitly requested.
+  const [trashed, hiddenSubtasks, hiddenHome] = await Promise.all([
+    trashedProjectIds(supabase), hiddenSubtaskIds(supabase), projectId ? null : hiddenHomeProjectId(supabase),
+  ]);
+  const visible = <T extends string>(fields: T) => {
+    let query = supabase.from('tasks').select(fields, dispatch ? {} : { count: 'exact' }).is('deleted_at', null);
+    if (!allProjects) query = query.in('project_id', access.project_ids);
+    if (trashed.length) query = query.not('project_id', 'in', postgrestList(trashed));
+    if (hiddenSubtasks.length) query = query.not('id', 'in', postgrestList(hiddenSubtasks));
+    if (hiddenHome) query = query.neq('project_id', hiddenHome);
+    return query;
+  };
+
+  if (dispatch) {
+    // Preserve each queue's own first page even if another queue fills up.
+    const queue = async (state: 'in_review' | 'in_progress' | 'todo') => {
+      const fields = 'id,updated_at,status,title,ai_readiness';
+      const tasks = state === 'in_review' ? visible(fields)
+        : visible(`${fields},task_assignees!inner(member_id)`).eq('task_assignees.member_id', dispatch);
+      const { data, error } = await tasks.eq('status', state)
+        .order('created_at', { ascending: false }).order('id').limit(100);
+      if (error) throw error;
+      return (data || []).map(({ id, updated_at, status, title, ai_readiness }) => ({ id, updated_at, status, title, ai_readiness }));
+    };
+    const [in_review, in_progress, todo] = await Promise.all([queue('in_review'), queue('in_progress'), queue('todo')]);
+    return success({ in_review, in_progress, todo });
+  }
+
   // Use !inner join when filtering by assignee so count is accurate
   const assigneeJoin = assigneeId ? 'task_assignees!inner(member_id)' : 'task_assignees(member_id)';
-  let query = supabase.from('tasks').select(`
+  let query = visible(`
     *,
     ${assigneeJoin},
     comments:task_comments(id, task_id, user_id, text, created_at),
     criteria:task_acceptance_criteria(id, task_id, criterion, satisfied, sort_order),
     task_dependencies!task_dependencies_task_id_fkey(blocked_by_task_id)
-  `, { count: 'exact' })
-    .is('deleted_at', null)
-    .is('comments.deleted_at', null);
-  if (!accessAllows(access, 'projects.read_all', 'api')) {
-    if (access.project_ids.length === 0) return paginated([], { page, limit, total: 0 });
-    query = query.in('project_id', access.project_ids);
-  }
-  // Tasks of a project in Trash went to Trash with it.
-  const trashed = await trashedProjectIds(supabase);
-  if (trashed.length) query = query.not('project_id', 'in', postgrestList(trashed));
-  // And a parent's subtasks went with it.
-  const hiddenSubtasks = await hiddenSubtaskIds(supabase);
-  if (hiddenSubtasks.length) query = query.not('id', 'in', postgrestList(hiddenSubtasks));
+  `).is('comments.deleted_at', null);
 
   if (status) query = query.eq('status', status);
   if (priority) query = query.eq('priority', priority);
   if (projectId) query = query.eq('project_id', projectId);
-  // Projects only hides the home project's tasks too (kept, back when it shows), unless that project is asked for.
-  if (!projectId) {
-    const hiddenHome = await hiddenHomeProjectId(supabase);
-    if (hiddenHome) query = query.neq('project_id', hiddenHome);
-  }
   if (assigneeId) query = query.eq('task_assignees.member_id', assigneeId);
   const taskType = searchParams.get('task_type');
   if (taskType) query = query.eq('task_type', taskType);

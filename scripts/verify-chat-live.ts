@@ -144,6 +144,15 @@ const step = (id: string, tool: string, status: LiveStep['status'], extra: Parti
   const twoView = liveView(two.entries[M]);
   check('notes line up with their steps; an empty one is null', twoView.steps[0].note === 'Looking.' && twoView.steps[1].note === null && twoView.answer === '', twoView);
 
+  // The runtime keeps the latest 30 tool calls. Older notes must never move to a different tool.
+  const rolled = run(
+    ...Array.from({ length: 32 }, (_, segment) => delta(segment + 1, 0, 'Note ' + segment, { segment })),
+    checkpoint(33, 'Answer', { segment: 32, steps: Array.from({ length: 30 }, (_, i) => step(String(i + 2), 'memory', 'done')) }),
+  );
+  const paired = (state: LiveState) => liveView(state.entries[M]).steps.every(({ step, note }) => note === 'Note ' + step.id);
+  check('each retained tool keeps its own note', paired(rolled));
+  check('a new segment without an updated step list cannot shift notes', paired(liveReduce(rolled, delta(34, 0, 'Next', { segment: 33 }))));
+
   // Steps ride on deltas too when the runtime sends them.
   const withSteps = run(delta(1, 0, 'Hi', { steps: [step('x', 'web_search', 'running')] }));
   check('steps on a delta are taken', withSteps.entries[M].steps.length === 1);

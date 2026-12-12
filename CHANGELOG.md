@@ -9,6 +9,16 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.127 (2026-12-12)
+
+### Changed
+
+- Open tasks, inbox and chat while invoices finish loading. Refresh comments on the affected tasks and keep edits fresh when reads overlap.
+- Keep quieter conversations visible, pause failed history loads and mark replies read when visible. The demo explains when chat is unavailable.
+- Close the mobile menu with Escape and return keyboard focus to the menu button.
+- Read smaller task queues and recent blocks through optional filters on the existing API routes.
+- Update the agent runtime to this release for more reliable live updates, Stop handling and text limits that preserve emoji. No database changes are needed.
+
 ## 2.0.126 (2026-12-12)
 
 ### Added

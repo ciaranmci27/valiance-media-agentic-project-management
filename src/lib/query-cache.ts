@@ -52,7 +52,7 @@ const DEFAULT_TTL_MS = 30_000;
 const MAX_ENTRIES = 150;
 
 const entries = new Map<string, Entry>();
-const inflight = new Map<string, Promise<unknown>>();
+const inflight = new Map<string, { request: Promise<unknown>; tables: readonly string[]; stale: boolean }>();
 /**
  * Keys whose latest load failed. With nothing cached the screen shows the
  * failure; with an answer cached it stays shown. Either way nothing retries
@@ -93,10 +93,10 @@ export function beginSeq(): number {
   return ++requestCount;
 }
 
-function store(key: string, base: unknown, tables: readonly string[], seq: number) {
+function store(key: string, base: unknown, tables: readonly string[], seq: number, stale = false) {
   tagAnswer(base, seq);
   entries.delete(key);
-  entries.set(key, { base, data: withChanges(key, base, seq), seq, at: Date.now(), stale: false, tables });
+  entries.set(key, { base, data: withChanges(key, base, seq), seq, at: Date.now(), stale, tables });
   while (entries.size > MAX_ENTRIES) {
     const oldest = entries.keys().next().value;
     if (oldest === undefined) break;
@@ -125,7 +125,7 @@ export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
   const fresh = entry && !entry.stale && Date.now() - entry.at < (read.ttlMs ?? DEFAULT_TTL_MS);
   // The server's answer, as a load resolves to: a screen that keeps its own copy lays changes over it (withOptimistic).
   if (fresh && !options.force) return Promise.resolve(entry.base as T);
-  const running = inflight.get(read.key) as Promise<T> | undefined;
+  const running = inflight.get(read.key)?.request as Promise<T> | undefined;
   if (running && !options.force) return running;
 
   const started = generation;
@@ -135,18 +135,20 @@ export function loadRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
   const request: Promise<T> = read.load()
     .then((data) => {
       tagAnswer(data, id);
-      if (current()) store(read.key, data, read.tables ?? [], id);
+      // Keep a first answer usable, but never mark it fresh across a change.
+      // The subscriber refreshes once when this request leaves inflight.
+      if (current()) store(read.key, data, read.tables ?? [], id, inflight.get(read.key)?.stale);
       return data;
     }, (error: unknown) => {
       if (current()) failures.add(read.key);
       throw error;
     })
     .finally(() => {
-      if (inflight.get(read.key) === request) inflight.delete(read.key);
+      if (inflight.get(read.key)?.request === request) inflight.delete(read.key);
       if (newestRequest.get(read.key) === id) newestRequest.delete(read.key);
       if (started === generation) notify(read.key);
     });
-  inflight.set(read.key, request);
+  inflight.set(read.key, { request, tables: read.tables ?? [], stale: false });
   notify(read.key);
   return request;
 }
@@ -170,7 +172,9 @@ export function warmRead<T>(read: Read<T>, options: { force?: boolean } = {}): P
 export function setReadData<T>(read: Read<T>, update: (current: T | undefined) => T) {
   const entry = entries.get(read.key);
   // A local edit of the answer it was loaded as: it keeps that answer's place in time.
-  store(read.key, update(entry?.base as T | undefined), read.tables ?? [], entry?.seq ?? ++requestCount);
+  const updated = update(entry?.base as T | undefined);
+  newestRequest.delete(read.key);
+  store(read.key, updated, read.tables ?? [], entry?.seq ?? ++requestCount, inflight.has(read.key) || entry?.stale);
 }
 
 /** The server's answer without the optimistic changes on top: for a screen that keeps its own copy and lays them over it. */
@@ -189,6 +193,9 @@ export function warmReads(reads: readonly Read<unknown>[]) {
  * showing one refresh it while keeping it on screen.
  */
 export function invalidateTables(tables: readonly string[]) {
+  for (const pending of inflight.values()) {
+    if (pending.tables.some(table => tables.includes(table))) pending.stale = true;
+  }
   for (const [key, entry] of entries) {
     if (entry.tables.some((table) => tables.includes(table))) {
       entries.set(key, { ...entry, stale: true });
@@ -200,6 +207,7 @@ export function invalidateTables(tables: readonly string[]) {
 
 /** Everything may have changed (the tab slept, live sync reconnected). */
 export function invalidateAllReads() {
+  for (const pending of inflight.values()) pending.stale = true;
   for (const [key, entry] of entries) {
     entries.set(key, { ...entry, stale: true });
     failures.delete(key);

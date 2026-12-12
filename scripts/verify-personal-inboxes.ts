@@ -188,7 +188,11 @@ async function main() {
   check('db: the personal inbox stays theirs', (await db.query<Row>('SELECT owner_member_id FROM pm.inboxes WHERE id = $1', [ids.personal])).rows[0]?.owner_member_id === ids.mia);
 
   // ---- The service-side rule ---------------------------------------------------
-  const server = await startFakePostgrest(db);
+  let ownerLookups = 0;
+  const server = await startFakePostgrest(db, { handle: async (_request, _response, url) => {
+    if (url.pathname.endsWith('/inboxes') && url.searchParams.get('select') === 'id,owner_member_id' && url.searchParams.has('id')) ownerLookups++;
+    return false;
+  } });
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key' });
   try {
     const { resolveMemberAccess } = await import('../src/lib/api/access');
@@ -214,7 +218,10 @@ async function main() {
     check('app: shared: a granted reader reads the shared inbox, not the personal one', sorted(await inbox.readableInboxIds(rae)) === sorted([ids.shared]));
     const thread = await status(() => inbox.threadDetail(owner, ids.personalThread));
     check('app: an Owner opening a personal thread gets 404 while the switch is off', thread === 404, thread);
+    ownerLookups = 0;
+    await inbox.attentionCount(mia);
     const own = await inbox.listThreads(mia, { inboxId: null, projectId: null, tab: 'everything', search: '', limit: 50, offset: 0 });
+    check('badge and list reuse mailbox owners without one lookup per inbox', ownerLookups === 0, ownerLookups);
     check('app: the owner lists their thread, under "Your inbox"', own.threads.some((t) => t.id === ids.personalThread && t.inbox_name === 'Your inbox')
       && own.inboxes.some((i) => i.owner?.id === ids.mia) && own.owners_read_personal === false, own.threads.map((t) => t.inbox_name));
     const shared = await inbox.listThreads(ned, { inboxId: null, projectId: null, tab: 'everything', search: '', limit: 50, offset: 0 });

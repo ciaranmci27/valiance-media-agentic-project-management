@@ -99,7 +99,7 @@ function DashboardContent() {
   const { openTask } = useTaskUrlParam();
   const warmTask = useTaskWarmer();
   const [overdueShown, setOverdueShown] = useState(5);
-  const { projects, tasks, contacts, leads, activities, getTeamMember, projectInvoices, timeEntries, team, employeeEarnings, homeOnly, visibleProjects } = useApp();
+  const { projects, tasks, contacts, leads, activities, getTeamMember, invoicesLoading, loadErrors, projectInvoices, timeEntries, team, employeeEarnings, homeOnly, visibleProjects } = useApp();
   const { user, teamMemberId, access } = useAuth();
   const canManageProjects = hasPermission(access, 'projects.manage');
   // <name> only (Settings > Workspace > Projects): no new projects from here; they would be hidden.
@@ -196,6 +196,13 @@ function DashboardContent() {
     const prevRange = { startKey: toDateKey(new Date(ey, em - 1, ed - 59)), endKey: toDateKey(new Date(ey, em - 1, ed - 30)) };
 
     if (canReadCompanyFinance) {
+      if (invoicesLoading || loadErrors.includes('invoices')) {
+        const context = invoicesLoading ? 'Loading invoices' : 'Invoices unavailable';
+        return [
+          { label: 'Earned', value: 0, display: '…', icon: DollarSign, context },
+          { label: 'Outstanding', value: 0, display: '…', icon: Wallet, context },
+        ];
+      }
       const rateByProject = new Map(projects.map(p => [p.id, p.hourly_tracking && p.hourly_rate ? p.hourly_rate : 0]));
       // Totals in the workspace currency only: an invoice in another currency is left out, never added.
       const workspaceCurrency = money.currency.toUpperCase();
@@ -222,7 +229,7 @@ function DashboardContent() {
       ];
     }
     return [];
-  }, [canReadCompanyFinance, canReadOwnEarnings, employeeEarnings, projects, projectInvoices, timeEntries, team, currentMember?.timezone, financeNow, lineSharePercent, accruingRetainerLines, money]);
+  }, [invoicesLoading, loadErrors, canReadCompanyFinance, canReadOwnEarnings, employeeEarnings, projects, projectInvoices, timeEntries, team, currentMember?.timezone, financeNow, lineSharePercent, accruingRetainerLines, money]);
 
   const kpis: Kpi[] = financeCards.length
     ? [

@@ -101,6 +101,25 @@ export function Sidebar() {
   const showActiveProjects = brand.sidebarActiveProjects;
   const [projectsOpen, setProjectsOpen] = useState(false);
 
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    const trigger = document.activeElement;
+    closeButton.current?.focus();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setIsOpen(false);
+    };
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const reset = () => setIsOpen(false);
+    window.addEventListener('keydown', escape);
+    desktop.addEventListener('change', reset);
+    return () => {
+      window.removeEventListener('keydown', escape);
+      desktop.removeEventListener('change', reset);
+      if (trigger instanceof HTMLElement && !desktop.matches && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [isOpen]);
+
   // Listen for the Header's hamburger button event
   useEffect(() => {
     const open = () => setIsOpen(true);
@@ -388,8 +407,8 @@ export function Sidebar() {
         data-theme="dark"
         className={`
         fixed top-0 left-0 h-full w-60 glass-sidebar flex flex-col z-(--z-nav)
-        transform transition-transform duration-200 ease-out
-        lg:translate-x-0 ${isOpen ? 'translate-x-0' : '-translate-x-full'}
+        transform duration-200 ease-out lg:translate-x-0
+        ${isOpen ? 'translate-x-0 transition-transform' : '-translate-x-full invisible transition-[transform,translate,visibility] lg:visible'}
       `}>
         {/* Logo — pinned to h-16 so its bottom border aligns with the header's */}
         <div className="flex items-center justify-between h-16 px-5 border-b border-white/[0.06]">
@@ -401,6 +420,8 @@ export function Sidebar() {
             )}
           </Link>
           <button
+            ref={closeButton}
+            aria-label="Close menu"
             onClick={closeSidebar}
             className="lg:hidden p-1 text-zinc-400 hover:text-white"
           >
@@ -422,6 +443,7 @@ export function Sidebar() {
               {hasPermission(access, 'projects.manage') && (
                 <Link
                   href="/projects?new=true"
+                  aria-label="New project"
                   onClick={closeSidebar}
                   className="p-1 rounded text-zinc-500 hover:text-zinc-300 hover:bg-white/5 transition-colors"
                 >

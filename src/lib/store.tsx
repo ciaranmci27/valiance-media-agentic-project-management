@@ -18,6 +18,7 @@ import {
 } from '@/lib/demo-data';
 import {
   fetchTasks,
+  fetchTaskComments,
   insertTask,
   patchTask,
   removeTask,
@@ -333,6 +334,7 @@ interface AppContextType {
   businessSettings: BusinessSettings | null;
   employeeEarnings: EmployeeEarningsData | null;
   loading: boolean;
+  invoicesLoading: boolean;
   /** Datasets that failed to load. Their lists and totals are incomplete until a retry succeeds. */
   loadErrors: LoadKey[];
   /** Re-reads only the failed datasets; data that loaded is never overwritten with a blank. */
@@ -706,6 +708,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setAgentActivityList = (value: SetStateAction<AgentActivity[]>) => { markSliceMutated('agentActivity'); setAgentActivityListState(value); };
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [viewMode, setViewMode] = useState<ViewMode>('board');
+  // Background access refreshes must keep open forms mounted. Only wait for
+  // the first invoice read of a session with invoice access.
+  const invoicesOwner = useRef<string | null>(null);
+  const [invoicesLoading, setInvoicesLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [commsRefreshSignal, setCommsRefreshSignal] = useState(0);
   const [emailsRefreshSignal, setEmailsRefreshSignal] = useState(0);
@@ -813,6 +819,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Fetch all data from Supabase on mount (or load demo data)
   useEffect(() => {
     if (isDemoMode) {
+      invoicesOwner.current = null;
+      setInvoicesLoading(false);
       // Fresh demo data has nothing in Trash; old entries would restore over it.
       demoTrash.current = [];
       setProjects([...demoProjects]);
@@ -862,10 +870,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     if (!user || !access) {
+      invoicesOwner.current = null;
+      setInvoicesLoading(false);
       setLoading(false);
       return;
     }
 
+    let disposed = false;
     const loadData = async () => {
       try {
         const workspaceData = fetchWorkspaceData;
@@ -892,6 +903,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const canReadTime = hasPermission(access, 'time.manage_own') || hasPermission(access, 'time.read_all') || hasPermission(access, 'time.manage_all');
         const canReadCredentials = hasPermission(access, 'credentials.reveal_shared') || hasPermission(access, 'credentials.manage');
         const canReadInvoices = hasPermission(access, 'invoices.read') || hasPermission(access, 'invoices.manage');
+        // Start alongside the workspace. Only invoice consumers need to wait.
+        const invoiceVersion = sliceMutatedAt.current.invoices;
+        if (!canReadInvoices) invoicesOwner.current = null;
+        setInvoicesLoading(canReadInvoices && invoicesOwner.current !== user.id);
+        const invoiceRequest = canReadInvoices
+          ? fetchAllProjectInvoices(supabase).catch(error => {
+              console.error('Failed to load invoices:', error);
+              return null;
+            })
+          : Promise.resolve([]);
         const canReadSettings = hasPermission(access, 'settings.manage') || hasPermission(access, 'billing.manage');
         const shouldLoadEmployeeEarnings = hasPermission(access, 'earnings.own.read') && !hasPermission(access, 'finance.company.read');
         const employeeEarningsRequest = shouldLoadEmployeeEarnings
@@ -926,7 +947,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const projectsModeRequest = canReadProjects
           ? loadRead(projectsModeRead(isDemoMode)).catch(() => null)
           : Promise.resolve(null);
-        const [projectsData, tasksData, teamData, contactsData, projectContactsData, leadsData, leadInteractionsData, leadProposalsData, leadFieldsData, leadContactsData, activitiesData, portalSettingsData, portalUpdatesData, portalUpdateAttachmentsData, entityFilesData, apiKeysData, timeEntriesData, projectCredentialsData, projectInvoicesData, businessSettingsData] = await Promise.all([
+        const [projectsData, tasksData, teamData, contactsData, projectContactsData, leadsData, leadInteractionsData, leadProposalsData, leadFieldsData, leadContactsData, activitiesData, portalSettingsData, portalUpdatesData, portalUpdateAttachmentsData, entityFilesData, apiKeysData, timeEntriesData, projectCredentialsData, businessSettingsData] = await Promise.all([
           canReadProjects ? safeLoad('projects', 'projects', workspaceData<Project[]>('/api/workspace/projects'), []) : Promise.resolve([]),
           canReadTaskRows ? safeLoad('tasks', 'tasks', fetchTasks(supabase), []) : Promise.resolve([]),
           safeLoad('team', 'team directory', workspaceData<TeamMember[]>('/api/workspace/team-directory'), []),
@@ -945,7 +966,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           safeLoad('apiKeys', 'API keys', fetchApiKeys(supabase), []),
           canReadTime ? safeLoad('timeEntries', 'time entries', workspaceData<TimeEntry[]>('/api/workspace/time-entries'), []) : Promise.resolve([]),
           canReadCredentials ? safeLoad('credentials', 'credentials', workspaceData<ProjectCredentialListItem[]>('/api/workspace/credentials'), []) : Promise.resolve([]),
-          canReadInvoices ? safeLoad('invoices', 'invoices', fetchAllProjectInvoices(supabase), []) : Promise.resolve([]),
           canReadSettings ? safeLoad('businessSettings', 'business settings', fetchBusinessSettings(supabase), null) : Promise.resolve(null),
           // Primes the retainer finance cache inside the boot load, so the money
           // figures paint net of revenue splits the first time instead of
@@ -955,7 +975,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             : Promise.resolve(null),
         ]);
 
-        setBootProjectsMode(await projectsModeRequest);
+        const mode = await projectsModeRequest;
+        if (disposed) return;
+        setBootProjectsMode(mode);
         setProjects(projectsData);
         setTasks(tasksData);
         setTeam(teamData);
@@ -1010,10 +1032,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setTimeEntries(timeEntriesData);
 
         setProjectCredentials(projectCredentialsData);
-        setProjectInvoices(projectInvoicesData);
         setBusinessSettings(businessSettingsData);
         setEmployeeEarnings(await employeeEarningsRequest);
-        setLoadErrors([...failed]);
+        if (disposed) return;
+        // Preserve the previous invoice error until this read actually succeeds.
+        setLoadErrors(prev => prev.includes('invoices') ? [...failed, 'invoices'] : [...failed]);
 
         // Agent data, when the feature is enabled (requested above).
         if (agentRequest) {
@@ -1027,15 +1050,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
             console.error('Failed to load agent data:', agent.error);
           }
         }
+        if (disposed) return;
+        setLoading(false);
+        const invoices = await invoiceRequest;
+        if (disposed) return;
+        invoicesOwner.current = canReadInvoices ? user.id : null;
+        if (sliceMutatedAt.current.invoices !== invoiceVersion) return;
+        setProjectInvoices(invoices ?? []);
+        setLoadErrors(prev => {
+          const other = prev.filter(key => key !== 'invoices');
+          return invoices ? other : [...other, 'invoices'];
+        });
       } catch (err) {
         console.error('Failed to load data:', err);
         toast('error', 'Failed to load data from server');
       } finally {
-        setLoading(false);
+        if (!disposed) {
+          setLoading(false);
+          setInvoicesLoading(false);
+        }
       }
     };
 
     loadData();
+    return () => { disposed = true; };
   }, [user, access, isDemoMode]);
 
   // Refetch one slice using the same fetchers and permission gates as the
@@ -1255,7 +1293,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (keys.length === 0) return;
     const results = await Promise.all(keys.map(async key => ({ key, ok: await retryLoad(key) })));
     const stillFailing = results.filter(result => !result.ok).map(result => result.key);
-    setLoadErrors(stillFailing);
+    setLoadErrors(prev => [...prev.filter(key => !keys.includes(key)), ...stillFailing]);
     if (stillFailing.length > 0) toast('error', 'Some data still could not be loaded');
   };
   const refreshSliceRef = useRef(refreshSlice);
@@ -1269,6 +1307,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (isDemoMode || !user || !access) return;
 
     const pending = new Set<RealtimeSlice>();
+    const commentTasks = new Set<string>();
+    let refreshingTasks = false;
     let timer: number | null = null;
     let disposed = false;
     let hadDrop = false;
@@ -1276,15 +1316,53 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const flush = () => {
       timer = null;
-      const slices = [...pending];
-      pending.clear();
-      slices.forEach(slice => { void refreshSliceRef.current(slice); });
+      // Contacts already include their addresses, with separate failure handling.
+      if (pending.has('contacts')) pending.delete('contactEmails');
+      for (const slice of pending) {
+        if (slice !== 'tasks') {
+          pending.delete(slice);
+          void refreshSliceRef.current(slice);
+        }
+      }
+      if (!refreshingTasks && (pending.has('tasks') || commentTasks.size)) void refreshTasks();
     };
 
     const queue = (slice: RealtimeSlice) => {
       if (disposed) return;
       pending.add(slice);
       if (timer === null) timer = window.setTimeout(flush, REALTIME_DEBOUNCE_MS);
+    };
+
+    // Serialize overlapping batches. A full catch-up always wins over individual
+    // comment notifications, including after a disconnect or an unknown delete.
+    const refreshTasks = async () => {
+      refreshingTasks = true;
+      const full = pending.delete('tasks');
+      const ids = [...commentTasks];
+      commentTasks.clear();
+      try {
+        if (full || ids.length > 50 || !canReadTasks(access)) {
+          await refreshSliceRef.current('tasks');
+          return;
+        }
+        const version = sliceMutatedAt.current.tasks;
+        const rows = await fetchTaskComments(supabase, ids);
+        if (disposed) return;
+        if (version !== sliceMutatedAt.current.tasks || rows.length !== ids.length) {
+          queue('tasks');
+          return;
+        }
+        const changed = new Map(rows.map(row => [row.id, row.comments]));
+        setTasks(current => current.map(task => changed.has(task.id)
+          ? { ...task, comments: changed.get(task.id)! } : task));
+      } catch {
+        queue('tasks');
+      } finally {
+        refreshingTasks = false;
+        if (!disposed && timer === null && (pending.has('tasks') || commentTasks.size)) {
+          timer = window.setTimeout(flush, REALTIME_DEBOUNCE_MS);
+        }
+      }
     };
 
     const queueAll = () => {
@@ -1344,6 +1422,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         // Screens' cached reads (query-cache) refresh on the same events.
         invalidateTables([payload.table]);
+        // Inserts have an unambiguous parent. Edits can reparent a comment
+        // and deletes can carry just a primary key, so retain full recovery.
+        if (payload.table === 'task_comments' && payload.eventType === 'INSERT') {
+          const id = (payload.new as { task_id?: string }).task_id;
+          if (id) {
+            commentTasks.add(id);
+            if (timer === null) timer = window.setTimeout(flush, REALTIME_DEBOUNCE_MS);
+            return;
+          }
+        }
         const slice = REALTIME_TABLE_SLICES[payload.table];
         if (!slice) return;
         queue(slice);
@@ -4905,6 +4993,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       timeEntries,
       projectCredentials,
       loading,
+      invoicesLoading,
       loadErrors,
       retryFailedLoads,
       refreshData,

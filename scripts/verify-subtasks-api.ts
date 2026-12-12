@@ -60,7 +60,7 @@ async function seed(db: PGlite) {
     return id;
   };
   return {
-    q, planner, builder, apex, bright, plannerKey, builderKey, personKey,
+    q, planner, builder, apex, bright, plannerKey, builderKey, personKey, auditKey: await key(builder, ['audit.read']),
     launch: await task(apex, 'Launch site', builder),
     pricing: await task(apex, 'Pricing page'),
     loose: await task(apex, 'Hero copy'),
@@ -196,6 +196,42 @@ async function main() {
       { trashed: trashed.status, hidden: hidden.status, ids });
     const orphan = await create({ parent_task_id: s.launch, title: 'Late' });
     check('nothing joins a parent in Trash', orphan.status === 404, orphan);
+
+    // The dispatcher's compact pages use the same visibility and ordering as the ordinary reads.
+    await s.q("UPDATE pm.tasks SET status = 'in_review' WHERE id IN ($1, $2, $3)", [s.elsewhere, s.pricing, firstId]);
+    await s.q(`WITH assigned AS (INSERT INTO pm.tasks (project_id, title, status)
+      VALUES ($1,'Active','in_progress'), ($1,'Pending','todo') RETURNING id)
+      INSERT INTO pm.task_assignees (task_id, member_id) SELECT id, $2 FROM assigned`, [s.apex, s.builder]);
+    const compact = await call(list.GET, 'GET', `/api/v1/tasks?dispatch_for=${s.builder}`, {}, undefined, s.builderKey);
+    for (const status of ['in_review', 'in_progress', 'todo']) {
+      const filter = status === 'in_review' ? '' : `&assignee_id=${s.builder}`;
+      const normal = await call(list.GET, 'GET', `/api/v1/tasks?status=${status}&limit=100${filter}`, {}, undefined, s.builderKey);
+      const rows = compact.body.data?.[status] as Record<string, unknown>[] | undefined;
+      check(`dispatch: ${status} matches the authorized page without comments`, compact.status === 200 && normal.status === 200
+        && Array.isArray(rows) && rows.length === 1 && rows.map(t => t.id).join() === normal.body.data?.map(t => t.id).join()
+        && rows.every(t => !('comments' in t) && !('description' in t) && 'ai_readiness' in t && 'updated_at' in t), rows);
+    }
+    check('dispatch: hidden project and trashed parent both excluded',
+      (compact.body.data?.in_review as { id: string }[] | undefined)?.map(t => t.id).join() === s.pricing);
+
+    const activities = await import('../src/app/api/v1/agent-activities/route');
+    const blocksPath = `/api/v1/agent-activities?latest_blocked_for=${s.builder},${s.planner}`;
+    await s.q(`INSERT INTO pm.agent_activities (agent_id, project_id, activity_type, title, created_at)
+      VALUES ($1,$2,'blocked','Old',now()-interval '1 hour'), ($1,$2,'blocked','Latest',now()),
+             ($1,$3,'blocked','Hidden',now()+interval '1 hour'), ($4,$3,'blocked','Hidden',now())`,
+      [s.builder, s.apex, s.bright, s.planner]);
+    const blocks = await call(activities.GET, 'GET', blocksPath, {}, undefined, s.auditKey);
+    const visible = blocks.body.data?.[s.builder] as { title: string }[] | undefined;
+    check('dispatch: latest visible block per agent', blocks.status === 200 && visible?.length === 1
+      && visible[0].title === 'Latest' && (blocks.body.data?.[s.planner] as unknown[])?.length === 0, blocks.body.data);
+    check('dispatch: a third agent is rejected',
+      (await call(activities.GET, 'GET', blocksPath + ',' + s.apex, {}, undefined, s.auditKey)).status === 400);
+    check('dispatch: incompatible filters are rejected',
+      (await call(list.GET, 'GET', `/api/v1/tasks?dispatch_for=${s.builder}&status=done`, {}, undefined, s.builderKey)).status === 400);
+    check('dispatch: tasks.read does not grant audit.read',
+      (await call(activities.GET, 'GET', blocksPath, {}, undefined, s.plannerKey)).status === 403);
+    check('dispatch: audit.read does not grant tasks.read',
+      (await call(list.GET, 'GET', `/api/v1/tasks?dispatch_for=${s.builder}`, {}, undefined, s.auditKey)).status === 403);
   } finally {
     await server.close();
     await db.close();

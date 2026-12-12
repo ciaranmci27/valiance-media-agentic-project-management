@@ -3,7 +3,7 @@ import { checkBudgetAfterUsage, enforceRunSpend } from '@/lib/api/agent-limits';
 import { evaluateAiBudgets } from '@/lib/api/ai-budgets';
 import { z } from 'zod';
 import { withApi } from '@/lib/api/middleware';
-import { created, paginated } from '@/lib/api/response';
+import { created, paginated, success } from '@/lib/api/response';
 import { agentActivityBodySchema, type LegacyAgentActivity, type OpenAgentEvent, type TypedAgentEvent } from '@/lib/schemas/agent-activity';
 import { AGENT_LABEL_PATTERN, formatEventTitle, formatOpenEventTitle, HOST_RECORD_EVENT_TYPES, isAgentEventType, isOpenEventType } from '@/lib/agent-events';
 import { requireAgentsEnabled } from '@/lib/api/agents';
@@ -33,15 +33,30 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
   const label = searchParams.get('label');
   if (label !== null && !AGENT_LABEL_PATTERN.test(label)) throw badRequest('label must be one label (lowercase letters, numbers and . _ : -)');
 
-  let query = supabase
-    .from('agent_activities')
-    .select('*', { count: 'exact' });
-
-  if (!access.api_permissions.includes('*') && !access.api_permissions.includes('projects.read_all')) {
-    if (access.project_ids.length === 0) return paginated([], { page, limit, total: 0 });
-    query = query.in('project_id', access.project_ids);
+  const agents = searchParams.get('latest_blocked_for')?.split(',');
+  if (agents && (searchParams.size !== 1 || agents.length > 2 || !agents.every(isUuid))) {
+    throw badRequest('latest_blocked_for takes one or two comma-separated member uuids, without other filters');
+  }
+  const allProjects = access.api_permissions.includes('*') || access.api_permissions.includes('projects.read_all');
+  if (!allProjects && access.project_ids.length === 0) {
+    return agents ? success(Object.fromEntries(agents.map(id => [id, []]))) : paginated([], { page, limit, total: 0 });
+  }
+  const visible = (fields: string) => {
+    const query = supabase.from('agent_activities').select(fields, agents ? {} : { count: 'exact' });
+    return allProjects ? query : query.in('project_id', access.project_ids);
+  };
+  if (agents) {
+    const blocks = await Promise.all(agents.map(async id => {
+      const { data, error } = await visible('id,agent_id,created_at,reference_type,reference_id,title,metadata')
+        .eq('agent_id', id).eq('activity_type', 'blocked')
+        .order('created_at', { ascending: false }).order('id').limit(1);
+      if (error) throw error;
+      return [id, data || []];
+    }));
+    return success(Object.fromEntries(blocks));
   }
 
+  let query = visible('*');
   if (agentId) query = query.eq('agent_id', agentId);
   if (projectId) query = query.eq('project_id', projectId);
   if (label) query = query.contains('labels', [label]);

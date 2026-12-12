@@ -103,7 +103,11 @@ async function seed(db: PGlite) {
 
 async function main() {
   const db = await createFullSchemaDatabase();
-  const server = await startFakePostgrest(db);
+  let messageReads = 0;
+  const server = await startFakePostgrest(db, { handle: async (req, _res, url) => {
+    if (req.method === 'GET' && url.pathname.endsWith('/chat_messages')) messageReads++;
+    return false;
+  } });
   Object.assign(process.env, {
     NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key', APP_ENCRYPTION_KEY: APP_KEY,
     NEXT_PUBLIC_APP_URL: 'https://pm.example.com',
@@ -843,6 +847,50 @@ async function main() {
     const { ASSISTANT_SERVICE_HREF } = await import('../src/lib/assistant');
     check('unavailable (own assistant, the reader is the Owner): not connected, fixer you, fixed in AI > Setup',
       JSON.stringify(oliviaSees?.unavailable) === JSON.stringify({ reason: 'not_connected', fixer: 'you', fix_href: ASSISTANT_SERVICE_HREF }), oliviaSees);
+
+    // A busy assistant cannot crowd another chat out of the list or unread count.
+    await s.q("UPDATE pm.chat_timelines SET read_at = now() WHERE member_id = $1", [s.ana]);
+    await s.q(`INSERT INTO pm.chat_messages (connection_id, direction, status, conversation_id, member_id, agent_id, text, created_at)
+      SELECT connection_id, 'outbound', 'sent', conversation_id, member_id, agent_id, 'Quiet answer', now() + interval '1 minute'
+      FROM pm.chat_messages WHERE id = $1`, [financeMessageId]);
+    await s.q(`INSERT INTO pm.chat_messages (connection_id, direction, status, conversation_id, member_id, agent_id, text, created_at)
+      SELECT connection_id, 'outbound', 'sent', conversation_id, member_id, agent_id, 'Busy ' || n, date_trunc('milliseconds', now()) + interval '2 minutes'
+      FROM pm.chat_messages CROSS JOIN generate_series(1, 1001) AS n WHERE id = $1`, [novaMessageId]);
+    const crowded = await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', s.keys.ana);
+    const quiet = crowded.body?.data?.chats?.find((chat: Loose) => chat.agent.id === s.finance);
+    const busyChat = crowded.body?.data?.chats?.find((chat: Loose) => chat.agent.id === s.nova);
+    check('list: a quiet chat keeps its preview and unread count', quiet?.last_message?.text === 'Quiet answer' && quiet.unread === 1, quiet);
+    check('list: ties across pages count once each', busyChat?.unread === 1001, busyChat);
+    await s.q("UPDATE pm.chat_timelines SET read_at = now() + interval '3 minutes' WHERE member_id = $1 AND agent_id = $2", [s.ana, s.nova]);
+    const onlyQuiet = await call(unreadRoute.GET, 'GET', '/api/v1/chat/app/unread', s.keys.ana);
+    check('unread: newer read answers do not displace an older unread answer', onlyQuiet.body?.data?.unread === 1 && onlyQuiet.body.data.agents[0] === s.finance, onlyQuiet.body);
+    const tied = await s.q("SELECT id FROM pm.chat_messages WHERE agent_id = $1 ORDER BY created_at DESC, id DESC LIMIT 2", [s.nova]);
+    const readOlder = (agentId: string, id: string) => call(threadRoute.GET, 'GET', `/api/v1/chat/app/conversations/${agentId}?limit=1&before=${id}`, s.keys.ana, { id: agentId });
+    const older = await readOlder(s.nova, tied[0].id);
+    check('history: the next row with the same timestamp is not skipped', older.body?.data?.messages?.[0]?.id === tied[1].id, older.body);
+    const atMessage = (agentId: string, id: string) => call(threadRoute.GET, 'GET', `/api/v1/chat/app/conversations/${agentId}?around=${id}`, s.keys.ana, { id: agentId });
+    check('history: a channel row cannot be a jump target', (await atMessage(s.finance, channelMsg)).status === 404);
+    const jump = await atMessage(s.nova, tied[1].id);
+    check('history: jumping to a tied message shows its neighbors in cursor order',
+      jump.body?.data?.messages?.[10]?.id === tied[1].id && jump.body?.data?.messages?.[11]?.id === tied[0].id && !jump.body.data.has_newer);
+    check('history: an anchor in a different thread is refused', (await readOlder(s.finance, tied[0].id)).status === 404);
+    await s.q(`INSERT INTO pm.chat_messages (connection_id, direction, status, conversation_id, member_id, agent_id, is_direct, route, text, created_at)
+      SELECT $1, 'inbound', 'replied', 'C0FIN', $2, $3, false, 'channel', 'Private channel', now() + interval '4 minutes'
+      FROM generate_series(1, 102)`, [slackCompany, s.ana, s.finance]);
+    messageReads = 0;
+    await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', s.keys.ana);
+    const baselineReads = messageReads;
+    // Replies to channel messages lack is_direct. They must be filtered before pagination too.
+    await s.q(`INSERT INTO pm.chat_messages (connection_id, direction, status, conversation_id, member_id, agent_id, reply_to_id, text, created_at)
+      SELECT connection_id, 'outbound', 'sent', conversation_id, member_id, agent_id, id, 'Channel reply', now() + interval '5 minutes'
+      FROM pm.chat_messages WHERE text = 'Private channel'`);
+    messageReads = 0;
+    const withChannels = await call(listRoute.GET, 'GET', '/api/v1/chat/app/conversations', s.keys.ana);
+    check('previews: a busy channel does not page through replies or hide a DM',
+      baselineReads > 0 && messageReads === baselineReads && withChannels.body?.data?.chats?.find((c: Loose) => c.agent.id === s.finance)?.last_message?.text === 'Quiet answer', { baselineReads, messageReads });
+    const sparse = await thread(s.keys.ana, s.finance);
+    check('history: a full page of filtered channels does not hide older direct messages',
+      sparse.body?.data?.messages?.at(-1)?.text === 'Quiet answer' && !sparse.body.data.messages.some((m: Loose) => m.text === 'Private channel'), sparse.status);
   } finally {
     await server.close();
     await db.close();

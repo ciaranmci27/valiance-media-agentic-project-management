@@ -6,6 +6,8 @@
  *
  * Run: npx tsx scripts/verify-fetch-all.ts
  */
+import { createClient } from '@supabase/supabase-js';
+import { fetchTaskComments } from '@/lib/supabase/queries';
 import assert from 'node:assert/strict';
 import { fetchAllRows } from '@/lib/supabase/fetch-all';
 
@@ -24,6 +26,25 @@ function table(size: number, cap: number, withCount = true) {
 }
 
 async function main() {
+  // An inserted comment refreshes only its parent, without fetching the board.
+  const requests: URL[] = [];
+  const client = createClient('https://example.invalid', 'fake', { global: {
+    fetch: async input => {
+      requests.push(new URL(String(input)));
+      return Response.json([{ id: 'task-a', comments: [{ created_at: '2026-12-02' }, { created_at: '2026-12-01' }] }], {
+        headers: { 'Content-Range': '0-0/1' },
+      });
+    },
+  } });
+  const comments = await fetchTaskComments(client, ['task-a']);
+  assert.equal(requests.length, 1);
+  const params = requests[0].searchParams;
+  assert.equal(params.get('id'), 'in.(task-a)');
+  assert.equal(params.get('deleted_at'), 'is.null');
+  assert.equal(params.get('comments.deleted_at'), 'is.null');
+  assert.ok(!params.get('select')?.includes('*'));
+  assert.equal(comments[0].comments[0].created_at, '2026-12-01');
+
   let t = table(250, 1000);
   assert.deepEqual(await fetchAllRows(t.page), Array.from({ length: 250 }, (_, i) => i));
   assert.equal(t.calls.length, 1, 'A dataset under one page is one request');

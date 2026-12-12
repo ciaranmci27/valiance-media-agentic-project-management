@@ -6,7 +6,7 @@
  *
  * Run: npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-query-cache.ts
  */
-import { invalidateTables, loadRead, peekRead, readSettled, type Read } from '../src/lib/query-cache';
+import { clearReads, invalidateAllReads, setReadData, invalidateTables, loadRead, peekRead, readSettled, type Read } from '../src/lib/query-cache';
 
 let passed = 0;
 const failures: string[] = [];
@@ -75,6 +75,27 @@ async function main() {
   shared.answer([1]);
   await refreshing;
   check('settled: once the refresh is in', readSettled(shared.read));
+
+  for (const mode of ['cold', 'warm', 'reconnect', 'edit', 'logout']) {
+    const test = fakeServer(mode);
+    if (mode === 'warm') setReadData(test.read, () => 'cached');
+    const pending = loadRead(test.read, { force: true });
+    test.write('new');
+    if (mode === 'logout') clearReads();
+    else if (mode === 'edit') setReadData(test.read, () => 'new');
+    else if (mode === 'reconnect') invalidateAllReads();
+    else for (let i = 0; i < 10; i++) invalidateTables(['fake_rows']);
+    test.answer([0]);
+    await pending;
+    if (mode === 'edit') check('late response leaves local edit visible', peekRead(test.read) === 'new');
+    else {
+      check(mode + ': late answer is not fresh', !readSettled(test.read));
+      const next = loadRead(test.read);
+      const shared = loadRead(test.read);
+      test.answer([1]);
+      check(mode + ': one shared follow-up', test.calls() === 2 && await next === 'new' && await shared === 'new');
+    }
+  }
 
   if (failures.length) {
     console.error(`query cache: ${passed} checks passed, ${failures.length} failed:\n - ${failures.join('\n - ')}`);

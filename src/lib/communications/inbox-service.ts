@@ -27,7 +27,7 @@ import type {
 import { senderCheckOf, senderWarning, standingOf } from './sender-standing';
 import type { TriageCategory } from './outreach';
 import { comms } from '@/lib/communications/db';
-import { actingForOf, inboxGroupsApplied, inboxLinks, inboxOwnerOf, ownerColumnRead, ownersReadPersonalInboxes, readableInboxIdsFor, readsInbox, triagesInbox, type InboxReader, type InboxTriager } from './inbox-visibility';
+import { actingForOf, inboxGroupsApplied, inboxLinks, inboxOwnerOf, inboxOwners, ownerColumnRead, ownersReadPersonalInboxes, readableInboxIdsFor, readsInbox, triagesInbox, type InboxReader, type InboxTriager } from './inbox-visibility';
 import { memoized } from '@/lib/api/request-memo';
 import { afterResponseOrNow } from '@/lib/api/after-response';
 import { pmStorage } from '@/lib/supabase/storage';
@@ -588,15 +588,19 @@ interface WaitingContext {
   triaged: Set<string>;
 }
 
-async function waitingContext(ctx: InboxContext, inboxIds: string[]): Promise<WaitingContext> {
-  const [suggestions, triaged] = await Promise.all([
-    waitingSuggestions(ctx.service),
-    canTriageInbox(ctx)
-      ? Promise.all(inboxIds.map(async (id) => ((await inboxStanding(ctx, id)).triages ? id : null)))
-        .then((ids) => new Set(ids.filter((id): id is string => !!id)))
-      : Promise.resolve(new Set<string>()),
-  ]);
-  return { suggestions, triaged };
+/** Resolve list and badge access from one snapshot of the inboxes and memberships. */
+async function waitingScope(ctx: InboxContext) {
+  const [{ reader, triager }, inboxes] = await Promise.all([inboxRoles(ctx), inboxOwners(ctx.service)]);
+  const policy = reader.manage && reader.owner && inboxes.some(row => row.owner_member_id)
+    ? { ...reader, ownersReadPersonal: await ownersReadPersonalInboxes(ctx.service) }
+    : reader;
+  const visible = inboxes.filter(row => readsInbox(row, policy));
+  const triaged = new Set(canTriageInbox(ctx) ? visible.filter(row => triagesInbox(row, triager)).map(row => row.id) : []);
+  return { readable: visible.map(row => row.id), triaged };
+}
+
+async function waitingContext(ctx: InboxContext, triaged: Set<string>): Promise<WaitingContext> {
+  return { suggestions: await waitingSuggestions(ctx.service), triaged };
 }
 
 /** A thread as the one waiting rule (waitsOnYou) reads it for this member. */
@@ -647,7 +651,7 @@ function matchesThread(search: string, haystack: readonly (string | null | undef
 
 export async function listThreads(ctx: InboxContext, filters: ThreadListFilters): Promise<InboxThreadList> {
   if (!canReadInbox(ctx)) throw new InboxError(403, 'Forbidden');
-  const readable = await readableInboxIds(ctx);
+  const { readable, triaged } = await waitingScope(ctx);
   const inboxId = filters.inboxId ? assertId(filters.inboxId, 'inbox_id') : null;
   const projectId = filters.projectId ? assertId(filters.projectId, 'project_id') : null;
   if (inboxId && !readable.includes(inboxId)) throw new InboxError(403, 'You cannot read this inbox');
@@ -659,7 +663,7 @@ export async function listThreads(ctx: InboxContext, filters: ThreadListFilters)
   // Read alongside the threads: what the waiting rule needs, and a search's matches in email text.
   const [entries, waitingRead, bodyRead] = await Promise.all([
     loadThreadEntries(ctx.service, scope, projectId),
-    waitingContext(ctx, scope),
+    waitingContext(ctx, triaged),
     search ? bodyMatches(ctx.service, scope, search) : Promise.resolve(new Map<string, Set<string>>()),
   ]);
   // The inbox for one task: threads with any email linked to it.
@@ -810,8 +814,8 @@ async function repeatPitchSenders(service: SupabaseClient, pitches: { id: string
 /** Threads waiting on a person, by how badly, across every inbox the member reads (the sidebar badge). */
 export async function attentionCount(ctx: InboxContext): Promise<InboxAttention> {
   if (!canReadInbox(ctx)) return attentionCounts([]);
-  const readable = await readableInboxIds(ctx);
-  const [entries, waiting] = await Promise.all([loadThreadEntries(ctx.service, readable, null), waitingContext(ctx, readable)]);
+  const { readable, triaged } = await waitingScope(ctx);
+  const [entries, waiting] = await Promise.all([loadThreadEntries(ctx.service, readable, null), waitingContext(ctx, triaged)]);
   return attentionCounts(entries.map((entry) => entryWaiting(entry, waiting)));
 }
 

@@ -245,7 +245,7 @@ export interface RunFeedQuery {
   /** The read's cache key: one entry per filter set and page. */
   key: string;
   /** Column equalities to apply, in order. */
-  eq: [column: 'agent_id' | 'display_status' | 'project_id', value: string][];
+  eq: [column: 'agent_id' | 'display_status' | 'project_id' | 'source', value: string][];
   /** The days runs started in, as midnight in the profile zone on sort_at: gte inclusive, lt exclusive. */
   started: { gte?: string; lt?: string };
   /** Rows after this one (keyset: older sort_at, or the same with a lower id); null for the first page. */
@@ -300,6 +300,8 @@ export function runFeedQuery(filters: RunFeedFilters, after: RunCursor | null = 
   const eq: RunFeedQuery['eq'] = [];
   if (filters.agentId && UUID.test(filters.agentId)) eq.push(['agent_id', filters.agentId]);
   if (isRunFilterStatus(filters.status)) eq.push(['display_status', filters.status]);
+  // A standalone turn is always finished. Let Postgres skip that entire branch of the view.
+  if (filters.status === 'running') eq.push(['source', 'run']);
   if (filters.projectId && UUID.test(filters.projectId)) eq.push(['project_id', filters.projectId]);
   const fromDay = isDateKey(filters.from) ? filters.from : null;
   const toDay = isDateKey(filters.to) ? filters.to : null;

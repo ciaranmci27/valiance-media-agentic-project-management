@@ -115,6 +115,8 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   const [windowed, setWindowed] = useState<{ messages: AppChatMessageView[]; hasMore: boolean } | null>(null);
   const [extraRefs, setExtraRefs] = useState<Record<string, AppChatRefItem>>({});
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // A failed page stays available by button, but never re-arms the observer on the same cursor.
+  const [failedBefore, setFailedBefore] = useState<string | null>(null);
   /** The older pages while a far stretch shows, so Jump to latest returns to them at once. */
   const saved = useRef<{ older: AppChatMessageView[]; olderMore: boolean | null; olderAnchor: string | null } | null>(null);
   /** The newest page's first message when the older pages were loaded before it: they continue the page only while it is still there. */
@@ -191,9 +193,10 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
 
   // ── Scrolling.
   const loadOlderRef = useRef<() => void>(() => {});
+  const retryOlder = !!failedBefore && failedBefore === items.find((m) => !m.delivery)?.id;
   const scroll = useThreadScroll({
     items, windowed: !!windowed, resetKey: agentId, opening: !!thread && settled, agentName,
-    canLoadOlder: hasMore && !loadingOlder, onLoadOlder: () => loadOlderRef.current(),
+    canLoadOlder: hasMore && !loadingOlder && !retryOlder, onLoadOlder: () => loadOlderRef.current(),
   });
   const { scroller, sentinel, content, atBottom, firstPaint, farUp, setFarUp, unseen, away, announce, scrollToBottom, keepAnchor } = scroll;
 
@@ -206,13 +209,19 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     setLoadingOlder(true);
     try {
       const page = await workspaceApi<AppChatThread>(`/api/workspace/app-chat/conversations/${agentId}?before=${first.id}`);
+      if (itemsRef.current.find((m) => !m.delivery)?.id !== first.id) return;
+      if (page.has_more && (!page.messages.length || page.messages[0].id === first.id)) {
+        setFailedBefore(first.id);
+        return;
+      }
+      setFailedBefore(null);
       if (page.ref_items && Object.keys(page.ref_items).length) setExtraRefs((current) => ({ ...current, ...page.ref_items }));
       // Keeps the first message you can see in place across the change.
       keepAnchor();
       if (windowed) setWindowed((current) => (current ? { messages: joinPages(page.messages, current.messages) ?? [...page.messages, ...current.messages], hasMore: page.has_more } : current));
       else { setOlder((current) => [...page.messages, ...current]); setOlderMore(page.has_more); setOlderAnchor((anchor) => anchor ?? first.id); }
     } catch {
-      // Show earlier messages stays for another try.
+      setFailedBefore(first.id);
     } finally {
       loadingOlderRef.current = false;
       setLoadingOlder(false);
@@ -367,30 +376,49 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   }, []);
 
   // ── Read and seen: one call on open (read when something is unread, else seen), then a quiet heartbeat.
-  const newestAnswerAt = useMemo(() => {
-    for (let i = items.length - 1; i >= 0; i--) if (items[i].from !== 'me' && !items[i].delivery) return items[i].at;
+  const newestUnread = useMemo(() => {
+    if (!thread || windowed) return null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const message = items[i];
+      if (message.from === 'me' || message.delivery || message.provider !== 'app') continue;
+      return !thread.read_at || message.at > thread.read_at ? message.id : null;
+    }
     return null;
-  }, [items]);
-  const readAt = thread?.read_at ?? null;
+  }, [items, thread, windowed]);
   const loaded = !!thread;
-  const unread = !!newestAnswerAt && (!readAt || newestAnswerAt > readAt);
-  useEffect(() => {
-    // Only when something new is unread: marking read is itself a change live sync hears.
-    if (!loaded || windowed || !onScreen || document.visibilityState !== 'visible') return;
-    if (unread) void markAppChatRead(agentId);
-  }, [agentId, loaded, unread, windowed, onScreen]);
-  const unreadRef = useRef(unread);
-  useLayoutEffect(() => { unreadRef.current = unread; }, [unread]);
+  const unreadRef = useRef(newestUnread);
+  useLayoutEffect(() => { unreadRef.current = newestUnread; }, [newestUnread]);
   useEffect(() => {
     if (!loaded || !onScreen) return;
-    // On screen: a heartbeat kept out of live sync, so answers stay here instead of also going to the person's chat app.
-    const visible = () => document.visibilityState === 'visible';
-    if (visible() && !unreadRef.current) void markAppChatRead(agentId, true);
-    const timer = window.setInterval(() => { if (visible()) void markAppChatRead(agentId, true); }, APP_CHAT_SEEN_EVERY_MS);
-    const onVisible = () => { if (visible()) void markAppChatRead(agentId, true); };
+    // Seen only keeps the away timer alive. It must not clear unread answers offscreen.
+    const seen = () => { if (document.visibilityState === 'visible') void markAppChatRead(agentId, true); };
+    const onVisible = () => { if (!unreadRef.current) seen(); };
+    onVisible();
+    const timer = window.setInterval(seen, APP_CHAT_SEEN_EVERY_MS);
     document.addEventListener('visibilitychange', onVisible);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [agentId, loaded, onScreen]);
+  useEffect(() => {
+    // Read acknowledges the whole conversation. Wait for the newest answer to enter the viewport.
+    if (!newestUnread || !onScreen || !settled) return;
+    const answer = scroller.current?.querySelector(`[data-message-id="${CSS.escape(newestUnread)}"]`);
+    if (!answer || typeof IntersectionObserver === 'undefined') return;
+    let active = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!active || !entry.isIntersecting || document.visibilityState !== 'visible') return;
+      active = false;
+      observer.disconnect();
+      void markAppChatRead(agentId);
+    });
+    // A tab returning to the foreground does not necessarily cause a new intersection.
+    const observe = () => {
+      observer.disconnect();
+      if (active && document.visibilityState === 'visible') observer.observe(answer);
+    };
+    observe();
+    document.addEventListener('visibilitychange', observe);
+    return () => { active = false; observer.disconnect(); document.removeEventListener('visibilitychange', observe); };
+  }, [agentId, newestUnread, onScreen, scroller, settled]);
 
   // ── Working: the clock lives in ThreadWait; the thread hears only the kind, and whether the agent holds a message (thinking).
   const [waitKind, setWaitKind] = useState<AppChatWait['kind'] | null>(null);
@@ -552,7 +580,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
           )}
           {hasMore && (
             <div ref={sentinel} className="mb-3 flex justify-center">
-              <Button variant="ghost" size="sm" onClick={() => void showOlder()} disabled={loadingOlder}>{loadingOlder ? 'Loading' : 'Show earlier messages'}</Button>
+              <Button variant="ghost" size="sm" onClick={() => void showOlder()} disabled={loadingOlder}>{loadingOlder ? 'Loading' : retryOlder ? 'Retry loading earlier messages' : 'Show earlier messages'}</Button>
             </div>
           )}
           <ol

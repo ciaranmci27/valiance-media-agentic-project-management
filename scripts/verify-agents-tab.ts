@@ -240,6 +240,9 @@ check('an unknown tab opens Needs you', agentsTabFrom('reports') === 'needs-you'
   const all = runFeedQuery(NO_RUN_FILTERS, null);
   check('no filters: no equalities, the first page from the top', all.eq.length === 0 && all.after === null && all.limit === RUNS_PAGE_SIZE, all);
   const CURSOR = { at: '2026-11-20T10:00:00.123456+00:00', id: 'a1b2c3d4-0000-4000-8000-000000000001' };
+  check('running roster excludes completed turns but still honors the stale-run display cutoff',
+    JSON.stringify(runFeedQuery({ ...NO_RUN_FILTERS, status: 'running' }, null).eq) ===
+      JSON.stringify([['display_status', 'running'], ['source', 'run']]));
   const filtered = runFeedQuery({ agentId: BUILDER, status: 'failed', projectId: PROJECT_ID }, CURSOR);
   check('filters become equalities on the view; status matches display_status (what the pill shows)',
     JSON.stringify(filtered.eq) === JSON.stringify([['agent_id', BUILDER], ['display_status', 'failed'], ['project_id', PROJECT_ID]]), filtered.eq);

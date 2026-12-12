@@ -1891,7 +1891,7 @@ export default function FinancesPage() {
 }
 
 function FinancesTabs() {
-  const { projects, team, employeeEarnings } = useApp();
+  const { projects, team, employeeEarnings, loadErrors } = useApp();
   const { access } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
@@ -1959,7 +1959,7 @@ function FinancesTabs() {
             role={views.tabs.length > 1 ? 'tabpanel' : undefined}
             aria-labelledby={views.tabs.length > 1 ? projectTabId(active) : undefined}
           >
-            {active === 'overview' && <CompanyOverview />}
+            {active === 'overview' && !loadErrors.includes('invoices') && <CompanyOverview />}
             {active === 'time' && <TimesheetView />}
             {active === 'payroll' && (hasPayableTeam
               ? <PayrollPanel team={team} projects={projects} />

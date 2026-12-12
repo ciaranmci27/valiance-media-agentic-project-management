@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Minimize2, Search } from 'lucide-react';
+import { useDemo } from '@/lib/demo-context';
 import { useRead, warmRead } from '@/lib/query-cache';
 import { appChatThreadRead, appChatsOpenAgent, appChatsRead } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
@@ -47,6 +48,17 @@ import { readLast } from './AskPanel';
 const WIDE = '(min-width: 1024px)';
 
 export function ChatsPage() {
+  const { isDemoMode } = useDemo();
+  if (!isDemoMode) return <WorkspaceChats />;
+  return (
+    <>
+      <Header title="Chats" />
+      <EmptyState icon={<ICONS.ai />} title="Chats are unavailable in demo mode" description="Connect an AI agent in your workspace to start a conversation." />
+    </>
+  );
+}
+
+function WorkspaceChats() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();

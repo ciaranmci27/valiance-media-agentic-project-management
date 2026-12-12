@@ -883,6 +883,7 @@ export const endpoints: EndpointDoc[] = [
   // ─── Tasks ────────────────────────────────────────────────────────
   { method: 'GET', path: '/api/v1/tasks', description: 'List all tasks across projects with filtering. Subtasks are tasks too, so they appear in the list (with parent_task_id set); top_level=true leaves them out. Each task includes its parent_task_id, its subtasks (id, title, status, completed, assignee_ids, due_date, sort_order), comments, assignee_ids, acceptance_criteria, and blocked_by_ids, plus where it came from: created_via (app, api, mcp, system, or unknown for tasks from before tracking), created_by_key_id and created_note. Paginated.', group: 'Tasks',
     queryParams: [
+      { name: 'dispatch_for', type: 'uuid', description: 'Use alone for three compact queues of up to 100 tasks each, newest first. in_review covers all visible tasks. in_progress and todo cover tasks assigned to this member. Rows contain id, updated_at, status, title and ai_readiness.' },
       { name: 'status', type: 'backlog|todo|in_progress|in_review|done', description: 'Filter by task status' },
       { name: 'priority', type: 'low|medium|high|urgent', description: 'Filter by priority' },
       { name: 'project_id', type: 'uuid', description: 'Filter by project. While the workspace hides its home project (projects_only), its tasks are left out of the list unless this names it.' },
@@ -1599,6 +1600,7 @@ export const endpoints: EndpointDoc[] = [
   // ─── Agent Activity (AI agents module) ────────────────────────────
   { method: 'GET', path: '/api/v1/agent-activities', description: 'Query agent orchestration events — task lifecycle, research progress, sub-agent spawning, and operational telemetry. This is for automated agent actions, NOT human time tracking (use /time-entries) or audit logs (use /activities). Paginated.', group: 'Agent Activity',
     queryParams: [
+      { name: 'latest_blocked_for', type: 'uuid[,uuid]', description: 'Use alone for the latest visible blocked event per member. Returns an object keyed by member ID, each with an empty array or one event (id, agent_id, created_at, reference_type, reference_id, title, metadata).' },
       { name: 'agent_id', type: 'uuid', description: 'Filter by agent team member ID' },
       { name: 'project_id', type: 'uuid', description: 'Filter by project' },
       { name: 'activity_type', type: 'string', description: 'Filter by a typed event such as work.handoff, pr.merged, review.verdict, usage.recorded, or a legacy type (deprecated for writing; older rows stay readable).' },
