@@ -120,9 +120,9 @@ export function TeamStep({ onNext, onSkip, onBack }: WizardStepProps) {
           <h2 className="text-xs font-medium text-zinc-400">Already on your team</h2>
           <ul className="mt-3 flex flex-wrap gap-2">
             {earlier.slice(0, 12).map((member) => (
-              <li key={member.id} className="inline-flex items-center gap-2 rounded-full bg-white/[0.04] py-1 pl-1 pr-3 text-xs text-zinc-300">
+              <li key={member.id} className="inline-flex max-w-full items-center gap-2 rounded-full bg-white/[0.04] py-1 pl-1 pr-3 text-xs text-zinc-300">
                 <Avatar name={member.name} src={member.avatar || undefined} size="xs" />
-                {member.name}
+                <span className="truncate">{member.name}</span>
               </li>
             ))}
             {earlier.length > 12 && <li className="px-2 py-1 text-xs text-zinc-400">and {earlier.length - 12} more</li>}
@@ -138,7 +138,7 @@ export function TeamStep({ onNext, onSkip, onBack }: WizardStepProps) {
               <li key={row.key} className="py-4 first:pt-0 last:pb-0">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <Avatar name={row.name} size="sm" />
-                  <span className="text-sm font-medium text-zinc-100">{row.name}</span>
+                  <span className="text-sm font-medium text-zinc-100 [overflow-wrap:anywhere]">{row.name}</span>
                   <span className="min-w-0 truncate text-xs text-zinc-400">{row.email}</span>
                   <RoleChip role={row.role} />
                 </div>
@@ -161,7 +161,7 @@ export function TeamStep({ onNext, onSkip, onBack }: WizardStepProps) {
         {sentRows.length > 0 && <h2 className="mb-3 text-xs font-medium text-zinc-400">Invite someone else</h2>}
         <ul className="space-y-4">
           {draftRows.map((row, index) => (
-            <li key={row.key} className="grid grid-cols-1 gap-3 rounded-xl bg-white/[0.02] p-3 ring-1 ring-inset ring-white/[0.06] sm:grid-cols-[1fr_1.3fr_9rem_auto] sm:items-start sm:bg-transparent sm:p-0 sm:ring-0">
+            <li key={row.key} className="grid grid-cols-1 gap-3 rounded-xl bg-white/[0.02] p-3 ring-1 ring-inset ring-white/[0.06] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_9rem_auto] sm:items-start sm:bg-transparent sm:p-0 sm:ring-0">
               <TextInput
                 label={index === 0 ? 'Name' : undefined}
                 aria-label={index === 0 ? undefined : 'Name'}

@@ -2,7 +2,7 @@
 
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { useMemo, useRef, useState } from 'react';
-import { ChevronRight, FolderInput, LayoutGrid, LayoutTemplate, Plus, UserRound } from 'lucide-react';
+import { ChevronRight, FolderInput, LayoutGrid, LayoutTemplate, Plus, UserRound, X } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -31,7 +31,7 @@ import { BoardView } from '@/components/views/BoardView';
 import { ListView } from '@/components/views/ListView';
 import { CalendarView } from '@/components/views/CalendarView';
 import { InitiativeNamesProvider } from '@/components/initiatives/InitiativeBits';
-import { EmptyCard, NoMatches, SubNav, TabToolbar } from './TabLayout';
+import { EmptyCard, NoMatches, SubNav, TabToolbar, ToolbarButton } from './TabLayout';
 import { restoreOrder, useUndoTrash } from './useUndoTrash';
 
 const viewModes: { id: ViewMode; label: string }[] = [
@@ -309,20 +309,6 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
     setShowBulkMenu(false);
   };
 
-  // One picker per place it shows (the views row on phones, the actions from sm up); only one is visible.
-  const templateButton = (label: string) => (
-    <TemplatePicker
-      projectId={projectId}
-      onPick={(template) => setUsingTemplate(template.id)}
-      onManage={() => setManagingTemplates(true)}
-      trigger={({ open, toggle }) => (
-        <Button variant="secondary" className="h-9 whitespace-nowrap" icon={<LayoutTemplate size={16} aria-hidden="true" />} onClick={toggle} aria-expanded={open} aria-haspopup="listbox">
-          {label}
-        </Button>
-      )}
-    />
-  );
-
   const liveInitiatives = initiatives.filter((initiative) => initiative.status !== 'done');
 
   return (
@@ -344,10 +330,11 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
           />
         )}
         extra={<>
-          {/* Phones: the template picker sits at the end of the views row,
-              labelled, so the toolbar never turns into bare icons (J1). */}
-          {canCreateTasks && !scoped && (
-            <div className="ml-auto sm:hidden">{templateButton('Template')}</div>
+          {showingMine && !nothingMine && (
+            <Button variant="ghost" size="sm" className="ml-auto shrink-0 !px-1 sm:hidden"
+              aria-label="My tasks, showing only yours. Show everyone" onClick={showEveryone}>
+              My tasks <X size={14} aria-hidden="true" />
+            </Button>
           )}
           {/* Selection is a desktop-only gesture: the mobile cards have no
               checkboxes, so offering Select all there would select rows the
@@ -471,10 +458,18 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
         primary={canCreateTasks && (
           <>
             {/* Tasks from a template land in no initiative, so an initiative's board offers only Add task. */}
-            {!scoped && <div className="hidden sm:block">{templateButton('From a template')}</div>}
-            <Button className="h-9 whitespace-nowrap" icon={<Plus size={16} aria-hidden="true" />} onClick={() => setNewTask({})}>
-              Add task
-            </Button>
+            {!scoped && (
+              <TemplatePicker
+                projectId={projectId}
+                onPick={(template) => setUsingTemplate(template.id)}
+                onManage={() => setManagingTemplates(true)}
+                trigger={({ open, toggle }) => (
+                  <ToolbarButton variant="secondary" icon={<LayoutTemplate />} label="From a template"
+                    onClick={toggle} aria-expanded={open} aria-haspopup="listbox" />
+                )}
+              />
+            )}
+            <ToolbarButton icon={<Plus />} label="Add task" onClick={() => setNewTask({})} />
           </>
         )}
       />
@@ -482,7 +477,7 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
       <UnreadNotice tasks={allProjectTasks} />
 
       {showingMine && !nothingMine && (
-        <p className="mb-3 flex flex-wrap items-center gap-x-1 text-xs text-zinc-400">
+        <p className="mb-3 hidden flex-wrap items-center gap-x-1 text-xs sm:flex text-zinc-400">
           <span>Showing your tasks</span>
           <span aria-hidden="true">·</span>
           <Button variant="ghost" size="sm" className="!px-1.5 !py-0.5" onClick={showEveryone}>Show everyone</Button>

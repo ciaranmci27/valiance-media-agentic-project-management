@@ -138,7 +138,7 @@ export function DataTable<T>({
 
       {/* Desktop (md+): table. If no mobileCard is supplied, the table shows on all sizes. */}
       <div className={`${mobileCard ? 'hidden md:block' : ''} ${bare ? '' : 'glass-card rounded-xl'} overflow-hidden ${className}`}>
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className={`w-full border-collapse text-left ${fixedLayout ? 'table-fixed' : ''}`}>
             <thead>
               <tr className={`bg-surface-overlay border-b border-white/[0.08] ${stickyHeader ? 'sticky top-16 z-10' : ''}`}>

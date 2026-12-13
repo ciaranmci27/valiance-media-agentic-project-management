@@ -23,6 +23,7 @@ import { closeTopPanel } from '@/components/ui/panel-stack';
 import { PanelHeader } from '@/components/ui/PanelHeader';
 import { IconButton } from '@/components/ui/IconButton';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { PHONE_QUERY, useMedia } from '@/lib/use-media';
 import { ICONS } from '@/lib/icons';
 import { AgentChooser, AgentSwitcher, ChatHeaderMenu, useAwayAction } from './AgentChooser';
 import { ChatThread } from './ChatThread';
@@ -45,20 +46,6 @@ export const isMacPlatform = () => typeof navigator !== 'undefined' && /Mac|iPho
 /** The page on screen, with its query (where Exit full screen comes back to). */
 const currentPath = () => `${window.location.pathname}${window.location.search}`;
 
-/** Whether a media query matches, live. */
-function useMedia(query: string): boolean {
-  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    const update = () => setMatches(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, [query]);
-  return matches;
-}
-/** Under 640px, where the Ask panel is a full-height sheet. */
-const PHONE_QUERY = '(max-width: 639px)';
 /** From 1280px, where the Ask panel docks beside the page. */
 const DOCK_QUERY = `(min-width: ${ASK_DOCK_PX}px)`;
 
@@ -278,7 +265,7 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
   // Search belongs to one conversation: switching closes it.
   const [searchFor, setSearchFor] = useState<string | null>(null);
   const searching = !showChooser && !!chosen && searchFor === chosen;
-  // On a phone the sheet already fills the screen: no Open full screen there.
+  // On phones the sheet fills the screen, so link to the conversation list.
   const phone = useMedia(PHONE_QUERY);
   const away = useAwayAction();
   // The header's More menu (at most two buttons: More and Close). Ctrl/Cmd+F still opens search from the conversation.
@@ -286,12 +273,16 @@ function AskPanel({ mode, dockWidth, onResize, restored, agentId, choosing, onCh
   const moreActions: RowAction[] = chosen ? [
     ...(newTopic ? [newTopic] : []),
     { label: searching ? 'Close search' : 'Search', icon: <Search size={14} aria-hidden="true" className="text-zinc-400" />, onClick: () => setSearchFor(searching ? null : chosen) },
-    ...(phone ? [] : [{
+    phone ? {
+      label: 'All chats',
+      icon: <ICONS.chats size={14} aria-hidden="true" className="text-zinc-400" />,
+      onClick: () => { onClose(); router.push('/ai/chat'); },
+    } : {
       label: 'Open full screen',
       icon: <Maximize2 size={14} aria-hidden="true" className="text-zinc-400" />,
       // Exit full screen on AI > Chats brings it back here, over the page it was opened from.
       onClick: () => { onClose(); router.push(`/ai/chat?agent=${chosen}&from=${encodeURIComponent(currentPath())}`); },
-    }]),
+    },
     ...(away ? [away] : []),
   ] : [];
 

@@ -230,7 +230,7 @@ function RadarPageContent() {
         <span className="flex-1 min-w-0">
           {/* The label sits beside the title while both fit, else on its own line under it (never over the due date). */}
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-            <span className="text-sm font-medium text-white truncate min-w-[8rem] max-w-full">{opts.title}</span>
+            <span className="text-sm font-medium text-white truncate max-w-full">{opts.title}</span>
             {/* What changed since you looked, its subtasks' changes included. */}
             {opts.task && cardUnread(opts.task) && (
               <span className="flex min-w-0 max-w-full overflow-hidden"><UnreadLabel task={opts.task} /></span>
@@ -242,22 +242,22 @@ function RadarPageContent() {
                 {project.color && (
                   <span className="w-1.5 h-1.5 rounded-full inline-block flex-shrink-0" style={{ backgroundColor: project.color }} />
                 )}
-                <span className="truncate flex-shrink-0 max-w-[180px] text-zinc-400">{project.name}</span>
+                <span className="truncate max-w-[min(45%,180px)] text-zinc-400">{project.name}</span>
                 <span className="text-zinc-600" aria-hidden="true">·</span>
               </>
             )}
             <span className="truncate">{opts.context}</span>
           </span>
         </span>
-        <span className="flex items-center gap-3 flex-shrink-0">
+        <span className="col-start-2 col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden @md:flex-shrink-0">
           {opts.task && dueLabel(opts.task)}
           {opts.task && opts.showPriority && <PriorityBadge priority={opts.task.priority} />}
-          {opts.showChevron && <ChevronRight size={16} className="text-zinc-600" aria-hidden="true" />}
         </span>
+        {opts.showChevron && <ChevronRight size={16} className="col-start-3 row-start-1 text-zinc-600" aria-hidden="true" />}
       </>
     );
     const className =
-      'w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-white/[0.03] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500';
+      'w-full grid grid-cols-[auto_minmax(0,1fr)_auto] @md:flex items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-white/[0.03] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500';
 
     const open = () => (opts.onOpen ? opts.onOpen() : opts.task && setViewingTaskId(opts.task.id));
     const main = opts.href ? (
@@ -411,7 +411,7 @@ function RadarPageContent() {
     id?: string;
     children: React.ReactNode;
   }) => (
-    <section id={opts.id} className="glass-card rounded-xl overflow-hidden scroll-mt-6" aria-labelledby={opts.id ? `${opts.id}-title` : undefined}>
+    <section id={opts.id} className="@container glass-card rounded-xl overflow-hidden scroll-mt-6" aria-labelledby={opts.id ? `${opts.id}-title` : undefined}>
       <CardHeader
         id={opts.id ? `${opts.id}-title` : undefined}
         title={opts.title}

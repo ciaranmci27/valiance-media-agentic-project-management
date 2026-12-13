@@ -159,7 +159,7 @@ export function RecurrencePicker({ value, onChange, startDate, timeZone, endDate
             ))}
           </div>
           {byWeekday ? (
-            <div className="flex items-center gap-2 text-sm text-zinc-300">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-300">
               <span>On the</span>
               <Select
                 ariaLabel="Which week"
@@ -173,7 +173,7 @@ export function RecurrencePicker({ value, onChange, startDate, timeZone, endDate
                 value={String(value.month_weekday ?? 1)}
                 onChange={(next) => onChange({ freq: 'monthly', interval, month_week: value.month_week ?? 1, month_weekday: Number(next) })}
                 options={WEEK_ORDER.map((day) => ({ value: String(day), label: WEEKDAY_NAMES[day] }))}
-                className="min-w-0 flex-1"
+                className="min-w-0 flex-1 basis-36"
               />
             </div>
           ) : (

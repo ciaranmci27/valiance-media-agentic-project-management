@@ -1,5 +1,6 @@
 'use client';
 
+import { PHONE_QUERY, useMedia } from '@/lib/use-media';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { cloneElement, createContext, useContext, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { ArrowRight, Search } from 'lucide-react';
@@ -48,10 +49,11 @@ export const TabViewSwitchProvider = TabViewSwitchContext.Provider;
  * (`contents`), so the desktop row is one flat line as before.
  */
 export function TabToolbar({ search, filters, extra, actions, primary }: TabToolbarProps) {
+  const phone = useMedia(PHONE_QUERY);
   const viewSwitch = useContext(TabViewSwitchContext);
   if (!viewSwitch && !search && !filters && !extra && !actions && !primary) return null;
   return (
-    <div className="flex flex-wrap items-center gap-3 mb-5">
+    <div className="flex flex-wrap items-center gap-2 mb-3 sm:gap-3 sm:mb-5">
       {viewSwitch && (
         // First on the row from sm up; on phones a row of its own above the search.
         <div data-tab-view-switch="" className="order-first w-full max-w-full overflow-x-auto scrollbar-none sm:order-none sm:w-auto">
@@ -63,7 +65,7 @@ export function TabToolbar({ search, filters, extra, actions, primary }: TabTool
           <TextInput
             type="search"
             aria-label={search.placeholder}
-            placeholder={search.placeholder}
+            placeholder={phone ? 'Search' : search.placeholder}
             value={search.value}
             onChange={search.onChange}
             leftIcon={Search}
@@ -72,7 +74,7 @@ export function TabToolbar({ search, filters, extra, actions, primary }: TabTool
       )}
       {(filters || extra) && (
         // empty:hidden: an `extra` that renders nothing must not leave a blank row on phones.
-        <div className={`flex flex-wrap items-center gap-3 min-w-0 empty:hidden sm:contents ${search ? 'order-3 w-full' : 'order-1 flex-1'}`}>
+        <div className={`flex flex-wrap items-center gap-2 min-w-0 empty:hidden sm:contents ${search ? 'order-3 w-full' : 'order-1 flex-1'}`}>
           {filters && <div className="max-w-full overflow-x-auto scrollbar-none">{filters}</div>}
           {extra}
         </div>

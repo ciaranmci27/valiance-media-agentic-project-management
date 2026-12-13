@@ -9,7 +9,6 @@ import { invalidateTables, optimistic, setReadData, useRead } from '@/lib/query-
 import { agentsPauseDemoRead, agentsPauseRead } from '@/lib/reads';
 import type { AgentsPauseState } from '@/lib/audit-log';
 import { Button } from '@/components/ui/Button';
-import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
 import { formatAgo } from '@/lib/time-format';
@@ -74,7 +73,7 @@ export function pausedLine(state: AgentsPauseState): string {
 /**
  * The Agents home's line while every agent is paused, with Resume for an
  * Owner. Nothing shows while agents work: the switch to pause lives in
- * Settings > Security and on this page's header menu for an Owner.
+ * Settings > Security for an Owner.
  */
 export function AgentsPauseBanner() {
   const pause = useAgentsPause();
@@ -92,30 +91,5 @@ export function AgentsPauseBanner() {
       )}
       {pause.confirm}
     </div>
-  );
-}
-
-/** The Agents header's Pause all button (Owner only, while agents work). */
-export function PauseAllButton() {
-  const pause = useAgentsPause();
-  // Its place is held while the switch loads, so Hire an agent beside it never moves under the cursor.
-  if (pause.canSwitch && !pause.state && pause.loading) {
-    return (
-      <Skeleton label="Loading actions" className="relative">
-        <span aria-hidden="true" className="invisible block">
-          <Button variant="secondary" icon={<PauseCircle size={16} aria-hidden="true" />} tabIndex={-1}>Pause all</Button>
-        </span>
-        <Bone className="absolute inset-0 rounded-lg" />
-      </Skeleton>
-    );
-  }
-  if (!pause.canSwitch || !pause.state || pause.state.paused_at) return null;
-  return (
-    <>
-      <Button variant="secondary" icon={<PauseCircle size={16} aria-hidden="true" />} onClick={pause.pause} disabled={pause.busy}>
-        Pause all
-      </Button>
-      {pause.confirm}
-    </>
   );
 }

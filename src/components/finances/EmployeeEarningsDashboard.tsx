@@ -329,7 +329,7 @@ export function EmployeeEarningsDashboard({
             mobileCard={(project) => (
               <div className="px-4 py-3.5">
                 <ProjectName name={project.name} color={project.color} />
-                <dl className="mt-2.5 grid grid-cols-3 gap-3 text-sm">
+                <dl className="mt-2.5 flex flex-wrap gap-3 text-sm [&>div]:flex-auto">
                   <div>
                     <dt className="text-xs text-zinc-500">Approved</dt>
                     <dd className="mt-0.5 font-semibold text-emerald-400">{formatMoney(project.approved)}</dd>

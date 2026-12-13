@@ -113,7 +113,7 @@ export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
         {/* Main content */}
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2">
-            <h3 className="font-medium text-white text-sm leading-tight">
+            <h3 className="min-w-0 break-words font-medium text-white text-sm leading-tight">
               {parent && (
                 <span className="block mb-0.5 text-xs font-normal text-zinc-400 truncate">
                   <span className="sr-only">Subtask of </span><span aria-hidden="true">In </span>{parent.title}
@@ -146,7 +146,7 @@ export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
               {task.tags.slice(0, 3).map((tag) => (
                 <span
                   key={tag}
-                  className="px-1.5 py-0.5 text-[11px] bg-white/[0.06] text-zinc-300 rounded"
+                  className="max-w-full truncate px-1.5 py-0.5 text-[11px] bg-white/[0.06] text-zinc-300 rounded"
                 >
                   {tag}
                 </span>

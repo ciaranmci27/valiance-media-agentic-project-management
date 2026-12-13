@@ -325,8 +325,8 @@ export function TagsField({ value, onChange, canEdit }: { value: string[]; onCha
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-0.5">
       {value.map((tag) => (
-        <span key={tag} className="group inline-flex items-center gap-0.5 rounded-full bg-white/[0.06] py-0.5 pl-2 pr-1 text-xs text-zinc-300">
-          {tag}
+        <span key={tag} className="group inline-flex max-w-full items-center gap-0.5 rounded-full bg-white/[0.06] py-0.5 pl-2 pr-1 text-xs text-zinc-300">
+          <span className="truncate">{tag}</span>
           {canEdit ? (
             <button
               type="button"
@@ -340,7 +340,7 @@ export function TagsField({ value, onChange, canEdit }: { value: string[]; onCha
         </span>
       ))}
       {canEdit && (adding ? (
-        <div className="w-40">
+        <div className="w-40 max-w-full">
           <TextInput
             size="sm"
             value={draft}

@@ -46,8 +46,8 @@ export function ReminderOwnerPicker({ choices, value, onChange, defaultOpen = fa
       label="Who it is for"
       multiple={false}
       canEdit
-      className="min-w-0 flex-shrink-0"
-      triggerClassName={trigger}
+      className="min-w-0 max-w-full flex-shrink-0"
+      triggerClassName={`max-w-full ${trigger}`}
       defaultOpen={defaultOpen}
       onClose={onClose}
       selected={[current.id]}

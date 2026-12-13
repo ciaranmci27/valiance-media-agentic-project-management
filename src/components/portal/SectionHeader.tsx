@@ -17,7 +17,7 @@ export function SectionHeader({
   id?: string;
 }) {
   return (
-    <div className="mb-6 flex items-center justify-between gap-4 sm:mb-7">
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:mb-7">
       <h2 id={id} className="vm-h2 min-w-0 text-2xl lg:text-title">
         {title}
         {serif && (
@@ -46,7 +46,7 @@ export function SectionCard({
   return (
     <section
       data-portal-section={sectionKey}
-      className="vm-glass vm-card p-6 sm:p-8"
+      className="vm-glass vm-card p-4 sm:p-8"
     >
       {children}
     </section>

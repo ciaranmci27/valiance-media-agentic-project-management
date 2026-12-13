@@ -417,7 +417,7 @@ export function AccessControlModal({
                               )}
                             </p>
                             <p className="text-xs text-zinc-400 mt-0.5">{permission.description}</p>
-                            <code className="mt-0.5 block font-mono text-[11px] text-zinc-500">{permission.key}</code>
+                            <code className="mt-0.5 block break-all font-mono text-[11px] text-zinc-500">{permission.key}</code>
                           </div>
                           <div className="flex items-center gap-2 flex-shrink-0">
                             {tag}

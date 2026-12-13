@@ -73,7 +73,7 @@ export function ReminderComposer({ onAdd, placeholder = 'Add a reminder...', exp
           placeholder={placeholder}
           aria-label="New reminder"
           size="sm"
-          className="flex-1"
+          className="flex-1 min-w-0"
           autoFocus={autoFocus}
           onKeyDown={(e) => {
             if (e.key === 'Escape' && onCancel && !title.trim()) {

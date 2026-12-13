@@ -321,12 +321,12 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
           <InitiativeTag name={initiativeName} />
         </div>
       )}
-      <h3 className={`font-medium text-white text-sm leading-snug mb-1 line-clamp-2 ${hasBadges || showInitiative ? '' : 'pr-7'}`}>
+      <h3 className={`font-medium text-white text-sm leading-snug mb-1 break-words line-clamp-2 ${hasBadges || showInitiative ? '' : 'pr-7'}`}>
         {task.title}
       </h3>
 
       {task.description && (
-        <p className="text-xs leading-relaxed text-zinc-400 line-clamp-2">{previewText(task.description)}</p>
+        <p className="text-xs leading-relaxed text-zinc-400 break-words line-clamp-2">{previewText(task.description)}</p>
       )}
 
       {/* Where the work stands, one row per thing that applies. */}
@@ -434,7 +434,7 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
       {openQuestion && <QuestionCard key={openQuestion.id} question={openQuestion} variant="card" />}
 
         <div className="mt-3 flex items-center justify-between gap-2 text-xs text-zinc-400">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             {task.comments.length > 0 && (
               <Tooltip content={plural(task.comments.length, 'comment')}>
                 <span className="flex items-center gap-1">
@@ -464,7 +464,7 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
               </span>
             </Tooltip>
             {task.tags.length > 0 && (
-              <Tooltip content={`Tags: ${task.tags.join(', ')}`} className="min-w-0">
+              <Tooltip content={`Tags: ${task.tags.join(', ')}`} className="min-w-0 max-w-full">
                 <span className="truncate text-zinc-400">
                   <span className="sr-only">Tags: {task.tags.join(', ')}</span>
                   <span aria-hidden="true">#{task.tags[0]}{task.tags.length > 1 ? ` +${task.tags.length - 1}` : ''}</span>

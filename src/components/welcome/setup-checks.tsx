@@ -112,7 +112,7 @@ export function EnvChecksPanel({ checks, loading, failed, onReload }: {
                   ? <Check size={13} className="mt-0.5 flex-shrink-0 text-emerald-300" aria-label="Set" />
                   : <X size={13} className={`mt-0.5 flex-shrink-0 ${item.required ? 'text-red-300' : 'text-zinc-500'}`} aria-label="Not set" />}
                 <span className="min-w-0">
-                  <span className="font-mono text-[11px] text-zinc-200">{item.name}</span>
+                  <span className="font-mono text-[11px] text-zinc-200 [overflow-wrap:anywhere]">{item.name}</span>
                   <span className="text-zinc-400"> {item.purpose}{!item.set && !item.required ? ' Optional.' : ''}</span>
                 </span>
               </li>

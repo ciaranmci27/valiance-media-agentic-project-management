@@ -146,10 +146,10 @@ function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly =
   const budgetPill = budget ? myBudgetPill(budget) : null;
   return (
     <>
-      {!problemsOnly && <p className="flex items-center gap-2 text-sm text-zinc-400">
+      {!problemsOnly && <p className="flex flex-wrap items-center gap-2 text-sm text-zinc-400">
         <AgentAvatar id={assistant.id} name={assistant.name} tone={assistant.avatar_tone} size="xs"
           presence={assistant.state === 'working' || assistant.state === 'getting_ready' ? 'idle' : 'paused'} />
-        <span className="font-medium text-zinc-200">{assistant.name}</span>
+        <span className="wrap-anywhere font-medium text-zinc-200">{assistant.name}</span>
         <span aria-hidden="true">·</span>
         <span>{PERSON_STATE_WORDS[assistant.state]}</span>
         {budgetPill && <Pill tone={budgetPill.tone} dot>{budgetPill.label}</Pill>}

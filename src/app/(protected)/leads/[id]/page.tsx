@@ -194,11 +194,11 @@ export default function LeadDetailPage() {
                 {lead.company}
               </span>
             )}
-            <div className="flex items-center gap-4 text-sm mt-1 lg:mt-0">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm mt-1 lg:mt-0 min-w-0">
               {lead.email ? (
-                <a href={`mailto:${lead.email}`} className="flex items-center gap-1.5 text-zinc-300 hover:text-brand-300 transition-colors">
-                  <Mail size={14} className="text-zinc-500" />
-                  <span>{lead.email}</span>
+                <a href={`mailto:${lead.email}`} className="flex items-center gap-1.5 min-w-0 max-w-full text-zinc-300 hover:text-brand-300 transition-colors">
+                  <Mail size={14} className="text-zinc-500 flex-shrink-0" />
+                  <span className="truncate">{lead.email}</span>
                 </a>
               ) : (
                 <span className="flex items-center gap-1.5 text-zinc-600 italic">
@@ -309,7 +309,7 @@ export default function LeadDetailPage() {
         {/* Upcoming Follow-ups */}
         {upcomingFollowUps.length > 0 && (
           <div className="bg-amber-500/15 rounded-xl border border-amber-500/30 p-5 lg:p-6">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-2">
                 <CalendarClock size={16} aria-hidden="true" className="text-amber-300" />
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -330,7 +330,7 @@ export default function LeadDetailPage() {
                 return (
                   <div
                     key={fu.id}
-                    className={`flex items-center justify-between p-3 rounded-lg ${
+                    className={`flex items-center justify-between gap-3 p-3 rounded-lg ${
                       overdue ? 'bg-red-500/15 border border-red-500/30' : 'bg-surface-raised border border-amber-500/30'
                     }`}
                   >
@@ -403,7 +403,7 @@ export default function LeadDetailPage() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <p className="text-sm font-medium text-white truncate">{interaction.title}</p>
+                          <p className="min-w-0 text-sm font-medium text-white truncate">{interaction.title}</p>
                           <Badge variant={interaction.type === 'follow_up' ? 'warning' : 'default'}>
                             {interaction.type === 'follow_up' ? 'Follow-up' : interaction.type.charAt(0).toUpperCase() + interaction.type.slice(1)}
                           </Badge>

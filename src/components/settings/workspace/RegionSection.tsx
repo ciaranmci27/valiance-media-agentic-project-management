@@ -110,7 +110,7 @@ export function RegionSection() {
         <div aria-busy="true" aria-label="Loading region" className="grid grid-cols-1 gap-8 motion-safe:animate-pulse @2xl:grid-cols-[minmax(0,1fr)_17.5rem]">
           <div className="space-y-6">
             <div className="h-16 rounded-input bg-white/[0.03]" />
-            <div className="h-10 w-72 rounded-input bg-white/[0.03]" />
+            <div className="h-10 w-72 max-w-full rounded-input bg-white/[0.03]" />
           </div>
           <div className="h-60 rounded-xl bg-white/[0.03]" />
         </div>

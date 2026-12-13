@@ -9,6 +9,13 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.128 (2026-12-12)
+
+### Changed
+
+- The AI Agents header keeps Guide and Hire an agent. Open chats from the chat panel. Owners can pause every agent in Settings > Security and resume them on the dashboard.
+- On phones, page actions and view selectors wrap to fit. Long names, amounts and controls have more room in projects, tasks, messages, team records and the client portal.
+
 ## 2.0.127 (2026-12-12)
 
 ### Changed

@@ -89,7 +89,7 @@ export function AgentOrgChart({ onHire, agentsPaused = false, agentServerConnect
   const shownTops = rows.filter((n) => n.depth === 0).length;
 
   const searchBox = nodes.length >= SEARCH_FROM && (
-    <div className="w-full sm:w-56">
+    <div className="min-w-0 w-full sm:w-56">
       <TextInput type="search" aria-label="Search agents" placeholder="Search agents" value={q} onChange={setQ} leftIcon={Search} clearable size="sm" />
     </div>
   );
@@ -189,7 +189,7 @@ export function AgentOrgChart({ onHire, agentsPaused = false, agentServerConnect
           href={agentPageHref(node.id)}
           {...warmAgent(node.id)}
           className={`flex min-w-0 items-start gap-3 py-3 transition-colors hover:bg-white/[0.03] focus:outline-none focus-visible:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${fix ? 'flex-1 pr-3' : 'pr-4 lg:pr-5'}`}
-          style={{ paddingLeft: `calc(1rem + ${depth * INDENT}px)` }}
+          style={{ paddingLeft: `calc(1rem + ${depth} * min(${INDENT}px, 5%))` }}
         >
           <AgentAvatar id={node.id} name={node.name} src={node.avatar_url ?? entry?.avatar ?? null} presence={dot} label={presence.label} size="sm" />
           <div className="min-w-0 flex-1">
@@ -199,7 +199,7 @@ export function AgentOrgChart({ onHire, agentsPaused = false, agentServerConnect
               <Pill tone={presence.tone} dot>{presence.label}</Pill>
             </p>
             {node.title && <p className="mt-0.5 truncate text-xs text-zinc-400">{node.title}</p>}
-            <p className="mt-0.5 flex min-w-0 flex-wrap gap-x-1.5 text-xs text-zinc-500">
+            <p className="mt-0.5 flex min-w-0 flex-wrap gap-x-1.5 wrap-anywhere text-xs text-zinc-500">
               <span>Who can use it: <span className="text-zinc-300">{node.audience_summary.words}</span></span>
               {reports.length > 0 && <><span aria-hidden="true">·</span><span className="truncate">Directs {reports.join(', ')}</span></>}
               {node.depth > 0 && !node.reachable_directly && <><span aria-hidden="true">·</span><span>Only through {names.get(node.orchestrator_id ?? '') ?? 'its orchestrator'}</span></>}

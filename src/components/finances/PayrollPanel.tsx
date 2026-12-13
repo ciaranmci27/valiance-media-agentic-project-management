@@ -933,7 +933,7 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
                 <RowActionsMenu actions={row.actions} label={`Pay actions for ${row.member.name}`} />
               )}
             </div>
-            <dl className="mt-2.5 grid grid-cols-3 gap-3 text-sm">
+            <dl className="mt-2.5 flex flex-wrap gap-3 text-sm [&>div]:flex-auto">
               <div>
                 <dt className="text-xs text-zinc-500">Earned</dt>
                 <dd className="mt-0.5">{amount(row.balance.earned, 'text-zinc-200')}</dd>
@@ -1073,10 +1073,10 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
                       }
                       className="w-full items-center rounded-lg border border-white/[0.08] bg-surface-raised px-3.5 py-2.5 transition-colors hover:border-white/[0.12]"
                       label={
-                        <span className="flex w-full min-w-0 items-center gap-4 font-normal">
+                        <span className="flex w-full min-w-0 items-center gap-3 sm:gap-4 font-normal">
                           <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1.5">
-                              <span className="text-sm font-medium text-zinc-100">
+                            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <span className="min-w-0 truncate text-sm font-medium text-zinc-100">
                                 {member?.name || 'Team member'}
                               </span>
                               {isAgentEntry && (
@@ -1148,11 +1148,11 @@ export function PayrollPanel({ team, projects, reviewOnly = false }: { team: Tea
                       return (
                         <div
                           key={entry.id}
-                          className="flex w-full min-w-0 items-center gap-4 rounded-lg border border-white/[0.08] bg-surface-raised px-3.5 py-2.5"
+                          className="flex w-full min-w-0 items-center gap-3 sm:gap-4 rounded-lg border border-white/[0.08] bg-surface-raised px-3.5 py-2.5"
                         >
                           <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1.5">
-                              <span className="text-sm font-medium text-zinc-100">
+                            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <span className="min-w-0 truncate text-sm font-medium text-zinc-100">
                                 {member?.name || 'Team member'}
                               </span>
                               {isAgentEntry && (

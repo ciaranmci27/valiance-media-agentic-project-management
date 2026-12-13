@@ -189,7 +189,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
         }`}
       >
         {/* Day number */}
-        <div className="flex items-center justify-between mb-0.5 lg:mb-1">
+        <div className="flex flex-wrap items-center justify-between mb-0.5 lg:mb-1">
           <div className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-semibold ${
             todayHighlight
               ? 'bg-brand-600 text-white'
@@ -205,7 +205,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
             </Tooltip>
           )}
           {dueToday && !overdue && (
-            <span className="text-[11px] font-semibold text-amber-400 bg-amber-500/15 px-1 rounded">
+            <span className="text-[11px] font-semibold text-amber-400 bg-amber-500/15 sm:px-1 rounded">
               Due today
             </span>
           )}
@@ -247,7 +247,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); onViewTask?.(task); }}
-                  className={`w-full min-w-0 flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded text-left cursor-pointer hover:shadow-sm transition-shadow focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-brand-500 ${
+                  className={`w-full min-w-0 flex items-center gap-0.5 sm:gap-1 text-[11px] px-0.5 sm:px-1.5 py-0.5 rounded text-left cursor-pointer hover:shadow-sm transition-shadow focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-brand-500 ${
                     taskOverdue
                       ? 'bg-red-500/15 text-red-300'
                       : taskDueToday
@@ -264,7 +264,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
           {!isExpanded && hiddenCount > 0 && (
             <button
               onClick={(e) => { e.stopPropagation(); setExpandedDay(day); }}
-              className="text-[11px] text-brand-300 hover:text-brand-300 font-medium pl-1 hover:underline"
+              className="text-[11px] text-brand-300 hover:text-brand-300 font-medium sm:pl-1 hover:underline"
             >
               +{hiddenCount} more
             </button>
@@ -272,7 +272,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
           {isExpanded && hiddenCount > 0 && (
             <button
               onClick={(e) => { e.stopPropagation(); setExpandedDay(null); }}
-              className="text-[11px] text-zinc-400 hover:text-zinc-300 font-medium pl-1 hover:underline"
+              className="text-[11px] text-zinc-400 hover:text-zinc-300 font-medium sm:pl-1 hover:underline"
             >
               show less
             </button>
@@ -297,7 +297,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
     <div className="space-y-4">
       <div className="glass-card rounded-xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between p-3 lg:p-4 border-b border-white/[0.08] bg-white/[0.03]">
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3 lg:p-4 border-b border-white/[0.08] bg-white/[0.03]">
           <div>
             <h3 className="text-base lg:text-lg font-semibold text-white">{monthName}</h3>
             <p className="text-xs text-zinc-400 mt-0.5">
@@ -307,7 +307,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
               )}
             </p>
           </div>
-          <div className="flex items-center gap-1 lg:gap-2">
+          <div className="ml-auto flex items-center gap-1 lg:gap-2">
             {!isCurrentMonth && (
               <button
                 onClick={goToToday}

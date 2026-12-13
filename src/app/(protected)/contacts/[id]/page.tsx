@@ -112,7 +112,7 @@ export default function ContactDetailPage() {
         {/* Contact Info + Leads row; the contact takes the row when Leads is off */}
         <div className={`card-row ${canReadLeads ? 'lg:grid-cols-2' : ''}`}>
         <div className="glass-card card-fill rounded-xl overflow-hidden">
-          <div className="flex-shrink-0 px-6 lg:px-7 pt-6 lg:pt-7">
+          <div className="flex-shrink-0 px-4 sm:px-6 lg:px-7 pt-4 sm:pt-6 lg:pt-7">
             <div className="flex items-center gap-4 pb-5 border-b border-white/[0.06]">
               <Avatar name={contact.name} src={contact.avatar_url || undefined} size="lg" />
               <div className="min-w-0">
@@ -121,9 +121,9 @@ export default function ContactDetailPage() {
                   {contact.company && (
                     <p className="text-sm text-zinc-400 mt-0.5 truncate lg:hidden">{contact.company}</p>
                   )}
-                  <div className="flex items-center gap-4 text-sm mt-1 lg:mt-0">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm mt-1 lg:mt-0 min-w-0">
                     {contact.email ? (
-                      <span className="flex items-center gap-1.5 min-w-0">
+                      <span className="flex items-center gap-1.5 min-w-0 max-w-full">
                         <a href={`mailto:${contact.email}`} className="flex items-center gap-1.5 min-w-0 text-zinc-300 hover:text-brand-300 transition-colors">
                           <Mail size={14} className="text-zinc-500 flex-shrink-0" aria-hidden="true" />
                           <span className="truncate">{contact.email}</span>
@@ -168,7 +168,7 @@ export default function ContactDetailPage() {
             </div>
           </div>
 
-          <div className="card-fill-grow px-6 lg:px-7 py-5">
+          <div className="card-fill-grow px-4 sm:px-6 lg:px-7 py-4 sm:py-5">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2 text-zinc-400 text-sm">
                 <StickyNote size={14} />
@@ -238,12 +238,12 @@ export default function ContactDetailPage() {
               {linkedLeads.map((lead) => {
                 const statusCfg = STATUS_CONFIG[lead.status] || STATUS_CONFIG.new;
                 return (
-                  <div key={lead.id} className="px-5 py-4 flex items-center justify-between">
-                    <div>
-                      <p className="font-medium text-white text-sm">{lead.name}</p>
-                      <p className="text-xs text-zinc-400">{lead.company}</p>
+                  <div key={lead.id} className="px-5 py-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-medium text-white text-sm truncate">{lead.name}</p>
+                      <p className="text-xs text-zinc-400 truncate">{lead.company}</p>
                     </div>
-                    <Badge variant={statusCfg.variant}>{statusCfg.label}</Badge>
+                    <Badge variant={statusCfg.variant} className="flex-shrink-0">{statusCfg.label}</Badge>
                   </div>
                 );
               })}
@@ -282,7 +282,7 @@ export default function ContactDetailPage() {
           const leftOut = excludedNote(paid.excluded + outstanding.excluded);
           return (
             <div className="glass-card rounded-xl overflow-hidden flex flex-col">
-              <div className="flex items-center justify-between px-4 py-3.5 lg:px-5 border-b border-white/[0.06] flex-shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3.5 lg:px-5 border-b border-white/[0.06] flex-shrink-0">
                 <div className="flex items-center gap-2">
                   <Receipt size={16} aria-hidden="true" className="text-zinc-400" />
                   <h2 className="flex items-center gap-2 text-sm font-semibold text-white">Invoices <span className="text-xs font-normal tabular-nums text-zinc-500">{contactInvoices.length}</span></h2>

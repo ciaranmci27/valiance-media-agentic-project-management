@@ -201,7 +201,7 @@ export function Tabs<K extends string>({ tabs, active, onChange, activeView, onV
   return (
     <div className="relative border-b border-white/[0.08]">
       {/* Every tab and More at their natural width, unseen: what fitTabs measures. */}
-      <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex h-0 overflow-hidden whitespace-nowrap" style={{ gap: TAB_GAP }}>
+      <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex h-0 max-w-full overflow-hidden whitespace-nowrap" style={{ gap: TAB_GAP }}>
         {tabs.map((tab) => (
           <span key={tab.key} data-measure-tab="" className="flex flex-shrink-0">
             <span className={`${TAB_CLASS} ${menuOf(tab) ? 'pr-1' : ''}`}>{content(tab, false)}</span>

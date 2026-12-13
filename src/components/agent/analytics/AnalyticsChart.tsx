@@ -62,7 +62,8 @@ function SignedBars({ points, format, label }: { points: ChartPoint[]; format: M
       <p className="text-[11px] text-zinc-500 tabular-nums" aria-hidden="true">{axis(max)}</p>
       <div className="relative mt-1 flex-1">
         <div aria-hidden="true" className="absolute inset-x-0 border-t border-white/[0.15]" style={{ top: `${zero}%` }} />
-        <div className="absolute inset-0 flex items-stretch gap-[3px]">
+        {/* Keep space for each bar even with 90 daily values on a phone. */}
+        <div className="absolute inset-0 flex items-stretch" style={{ gap: `min(3px, ${100 / (points.length * 3)}%)` }}>
           {points.map((p) => {
             const h = (Math.abs(p.value) / span) * 100;
             return (

@@ -148,7 +148,7 @@ export function RulesFields({ value, onChange, people, groups = [], disabled, es
     <div className="divide-y divide-white/[0.06] rounded-xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">
       {autonomy && (
         <div className="flex flex-wrap items-start gap-3 px-4 py-3.5">
-          <div className="min-w-[14rem] flex-1">
+          <div className="min-w-0 flex-1 basis-56">
           <Select
             label={AUTONOMY_FIELD_LABEL}
             value={autonomy.value}

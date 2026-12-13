@@ -112,12 +112,12 @@ export function BillingForecastList({ items, showProject = false, continues = fa
                         <button
                           type="button"
                           onClick={() => onOpenProject(item.project_id as string)}
-                          className="text-sm text-zinc-200 hover:text-white underline-offset-2 hover:underline rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
+                          className="min-w-0 break-words text-sm text-zinc-200 hover:text-white underline-offset-2 hover:underline rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
                         >
                           {item.project_name}
                         </button>
                       ) : (
-                        <span className="text-sm text-zinc-200">{item.project_name}</span>
+                        <span className="min-w-0 break-words text-sm text-zinc-200">{item.project_name}</span>
                       )
                     )}
                     <ForecastStatus status={item.status} />
@@ -130,7 +130,7 @@ export function BillingForecastList({ items, showProject = false, continues = fa
                   <ul className="mt-2 space-y-1">
                     {item.lines.map((line, index) => (
                       <li key={index} className="flex items-start justify-between gap-3 text-xs">
-                        <div className="min-w-0">
+                        <div className="min-w-0 break-words">
                           <span className="text-zinc-300">{line.label}</span>
                           {line.note && <span className="block text-zinc-500">{line.note}</span>}
                         </div>

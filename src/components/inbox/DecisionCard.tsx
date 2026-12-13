@@ -101,7 +101,7 @@ export function DecisionCard({ triage, agentName, canDraft, onSend, onNothing, s
         {questions.map((question, index) => {
           const name = `${id}-q${index}`;
           return (
-            <fieldset key={name}>
+            <fieldset key={name} className="min-w-0 [overflow-wrap:anywhere]">
               <legend className="text-sm font-medium leading-snug text-zinc-100">
                 {questions.length > 1 && <span className="mr-1 text-zinc-400">{index + 1}.</span>}
                 {question.question}
@@ -201,14 +201,14 @@ export function DecisionCard({ triage, agentName, canDraft, onSend, onNothing, s
             </ToggleLink>
           )}
         </span>
-        <span className="flex items-center gap-2 sm:ml-auto">
+        <span className="flex flex-wrap items-center gap-2 sm:ml-auto">
           <Tooltip content={`Marks it handled. ${agentName} does nothing more with it.`}>
             <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void nothing()}
               icon={busy === 'nothing' ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}>
               Nothing to do
             </Button>
           </Tooltip>
-          <Button size="sm" className="flex-1 justify-center sm:flex-none" disabled={busy !== null || missing || over > 0} onClick={() => void send()}
+          <Button size="sm" className="min-w-0 flex-auto justify-center [overflow-wrap:anywhere] sm:flex-none" disabled={busy !== null || missing || over > 0} onClick={() => void send()}
             icon={busy === 'send' ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Forward size={12} aria-hidden="true" />}>
             Send to {agentName}
           </Button>

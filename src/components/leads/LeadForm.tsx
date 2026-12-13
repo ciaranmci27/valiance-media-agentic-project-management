@@ -139,7 +139,7 @@ export function LeadForm({ isOpen, onClose, lead, onConvertRequested }: LeadForm
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={lead ? 'Edit lead' : 'New lead'} size="lg" primaryAction={{ label: lead ? 'Save lead' : 'Add lead', form: 'lead-form', busy: saving }}>
       <form id="lead-form" onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Input
             label="Name"
             value={name}
@@ -156,7 +156,7 @@ export function LeadForm({ isOpen, onClose, lead, onConvertRequested }: LeadForm
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Input
             label="Email"
             type="email"
@@ -174,7 +174,7 @@ export function LeadForm({ isOpen, onClose, lead, onConvertRequested }: LeadForm
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Select
             label="Source"
             value={source}

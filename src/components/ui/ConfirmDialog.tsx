@@ -132,7 +132,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         onKeyDown={trapTab}
-        className="relative w-full max-w-sm bg-surface-raised border border-white/10 rounded-xl shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] transform animate-scaleIn">
+        className="relative w-full max-w-sm max-h-[85dvh] overflow-y-auto break-words bg-surface-raised border border-white/10 rounded-xl shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] transform animate-scaleIn">
         <div className="p-6">
           <div className={`w-12 h-12 rounded-full flex items-center justify-center mb-4 ${
             variant === 'danger' ? 'bg-red-500/15' : 'bg-amber-500/15'

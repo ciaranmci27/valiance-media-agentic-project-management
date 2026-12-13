@@ -79,7 +79,7 @@ export function HowToUseMe({
       afterTitle={afterTitle}
       action={action}
     >
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="space-y-4">
           <div>
             <h3 className="text-xs font-medium text-zinc-400">What it does</h3>
@@ -111,11 +111,11 @@ export function HowToUseMe({
           <div>
             <h3 className="text-xs font-medium text-zinc-400">Where to reach it</h3>
             <ul className="mt-2 divide-y divide-white/[0.04] rounded-lg bg-white/[0.03]">
-              <li className="flex items-center gap-3 px-3 py-2.5">
+              <li className="flex flex-wrap items-center gap-3 px-3 py-2.5">
                 <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-300" aria-hidden="true">
                   <ChatIcon size={15} />
                 </span>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-20">
                   <p className="text-sm font-medium text-zinc-100">In the app</p>
                   <p className="truncate text-xs text-zinc-500">Always on</p>
                 </div>
@@ -124,10 +124,10 @@ export function HowToUseMe({
                 )}
               </li>
               {channels.map((channel) => (
-                <li key={`${channel.provider}:${channel.handle ?? channel.label}`} className="flex items-center gap-3 px-3 py-2.5">
+                <li key={`${channel.provider}:${channel.handle ?? channel.label}`} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
                   <ProviderLogo provider={channel.provider} label={channel.label} size="md" tile decorative
                     badge={channel.linked === undefined ? undefined : channel.linked ? 'done' : 'waiting'} />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-20">
                     <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm font-medium text-zinc-100">
                       <span>{channel.label}</span>
                       {channel.handle && <span className="truncate font-normal text-zinc-300">{channel.handle}</span>}
@@ -162,7 +162,7 @@ export function HowToUseMe({
                         onClick={() => { askWithText(agent.id, example, teamMemberId); onTry?.(example); }}
                         className="group flex w-full items-center gap-3 rounded-lg bg-white/[0.04] px-3 py-2.5 text-left text-sm text-zinc-200 transition-colors hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                       >
-                        <span className="min-w-0 flex-1">&ldquo;{example}&rdquo;</span>
+                        <span className="min-w-0 flex-1 basis-20">&ldquo;{example}&rdquo;</span>
                         <Send size={14} className="flex-shrink-0 text-zinc-500 transition-colors group-hover:text-brand-300" aria-hidden="true" />
                         <span className="sr-only">Opens the chat with this typed in</span>
                       </button>

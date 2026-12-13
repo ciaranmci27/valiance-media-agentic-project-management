@@ -157,16 +157,16 @@ export function ProjectContactsPanel({ isOpen, onClose, projectId }: ProjectCont
 
                 return (
                   <div key={pc.id} className="p-3 lg:p-4">
-                    <div className="flex items-center gap-3">
+                    <div className="grid grid-cols-[auto_minmax(0,1fr)] sm:flex items-center gap-x-3 gap-y-2">
                       <Avatar name={contact.name} src={contact.avatar_url || undefined} size="md" />
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <Link
                             href={`/contacts/${contact.id}`}
-                            className="font-medium text-white text-sm hover:text-brand-300 transition-colors truncate inline-flex items-center gap-1"
+                            className="font-medium text-white text-sm hover:text-brand-300 transition-colors min-w-0 inline-flex items-center gap-1"
                           >
-                            {contact.name}
+                            <span className="truncate">{contact.name}</span>
                             <ExternalLink size={11} className="flex-shrink-0 opacity-50" />
                           </Link>
                           {pc.is_primary_client && (
@@ -189,7 +189,7 @@ export function ProjectContactsPanel({ isOpen, onClose, projectId }: ProjectCont
                       </div>
 
                       {!isEditing && (
-                        <div className="flex items-center gap-2 flex-shrink-0">
+                        <div className="col-start-2 flex flex-wrap items-center gap-2 sm:max-w-[40%]">
                           <Badge variant="default">{displayRole}</Badge>
                           {canManageContacts && (
                             <button
@@ -328,7 +328,7 @@ export function ProjectContactsPanel({ isOpen, onClose, projectId }: ProjectCont
                       </div>
                       <div className="min-w-0 flex-1">
                         <span className="font-medium truncate block">{c.name}</span>
-                        {c.company && <span className="text-xs text-zinc-400">{c.company}</span>}
+                        {c.company && <span className="text-xs text-zinc-400 block truncate">{c.company}</span>}
                       </div>
                     </button>
                   ))

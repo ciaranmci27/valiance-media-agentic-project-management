@@ -144,10 +144,10 @@ function WeeklyChart({ entries }: { entries: Entry[] }) {
           />
         </svg>
 
-        {/* A week label on every other column; the current week always gets one. */}
+        {/* Keep the latest week labelled even when phones only have room for three dates. */}
         <div className="mt-2 grid grid-cols-12" aria-hidden="true">
           {weeks.map((week, i) => (
-            <span key={week.start.getTime()} className={`flex justify-center ${i % 2 === 0 ? 'invisible' : ''}`}>
+            <span key={week.start.getTime()} className={`flex justify-center ${i % 2 === 0 ? 'invisible' : i % 4 === 1 ? 'max-sm:invisible' : ''}`}>
               <span className="vm-mono vm-faint whitespace-nowrap text-[11px]">{formatMonthDay(week.start)}</span>
             </span>
           ))}

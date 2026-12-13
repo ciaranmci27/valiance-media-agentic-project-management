@@ -23,7 +23,7 @@ export const CARD_INSET = 'px-3 sm:pl-[3.25rem] sm:pr-4';
 
 /** The card's chrome: the agent's reply to the message above it, a step in. A meeting's stands on its own. */
 export function cardChrome(meeting: boolean): string {
-  return `${meeting ? 'mt-4' : 'ml-3 mt-2 sm:ml-8'} min-w-0 rounded-xl border border-brand-400/[0.14] bg-brand-500/[0.025]`;
+  return `${meeting ? 'mt-4' : 'ml-3 mt-2 sm:ml-8'} min-w-0 [overflow-wrap:anywhere] rounded-xl border border-brand-400/[0.14] bg-brand-500/[0.025]`;
 }
 
 /** A card folded to one quiet line (nothing needed, a used draft): same place, less weight. */
@@ -173,7 +173,7 @@ export function NotePill({ label, icon, align = 'start', width = 360, className 
 /** Who wrote it and when, at the top of a note card. */
 export function NoteCardHeader({ name, avatar, at }: { name: string; avatar?: string; at: string }) {
   return (
-    <div className="mb-2 flex items-center gap-2">
+    <div className="mb-2 flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
       <Avatar name={name} src={avatar} size="xs" />
       <span className="text-xs font-semibold text-zinc-100">{name}</span>
       <time dateTime={at} className="ml-auto text-[11px] text-zinc-400">{formatFullTime(at)}</time>

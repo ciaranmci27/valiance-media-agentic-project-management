@@ -17,7 +17,7 @@ interface ReminderWhenEditorProps {
 }
 
 /**
- * Change a reminder's date and time. The two fields stay together and the
+ * Change a reminder's date and time. The fields wrap when space runs out. The
  * two buttons stay together: on a narrow panel the buttons drop below as a
  * pair instead of Cancel wrapping on its own.
  */
@@ -33,7 +33,7 @@ export function ReminderWhenEditor({ remindOn, remindAt, onSave, onCancel }: Rem
       }}
       className="mt-1.5 flex flex-wrap items-center gap-1.5"
     >
-      <div className="flex items-center gap-1.5 min-w-0">
+      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
         <DateInput
           value={date}
           onChange={(v) => { setDate(v); if (!v) setTime(''); }}

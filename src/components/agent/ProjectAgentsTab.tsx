@@ -92,7 +92,7 @@ export function ProjectAgentsTab({ projectId }: { projectId: string }) {
         {[0, 1, 2].map((i) => (
           <div key={i} className="flex items-center gap-3 rounded-2xl bg-white/[0.02] px-5 py-4">
             <Bone className="h-10 w-10 rounded-full" />
-            <div className="flex-1 space-y-2"><Bone className="h-3.5 w-40" /><Bone className="h-3 w-64" /></div>
+            <div className="min-w-0 flex-1 space-y-2"><Bone className="h-3.5 w-40 max-w-full" /><Bone className="h-3 w-64 max-w-full" /></div>
           </div>
         ))}
       </Skeleton>
@@ -282,7 +282,7 @@ function AccessNotSetUp({ projectId, agents, templates, schemaOf, canSetUp, canO
       <p className="mb-3 mt-0.5 text-xs text-zinc-500">They can open and work this project. Set one up to give it settings and instructions here, or pause it here to stop it working this project.</p>
       {pending && (
         <div className="animate-slideDown mb-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.08] sm:p-5">
-          <p className="text-sm font-semibold text-white">{pending.draft.status === 'paused' ? `Pause ${pending.agent.name} here` : `Set up ${pending.agent.name} here`}</p>
+          <p className="wrap-anywhere text-sm font-semibold text-white">{pending.draft.status === 'paused' ? `Pause ${pending.agent.name} here` : `Set up ${pending.agent.name} here`}</p>
           <p className="mb-4 mt-0.5 text-xs text-zinc-500">Fill in what its template needs first{pending.draft.status === 'paused' ? '; it stays paused until you resume it.' : '.'}</p>
           <SetupDraftForm
             draft={pending.draft}
@@ -303,7 +303,7 @@ function AccessNotSetUp({ projectId, agents, templates, schemaOf, canSetUp, canO
       <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-2xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
         {shown.map((agent) => {
           const suspended = agent.status === 'suspended';
-          const nameClass = 'min-w-0 flex-1 truncate text-sm font-medium text-white';
+          const nameClass = 'min-w-0 flex-1 basis-32 truncate sm:basis-0 text-sm font-medium text-white';
           const name = (
             <>
               {agent.name}
@@ -423,7 +423,7 @@ function AddAgentToProject({ projectId, candidates, templates, schemaOf, onDone,
           )}
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="ghost" onClick={onDone} disabled={busy}>Cancel</Button>
-            <Button onClick={add} disabled={!agentId || busy}>{busy ? 'Adding' : agent ? `Add ${agent.name}` : 'Add'}</Button>
+            <Button className="wrap-anywhere" onClick={add} disabled={!agentId || busy}>{busy ? 'Adding' : agent ? `Add ${agent.name}` : 'Add'}</Button>
           </div>
         </>
       )}

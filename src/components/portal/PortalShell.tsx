@@ -18,7 +18,7 @@ export function PortalRoot({
   children: ReactNode;
 }) {
   return (
-    <div className="vm flex flex-col">
+    <div className="vm flex flex-col [overflow-wrap:anywhere]">
       <div className="vm-ambient" aria-hidden="true" />
       <div className="vm-grain" aria-hidden="true" />
       {children}

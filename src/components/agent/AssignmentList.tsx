@@ -356,11 +356,11 @@ function AssignmentItem({ row, mode, canEdit, templateLabel, templates, linked, 
 
   return (
     <li className={paused || flags.noAccess ? 'bg-white/[0.01]' : ''}>
-      <div className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 sm:flex-nowrap sm:px-5">
         {mode === 'project' ? (
           <AgentAvatar id={row.agent_id} name={row.agent_name} src={row.avatar_url} presence={paused ? 'paused' : null} size="md" />
         ) : null}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-32 sm:basis-0">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             {linked
               ? <Link href={href} className={`${titleClass} rounded hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}>{title}</Link>
@@ -376,7 +376,7 @@ function AssignmentItem({ row, mode, canEdit, templateLabel, templates, linked, 
               : [templateLabel ?? 'No template', settingsSummary(row.settings_schema ?? [], row.settings ?? {}), row.instructions?.trim() ? 'Has instructions' : null].filter(Boolean).join(' · ')}
           </p>
         </div>
-        <div className="flex flex-shrink-0 items-center gap-1">
+        <div className="ml-auto flex flex-shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={onToggle}

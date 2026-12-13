@@ -109,7 +109,7 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
       owner && !canChangeOwner ? reminderOwnerWords({ isMe: false, name: owner.name }) : null,
     ].filter(Boolean).join(' · ');
     return (
-      <div className="group flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03] transition-colors">
+      <div className="group grid grid-cols-[auto_minmax(0,1fr)_auto] @md:flex items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-white/[0.03] transition-colors">
         <button
           type="button"
           onClick={() => void updateReminder(reminder.id, { status: done ? 'open' : 'done' })}
@@ -146,20 +146,20 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
               onCancel={() => setEditingWhen(false)}
             />
           ) : (
-            <span className="flex items-center gap-1.5 mt-0.5 min-w-0 text-xs text-zinc-500">
+            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 min-w-0 text-xs text-zinc-500">
               {bandProject && (
                 <>
                   {bandProject.color && (
                     <span className="w-1.5 h-1.5 rounded-full inline-block flex-shrink-0" style={{ backgroundColor: bandProject.color }} aria-hidden="true" />
                   )}
-                  <span className="truncate flex-shrink-0 max-w-[180px] text-zinc-400">{bandProject.name}</span>
-                  <span className="text-zinc-600" aria-hidden="true">·</span>
+                  <span className="truncate max-w-[min(80%,180px)] text-zinc-400">{bandProject.name}</span>
+                  <span className="hidden @md:inline text-zinc-600" aria-hidden="true">·</span>
                 </>
               )}
-              <span className="truncate">{context}</span>
+              <span className="truncate w-full @md:w-auto">{context}</span>
               {(pickingOwner || (owner && canChangeOwner)) && ownerChoices && (
                 <>
-                  <span className="text-zinc-600" aria-hidden="true">·</span>
+                  <span className="hidden @md:inline text-zinc-600" aria-hidden="true">·</span>
                   <ReminderOwnerPicker
                     key={pickingOwner ? 'picking' : 'shown'}
                     variant="meta"
@@ -175,14 +175,14 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
           )}
         </div>
 
-        <span className="flex items-center gap-2 flex-shrink-0">
+        <span className="contents @md:flex items-center gap-2 flex-shrink-0">
           {done ? (
-            <span className="text-xs text-zinc-500">{reminder.closed_by_task ? 'Closed with the task' : 'Done'}</span>
+            <span className="col-start-2 row-start-2 text-xs text-zinc-500">{reminder.closed_by_task ? 'Closed with the task' : 'Done'}</span>
           ) : when && !editingWhen && (
             <button
               type="button"
               onClick={openWhenEditor}
-              className={`text-xs tabular-nums rounded hover:underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${WHEN_TONE[group]} ${group === 'overdue' ? 'font-medium' : ''}`}
+              className={`col-start-2 row-start-2 text-left text-xs tabular-nums rounded hover:underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${WHEN_TONE[group]} ${group === 'overdue' ? 'font-medium' : ''}`}
             >
               {group === 'overdue' ? `Overdue ${when}` : when}
             </button>
@@ -190,7 +190,7 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
           <RowActionsMenu
             actions={actions}
             label={`Actions for reminder ${reminder.title}`}
-            triggerClassName="lg:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100"
+            triggerClassName="col-start-3 row-start-1 lg:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100"
           />
         </span>
       </div>
@@ -258,9 +258,9 @@ export function ReminderRow({ reminder, showContext = false, withinProjectId, va
                 onClose={() => setPickingOwner(false)}
               />
             ) : owner && (
-              <span className="inline-flex items-center gap-1 text-zinc-400">
+              <span className="inline-flex max-w-full items-center gap-1 text-zinc-400">
                 <Avatar name={owner.name} src={owner.avatar || undefined} size="xs" />
-                {reminderOwnerWords({ isMe: false, name: owner.name })}
+                <span className="truncate">{reminderOwnerWords({ isMe: false, name: owner.name })}</span>
               </span>
             ))}
           </div>

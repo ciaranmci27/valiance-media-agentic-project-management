@@ -283,9 +283,9 @@ export function ChatConnectionsSection() {
             ];
             return (
               <li key={connection.id} className="bg-surface-raised px-3 py-3 sm:px-4">
-                <div className={`flex gap-3 ${open ? 'items-start' : 'items-center'}`}>
+                <div className={`flex flex-wrap gap-3 ${open ? 'items-start' : 'items-center'}`}>
                   <LogoTile provider={connection.provider} badge={connectionHealthBadge(status.health)} />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-36 wrap-anywhere">
                     <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-zinc-100">
                       <span>{connection.provider_label}</span>
                       <Badge variant={connection.kind === 'company' ? 'info' : 'default'}>{connection.kind === 'company' ? 'Company' : 'Personal'}</Badge>
@@ -300,13 +300,13 @@ export function ChatConnectionsSection() {
                       </p>
                     )}
                     {open && status.health === 'waiting' && connection.provider === 'telegram' && telegramLink(connection.bot_handle) && (
-                      <Button size="sm" variant="secondary" className="mt-2" href={telegramLink(connection.bot_handle)!} target="_blank" rel="noopener noreferrer"
+                      <Button size="sm" variant="secondary" className="mt-2 max-w-full" href={telegramLink(connection.bot_handle)!} target="_blank" rel="noopener noreferrer"
                         icon={<ProviderLogo provider="telegram" size="xs" badge="waiting" decorative />}>
                         Open {connection.bot_handle} in Telegram
                       </Button>
                     )}
                   </div>
-                  <div className="flex flex-shrink-0 items-center gap-1">
+                  <div className="ml-auto flex flex-shrink-0 items-center gap-1">
                     <Toggle size="sm" checked={connection.enabled} disabled={busy === connection.id} onChange={(value) => void toggle(connection, value)} aria-label={`${name} on`} />
                     <RowActionsMenu actions={actions} label={`Actions for ${name}`} icon={<MoreHorizontal size={16} aria-hidden="true" />} />
                   </div>

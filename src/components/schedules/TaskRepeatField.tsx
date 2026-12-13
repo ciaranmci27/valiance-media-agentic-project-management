@@ -174,11 +174,11 @@ function RepeatEditor({ task, repeat, onDone }: { task: Task; repeat: ScheduleVi
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
       </div>
 
-      <div className="flex flex-shrink-0 items-center justify-between gap-2 border-t border-white/[0.06] px-4 py-3">
+      <div className="flex flex-wrap flex-shrink-0 items-center justify-between gap-2 border-t border-white/[0.06] px-4 py-3">
         {repeat ? (
           <Button variant="ghost" size="sm" onClick={() => void stop()} disabled={isDemoMode} className="!text-red-300">Stop repeating</Button>
         ) : <span />}
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
           <Button size="sm" onClick={() => void save()} disabled={busy || isDemoMode || !parsed.success || !!endProblem || unchanged}>
             {busy ? 'Saving' : repeat ? 'Save' : 'Repeat'}

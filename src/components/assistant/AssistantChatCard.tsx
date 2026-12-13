@@ -32,7 +32,7 @@ export function AssistantChatCard({ connections, assistantName, isDemo }: { conn
   if (connections.length === 0) return null;
 
   return (
-    <section id="chat-accounts" className="glass-card scroll-mt-6 rounded-xl overflow-hidden" aria-labelledby="assistant-chat-heading">
+    <section id="chat-accounts" className="glass-card [overflow-wrap:anywhere] scroll-mt-6 rounded-xl overflow-hidden" aria-labelledby="assistant-chat-heading">
       <div className="flex items-center gap-2 px-4 py-3 border-b border-white/[0.08]">
         <MessagesSquare size={15} className="text-zinc-400" aria-hidden="true" />
         <h2 id="assistant-chat-heading" className="text-sm font-semibold text-white">Chat accounts</h2>
@@ -49,7 +49,7 @@ export function AssistantChatCard({ connections, assistantName, isDemo }: { conn
                 <ProviderLogo provider={connection.provider} label={connection.provider_label} size="md" tile decorative />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-zinc-100">{connection.provider_label}</p>
-                  <p className="truncate text-xs text-zinc-500">Switched off here for now. Ask your admin.</p>
+                  <p className="text-xs text-zinc-500">Switched off here for now. Ask your admin.</p>
                 </div>
                 <Badge>Off</Badge>
               </li>
@@ -60,9 +60,9 @@ export function AssistantChatCard({ connections, assistantName, isDemo }: { conn
               {linked ? (
                 <ChatAccountRow identity={linked} onUnlink={() => ask(linked)} disabled={isDemo || busy} />
               ) : (
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <ProviderLogo provider={connection.provider} label={connection.provider_label} size="md" tile decorative />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 grow basis-24">
                     <p className="text-sm font-medium text-zinc-100">{connection.provider_label}</p>
                     <p className="truncate text-xs text-zinc-500">{connection.display_name}</p>
                   </div>

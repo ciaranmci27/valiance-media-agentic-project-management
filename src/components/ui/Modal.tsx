@@ -106,15 +106,15 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
         shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] transform animate-scaleIn flex flex-col
       `}>
         {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-white/[0.08] flex-shrink-0">
-          <h2 id={titleId} className="text-lg font-semibold text-white">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-white/[0.08] flex-shrink-0">
+          <h2 id={titleId} className="min-w-0 break-words text-lg font-semibold text-white">
             {title}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
+            className="shrink-0 p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -127,7 +127,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', p
 
         {/* One primary action beside Cancel, on the right (Rule 15) */}
         {primaryAction && (
-          <div className="flex flex-shrink-0 items-center justify-end gap-3 border-t border-white/[0.08] px-4 py-3 sm:px-6">
+          <div className="flex flex-shrink-0 flex-wrap-reverse items-center justify-end gap-3 border-t border-white/[0.08] px-4 py-3 sm:px-6">
             <Button type="button" variant="secondary" onClick={onClose}>{cancelLabel}</Button>
             <Button
               type={primaryAction.form ? 'submit' : 'button'}

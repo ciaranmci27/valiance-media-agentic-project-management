@@ -30,8 +30,8 @@ export function PinGate({
 }) {
   return (
     <PortalRoot>
-      <main className="flex flex-1 items-center justify-center px-5 py-16 sm:px-8">
-        <div className="vm-glass-strong vm-card vm-rise w-full max-w-[26rem] p-8 sm:p-10">
+      <main className="flex flex-1 items-center justify-center px-4 py-16 sm:px-8">
+        <div className="vm-glass-strong vm-card vm-rise w-full max-w-[26rem] p-4 sm:p-10">
           {/* The shake lives on an inner wrapper so it never replaces the card's rise-in. */}
           <div className={error ? 'vm-shake' : undefined}>
             <div className="flex items-center gap-3.5">

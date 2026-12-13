@@ -17,7 +17,7 @@ import { Header } from '@/components/layout/Header';
 import { ICONS } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
 import { Tabs, SubNav, tabPanelId, tabId, type TabItem } from '@/components/ui/Tabs';
-import { AgentsPauseBanner, PauseAllButton } from '@/components/agent/AgentsPauseBanner';
+import { AgentsPauseBanner } from '@/components/agent/AgentsPauseBanner';
 import { RunFeed } from '@/components/agent/runs/RunFeed';
 import { AgentAnalytics } from '@/components/agent/analytics/AgentAnalytics';
 import { AgentOrgChart } from './AgentOrgChart';
@@ -213,13 +213,10 @@ export function AiHomePage() {
         title={pageTitle}
         subtitle={<span className="hidden sm:inline">{active === 'company' && !manageCompany ? KNOWLEDGE_SUBTITLE : guestWithout && active === 'assistant' ? GUEST_SUBTITLE : SUBTITLES[active]}</span>}
         actions={(
-          <div className="flex items-center gap-2">
+          <>
             {guide && <Button variant="secondary" icon={<ICONS.guide size={16} aria-hidden="true" />} href={guide.href} aria-label={guide.label}>Guide</Button>}
-            {/* In-app chat with your assistant and company agents (components/chat). */}
-            <Button variant="secondary" icon={<ICONS.chats size={16} aria-hidden="true" />} href="/ai/chat">Chats</Button>
-            {active === 'company' && manageCompany && <PauseAllButton />}
             {active === 'company' && manageCompany && canHire && <Button icon={<Plus size={16} aria-hidden="true" />} href={HIRE_HREF}>Hire an agent</Button>}
-          </div>
+          </>
         )}
       />
 

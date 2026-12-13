@@ -301,6 +301,7 @@ function DashboardContent() {
   return (
     <div className="animate-fadeIn min-h-screen">
       <Header
+        wrapTitle
         title={`${greeting}, ${displayName.split(' ')[0]}`}
         subtitle={standing.charAt(0).toUpperCase() + standing.slice(1)}
         actions={(canCreateTasks && activeProjects.length > 0) || canStartProject ? (
@@ -497,7 +498,7 @@ function DashboardContent() {
                 const body = (
                   <>
                     <Avatar name={name} src={member?.avatar || undefined} size="sm" />
-                    <span className="flex-1 min-w-0 text-sm text-zinc-300">
+                    <span className="flex-1 min-w-0 text-sm text-zinc-300 break-words">
                       <span className="font-medium text-white">{name}</span> {activityAfterName(activity.description)}
                     </span>
                     <span className="flex-shrink-0 text-xs text-zinc-500 tabular-nums">{formatAgo(activity.created_at)}</span>

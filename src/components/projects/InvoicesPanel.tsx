@@ -1425,7 +1425,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
         />
       </div>
 
-      <div className={`grid gap-2 grid-cols-2 ${formStatus === 'paid' ? 'sm:grid-cols-3' : ''}`}>
+      <div className={`grid gap-2 grid-cols-1 ${formStatus === 'paid' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
         <DateInput label="Invoice date" value={formDate} onChange={setFormDate} size="sm" />
         <DateInput label="Due date" value={formDueDate} onChange={setFormDueDate} size="sm" />
         {formStatus === 'paid' && (
@@ -1718,9 +1718,9 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
                         return (
                           <div
                             key={`${allocation.time_entry_id}:${index}`}
-                            className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-start gap-3 border-b border-white/[0.06] px-3 py-2.5 last:border-b-0"
+                            className="grid grid-cols-[minmax(0,1fr)_auto_auto] sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-start gap-x-3 gap-y-1 border-b border-white/[0.06] px-3 py-2.5 last:border-b-0"
                           >
-                            <div className="min-w-0">
+                            <div className="col-span-3 sm:col-span-1 min-w-0">
                               <p className="text-[11px] font-medium text-zinc-100">
                                 {entry ? fmtTrackedDate(entry.start_time) : 'Tracked session'}
                               </p>

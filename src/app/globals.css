@@ -834,7 +834,7 @@ a.bg-brand-500 {
 
 /* ── iOS-style segmented control ───────────────────────────
    Container: .seg-track ; each option: .seg-item (+ .is-active when selected). */
-/* Fixed-height glass control so it always matches the adjacent button:
+/* Fixed-height options so each row matches the adjacent button:
    default 36px (Button md), `.seg-sm` 32px, `.seg-lg` 44px. The track is a light
    glass strip and the active option is a glass pill with the same rim highlight as
    the glass buttons, so the whole control reads as one family with them. */
@@ -842,23 +842,27 @@ a.bg-brand-500 {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 36px;
+  max-width: 100%;
+  --seg-item-height: 30px;
   padding: 3px;
   border-radius: 11px;
   background: rgba(var(--ink), 0.045);
   box-shadow: inset 0 0 0 1px rgba(var(--ink), 0.06);
 }
+.seg-track:where(:not(.overflow-x-auto)) {
+  flex-wrap: wrap;
+}
 .seg-track.seg-sm {
-  height: 32px;
+  --seg-item-height: 26px;
   border-radius: 10px;
 }
 .seg-track.seg-lg {
-  height: 44px;
+  --seg-item-height: 38px;
   border-radius: 13px;
 }
 
 .seg-item {
-  height: 100%;
+  height: var(--seg-item-height);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -876,6 +880,9 @@ a.bg-brand-500 {
     color 0.15s ease,
     background 0.15s ease,
     box-shadow 0.15s ease;
+}
+@media (width < 360px) {
+  .seg-item { padding-inline: 8px; }
 }
 .seg-item:hover {
   color: var(--color-text-primary);

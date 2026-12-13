@@ -62,7 +62,7 @@ export function GuidePage({ hero, sections }: {
         </div>
       </nav>
 
-      <div className="min-w-0 space-y-6">
+      <div className="min-w-0 space-y-6 [overflow-wrap:anywhere]">
         <JumpMenu sections={sections} />
         {hero}
         {sections.map((section) => (

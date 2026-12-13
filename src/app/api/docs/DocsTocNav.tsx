@@ -125,7 +125,7 @@ export function DocsTocNav({
       </nav>
 
       {/* ── Grid layout (sidebar + content) ── */}
-      <div className="max-w-7xl mx-auto px-4 lg:px-6 py-6 lg:grid lg:grid-cols-[220px_1fr] lg:gap-8">
+      <div className="max-w-7xl mx-auto px-4 lg:px-6 py-6 [overflow-wrap:anywhere] [&_table]:[overflow-wrap:normal] lg:grid lg:grid-cols-[220px_1fr] lg:gap-8">
         {/* Desktop sidebar TOC */}
         <aside className="hidden lg:block">
           <nav className="sticky top-6">

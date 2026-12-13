@@ -1093,7 +1093,7 @@ function ReviewRow({ label, onEdit, children }: { label: string; onEdit: (() => 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 px-4 py-3.5 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
       <dt className="self-center text-xs font-medium text-zinc-500 sm:self-start sm:pt-0.5">{label}</dt>
-      <dd className="col-span-2 row-start-2 min-w-0 text-sm leading-relaxed text-zinc-200 sm:col-span-1 sm:col-start-2 sm:row-start-1">{children}</dd>
+      <dd className="col-span-2 row-start-2 min-w-0 wrap-anywhere text-sm leading-relaxed text-zinc-200 sm:col-span-1 sm:col-start-2 sm:row-start-1">{children}</dd>
       {onEdit && (
         <div className="col-start-2 row-start-1 -my-1 -mr-2 sm:col-start-3">
           <Button variant="ghost" size="sm" onClick={onEdit} aria-label={`Change ${label.toLowerCase()}`}>Change</Button>

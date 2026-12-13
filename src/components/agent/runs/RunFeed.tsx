@@ -179,10 +179,10 @@ export function RunFeed({ filters, onChange, onOpenTask, lockAgent = false }: {
     const length = runLengthLabel(run, now);
     return (
       <div className="glass-card rounded-xl p-4">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <RunStatusPill run={run} />
-          <span className="min-w-0 flex-1 truncate text-xs text-zinc-400">{lockAgent ? '' : member?.name ?? 'Unknown agent'}</span>
-          <span className="flex-shrink-0 text-xs text-zinc-500"><RunStarted iso={run.started_at} />{length && <span className="tabular-nums"> · {length}</span>}</span>
+          <span className={`min-w-0 flex-1 truncate text-xs text-zinc-400 ${lockAgent ? '' : 'basis-20'}`}>{lockAgent ? '' : member?.name ?? 'Unknown agent'}</span>
+          <span className="ml-auto text-xs text-zinc-500"><RunStarted iso={run.started_at} />{length && <span className="tabular-nums"> · {length}</span>}</span>
         </div>
         <div className="mt-2">{titleCell(run)}</div>
       </div>

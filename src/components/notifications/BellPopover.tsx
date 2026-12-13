@@ -102,10 +102,10 @@ function BellSheet({ onClose, children }: { onClose: () => void; children: React
         aria-modal="true"
         aria-label="Notifications"
         tabIndex={-1}
-        className="absolute inset-x-0 bottom-0 flex max-h-[85vh] flex-col overflow-hidden rounded-t-2xl border-t border-white/[0.08] bg-surface-overlay shadow-overlay animate-slideInUp focus:outline-none"
+        className="absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border-t border-white/[0.08] bg-surface-overlay shadow-overlay animate-slideInUp focus:outline-none"
       >
         <div className="flex justify-center pt-2" aria-hidden="true"><span className="h-1 w-10 rounded-full bg-white/[0.15]" /></div>
-        <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">{children}</div>
+        <div className="isolate min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">{children}</div>
         <div className="absolute right-2 top-2">
           <IconButton size="sm" icon={<X />} label="Close" onClick={onClose} tooltip={false} />
         </div>
@@ -131,7 +131,7 @@ function BellBody({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="py-1">
-      <div className="flex items-center justify-between gap-3 px-3 pb-1 pt-2 pr-12 sm:pr-3">
+      <div className="flex items-center justify-between gap-3 px-3 pb-1 pt-2 pr-12 max-sm:sticky max-sm:top-0 max-sm:z-10 max-sm:bg-surface-overlay sm:pr-3">
         <p className="flex items-center gap-2 text-sm font-semibold text-white">
           <Bell size={16} className="text-zinc-400" aria-hidden="true" />
           Notifications

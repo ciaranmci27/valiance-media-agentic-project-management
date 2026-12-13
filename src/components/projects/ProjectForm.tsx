@@ -120,9 +120,9 @@ function PanelFooter({ dirty, saving, saveLabel, onCancel }: {
   onCancel: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3">
       <p className="text-xs text-zinc-400" aria-live="polite">{dirty ? 'Unsaved changes' : ''}</p>
-      <div className="flex items-center gap-2">
+      <div className="ml-auto flex items-center gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
         <Button type="submit" form={PANEL_FORM_ID} size="sm" disabled={!dirty || saving}>
           {saving ? 'Saving' : saveLabel}

@@ -53,7 +53,7 @@ export function AppLine({ message }: { message: AppChatMessageView }) {
   // With a link, the path on its last line is the link: the words alone are shown.
   const words = message.link ? noticeParts(message.text).text : message.text;
   return (
-    <p className="mx-auto max-w-[85%] text-center text-xs leading-relaxed text-zinc-400" data-message-id={message.id} data-from="app">
+    <p className="mx-auto max-w-[85%] [overflow-wrap:anywhere] text-center text-xs leading-relaxed text-zinc-400" data-message-id={message.id} data-from="app">
       {words}
       {message.link && (
         <>
@@ -65,7 +65,7 @@ export function AppLine({ message }: { message: AppChatMessageView }) {
               event.preventDefault();
               openLink(message.link!.path);
             }}
-            className="whitespace-nowrap font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-brand-500"
+            className="font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:rounded focus-visible:ring-2 focus-visible:ring-brand-500"
           >
             {message.link.label}
           </a>
@@ -79,7 +79,7 @@ export function AppLine({ message }: { message: AppChatMessageView }) {
 export function AgentIntro({ person, examples, onPick }: { agent: AppChatAgent; /** The signed-in person's first name. */ person: string | null; examples: string[]; onPick: (text: string) => void }) {
   return (
     <div className="flex min-h-full flex-col items-center justify-center px-2 py-8 text-center">
-      <h3 className="text-base font-semibold text-white">{person ? `Hi ${person}, what can I help with?` : 'What can I help with?'}</h3>
+      <h3 className="text-base font-semibold text-white [overflow-wrap:anywhere]">{person ? `Hi ${person}, what can I help with?` : 'What can I help with?'}</h3>
       {examples.length > 0 && (
         <ul className="mt-4 flex max-w-md flex-wrap justify-center gap-2" aria-label="Ways to start">
           {examples.slice(0, 3).map((example, index) => (

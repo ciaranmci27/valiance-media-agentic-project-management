@@ -839,7 +839,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
         if (isEditingThisSegment && editingSegment) {
           return (
             <Fragment key={i}>
-              <li className="flex items-center gap-1.5 py-0.5">
+              <li className="flex flex-wrap items-center gap-1.5 py-0.5">
                 <span
                   className="w-1.5 h-1.5 rounded-full flex-shrink-0"
                   style={{ backgroundColor: projectColor }}
@@ -886,7 +886,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
         }
         return (
           <Fragment key={i}>
-            <li className="flex items-center gap-2 group/seg">
+            <li className="flex flex-wrap items-center gap-2 group/seg">
               <span
                 className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${seg.end === null ? 'animate-pulse' : ''}`}
                 style={{ backgroundColor: projectColor }}
@@ -898,7 +898,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
                 {seg.end ? formatHM(segDurationHours) : formatGap(liveSegMs(seg.start))}
               </span>
               {canModify ? (
-                <div className="flex items-center gap-0.5 sm:opacity-0 sm:group-hover/seg:opacity-100 transition-opacity">
+                <div className="flex items-center gap-0.5 sm:[@media(hover:hover)]:opacity-0 sm:group-hover/seg:opacity-100 focus-within:opacity-100 transition-opacity">
                   <Tooltip content={seg.end ? 'Edit segment' : 'Edit start time'}>
                     <button
                       aria-label={seg.end ? 'Edit segment' : 'Edit start time'}
@@ -1503,7 +1503,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
                   {linkedTasks.map((linked) => (
                     <span
                       key={linked.id}
-                      className="inline-flex max-w-[260px] items-center gap-1 rounded-full border border-white/[0.06] bg-white/[0.04] px-1.5 py-0.5 text-[11px] font-medium text-zinc-400"
+                      className="inline-flex min-w-0 max-w-[min(260px,100%)] items-center gap-1 rounded-full border border-white/[0.06] bg-white/[0.04] px-1.5 py-0.5 text-[11px] font-medium text-zinc-400"
                     >
                       <span className="h-1 w-1 flex-shrink-0 rounded-full" style={{ backgroundColor: projectColor }} aria-hidden="true" />
                       <span className="truncate">{linked.title}</span>
@@ -1542,7 +1542,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
                 )}
               </div>
               {canModifyEntry ? (
-                <div className="flex items-center justify-end gap-0.5 ml-auto @4xl:ml-0 @4xl:opacity-0 @4xl:group-hover/entry:opacity-100 @4xl:focus-within:opacity-100 @4xl:group-has-[.seg-zone:hover]/entry:!opacity-0 transition-opacity">
+                <div className="flex items-center justify-end gap-0.5 ml-auto @4xl:ml-0 @4xl:[@media(hover:hover)]:opacity-0 @4xl:group-hover/entry:opacity-100 @4xl:focus-within:opacity-100 @4xl:group-has-[.seg-zone:hover]/entry:!opacity-0 transition-opacity">
                   {entry.id === resumableEntryId && (
                     <Tooltip content="Resume this session">
                       <button
@@ -1576,7 +1576,7 @@ export function TimeTrackingPanel({ projectId, projectColor: rawColor }: TimeTra
               ) : <span className="hidden @4xl:block" />}
             </div>
           </div>
-          {hasMultipleSegments && renderSegmentList(entry, canModifyEntry, 'mt-2.5 w-fit min-w-[240px] max-w-full')}
+          {hasMultipleSegments && renderSegmentList(entry, canModifyEntry, 'mt-2.5 w-fit min-w-[min(240px,100%)] max-w-full')}
         </div>
       </div>
     );

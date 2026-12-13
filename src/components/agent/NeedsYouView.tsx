@@ -296,9 +296,9 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
           <p className={`break-words text-sm font-medium text-white ${open ? 'whitespace-pre-wrap' : 'line-clamp-2'}`} title={open ? undefined : opts.title}>{opts.title}</p>
           <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-zinc-500">
             {opts.meta ?? <>
-            <span className="flex-shrink-0 font-medium text-zinc-300">{agent?.name ?? 'An agent'}</span>
+            <span className="wrap-anywhere font-medium text-zinc-300">{agent?.name ?? 'An agent'}</span>
             <span className="text-zinc-600" aria-hidden="true">·</span>
-            <span className="flex-shrink-0">{opts.context}</span>
+            <span className="wrap-anywhere">{opts.context}</span>
             {row.at && <><span className="text-zinc-600" aria-hidden="true">·</span><time dateTime={row.at} title={formatFull(row.at)} className="flex-shrink-0 tabular-nums">{waitedWords(row.at)}</time></>}
             {opts.taskId && opts.taskTitle && (
               <>

@@ -31,8 +31,8 @@ function Sep() {
 
 /**
  * One invoice: number and status, its dates on one line, the amount, a
- * chevron. A 12-column grid from `sm`; on a phone the dates drop under the
- * number and the amount stays on the first line.
+ * chevron. A 12-column grid from `sm`; on a phone the number and status get their own line
+ * above the amount and dates.
  */
 function InvoiceRow({ invoice, onOpen }: { invoice: Invoice; onOpen: (invoiceNumber: string) => void }) {
   const chip = STATUS_CHIP[invoice.status] ?? '';
@@ -46,13 +46,13 @@ function InvoiceRow({ invoice, onOpen }: { invoice: Invoice; onOpen: (invoiceNum
         type="button"
         onClick={() => onOpen(invoice.invoice_number)}
         aria-label={`Preview invoice ${invoice.invoice_number}, ${statusLabel}, ${amount}`}
-        className="-mx-3 grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-1.5 rounded-xl px-3 py-4 text-left transition-colors hover:bg-white/[0.03] sm:grid-cols-12"
+        className="-mx-3 grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 rounded-xl px-3 py-4 text-left transition-colors hover:bg-white/[0.03] sm:grid-cols-12"
       >
-        <span className="flex min-w-0 items-center gap-3 sm:col-span-4">
+        <span className="col-span-2 flex min-w-0 items-center justify-between gap-3 sm:col-span-4 sm:justify-start">
           <span className="vm-mono truncate text-sm">{invoice.invoice_number}</span>
           <span className={`vm-chip ${chip}`}>{statusLabel}</span>
         </span>
-        <span className="vm-faint order-last col-span-3 text-xs sm:order-none sm:col-span-4">
+        <span className="vm-faint order-last col-span-2 text-xs sm:order-none sm:col-span-4">
           {invoice.paid_date ? (
             <span>Paid {formatDay(invoice.paid_date)}</span>
           ) : (
@@ -67,7 +67,7 @@ function InvoiceRow({ invoice, onOpen }: { invoice: Invoice; onOpen: (invoiceNum
             </>
           )}
         </span>
-        <span className="vm-mono text-right text-base sm:col-span-3">{amount}</span>
+        <span className="vm-mono text-base sm:col-span-3 sm:text-right">{amount}</span>
         <ChevronRight size={16} className="vm-faint justify-self-end sm:col-span-1" aria-hidden="true" />
       </button>
       {invoice.file_url && (

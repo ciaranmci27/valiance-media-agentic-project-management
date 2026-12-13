@@ -182,7 +182,7 @@ export function AnalyticsBreakdown({
   };
 
   return (
-    <section className="glass-card rounded-xl overflow-hidden" aria-labelledby="analytics-breakdown">
+    <section className="@container glass-card rounded-xl overflow-hidden" aria-labelledby="analytics-breakdown">
       <CardHeader
         id="analytics-breakdown"
         icon={<Layers />}
@@ -241,8 +241,8 @@ export function AnalyticsBreakdown({
         ) : (
           <>
             {/* Desktop: a ranked table. */}
-            <div className="hidden lg:block mt-1">
-              <div className="grid gap-x-5 px-4 lg:px-5 py-2.5 text-xs font-medium text-zinc-500 border-b border-white/[0.06]"
+            <div className="hidden @5xl:block mt-1">
+              <div className="grid gap-x-4 @6xl:gap-x-5 px-4 lg:px-5 py-2.5 text-xs font-medium text-zinc-500 border-b border-white/[0.06]"
                 style={{ gridTemplateColumns: gridCols }}>
                 <span>{DIMENSIONS.find((d) => d.key === dimension)?.label}</span>
                 {shownColumns.map((c) => (
@@ -261,7 +261,7 @@ export function AnalyticsBreakdown({
                       ))}
                     </>
                   );
-                  const rowClass = 'grid gap-x-5 px-4 lg:px-5 py-3 items-center w-full text-left';
+                  const rowClass = 'grid gap-x-4 @6xl:gap-x-5 px-4 lg:px-5 py-3 items-center w-full text-left';
                   return (
                     <li key={row.key}>
                       {focusable ? (
@@ -284,18 +284,18 @@ export function AnalyticsBreakdown({
             </div>
 
             {/* Phones: each row as a label and value list. */}
-            <ul className="lg:hidden divide-y divide-white/[0.06]">
+            <ul className="@5xl:hidden divide-y divide-white/[0.06]">
               {ranked.rows.map((row) => {
                 const focusable = focusableRow(row);
                 const focused = focusable && isFocused(row);
                 const body = (
                   <>
                     {rowName(row)}
-                    <dl className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5">
+                    <dl className="mt-2.5 grid grid-cols-1 @md:grid-cols-2 @2xl:grid-cols-3 gap-x-4 gap-y-1.5">
                       {shownColumns.map((c) => (
                         <div key={c.key} className="flex items-baseline justify-between gap-2 min-w-0">
                           <dt className={`text-[11px] flex-shrink-0 whitespace-nowrap ${c.metric === rankBy ? 'text-brand-300' : 'text-zinc-500'}`}>{c.label}</dt>
-                          <dd className="text-xs text-zinc-200 font-medium text-right tabular-nums">{c.render(row.group)}</dd>
+                          <dd className="min-w-0 wrap-anywhere text-xs text-zinc-200 font-medium text-right tabular-nums">{c.render(row.group)}</dd>
                         </div>
                       ))}
                     </dl>

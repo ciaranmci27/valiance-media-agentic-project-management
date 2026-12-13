@@ -323,7 +323,7 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
       {/* Section header + filter tabs */}
       <div className="p-4 border-b border-white/[0.06] flex-shrink-0">
         {/* Mobile: title + Pending/All toggle */}
-        <div className="flex items-center justify-between lg:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 lg:hidden">
           <h2 className="font-semibold text-white">Suggestions</h2>
           <div className="seg-track">
             {[{ key: 'pending' as StatusFilter, label: 'Pending' }, { key: '' as StatusFilter, label: 'All' }].map((tab) => (
@@ -344,7 +344,7 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
             <h2 className="font-semibold text-white">Suggestions</h2>
           </div>
 
-          <div className="seg-track">
+          <div className="seg-track max-w-full overflow-x-auto">
             {statusTabs.map((tab) => (
               <button
                 key={tab.key}
@@ -368,7 +368,7 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
       </div>
 
       {/* Suggestion list grouped by project */}
-      <div className="max-h-[500px] lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto board-column-scroll">
+      <div className="max-h-[500px] lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto wrap-anywhere board-column-scroll">
         {groupedByProject.map((group) => (
           <div key={group.projectId}>
             {/* Project group header (accordion toggle + select all) */}
@@ -586,7 +586,7 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
                                     )}
                                   </div>
                                   {m.status === 'pending' && (
-                                    <div className="px-3.5 py-2 border-t border-white/[0.06] flex items-center justify-end gap-1">
+                                    <div className="px-3.5 py-2 border-t border-white/[0.06] flex flex-wrap items-center justify-end gap-1">
                                       <button
                                         onClick={(e) => { e.stopPropagation(); onApprove(m.id); }}
                                         className="px-2 py-1 rounded-md text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/10 transition-colors"
@@ -614,7 +614,7 @@ export function ReviewQueue({ onApprove, onEdit, onDecline }: ReviewQueueProps) 
                               );
                             })}
                             {bundlePending.length >= 2 && (
-                              <div className="flex items-center justify-between gap-3 pt-1">
+                              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                                 <p className="text-[11px] text-zinc-500">
                                   One task, {bundlePending.length} sections, criteria combined.
                                 </p>

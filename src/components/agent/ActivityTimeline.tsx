@@ -400,9 +400,9 @@ export function ActivityTimeline({
         return (
           <Modal isOpen onClose={() => setSelected(null)} title="Activity details" size="md">
             <div className="space-y-4">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Avatar name={agentName} src={member?.avatar || undefined} size="md" />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1 basis-32 wrap-anywhere">
                   <p className="text-sm font-semibold text-white">{agentName}</p>
                   <p className="text-xs text-zinc-500">{formatFullTimestamp(selected.created_at)}</p>
                 </div>
@@ -427,7 +427,7 @@ export function ActivityTimeline({
                   <dl className="space-y-1">
                     {metaRows.map(([key, value]) => (
                       <div key={key} className="flex items-start gap-2 text-xs">
-                        <dt className="text-zinc-500 flex-shrink-0">{key.replace(/_/g, ' ')}</dt>
+                        <dt className="max-w-1/2 wrap-anywhere text-zinc-500 flex-shrink-0">{key.replace(/_/g, ' ')}</dt>
                         <dd className="text-zinc-300 break-all">
                           {typeof value === 'string' && value.startsWith('http') ? (
                             <a href={value} target="_blank" rel="noreferrer" className="text-brand-300 hover:underline">{value}</a>
@@ -442,7 +442,7 @@ export function ActivityTimeline({
                 </div>
               )}
 
-              <div className="flex justify-end gap-3 border-t border-white/[0.08] pt-3">
+              <div className="flex flex-wrap justify-end gap-3 border-t border-white/[0.08] pt-3">
                 <Button type="button" variant="secondary" onClick={() => setSelected(null)}>Close</Button>
                 {jumpHref && (
                   <Button href={jumpHref} onClick={() => setSelected(null)} icon={<ExternalLink size={14} aria-hidden="true" />}>

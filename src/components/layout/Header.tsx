@@ -41,9 +41,9 @@ export function Header({ title, subtitle, actions, searchPlaceholder, showFilter
   const activeCount = filters.status.length + filters.priority.length + filters.assigneeIds.length + filters.tags.length;
 
   return (
-    <div className="px-4 lg:px-6 pt-5 lg:pt-7 pb-1">
-      <div className={`flex justify-between gap-3 lg:gap-4 ${wrapTitle ? 'items-start' : 'items-center flex-wrap'}`}>
-        <div className={`flex gap-3 min-w-0 ${wrapTitle ? 'flex-1 items-start' : 'items-center'}`}>
+    <div className="px-4 lg:px-6 pt-3 sm:pt-5 lg:pt-7 pb-1">
+      <div className={`flex flex-wrap justify-between gap-2 sm:gap-3 lg:gap-4 ${wrapTitle ? 'items-start' : 'items-center'}`}>
+        <div className={`flex gap-3 min-w-0 ${wrapTitle ? 'flex-1 basis-40 items-start' : 'items-center'}`}>
           <button
             onClick={() => window.dispatchEvent(new Event('open-sidebar'))}
             className="lg:hidden p-2 -ml-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors flex-shrink-0"
@@ -57,7 +57,7 @@ export function Header({ title, subtitle, actions, searchPlaceholder, showFilter
           </div>
         </div>
 
-        <div className="flex items-center gap-2 lg:gap-3 flex-shrink-0">
+        <div className="flex max-w-full flex-wrap items-center gap-2 lg:gap-3 empty:hidden">
           {searchPlaceholder && (
             <div className="hidden md:block w-44 lg:w-64">
               <TextInput

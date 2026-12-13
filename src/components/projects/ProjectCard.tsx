@@ -46,8 +46,8 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
     >
       <div className="flex items-start justify-between mb-3 lg:mb-4">
         <div className="min-w-0 flex-1">
-          <span className="font-semibold text-white group-hover:text-brand-300 transition-colors inline-flex items-center gap-1.5 lg:gap-2 truncate text-sm lg:text-base">
-            {project.name}
+          <span className="font-semibold text-white group-hover:text-brand-300 transition-colors inline-flex max-w-full items-center gap-1.5 lg:gap-2 text-sm lg:text-base">
+            <span className="truncate">{project.name}</span>
             {project.color && (
               <span
                 className="w-2 h-2 lg:w-2.5 lg:h-2.5 rounded-full flex-shrink-0 inline-block"
@@ -60,8 +60,8 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
             <HomeProjectPill project={project} />
             <CustomProjectBadges project={project} />
             {primaryClient?.contact && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-white/[0.06] text-zinc-300">
-                {primaryClient.contact.name}
+              <span className="inline-flex max-w-full items-center px-2 py-0.5 rounded-full text-xs font-medium bg-white/[0.06] text-zinc-300">
+                <span className="truncate">{primaryClient.contact.name}</span>
               </span>
             )}
           </div>
@@ -81,7 +81,7 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
         )}
       </div>
 
-      <p className="text-xs lg:text-sm text-zinc-400 mb-3 lg:mb-4 line-clamp-2">
+      <p className="text-xs lg:text-sm text-zinc-400 mb-3 lg:mb-4 line-clamp-2 break-words">
         {previewText(project.description) || <span className="text-zinc-600 italic">No description</span>}
       </p>
 

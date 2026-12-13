@@ -279,14 +279,14 @@ function RunDetailBody({ run, back, agentName, onClose, onOpenTask, onOpenRun, t
                     key={link.id}
                     aria-current={current ? 'true' : undefined}
                     style={{ paddingLeft: `${Math.min(link.depth, 8) * 0.875}rem` }}
-                    className="flex min-w-0 items-center justify-between gap-3 text-sm"
+                    className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm"
                   >
-                    <span className="flex min-w-0 items-center">
+                    <span className="flex min-w-0 flex-1 basis-28 items-center">
                       {link.depth > 0 && <span className="mr-1.5 text-zinc-500" aria-hidden="true">↳</span>}
                       <span className="sr-only">{`Level ${link.depth + 1}: `}</span>
                       {current ? <span className="min-w-0 truncate font-medium text-white">{label}</span> : runLink(link.id, label)}
                     </span>
-                    <span className="flex flex-shrink-0 items-center gap-2">
+                    <span className="flex max-w-full flex-wrap items-center gap-2">
                       {current && <Badge>This run</Badge>}
                       <RunStatusPill status={effectiveRunStatus(link)} />
                     </span>

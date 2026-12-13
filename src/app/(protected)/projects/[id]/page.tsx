@@ -361,7 +361,7 @@ export default function ProjectDetailPage() {
       {/* <name> only: the sidebar lists this project's tabs, so the page
           drops its own row; a tab's views keep their switch below. */}
       {!sidebarTabs && (
-        <div className="px-4 lg:px-6 pt-4">
+        <div className="px-4 lg:px-6 pt-2 sm:pt-4">
           <ProjectTabs tabs={tabs} active={activeTab} onChange={openTab} activeView={activeView} onViewChange={(view) => openView(view as ProjectView)} />
         </div>
       )}
@@ -373,7 +373,7 @@ export default function ProjectDetailPage() {
           id={projectPanelId(key)}
           {...(sidebarTabs ? { role: 'region', 'aria-label': tabLabel(key) } : { role: 'tabpanel', 'aria-labelledby': projectTabId(key) })}
           hidden={key !== activeTab}
-          className="px-4 lg:px-6 pt-5 pb-4 lg:pb-6"
+          className="px-4 lg:px-6 pt-3 sm:pt-5 pb-4 lg:pb-6"
         >
           {views.map((view) => {
             if (view !== activeView && !visitedViews.has(view)) return null;
@@ -381,6 +381,9 @@ export default function ProjectDetailPage() {
             // view's own toolbar puts the switch first on its row (beside the
             // view's own controls, never stacked over them); a view with no
             // toolbar shows it here, on its own (hidden by CSS once a toolbar took it).
+            // On phones the tab already names the current view and its chevron
+            // lists the alternatives. Keep the switch when that context is missing.
+            const repeatsTab = !sidebarTabs && tabLabel(key) === viewLabel(view);
             const viewSwitch = views.length > 1 && (
               <SubNav
                 label={`${tabLabel(key)} views`}
@@ -393,7 +396,7 @@ export default function ProjectDetailPage() {
               />
             );
             return (
-              <div key={view} hidden={view !== activeView} className="group/view">
+              <div key={view} hidden={view !== activeView} className={`group/view ${repeatsTab ? 'max-sm:[&_[data-tab-view-switch]]:hidden max-sm:[&>[data-page-view-switch]]:hidden' : ''}`}>
                 {viewSwitch && (
                   <div data-page-view-switch="" className="mb-5 max-w-full overflow-x-auto scrollbar-none group-has-[[data-tab-view-switch]]/view:hidden">{viewSwitch}</div>
                 )}

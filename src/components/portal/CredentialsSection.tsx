@@ -250,7 +250,7 @@ function CredentialForm({
     }
 
     return (
-      <div key={def.key} className={def.half ? 'sm:col-span-1' : 'sm:col-span-2'}>
+      <div key={def.key} className={def.half ? '@md:col-span-1' : '@md:col-span-2'}>
         {def.options ? (
           <span className="vm-label mb-2">{def.label}</span>
         ) : (
@@ -284,12 +284,12 @@ function CredentialForm({
           <Loader2 size={20} className="vm-faint animate-spin" role="img" aria-label="Loading" />
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} className="@container space-y-5">
           <div role="group" aria-labelledby={`${uid}-type`}>
             <span id={`${uid}-type`} className="vm-label mb-2">
               Type
             </span>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
               {CREDENTIAL_CATEGORIES.map((cat) => {
                 const TypeIcon = cat.icon;
                 const selected = category === cat.value;
@@ -299,7 +299,7 @@ function CredentialForm({
                     type="button"
                     onClick={() => setCategory(cat.value)}
                     aria-pressed={selected}
-                    className={`vm-tile flex items-center gap-2.5 px-3.5 py-3 text-left text-sm transition-colors ${
+                    className={`vm-tile flex items-center gap-2 px-2 py-3 text-left text-sm @md:gap-2.5 @md:px-3.5 transition-colors ${
                       selected ? 'vm-tile-teal' : 'vm-soft hover:bg-white/[0.05]'
                     }`}
                   >
@@ -309,7 +309,7 @@ function CredentialForm({
                       aria-hidden="true"
                       className={selected ? 'text-(--vm-teal-200)' : ''}
                     />
-                    <span className="truncate">{cat.label}</span>
+                    <span>{cat.label}</span>
                   </button>
                 );
               })}
@@ -332,8 +332,8 @@ function CredentialForm({
             />
           </div>
 
-          {/* Type-specific fields; half-width fields pair up from sm */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{fieldDefs.map(renderField)}</div>
+          {/* Type-specific fields; pair fields when the card has enough space */}
+          <div className="grid grid-cols-1 gap-4 @md:grid-cols-2">{fieldDefs.map(renderField)}</div>
           {isEditing && fieldDefs.some((d) => d.sensitive) && (
             <p className="vm-faint text-xs">
               Secret fields stay hidden. Leave them blank to keep the current values.
@@ -354,18 +354,18 @@ function CredentialForm({
             />
           </div>
 
-          <div className="flex flex-col-reverse gap-2.5 pt-1 sm:flex-row sm:justify-end">
+          <div className="flex flex-col-reverse gap-2.5 pt-1 @md:flex-row @md:justify-end">
             <button
               type="button"
               onClick={onCancel}
-              className="vm-btn vm-btn-ghost w-full sm:w-auto"
+              className="vm-btn vm-btn-ghost w-full @md:w-auto"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!label.trim() || submitting}
-              className="vm-btn vm-btn-primary w-full sm:w-auto"
+              className="vm-btn vm-btn-primary w-full @md:w-auto"
             >
               {submitting ? (
                 <Loader2 size={15} className="animate-spin" aria-hidden="true" />

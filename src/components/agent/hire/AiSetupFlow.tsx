@@ -507,7 +507,7 @@ function SetupConfirms({ confirms, busyId, onDecide }: { confirms: AiSetupConfir
         {confirms.map((c) => (
           <li key={c.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1">
-              <p className="text-sm text-white">
+              <p className="wrap-anywhere text-sm text-white">
                 {c.kind === 'webhook'
                   ? <>A webhook to <span className="font-medium">{c.host}</span>{c.agent_name ? ` for ${c.agent_name}` : ''}</>
                   : <>{c.agent_name ?? 'An agent'}{c.key_name ? `'s key` : ''} asks to {c.scopes.length === 1 ? 'have one more power' : `have ${c.scopes.length} more powers`}</>}

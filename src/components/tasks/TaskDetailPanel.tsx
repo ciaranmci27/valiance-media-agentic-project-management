@@ -101,7 +101,7 @@ interface TaskDetailPanelProps {
 
 
 // Row actions (edit, delete) that show on hover or focus from sm up.
-const ROW_ACTIONS = 'flex items-center gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity';
+const ROW_ACTIONS = 'flex items-center gap-0.5 sm:[@media(hover:hover)]:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity';
 const ROW_ICON_BUTTON = 'p-1 rounded text-zinc-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
 /** The task menu asks the open task to show its acceptance criteria. */
@@ -845,7 +845,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                   });
                 }
               }}
-              className={`flex items-center gap-2.5 -mx-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.03] group ${
+              className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 -mx-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.03] group ${
                 draggedSubtaskId === subtask.id ? 'opacity-50' : ''
               }`}
             >
@@ -870,7 +870,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                     }
                     setEditingSubtaskId(null);
                   }}
-                  className="flex-1"
+                  className="min-w-0 flex-1 basis-32"
                 >
                   <TextInput
                     value={editingSubtaskTitle}
@@ -890,7 +890,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                 <button
                   type="button"
                   onClick={() => openTask(subtask)}
-                  className={`flex-1 min-w-0 text-left text-sm break-words rounded transition-colors hover:text-brand-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                  className={`flex-1 min-w-0 basis-32 text-left text-sm break-words rounded transition-colors hover:text-brand-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
                     done ? 'text-zinc-500 line-through' : 'text-zinc-200'
                   }`}
                 >
@@ -991,7 +991,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                     }
                     setEditingCriterionId(null);
                   }}
-                  className="flex-1"
+                  className="min-w-0 flex-1 basis-32"
                 >
                   <TextInput
                     value={editingCriterionText}

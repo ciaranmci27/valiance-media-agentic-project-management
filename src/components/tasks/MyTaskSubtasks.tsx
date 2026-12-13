@@ -67,7 +67,7 @@ export function MyTaskSubtasks({
         <button
           type="button"
           onClick={() => (flag?.onOpen ? flag.onOpen() : onOpenTask(subtask.id))}
-          className="min-w-0 flex-1 grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2.5 px-3 py-2 text-left rounded-[10px] hover:bg-white/[0.04] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
+          className="min-w-0 flex-1 grid grid-cols-[14px_minmax(0,1fr)] sm:grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2.5 px-3 py-2 text-left rounded-[10px] hover:bg-white/[0.04] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
           {...warmTask(subtask.id)}
         >
           <span className={`flex h-3.5 w-3.5 items-center justify-center rounded-full ${done ? 'bg-emerald-500' : SUBTASK_STATUS_RING[subtask.status]}`} aria-hidden="true">
@@ -90,7 +90,7 @@ export function MyTaskSubtasks({
               {owner && <span className="text-zinc-500"> · {owner.name}</span>}
             </span>
           </span>
-          <span className="flex items-center gap-2.5 flex-shrink-0">
+          <span className="col-start-2 sm:col-start-auto flex items-center gap-2.5 flex-shrink-0 empty:hidden">
             {subtask.due_date && (
               <span className={`text-xs tabular-nums ${late ? 'text-red-400 font-medium' : 'text-zinc-500'}`}>
                 {late && <span className="sr-only">Overdue </span>}

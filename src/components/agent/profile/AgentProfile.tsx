@@ -374,7 +374,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         <section aria-label={`${name} now`} className="glass-card rounded-xl p-4 lg:p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
             <AgentAvatar id={agentId} name={name} src={data?.agent.avatar_url ?? member?.avatar ?? null} presence={presence} label={sentence} size="xl" />
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 wrap-anywhere">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {presence && (
                   <PresencePill presence={presence}>
