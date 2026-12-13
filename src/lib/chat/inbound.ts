@@ -692,7 +692,7 @@ async function mayHaveWebhook(service: SupabaseClient, agentId: string, events: 
 export async function deliver(service: SupabaseClient, id: string, agentId: string, webhooksOn: boolean, options: { legacy: boolean; request: boolean }): Promise<InboundResult> {
   const waiting = done({ status: options.request ? 'pending' : 'context', id });
   // The message is on the feed already (its insert's trigger): a long-poll open here hears it now, not at the next probe.
-  probeNow();
+  probeNow(agentId);
   if (!webhooksOn) return waiting;
   // No webhook could hear it (an agent on the event feed, the usual case): nothing to build or queue.
   const events = options.legacy ? ['chat.message', 'assistant.message'] : ['chat.message'];

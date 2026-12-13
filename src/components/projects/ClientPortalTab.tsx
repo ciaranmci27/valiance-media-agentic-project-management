@@ -106,7 +106,7 @@ export function ClientPortalTab({ projectId, view, onViewChange }: ClientPortalT
 
       {kept.has('portal') && (
         <div hidden={active !== 'portal'}>
-          <RailLayout rail={<PortalSettingsPanel projectId={projectId} />}>
+          <RailLayout rail={<PortalSettingsPanel key={projectId} projectId={projectId} />}>
             {updatesOn && (
               <PortalUpdatesPanel projectId={projectId} isAdding={addingUpdate} onAddingChange={setAddingUpdate} query={query} />
             )}

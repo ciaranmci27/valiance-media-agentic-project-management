@@ -158,12 +158,14 @@ async function accessForMember(
   const [roleResult, overrideResult, projectResult, modules] = await Promise.all([
     role === 'owner'
       ? Promise.resolve({ data: [], error: null })
-      : service
+      // Shared defaults only within this request. Grants, overrides and
+      // project membership still resolve independently for every member.
+      : memoized(`role-permissions:${role}`, async () => service
           .from('role_permissions')
           .select('permission_key, access_channel')
           .eq('role', role)
           .order('access_channel')
-          .order('permission_key'),
+          .order('permission_key')),
     service
       .from('team_member_permissions')
       .select('permission_key, access_channel, effect')
@@ -177,7 +179,7 @@ async function accessForMember(
       .eq('member_id', memberId)
       .is('project.deleted_at', null)
       .order('project_id'),
-    readEnabledModules(service),
+    memoized('access-modules', () => readEnabledModules(service)),
   ]);
 
   // Which parts of the app are switched on decides what any permission means.

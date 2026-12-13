@@ -1042,9 +1042,12 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
   const asked = askedIn(rows);
   const leaseSince = new Map<string, string>();
   const working = await workingUntil(service, person.id, [agentId], appIds, timelines, leaseSince);
-  const [agent] = await presentAgents(service, [target], working, person);
   const messages = page.reverse().map((row) => presentMessage(row, connections, asked));
-  const [refs] = await Promise.all([refItemsFor(service, person, page), signAppChatFiles(service, person, page, messages)]);
+  const [[agent], refs] = await Promise.all([
+    presentAgents(service, [target], working, person),
+    refItemsFor(service, person, page),
+    signAppChatFiles(service, person, page, messages),
+  ]);
   return {
     agent,
     messages,
@@ -1095,9 +1098,12 @@ async function sinceChanges(service: SupabaseClient, person: AppChatPerson, agen
   const asked = askedIn([...own, ...page]);
   const leaseSince = new Map<string, string>();
   const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines, leaseSince);
-  const [agent] = await presentAgents(service, [at.target], working, person);
   const messages = page.map((row) => presentMessage(row, at.connections, asked));
-  const [refs] = await Promise.all([refItemsFor(service, person, page), signAppChatFiles(service, person, page, messages)]);
+  const [[agent], refs] = await Promise.all([
+    presentAgents(service, [at.target], working, person),
+    refItemsFor(service, person, page),
+    signAppChatFiles(service, person, page, messages),
+  ]);
   return {
     agent,
     messages,
@@ -1137,9 +1143,12 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
   const asked = askedIn([...before, anchor, ...after]);
   const leaseSince = new Map<string, string>();
   const working = await workingUntil(service, person.id, [agentId], at.appIds, at.timelines, leaseSince);
-  const [agent] = await presentAgents(service, [at.target], working, person);
   const messages = rows.map((row) => presentMessage(row, at.connections, asked));
-  const [refs] = await Promise.all([refItemsFor(service, person, rows), signAppChatFiles(service, person, rows, messages)]);
+  const [[agent], refs] = await Promise.all([
+    presentAgents(service, [at.target], working, person),
+    refItemsFor(service, person, rows),
+    signAppChatFiles(service, person, rows, messages),
+  ]);
   return {
     agent,
     messages,

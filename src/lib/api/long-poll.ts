@@ -129,8 +129,14 @@ function scheduleProbe() {
  * this same instance answers at once. Waits on other instances still hear
  * it on their next probe (checkIntervalMs). Never throws.
  */
-export function probeNow(): void {
+export function probeNow(memberId?: string): void {
   if (waiters.size === 0) return;
+  // Chat writes target one member. Leave the regular probe on schedule
+  // when neither this agent nor a host serving it is waiting here.
+  if (memberId) {
+    const target = memberId.toLowerCase();
+    if (![...waiters].some((w) => w.memberIds.some((id) => id.toLowerCase() === target))) return;
+  }
   if (probeTimer) {
     clearTimeout(probeTimer);
     probeTimer = null;

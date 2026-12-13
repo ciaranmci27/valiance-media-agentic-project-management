@@ -844,7 +844,7 @@ export async function stopChatMessage(service: SupabaseClient, person: ChatStopP
     });
     if (feedError) console.error('[chat] chat.stop could not be added to the feed', feedError.code ?? 'error');
     // A worker waiting on its feed hears it now, not at the next probe.
-    probeNow();
+    probeNow(row.agent_id);
   }
   const topic = chatTopic(person.id, row.agent_id);
   const payload = { message_id: messageId, conversation_id: row.chat_conversation_id ?? null, attempt: attemptOf(row.claimed_at), kind: 'stop', at };

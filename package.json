@@ -1,6 +1,6 @@
 {
   "name": "valiance-media-pm",
-  "version": "2.0.128",
+  "version": "2.0.129",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3009",
@@ -160,7 +160,7 @@
     "test:module-guards": "tsx --tsconfig tsconfig.mcp-test.json scripts/verify-module-guards.ts",
     "test:agent-work": "tsx --tsconfig tsconfig.mcp-test.json scripts/verify-agent-work.ts",
     "test:inbox-instant": "tsx --tsconfig tsconfig.mcp-test.json scripts/verify-inbox-instant.ts",
-    "test:query-cache": "tsx --tsconfig tsconfig.mcp-test.json scripts/verify-query-cache.ts && tsx --tsconfig tsconfig.mcp-test.json scripts/verify-fetch-all.ts",
+    "test:query-cache": "tsx --tsconfig tsconfig.mcp-test.json scripts/verify-query-cache.ts && tsx --tsconfig tsconfig.mcp-test.json scripts/verify-fetch-all.ts && tsx --tsconfig tsconfig.mcp-test.json scripts/verify-portal-autosave.ts",
     "test:task-reads": "tsx --tsconfig tsconfig.mcp-test.json scripts/verify-task-reads-fast-path.ts",
     "test:soft-delete-reads": "tsx --tsconfig tsconfig.mcp-test.json scripts/verify-soft-delete-reads.ts",
     "test:email-trust": "tsx --tsconfig tsconfig.mcp-test.json scripts/verify-email-trust.ts",

@@ -260,6 +260,15 @@ const REALTIME_TABLE_SLICES: Record<string, RealtimeSlice> = {
   ...Object.fromEntries(INBOX_TABLES.map((table) => [table, 'emails'])),
 };
 
+// A catch-up (no event) or a change to portal content always wins the batch.
+export function portalRefreshScope(
+  pending?: 'settings' | 'all',
+  event?: { table: string; eventType: string },
+): 'settings' | 'all' {
+  return pending !== 'all' && event?.table === 'portal_settings' && event.eventType === 'UPDATE'
+    ? 'settings' : 'all';
+}
+
 const ALL_REALTIME_SLICES = [...new Set(Object.values(REALTIME_TABLE_SLICES))];
 
 // Slices that a record moving into or out of Trash changes. A project owns
@@ -1079,7 +1088,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Refetch one slice using the same fetchers and permission gates as the
   // initial load. Kept in a ref so the realtime effect always calls the
   // freshest closure (access can change) without resubscribing the channel.
-  const refreshSlice = async (slice: RealtimeSlice): Promise<boolean> => {
+  const refreshSlice = async (
+    slice: RealtimeSlice,
+    portal?: { settingsOnly: boolean; disposed: () => boolean; retry: () => void },
+  ): Promise<boolean> => {
     if (!access) return false;
     const issuedAt = Date.now();
     /** True when a local write landed while this refetch was in flight. */
@@ -1165,15 +1177,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
           break;
         case 'portal':
           if (hasPermission(access, 'portal.read') || hasPermission(access, 'portal.manage')) {
+            const settingsOnly = portal?.settingsOnly && !loadErrors.includes('portal');
             const [settingsRows, updateRows, attachmentRows] = await Promise.all([
               fetchAllPortalSettings(supabase),
-              fetchAllPortalUpdates(supabase),
-              fetchAllPortalUpdateAttachments(supabase),
+              settingsOnly ? null : fetchAllPortalUpdates(supabase),
+              settingsOnly ? null : fetchAllPortalUpdateAttachments(supabase),
             ]);
-            if (superseded()) break;
+            if (portal?.disposed()) return false;
+            if (superseded()) {
+              portal?.retry();
+              return false;
+            }
             setPortalSettings(settingsRows);
-            setPortalUpdates(updateRows);
-            setPortalUpdateAttachments(attachmentRows);
+            if (settingsOnly) return true; // Never clear an error on the other reads.
+            if (updateRows && attachmentRows) {
+              setPortalUpdates(updateRows);
+              setPortalUpdateAttachments(attachmentRows);
+            }
           }
           break;
         case 'files':
@@ -1309,6 +1329,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const pending = new Set<RealtimeSlice>();
     const commentTasks = new Set<string>();
     let refreshingTasks = false;
+    let refreshingPortal = false;
+    let portalScope: ReturnType<typeof portalRefreshScope> | undefined;
     let timer: number | null = null;
     let disposed = false;
     let hadDrop = false;
@@ -1318,8 +1340,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
       timer = null;
       // Contacts already include their addresses, with separate failure handling.
       if (pending.has('contacts')) pending.delete('contactEmails');
+      if (!refreshingPortal && pending.delete('portal')) {
+        // Serialize so a later settings ping cannot supersede a full recovery.
+        refreshingPortal = true;
+        const settingsOnly = portalScope === 'settings';
+        portalScope = undefined;
+        void refreshSliceRef.current('portal', {
+          settingsOnly, disposed: () => disposed, retry: () => queue('portal'),
+        }).then(ok => {
+          // A failed catch-up leaves content outstanding. Retry it on the next
+          // event, even a settings edit, without starting a retry loop.
+          if (!ok) portalScope = 'all';
+        }).finally(() => {
+          refreshingPortal = false;
+          if (!disposed && timer === null && pending.has('portal')) timer = window.setTimeout(flush, REALTIME_DEBOUNCE_MS);
+        });
+      }
       for (const slice of pending) {
-        if (slice !== 'tasks') {
+        if (slice !== 'tasks' && slice !== 'portal') {
           pending.delete(slice);
           void refreshSliceRef.current(slice);
         }
@@ -1327,8 +1365,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!refreshingTasks && (pending.has('tasks') || commentTasks.size)) void refreshTasks();
     };
 
-    const queue = (slice: RealtimeSlice) => {
+    const queue = (slice: RealtimeSlice, event?: { table: string; eventType: string }) => {
       if (disposed) return;
+      if (slice === 'portal') portalScope = portalRefreshScope(portalScope, event);
       pending.add(slice);
       if (timer === null) timer = window.setTimeout(flush, REALTIME_DEBOUNCE_MS);
     };
@@ -1366,7 +1405,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     const queueAll = () => {
-      ALL_REALTIME_SLICES.forEach(queue);
+      ALL_REALTIME_SLICES.forEach(slice => queue(slice));
       invalidateAllReads();
     };
 
@@ -1391,7 +1430,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (payload.table === 'trash_events') {
           const row = payload.new as { table_name?: string } | undefined;
           if (row?.table_name) {
-            trashSlices(row.table_name).forEach(queue);
+            trashSlices(row.table_name).forEach(slice => queue(slice));
             // Reads that hang on a record's place (questions) list trash_events too.
             invalidateTables([row.table_name, 'trash_events']);
           }
@@ -1434,7 +1473,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         const slice = REALTIME_TABLE_SLICES[payload.table];
         if (!slice) return;
-        queue(slice);
+        queue(slice, payload);
       })
       .subscribe((status, err) => {
         if (disposed) return;

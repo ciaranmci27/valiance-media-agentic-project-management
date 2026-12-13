@@ -9,6 +9,14 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.129 (2026-12-12)
+
+### Changed
+
+- Save a client portal's accent color and welcome message together when edited in quick succession. A settings edit no longer reloads every update and attachment.
+- Load chat links and attachments alongside agent status. Sending or stopping a message skips immediate checks for unrelated listeners.
+- Read shared role defaults and workspace switches once inside an agent heartbeat batch. Each agent still has its own key, permissions and project checks.
+
 ## 2.0.128 (2026-12-12)
 
 ### Changed

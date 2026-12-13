@@ -168,8 +168,12 @@ async function main() {
   // strictColumns: a column the table lacks answers 42703, as PostgREST does (the pre-migration checks rely on it).
   const handle = authStandIn(db);
   let requests = 0;
+  let roleReads = 0;
+  let moduleReads = 0;
   const server = await startFakePostgrest(db, { handle: (request, response, url) => {
     requests++;
+    if (url.pathname.endsWith('/role_permissions') && url.searchParams.get('role') === 'eq.agent') roleReads++;
+    if (url.pathname.endsWith('/workspace_modules')) moduleReads++;
     return handle(request, response, url);
   }, strictColumns: true });
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key' });
@@ -643,11 +647,21 @@ async function main() {
     check('health: individually authenticated agent beats receive runtime-bound receipts', rows.every((r) => !!r.receipt));
     const batch = (agent_beats: unknown[]) => call(heartbeatRoute.POST, 'POST', '/api/v1/ai-server/heartbeat',
       {}, ai, { ...beat, instance_id: 'server-c', agent_beats });
+    // Each request checks current workspace switches and agent defaults.
+    // More agents still need their own overrides, project scopes and keys.
+    roleReads = moduleReads = 0;
+    const oneBeat = await batch(rows.slice(0, 1));
+    const single = { roles: roleReads, modules: moduleReads };
+    roleReads = moduleReads = 0;
     const beforeBatch = requests;
     const together = await batch(rows);
     const batchRequests = requests - beforeBatch;
     check('health: the server confirms each agent without extra database load', together.status === 200 &&
       together.body?.data?.accepted_beats?.length === 4 && batchRequests < standaloneRequests, { batchRequests, standaloneRequests });
+    check('health: extra agents share the batch workspace switches and role defaults',
+      oneBeat.body?.data?.accepted_beats?.length === 1 && single.roles === 1 && roleReads === 1 &&
+      moduleReads > 0 && moduleReads <= single.modules,
+      { single, roleReads, moduleReads, batchRequests });
     const working = await q<Loose>('SELECT * FROM pm.agent_health WHERE member_id = ANY($1) AND turn_running', [beatIds]);
     check('health: working and started at survive the batch', working.length === 4 &&
       working.every((row) => Date.parse(row.turn_started_at) === Date.parse(rows[0].turn_started_at)));

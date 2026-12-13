@@ -8,6 +8,8 @@
  */
 import { clearReads, invalidateAllReads, setReadData, invalidateTables, loadRead, peekRead, readSettled, type Read } from '../src/lib/query-cache';
 
+import { portalRefreshScope } from '../src/lib/store';
+
 let passed = 0;
 const failures: string[] = [];
 function check(label: string, ok: boolean, detail?: unknown) {
@@ -95,6 +97,23 @@ async function main() {
       test.answer([1]);
       check(mode + ': one shared follow-up', test.calls() === 2 && await next === 'new' && await shared === 'new');
     }
+  }
+
+  // Realtime batches may arrive in either order. Only a settings UPDATE
+  // alone can skip the portal updates and attachments reads.
+  const edit = { table: 'portal_settings', eventType: 'UPDATE' };
+  const settings = portalRefreshScope(undefined, edit);
+  check('a burst of portal edits needs settings only', portalRefreshScope(settings, edit) === 'settings');
+  for (const event of [
+    undefined, // reconnect, focus, trash or a superseded read
+    { ...edit, eventType: 'INSERT' },
+    { ...edit, eventType: 'DELETE' },
+    { table: 'portal_updates', eventType: 'UPDATE' },
+    { table: 'portal_update_attachments', eventType: 'INSERT' },
+  ]) {
+    const reason = event ? event.table + '.' + event.eventType : 'catch-up';
+    check(reason + ' after settings still refreshes all portal data', portalRefreshScope(settings, event) === 'all');
+    check(reason + ' before settings still refreshes all portal data', portalRefreshScope(portalRefreshScope(undefined, event), edit) === 'all');
   }
 
   if (failures.length) {

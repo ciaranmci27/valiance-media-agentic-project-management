@@ -2,7 +2,7 @@
 import { ColorInput } from '@/components/ui/inputs/ColorInput';
 import { FileInput } from '@/components/ui/inputs/FileInput';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import {
   Globe,
   Link2,
@@ -17,6 +17,7 @@ import {
   Palette,
   MessageSquareText,
 } from 'lucide-react';
+import { createPortalAutosave } from './portal-autosave';
 import { useApp } from '@/lib/store';
 
 import { useDemo } from '@/lib/demo-context';
@@ -81,31 +82,23 @@ export function PortalSettingsPanel({ projectId }: PortalSettingsPanelProps) {
     settings?.accent_color || brand.colors.brand[500],
   );
   const [localWelcomeMessage, setLocalWelcomeMessage] = useState(settings?.welcome_message || '');
-  // Sync local state when settings change externally
-  useEffect(() => {
-    setLocalSlug(settings?.token || '');
-    setLocalPin(settings?.pin || '');
-    setLocalAccentColor(settings?.accent_color || brand.colors.brand[500]);
-    setLocalWelcomeMessage(settings?.welcome_message || '');
-  }, [
-    settings?.token,
-    settings?.pin,
-    settings?.accent_color,
-    settings?.welcome_message,
-    brand.colors.brand,
-  ]);
+  // The store action changes on render. Use the latest action without restarting
+  // the debounce, and flush this project's draft when leaving its settings.
+  const write = useRef(upsertPortalSettings);
+  useLayoutEffect(() => { write.current = upsertPortalSettings; }, [upsertPortalSettings]);
+  const [autosave] = useState(() => createPortalAutosave(patch => write.current(projectId, patch)));
+  useEffect(() => autosave.flush, [autosave]);
 
-  // Debounced save helper
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const debouncedSettingChange = useCallback(
-    (key: string, value: any) => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      debounceRef.current = setTimeout(() => {
-        upsertPortalSettings(projectId, { [key]: value });
-      }, 500);
-    },
-    [projectId, upsertPortalSettings],
-  );
+  // A refresh of one setting must not reset an unrelated input or a newer draft.
+  useEffect(() => { setLocalSlug(settings?.token || ''); }, [settings?.token]);
+  useEffect(() => { setLocalPin(settings?.pin || ''); }, [settings?.pin]);
+  const accent = settings?.accent_color || brand.colors.brand[500];
+  useEffect(() => {
+    if (!autosave.pending('accent_color')) setLocalAccentColor(accent);
+  }, [autosave, accent]);
+  useEffect(() => {
+    if (!autosave.pending('welcome_message')) setLocalWelcomeMessage(settings?.welcome_message || '');
+  }, [autosave, settings?.welcome_message]);
 
   const isEnabled = settings?.enabled ?? false;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -141,7 +134,7 @@ export function PortalSettingsPanel({ projectId }: PortalSettingsPanelProps) {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleSettingChange = (key: string, value: any) => {
+  const handleSettingChange = (key: 'logo_url', value: string) => {
     upsertPortalSettings(projectId, { [key]: value });
   };
 
@@ -408,7 +401,7 @@ export function PortalSettingsPanel({ projectId }: PortalSettingsPanelProps) {
                 value={localAccentColor}
                 onChange={(nextValue) => {
                   setLocalAccentColor(nextValue);
-                  debouncedSettingChange('accent_color', nextValue);
+                  autosave.edit('accent_color', nextValue);
                 }}
               />
               <div className="w-24">
@@ -417,7 +410,7 @@ export function PortalSettingsPanel({ projectId }: PortalSettingsPanelProps) {
                   value={localAccentColor}
                   onChange={(v) => {
                     setLocalAccentColor(v);
-                    debouncedSettingChange('accent_color', v);
+                    autosave.edit('accent_color', v);
                   }}
                 />
               </div>
@@ -432,7 +425,7 @@ export function PortalSettingsPanel({ projectId }: PortalSettingsPanelProps) {
           value={localWelcomeMessage}
           onChange={(v) => {
             setLocalWelcomeMessage(v);
-            debouncedSettingChange('welcome_message', v);
+            autosave.edit('welcome_message', v);
           }}
           placeholder="Welcome to your project portal! Here you can track progress and download shared files."
           rows={4}

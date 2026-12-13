@@ -196,6 +196,32 @@ async function main() {
     const { PM_TOOLS } = await import('../src/lib/mcp/tools');
     const { outcomeResult, routeCaller } = await import('../src/lib/mcp/server');
 
+    // Direct delivery should never start a database probe for an unrelated
+    // waiter. Count synchronous starts so the periodic timer cannot mask it.
+    const { deliver } = await import('../src/lib/chat/inbound');
+    const client = {
+      async rpc(name: string) {
+        const data = name === 'event_feed_heads' ? { members: { [s.builder]: ['2', '1'] } } : { ok: true };
+        return { data, error: null };
+      },
+    } as unknown as import('@supabase/supabase-js').SupabaseClient;
+    for (const kind of ['individual', 'host', 'unscoped']) {
+      const host = kind === 'host';
+      const wait = longPoll.waitForEvents({
+        client, apiKeyId: randomUUID(), seconds: 1, agentEvents: false,
+        memberId: host ? null : s.builder, memberIds: host ? [s.morgan, s.builder] : undefined,
+        from: { txid: '1', seq: '1' }, recheck: async () => ({ found: true }),
+      });
+      await sleep(0);
+      const start = longPoll.probeStats.probes;
+      await deliver(client, randomUUID(), s.planner, false, { legacy: false, request: true });
+      check('db load: unrelated chat skips an immediate probe', longPoll.probeStats.probes === start, { kind });
+      if (kind === 'unscoped') longPoll.probeNow();
+      else await deliver(client, randomUUID(), s.builder.toUpperCase(), false, { legacy: false, request: true });
+      check('wait: matching or unscoped notification probes immediately', longPoll.probeStats.probes === start + 1, { kind });
+      check('wait: the intended feed wakes', (await wait).ended === 'event', { kind });
+    }
+
     const call = async (handler: (request: NextRequest, context: never) => Promise<Response>, method: string, path: string, apiKey: string,
       options: { body?: unknown; params?: Record<string, string>; signal?: AbortSignal } = {}): Promise<Answer> => {
       const started = Date.now();

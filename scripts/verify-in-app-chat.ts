@@ -104,8 +104,10 @@ async function seed(db: PGlite) {
 async function main() {
   const db = await createFullSchemaDatabase();
   let messageReads = 0;
+  let onRead: ((url: URL) => Promise<void>) | undefined;
   const server = await startFakePostgrest(db, { handle: async (req, _res, url) => {
     if (req.method === 'GET' && url.pathname.endsWith('/chat_messages')) messageReads++;
+    if (req.method === 'GET' && onRead) await onRead(url);
     return false;
   } });
   Object.assign(process.env, {
@@ -891,6 +893,23 @@ async function main() {
     const sparse = await thread(s.keys.ana, s.finance);
     check('history: a full page of filtered channels does not hide older direct messages',
       sparse.body?.data?.messages?.at(-1)?.text === 'Quiet answer' && !sparse.body.data.messages.some((m: Loose) => m.text === 'Private channel'), sparse.status);
+
+    await s.q("UPDATE pm.chat_messages SET text = $1 WHERE id = $2", [`See [the task](/tasks/${s.task}).`, sparse.body.data.messages.at(-1).id]);
+    // Hold back the agent's status response until the linked task read arrives.
+    // The timeout only releases a serial implementation so the test can report the failure.
+    let resolveTask!: () => void;
+    const taskRead = new Promise<void>((resolve) => { resolveTask = resolve; });
+    let overlapped = false;
+    onRead = async (url) => {
+      if (url.pathname.endsWith('/tasks') && url.searchParams.get('id')?.includes(s.task)) resolveTask();
+      if (url.pathname.endsWith('/chat_messages') && url.searchParams.get('select')?.includes('missed')) {
+        overlapped = await Promise.race([taskRead.then(() => true), sleep(2000).then(() => false)]);
+      }
+    };
+    const linked = await thread(s.keys.ana, s.finance);
+    onRead = undefined;
+    check('thread: a slow agent status does not delay resolving an authorized task link',
+      overlapped && linked.body?.data?.ref_items?.[s.task]?.kind === 'task', { overlapped, refs: linked.body?.data?.ref_items });
   } finally {
     await server.close();
     await db.close();
