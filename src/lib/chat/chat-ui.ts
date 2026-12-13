@@ -249,7 +249,7 @@ const RECORD_PATHS: [RegExp, AppChatRefKind][] = [
 export interface RecordTarget { kind: AppChatRefKind; id: string; path: string }
 
 /**
- * The record an app link points at (a task, an initiative, a project or a
+ * The record an app link points at (a task, a section, a project or a
  * person), with the in-app path; null for anything else. Links to this
  * window's origin and to the install's configured address (origins) both
  * count; a bare path is the app's own.
@@ -282,7 +282,7 @@ export function appPathOf(href: string, origins: readonly string[]): string | nu
 
 /**
  * The one record an answer names, for the compact row under it: exactly
- * one distinct task, project or initiative (that the person can open, and
+ * one distinct task, project or section (that the person can open, and
  * not one already shown another way, such as an open question). Two or more,
  * or none: null (the pills in the text are enough).
  */

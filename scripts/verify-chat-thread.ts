@@ -44,7 +44,7 @@ const TASK = '11111111-1111-4111-8111-111111111111';
 const TASK2 = '22222222-2222-4222-8222-222222222222';
 const PROJECT = '33333333-3333-4333-8333-333333333333';
 const PERSON = '44444444-4444-4444-8444-444444444444';
-const INITIATIVE = '55555555-5555-4555-8555-555555555555';
+const PROJECT_SECTION = '55555555-5555-4555-8555-555555555555';
 
 function msg(id: string, at: string, over: Partial<AppChatMessageView> = {}): AppChatMessageView {
   return {
@@ -176,7 +176,7 @@ const kinds = [
   [`/projects/${PROJECT}?task=${TASK}`, 'task', TASK],
   [`https://app.example.com/projects/${PROJECT}?task=${TASK.toUpperCase()}`, 'task', TASK],
   [`http://localhost:3040/projects/${PROJECT}`, 'project', PROJECT],
-  [`/projects/${PROJECT}/initiatives/${INITIATIVE}`, 'initiative', INITIATIVE],
+  [`/projects/${PROJECT}/initiatives/${PROJECT_SECTION}`, 'initiative', PROJECT_SECTION],
   [`/team/${PERSON}`, 'person', PERSON],
 ] as const;
 for (const [href, kind, id] of kinds) {

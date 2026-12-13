@@ -1,6 +1,6 @@
 # Task templates for agents
 
-A task template is a playbook set up once and run again and again: one task, or an ordered list of tasks with subtasks, planned around key dates, assigned by role, with dependencies. A run turns it into real tasks in a project, and, when you ask (`create_initiative: true`), a new initiative holding them.
+A task template is a playbook set up once and run again and again: one task, or an ordered list of tasks with subtasks, planned around key dates, assigned by role, with dependencies. A run turns it into real tasks in a project, and, when you ask (`create_initiative: true`), a new section holding them.
 
 An agent can write templates and run them over MCP or REST. The rules are strict and every refusal names exactly what to fix, so you can write, check, fix and retry without a person in the loop.
 
@@ -9,7 +9,7 @@ An agent can write templates and run them over MCP or REST. The rules are strict
 1. **Read the schema**: `get_task_template_schema` (REST `GET /api/v1/task-templates/schema`). JSON Schema for the template, a change and a run, every error code, and the example below.
 2. **Write the template as JSON** and **validate** it: `validate_task_template` (`POST /api/v1/task-templates/validate`). Nothing is saved. Fix every error, validate again.
 3. **Create** it: `create_task_template` (`POST /api/v1/task-templates`). Send an `idempotency_key` (REST: `Idempotency-Key`) so a retry never makes two.
-4. **Preview a run**: `preview_task_template_run` (`POST /api/v1/task-templates/{id}/preview`). The exact dated, assigned task list, dependencies and initiative. Nothing is written.
+4. **Preview a run**: `preview_task_template_run` (`POST /api/v1/task-templates/{id}/preview`). The exact dated, assigned task list, dependencies and section. Nothing is written.
 5. **Run** it with the same input: `run_task_template` (`POST /api/v1/task-templates/{id}/run`), with an `idempotency_key`.
 
 To change a template: `update_task_template` (`PATCH /api/v1/task-templates/{id}`). Validate a change first by sending it with `template_id`.
@@ -19,10 +19,10 @@ To change a template: `update_task_template` (`PATCH /api/v1/task-templates/{id}
 | Property | What it is |
 |---|---|
 | `name` | 1 to 120 characters. |
-| `description` | When to use it. Also the description of a run's initiative. |
+| `description` | When to use it. Also the description of a run's section. |
 | `project_id` | The project it belongs to (shown and run only there), or `null` for company-wide. |
 | `guidance` | One note for whoever fills it in, a person or an agent: what to look at, how to pick dates. |
-| `key_dates` | Named anchors: `[{ "key": "launch", "label": "Launch date", "main": true }]`, 1 to 10. Left out, one: `start`. `main` is the date a run's initiative targets (default the first). |
+| `key_dates` | Named anchors: `[{ "key": "launch", "label": "Launch date", "main": true }]`, 1 to 10. Left out, one: `start`. `main` is the date a run's section targets (default the first). |
 | `roles` | `[{ "key": "designer", "label": "Designer", "default_member_id": null, "required": true }]`, up to 20. A run maps each role to one member, a person or an agent. |
 | `fields` | Fill-ins: `[{ "key": "product", "label": "Product", "type": "text" }]`, up to 10. `type` is `text` (default), `date` (YYYY-MM-DD), `member` (a member id; fills in their name) or `choice` (with `options`). `required` defaults to true. |
 | `items` | The tasks in order, 1 to 50 (200 with subtasks). |
@@ -108,11 +108,11 @@ Every error has a `path` (a JSON path into what you sent), a stable `code` to br
 }
 ```
 
-The answer lists every task with its key, title (fill-ins replaced), `due_date` (the brief 2026-12-03, assets 2027-01-01, the launch 2027-01-15, the retro 2027-01-29), `assignee_id` and subtasks; `dependencies` as `{ "task": "review", "waits_on": "assets" }`; and the initiative: "Product launch: Aurora, Major", active, target date 2027-01-15, owned by the designer. `ok: false` lists every reason the run would be refused, with paths such as `key_dates.launch` (`missing_key_date`) or `roles.designer` (`role_unmapped`).
+The answer lists every task with its key, title (fill-ins replaced), `due_date` (the brief 2026-12-03, assets 2027-01-01, the launch 2027-01-15, the retro 2027-01-29), `assignee_id` and subtasks; `dependencies` as `{ "task": "review", "waits_on": "assets" }`; and the section: "Product launch: Aurora, Major", active, target date 2027-01-15, owned by the designer. `ok: false` lists every reason the run would be refused, with paths such as `key_dates.launch` (`missing_key_date`) or `roles.designer` (`role_unmapped`).
 
 ### Run
 
-Send the same input to `run_task_template`. The run makes the initiative (because the input asks for one), then every task inside it (each sends `task.created`), the dependencies, and records the run with a link from each task to its template item and planned due date. It answers `{ run, tasks, initiative, notes }` and sends one `template.run` webhook with `key_dates` and `initiative_id`.
+Send the same input to `run_task_template`. The run makes the section (because the input asks for one), then every task inside it (each sends `task.created`), the dependencies, and records the run with a link from each task to its template item and planned due date. It answers `{ run, tasks, initiative, notes }` and sends one `template.run` webhook with `key_dates` and `initiative_id`.
 
 ## Rules worth knowing
 
@@ -120,14 +120,14 @@ Send the same input to `run_task_template`. The run makes the initiative (becaus
 - **Who may run**: `tasks.create` on the project. A project's template runs only in its project.
 - **Assigning others**: a run that maps a role to anyone but you needs `tasks.manage_all` (403 `cannot_assign_others`). A role's default member and assignees written in the template stand, because the template's author chose them. Someone who cannot open the project is left unassigned, and `notes` says so.
 - **Key dates**: every key date needs a date in the run, except `start`, which defaults to today (`start_date` sets it too).
-- **Initiative**: off by default, so a run behaves as it always has. `create_initiative: true` makes one; `initiative.owner_role`, `owner_member_id` or `owner_group_id` picks one owner (default: you). Sending `initiative` without `create_initiative: true` is refused.
+- **Section**: off by default, so a run behaves as it always has. `create_initiative: true` makes one; `initiative.owner_role`, `owner_member_id` or `owner_group_id` picks one owner (default: you). Sending `initiative` without `create_initiative: true` is refused.
 - **Agents whose new tasks need approval** cannot run templates (403 `needs_approval`); they draft a run instead (below). Preview still works.
 - **Older clients**: a client that replaces `items` without the newer item properties drops them for those tasks, and the tasks get new keys. Keep each task's `key` when you edit.
 - **Idempotency**: create, update and run take an idempotency key; the same update sent twice also leaves one version.
 
 ## Change a live run's dates (reflow)
 
-A run that made an initiative stays live: when a key date moves, its tasks can move with it. `reflow_template_run` (`POST /api/v1/task-templates/runs/:runId/reflow`) takes the run's id (`run.id` from the run), `key_dates` with only the dates that change, optional `include_task_ids`, and `dry_run`.
+A run that made a section stays live: when a key date moves, its tasks can move with it. `reflow_template_run` (`POST /api/v1/task-templates/runs/:runId/reflow`) takes the run's id (`run.id` from the run), `key_dates` with only the dates that change, optional `include_task_ids`, and `dry_run`.
 
 ```json
 { "run_id": "<run id>", "key_dates": { "launch": "2027-01-22" }, "dry_run": true }
@@ -136,10 +136,10 @@ A run that made an initiative stays live: when a key date moves, its tasks can m
 - **Dates come from key date plus offset**, from the run's own copy of the template. Dependencies never move dates.
 - **Only untouched tasks move**: not done, not in Trash, and still due on the date the run planned. A task someone changed by hand comes back in `kept` with `reason: "hand_changed"`; send its id in `include_task_ids` to move it anyway. Done and trashed tasks come back in `ignored`.
 - **Only what you may edit moves**: `tasks.manage_all`, or `tasks.manage_assigned` for your own tasks and their subtasks. The rest comes back in `kept` with `reason: "cannot_edit"`. Using it needs `tasks.create` on the project.
-- **The initiative's target date** follows the main key date under the same rule: only while it still is the old main key date.
+- **The section's target date** follows the main key date under the same rule: only while it still is the old main key date.
 - **Warnings** name every new key date or due date before today.
-- `dry_run: true` answers the plan and writes nothing. Without it, everything changes in one transaction: the tasks, their planned dates, the run's key dates and the initiative's target. A person's change is logged in the team activity log (`initiative.key_dates`).
-- 409 `run_not_live`: the run made no initiative. 409 `run_changed`: someone changed the dates a moment ago; dry run again.
+- `dry_run: true` answers the plan and writes nothing. Without it, everything changes in one transaction: the tasks, their planned dates, the run's key dates and the section's target. A person's change is logged in the team activity log (`initiative.key_dates`).
+- 409 `run_not_live`: the run made no section. 409 `run_changed`: someone changed the dates a moment ago; dry run again.
 
 ## Draft a run for a person to approve
 
@@ -166,7 +166,7 @@ An agent can propose a run from real data, and a person approves it. Nothing is 
 
 While it is pending, the draft carries `preview`: the run it would make, each task marked `change: "added"` when the draft adds it, `removed_tasks`, and `template_changed_since` when the template changed after you drafted. The draft still makes what it saw.
 
-**Deciding** is for people only. Approve on the approval card in the app, `POST /api/v1/task-templates/drafts/:draftId/approve` (or `/reject`) in the app or with a person's own key holding `approvals.decide`, all go the same way: only whom the approval names (or the Owner), never an agent, a personal agent acting for its person included (403 `draft_needs_person`). The approver needs `tasks.create` on the project, and every role map and added step is checked against their own right to assign others (403 `cannot_assign_others`). Approving makes the run as the approver, through the same path as any run (`template.run` fires), noted "Drafted by <agent>" on the run (`draft_id`, `drafted_by`, `note`) and on its initiative. A second approve is 409 `draft_decided`. If the run cannot be made, the draft stays pending and the approval open.
+**Deciding** is for people only. Approve on the approval card in the app, `POST /api/v1/task-templates/drafts/:draftId/approve` (or `/reject`) in the app or with a person's own key holding `approvals.decide`, all go the same way: only whom the approval names (or the Owner), never an agent, a personal agent acting for its person included (403 `draft_needs_person`). The approver needs `tasks.create` on the project, and every role map and added step is checked against their own right to assign others (403 `cannot_assign_others`). Approving makes the run as the approver, through the same path as any run (`template.run` fires), noted "Drafted by <agent>" on the run (`draft_id`, `drafted_by`, `note`) and on its section. A second approve is 409 `draft_decided`. If the run cannot be made, the draft stays pending and the approval open.
 
 ## Run a template on a schedule
 
@@ -195,4 +195,4 @@ Each run is an ordinary run (`via: "schedule"`, `schedule_id` set, `template.run
 
 ### A task that repeats
 
-`set_task_repeat` (`PUT /api/v1/tasks/:id/repeat`) makes a single task repeat on the same scheduler, with the same `recurrence`. Its copies are due on the recurrence's dates counted from the task's due date (a task without one gets the first date on or after today). `mode` `schedule` (the default) makes the next copy when the current one falls due, so one copy is always ahead; `after_done` makes it when the current one is completed, due on the next date after that day. A copy keeps the title, description, assignees, project, initiative, tags and priority, with its subtasks copied unchecked; the repeat then follows the newest copy. `clear_task_repeat` stops it.
+`set_task_repeat` (`PUT /api/v1/tasks/:id/repeat`) makes a single task repeat on the same scheduler, with the same `recurrence`. Its copies are due on the recurrence's dates counted from the task's due date (a task without one gets the first date on or after today). `mode` `schedule` (the default) makes the next copy when the current one falls due, so one copy is always ahead; `after_done` makes it when the current one is completed, due on the next date after that day. A copy keeps the title, description, assignees, project, section, tags and priority, with its subtasks copied unchecked; the repeat then follows the newest copy. `clear_task_repeat` stops it.

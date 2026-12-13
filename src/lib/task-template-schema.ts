@@ -15,7 +15,7 @@ export const TEMPLATE_ERROR_CODES: Record<TemplateIssueCode, string> = {
   offset_out_of_range: `due_in_days is more than 3650 days from its key date.`,
   duplicate_key: 'Two fields, key dates, roles or tasks share a key.',
   unknown_anchor: 'A task counts from a key date the template does not declare.',
-  unknown_role: 'A task (or the run, or the initiative owner) names a role the template does not declare.',
+  unknown_role: 'A task (or the run, or the section owner) names a role the template does not declare.',
   unknown_dependency: 'depends_on names a key no top-level task has.',
   dependency_not_top_level: 'depends_on names a subtask; tasks wait only on top-level tasks.',
   dependency_cycle: 'Tasks wait on each other in a loop; the error lists the loop in cycle.',
@@ -34,9 +34,9 @@ export const TEMPLATE_ERROR_CODES: Record<TemplateIssueCode, string> = {
   missing_key_date: 'A key date has no date (only "start" defaults to today).',
   unknown_key_date: 'A date for a key date the template does not declare.',
   invalid_date: 'A date that is not a real calendar date.',
-  role_unmapped: 'A required role (or the initiative owner role) has nobody.',
+  role_unmapped: 'A required role (or the section owner role) has nobody.',
   cannot_assign_others: 'The run maps a role to someone else, which needs tasks.manage_all (403).',
-  owner_not_found: "The initiative's owner is not an active member or a live group.",
+  owner_not_found: "The section's owner is not an active member or a live group.",
   unknown_step: "removed_steps names a step the template does not have, or include_task_ids names a task the run did not make.",
 };
 

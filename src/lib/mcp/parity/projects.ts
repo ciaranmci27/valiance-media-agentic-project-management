@@ -137,7 +137,7 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'list_context',
     lead: "Read one scope's brief, section by section.",
     progressLabel: 'Listing context',
-    detail: "scope_type workspace, group, project, agent, member or initiative, and scope_id (left out for the workspace). Each section's first page, pinned first then newest; section with offset and limit pages one section. Who reads which scope follows the app (a person's memory: only them and their own assistant). To search, use search_context.",
+    detail: "scope_type workspace, group, project, agent, member or initiative (a section's brief), and scope_id (left out for the workspace). Each section's first page, pinned first then newest; section with offset and limit pages one section. Who reads which scope follows the app (a person's memory: only them and their own assistant). To search, use search_context.",
     input: z.object({
       scope_type: CONTEXT_SCOPE,
       scope_id: id('scope_id').optional(),

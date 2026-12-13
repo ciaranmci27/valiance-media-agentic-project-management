@@ -62,7 +62,7 @@ Other refusals: `403 self_assign_off`, `403 not_ai_ready`, `403 assigned_to_othe
 
 - the task, its acceptance criteria, subtasks and blockers;
 - the project, its pinned brief entries and context;
-- the task's initiative (the body of work it belongs to), with its pinned brief entries;
+- the task's section (the body of work it belongs to), with its pinned brief entries;
 - the newest 10 comments, files and links;
 - any open question, the claim and the latest run;
 - the caller's own rules (`self_assign`, `close_policy`, `create_policy`, `escalate_to`);
@@ -71,11 +71,13 @@ Other refusals: `403 self_assign_off`, `403 not_ai_ready`, `403 assigned_to_othe
 
 Read it before planning. Reach for `get_task` or `list_task_comments` only for what the brief cut.
 
-### Initiatives
+### Sections
 
-An initiative is a named body of work inside a project: an owner, a status (`planned`, `active`, `paused`, `done`), a health while active, its own board (the project's tasks with its `initiative_id`) and a log. A goal is different: an outcome to reach (`project_goal_id`). A task belongs to at most one initiative; a subtask always has its parent's.
+Sections were called initiatives. The app shows Sections; every wire name keeps `initiative`, so nothing an agent already calls changes: the `*_initiative*` MCP tools, `/api/v1/projects/{id}/initiatives` paths, `initiative_id`, the context scope `initiative`, the `initiatives.read` and `initiatives.manage` scopes and the `initiative.*` webhook events.
 
-When a task has one, its brief carries `initiative`. To work the initiative itself:
+A section is a named body of work inside a project: an owner, a status (`planned`, `active`, `paused`, `done`), a health while active, its own board (the project's tasks with its `initiative_id`) and a log. A goal is different: an outcome to reach (`project_goal_id`). A task belongs to at most one section; a subtask always has its parent's.
+
+When a task has one, its brief carries `initiative`. To work the section itself:
 
 1. `get_initiative` (`GET /api/v1/projects/{id}/initiatives/{initiativeId}`): the header and progress, open issues (newest 20), the last 10 log entries and the pinned brief entries, each list with `more`.
 2. `search_tasks` with `initiative_id` for its board.
@@ -83,7 +85,7 @@ When a task has one, its brief carries `initiative`. To work the initiative itse
 
 Three places, three jobs. The log is the dated record. The brief is standing knowledge everyone on it should always know (`add_context` with `scope_type: initiative`). Work you propose is a task suggestion (`create_task_suggestion`), never a log entry.
 
-The log needs `tasks.read` and is never a guest's. Creating and changing initiatives needs `tasks.create` in the project.
+Reading and writing the log requires `initiatives.read` and is unavailable to guests. Creating and changing sections requires `initiatives.manage` in the project.
 
 ## 4. Record the run
 

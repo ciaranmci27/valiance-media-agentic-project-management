@@ -6,6 +6,7 @@ import {
   ArrowDown, ArrowUp, CalendarClock, ChevronDown, ChevronRight, CornerDownRight, LayoutTemplate, Plus, RefreshCw, StickyNote, Trash2, X,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
@@ -500,7 +501,7 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
           />
         </div>
 
-        <Section id="template-key-dates" title="Key dates" description="Due dates count from these. A run asks for each one; the main one is the initiative's target date.">
+        <Section id="template-key-dates" title="Key dates" description={`Due dates count from these. A run asks for each one. The main one is the ${PROJECT_SECTION_LABEL.lower}'s target date.`}>
           <ul className="space-y-2">
             {draft.keyDates.map((keyDate, index) => (
               <li key={keyDate.uid}>

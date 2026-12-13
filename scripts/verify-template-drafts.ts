@@ -257,8 +257,8 @@ async function main() {
     const v1Approve = await import('../src/app/api/v1/task-templates/drafts/[draftId]/approve/route');
     const v1Reject = await import('../src/app/api/v1/task-templates/drafts/[draftId]/reject/route');
     const v1Reflow = await import('../src/app/api/v1/task-templates/runs/[runId]/reflow/route');
-    const initiativeRoute = await import('../src/app/api/workspace/projects/[id]/initiatives/[initiativeId]/route');
-    const v1Initiative = await import('../src/app/api/v1/projects/[id]/initiatives/[initiativeId]/route');
+    const projectSectionRoute = await import('../src/app/api/workspace/projects/[id]/initiatives/[initiativeId]/route');
+    const v1ProjectSection = await import('../src/app/api/v1/projects/[id]/initiatives/[initiativeId]/route');
     const { PM_TOOLS } = await import('../src/lib/mcp/tools');
     const { outcomeResult, routeCaller } = await import('../src/lib/mcp/server');
 
@@ -351,19 +351,19 @@ async function main() {
       && badInclude.body.error.details.errors[0].path === 'include_task_ids[0]', badInclude.body);
 
     // The initiative's read names the run that made it (session, v1 and MCP), key dates labelled from the run's snapshot.
-    const strip = (await session(initiativeRoute.GET, 'GET', `/api/workspace/projects/${s.launches}/initiatives/${initiativeId}`, { id: s.launches, initiativeId })).body?.data?.template_run;
+    const strip = (await session(projectSectionRoute.GET, 'GET', `/api/workspace/projects/${s.launches}/initiatives/${initiativeId}`, { id: s.launches, initiativeId })).body?.data?.template_run;
     check('initiative read: template_run names the run that made it, its key dates labelled in the template order, the main one marked', strip?.run_id === runId
       && strip.template_id === T && strip.template_name === 'Launch plan' && strip.run_by_name === 'Olivia' && !!strip.created_at
       && JSON.stringify(strip.key_dates) === JSON.stringify([
         { key: 'kickoff', label: 'Kickoff', date: '2027-02-01', main: false },
         { key: 'launch', label: 'Launch date', date: '2027-03-12', main: true },
       ]), strip);
-    const v1Strip = await v1(v1Initiative.GET, 'GET', `/api/v1/projects/${s.launches}/initiatives/${initiativeId}`, { id: s.launches, initiativeId }, s.keys.owner);
+    const v1Strip = await v1(v1ProjectSection.GET, 'GET', `/api/v1/projects/${s.launches}/initiatives/${initiativeId}`, { id: s.launches, initiativeId }, s.keys.owner);
     const mcpStrip = await runTool(s.keys.owner, s.owner, 'get_initiative', { project_id: s.launches, initiative_id: initiativeId });
     check('initiative read (v1, MCP get_initiative): template_run too', v1Strip.status === 200 && v1Strip.body.data.template_run?.run_id === runId
       && mcpStrip.ok === true && mcpStrip.data.template_run?.run_id === runId, { v1: v1Strip.body?.data?.template_run, mcp: mcpStrip?.data?.template_run });
     const handMade = (await s.q<{ id: string }>("INSERT INTO pm.initiatives (project_id, name) VALUES ($1, 'By hand') RETURNING id", [s.launches]))[0].id;
-    const noRun = await session(initiativeRoute.GET, 'GET', `/api/workspace/projects/${s.launches}/initiatives/${handMade}`, { id: s.launches, initiativeId: handMade });
+    const noRun = await session(projectSectionRoute.GET, 'GET', `/api/workspace/projects/${s.launches}/initiatives/${handMade}`, { id: s.launches, initiativeId: handMade });
     check('initiative read: an initiative no run made has template_run null', noRun.status === 200 && noRun.body.data.template_run === null, noRun.body?.data?.template_run);
 
     const plain = await session(runRoute.POST, 'POST', `/api/workspace/task-templates/${T}/run`, { id: T }, { ...runInput, values: { product: 'Plain' }, create_initiative: undefined });

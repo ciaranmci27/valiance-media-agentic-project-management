@@ -38,7 +38,7 @@ import { readLast } from './AskPanel';
  * ?agent= names the open one, so a link opens it; ?agent=..&task=.. opens a
  * task beside it.
  *
- * From 1280px a task or initiative opened from the conversation docks as a
+ * From 1280px a task or section opened from the conversation docks as a
  * third column inside the card (PanelDock: not modal, keep typing about it),
  * and the list folds to a rail of avatars until it closes; narrower, it
  * opens over the conversation in the panel stack. Picking another chat
@@ -249,7 +249,7 @@ function WorkspaceChats() {
               <EmptyState icon={<ICONS.ai />} title="Pick a chat" description="Choose who to talk to from the list." className="m-auto" />
             ) : null}
           </section>
-          {/* A task or initiative opened from the conversation, docked beside it (1280px and up). */}
+          {/* A task or section opened from the conversation, docked beside it (1280px and up). */}
           <PanelDock className="flex w-(--panel-width) flex-shrink-0 flex-col border-l border-white/[0.06]" />
         </div>
       </div>

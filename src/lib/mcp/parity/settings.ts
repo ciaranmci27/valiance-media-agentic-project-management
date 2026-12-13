@@ -146,7 +146,7 @@ export const SETTINGS_TOOLS: PmTool[] = [
     name: 'get_group_usage',
     lead: 'See what a group controls: agents, inboxes and more.',
     progressLabel: 'Reading group usage',
-    detail: 'Before changing or removing a group: the agents it owns and that escalate to it, the inboxes it handles, is the default for or decides for, the initiatives it owns and the assistant setups that match it, each { total, names }.',
+    detail: 'Before changing or removing a group: the agents it owns and that escalate to it, the inboxes it handles, is the default for or decides for, the sections it owns and the assistant setups that match it, each { total, names }.',
     input: z.object({ group_id: id('group_id') }).strict(),
     permission: ['team.read', 'groups.manage'],
     method: 'GET',

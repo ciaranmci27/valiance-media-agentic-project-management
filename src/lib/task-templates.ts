@@ -121,7 +121,7 @@ export const templateFieldSchema = z.object({
 export const templateKeyDateSchema = z.object({
   key: refKey('A key date key'),
   label: z.string().trim().min(1, 'Every key date needs a label').max(TEMPLATE_LABEL_MAX),
-  /** The run's initiative targets this date. At most one; left out, the first key date. */
+  /** The run's section targets this date. At most one; left out, the first key date. */
   main: z.boolean().optional(),
 }).strict();
 
@@ -209,8 +209,8 @@ export type UpdateTaskTemplateInput = z.infer<typeof updateTaskTemplateSchema>;
 
 const date = calendarDate;
 
-/** The initiative a run makes: its name and owner (one at most). */
-export const runInitiativeSchema = z.object({
+/** The section a run makes: its name and owner (one at most). */
+export const runProjectSectionSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   /** The member a role maps to owns it. */
   owner_role: z.string().regex(TEMPLATE_FIELD_KEY, 'owner_role is a role key').optional(),
@@ -229,9 +229,9 @@ export const runTaskTemplateSchema = z.object({
   key_dates: z.record(z.string(), date).optional(),
   /** One member per role, by role key: a member id (a person or an agent), "runner" for whoever runs it, or null for nobody. */
   roles: z.record(z.string(), z.union([z.literal(RUNNER), z.string().regex(UUID, 'A role maps to a member id, "runner" or null'), z.null()])).optional(),
-  /** Default false. true: the run makes an initiative named from the run, targeting the main key date, active, its tasks inside it. */
+  /** Default false. true: the run makes a section named from the run, targeting the main key date, active, its tasks inside it. */
   create_initiative: z.boolean().optional(),
-  initiative: runInitiativeSchema.optional(),
+  initiative: runProjectSectionSchema.optional(),
 }).strict();
 export type RunTaskTemplateInput = z.infer<typeof runTaskTemplateSchema>;
 
@@ -350,7 +350,7 @@ export interface TaskTemplateRunView {
   key_dates?: Record<string, string>;
   /** The member each role was assigned to. */
   role_members?: Record<string, string>;
-  /** The initiative the run made, or null. */
+  /** The section the run made, or null. */
   initiative_id?: string | null;
   /** The draft a person approved to make it, or null (always sent by the server from 2.0.47). */
   draft_id?: string | null;
@@ -360,8 +360,8 @@ export interface TaskTemplateRunView {
   note?: string | null;
 }
 
-/** The initiative a run made, as the run answers it. */
-export interface TemplateRunInitiative {
+/** The section a run made, as the run answers it. */
+export interface TemplateRunProjectSection {
   id: string;
   project_id: string;
   name: string;
@@ -378,8 +378,8 @@ export interface TaskTemplateRunResult<TTask = Record<string, unknown>> {
   tasks: TTask[];
   /** Plain lines on anything left out ("Sam cannot open Acme, so ... is unassigned"). */
   notes: string[];
-  /** The initiative the run made (null when it made none). Always sent by the server. */
-  initiative?: TemplateRunInitiative | null;
+  /** The section the run made (null when it made none). Always sent by the server. */
+  initiative?: TemplateRunProjectSection | null;
 }
 
 // ── Pure helpers ──────────────────────────────────────────────────────────
@@ -561,7 +561,7 @@ export function keyDatesOf(keyDates: readonly TemplateKeyDate[] | null | undefin
   return keyDates && keyDates.length ? [...keyDates] : [{ ...DEFAULT_KEY_DATE }];
 }
 
-/** The key date a run's initiative targets: the one marked main, else the first. */
+/** The key date a run's section targets: the one marked main, else the first. */
 export function mainKeyDate(keyDates: readonly TemplateKeyDate[] | null | undefined): TemplateKeyDate {
   const list = keyDatesOf(keyDates);
   return list.find((keyDate) => keyDate.main) ?? list[0];
@@ -825,7 +825,7 @@ export function templateIssues(document: Loose): TemplateIssue[] {
   let mains = 0;
   keyDates.forEach((keyDate, index) => {
     if (keyDate?.main === true && ++mains > 1) {
-      issues.push(templateIssue(['key_dates', index, 'main'], 'main_key_date', 'Only one key date can be the main one', 'Set main on one key date (the initiative targets it); remove it from the others.'));
+      issues.push(templateIssue(['key_dates', index, 'main'], 'main_key_date', 'Only one key date can be the main one', 'Set main on one key date (the section targets it); remove it from the others.'));
     }
   });
   const anchorKeys = keyDates.map((keyDate) => text(keyDate?.key)).filter((key): key is string => !!key);

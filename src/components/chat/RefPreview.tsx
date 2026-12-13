@@ -18,7 +18,7 @@ import { refStatus } from './RefCard';
  * A record named in a conversation, previewed (where it opens: DESIGN.md
  * Rule 1): on hover or keyboard focus of its ref link, and as the popover a project or person
  * opens with (they have no side panel). Kind and name, status, project,
- * assignee, due date, and one line of actions: Open (a task or initiative
+ * assignee, due date, and one line of actions: Open (a task or section
  * opens beside the chat, never navigating away), or Open project / Open
  * profile, and Open in new tab.
  */
@@ -26,7 +26,7 @@ import { refStatus } from './RefCard';
 /** Where a record lives as a link (a task's own address; the rest as the server gave them). */
 export const refHref = (item: Pick<AppChatRefItem, 'kind' | 'id' | 'path'>) => (item.kind === 'task' ? taskPath(item.id) : item.path);
 
-/** Opens a task or initiative beside the conversation; false for a project or person (they open as a preview). */
+/** Opens a task or section beside the conversation; false for a project or person (they open as a preview). */
 export function openRefRecord(item: Pick<AppChatRefItem, 'kind' | 'id'>): boolean {
   if (item.kind === 'task') { openLink(taskPath(item.id)); return true; }
   if (item.kind === 'initiative') { openRecord({ kind: 'initiative', id: item.id }); return true; }

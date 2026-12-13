@@ -3,7 +3,7 @@
 import { Pill } from '@/components/ui/Pill';
 import { useId, useState } from 'react';
 import { Task } from '@/lib/types';
-import { InitiativeTag, useTaskInitiativeName } from '@/components/initiatives/InitiativeBits';
+import { ProjectSectionTag, useTaskProjectSectionName } from '@/components/project-sections/ProjectSectionBits';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { PriorityBadge, StatusBadge } from '@/components/ui/Badge';
@@ -123,9 +123,9 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
   // Boards show top-level tasks, but a card's access still follows a parent when it has one.
   const parent = task.parent_task_id ? tasks.find(t => t.id === task.parent_task_id) : undefined;
   const canEdit = canEditTask(access, task, teamMemberId, parent);
-  // The initiative it is in, named; a subtask names its parent instead, which carries it.
-  const initiativeName = useTaskInitiativeName(task);
-  const showInitiative = !!initiativeName && !parent;
+  // The section it is in, named; a subtask names its parent instead, which carries it.
+  const projectSectionName = useTaskProjectSectionName(task);
+  const showProjectSection = !!projectSectionName && !parent;
   const canDelete = canManageAllTasks(access);
   const subtaskList = getSubtasks(task.id);
   const subtasks = subtaskProgress(subtaskList);
@@ -316,12 +316,12 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
         </div>
       )}
 
-      {showInitiative && initiativeName && (
+      {showProjectSection && projectSectionName && (
         <div className={`mb-1 flex min-w-0 ${hasBadges ? '' : 'pr-7'}`}>
-          <InitiativeTag name={initiativeName} />
+          <ProjectSectionTag name={projectSectionName} />
         </div>
       )}
-      <h3 className={`font-medium text-white text-sm leading-snug mb-1 break-words line-clamp-2 ${hasBadges || showInitiative ? '' : 'pr-7'}`}>
+      <h3 className={`font-medium text-white text-sm leading-snug mb-1 break-words line-clamp-2 ${hasBadges || showProjectSection ? '' : 'pr-7'}`}>
         {task.title}
       </h3>
 

@@ -7,11 +7,11 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
 import { allGroupsRead } from '@/lib/reads';
-import { INITIATIVE_HEALTHS, INITIATIVE_STATUSES, type InitiativeHealth, type InitiativeStatus } from '@/lib/types';
+import { PROJECT_SECTION_HEALTHS, PROJECT_SECTION_STATUSES, type ProjectSectionHealth, type ProjectSectionStatus } from '@/lib/types';
 import {
-  createInitiativeSchema, INITIATIVE_DESCRIPTION_MAX, INITIATIVE_HEALTH_LABELS, INITIATIVE_LABEL, INITIATIVE_NAME_MAX, INITIATIVE_STATUS_LABELS,
-  type CreateInitiativeInput, type InitiativeView, type UpdateInitiativeInput,
-} from '@/lib/initiatives';
+  createProjectSectionSchema, PROJECT_SECTION_DESCRIPTION_MAX, PROJECT_SECTION_HEALTH_LABELS, PROJECT_SECTION_LABEL, PROJECT_SECTION_NAME_MAX, PROJECT_SECTION_STATUS_LABELS,
+  type CreateProjectSectionInput, type ProjectSectionView, type UpdateProjectSectionInput,
+} from '@/lib/project-sections';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Textarea } from '@/components/ui/inputs/Textarea';
@@ -21,39 +21,39 @@ import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { toast } from '@/components/ui/Toast';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { PanelHeader } from '@/components/ui/PanelHeader';
-import { createInitiative, updateInitiative, writeError } from './initiative-actions';
+import { createProjectSection, updateProjectSection, writeError } from './project-section-actions';
 
-const FORM_ID = 'initiative-form';
+const FORM_ID = 'section-form';
 
 interface Fields {
   name: string;
   description: string;
   /** "m:<id>", "g:<id>", or "" for no owner. */
   owner: string;
-  status: InitiativeStatus;
-  health: InitiativeHealth | '';
+  status: ProjectSectionStatus;
+  health: ProjectSectionHealth | '';
   startDate: string;
   targetDate: string;
 }
 
-const fieldsOf = (initiative: InitiativeView | null): Fields => ({
-  name: initiative?.name ?? '',
-  description: initiative?.description ?? '',
-  owner: initiative?.owner_member_id ? `m:${initiative.owner_member_id}` : initiative?.owner_group_id ? `g:${initiative.owner_group_id}` : '',
-  status: initiative?.status ?? 'planned',
-  health: initiative?.health ?? '',
-  startDate: initiative?.start_date ?? '',
-  targetDate: initiative?.target_date ?? '',
+const fieldsOf = (section: ProjectSectionView | null): Fields => ({
+  name: section?.name ?? '',
+  description: section?.description ?? '',
+  owner: section?.owner_member_id ? `m:${section.owner_member_id}` : section?.owner_group_id ? `g:${section.owner_group_id}` : '',
+  status: section?.status ?? 'planned',
+  health: section?.health ?? '',
+  startDate: section?.start_date ?? '',
+  targetDate: section?.target_date ?? '',
 });
 
-function payloadOf(fields: Fields): CreateInitiativeInput {
+function payloadOf(fields: Fields): CreateProjectSectionInput {
   return {
     name: fields.name.trim(),
     description: fields.description.trim(),
     owner_member_id: fields.owner.startsWith('m:') ? fields.owner.slice(2) : null,
     owner_group_id: fields.owner.startsWith('g:') ? fields.owner.slice(2) : null,
     status: fields.status,
-    // Health is for an active initiative only.
+    // Health is for an active section only.
     health: fields.status === 'active' && fields.health ? fields.health : null,
     start_date: fields.startDate || null,
     target_date: fields.targetDate || null,
@@ -74,34 +74,34 @@ function Section({ icon: Icon, title, children }: { icon: LucideIcon; title: str
 }
 
 /**
- * A new initiative, or editing one, in the side panel a task opens in. The
+ * A new section, or editing one, in the side panel a task opens in. The
  * panel mounts fresh on open, so a live refresh never wipes edits in
  * progress; closing with unsaved edits asks first.
  */
-export function InitiativePanel({ projectId, initiative = null, onClose, onSaved }: {
+export function ProjectSectionPanel({ projectId, section = null, onClose, onSaved }: {
   projectId: string;
   /** The one being edited; a new one when left out. */
-  initiative?: InitiativeView | null;
+  section?: ProjectSectionView | null;
   onClose: () => void;
-  /** After a save: the initiative's id. */
-  onSaved?: (initiativeId: string) => void;
+  /** After a save: the section's id. */
+  onSaved?: (sectionId: string) => void;
 }) {
   const { team, getProject } = useApp();
   const { teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const groups = useRead(allGroupsRead(isDemoMode));
   const project = getProject(projectId);
-  const editing = !!initiative;
+  const editing = !!section;
 
-  const [initial] = useState<Fields>(() => fieldsOf(initiative));
+  const [initial] = useState<Fields>(() => fieldsOf(section));
   const [fields, setFields] = useState<Fields>(initial);
   const set = (patch: Partial<Fields>) => setFields((current) => ({ ...current, ...patch }));
   const dirty = JSON.stringify(fields) !== JSON.stringify(initial);
   const [saving, setSaving] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
-  const { requestClose, dialog: discardDialog } = useDiscardGuard(dirty, onClose, `Your edits to this ${INITIATIVE_LABEL.lower} are not saved. Discarding them cannot be undone.`);
+  const { requestClose, dialog: discardDialog } = useDiscardGuard(dirty, onClose, `Your edits to this ${PROJECT_SECTION_LABEL.lower} are not saved. Discarding them cannot be undone.`);
 
-  const parsed = createInitiativeSchema.safeParse(payloadOf(fields));
+  const parsed = createProjectSectionSchema.safeParse(payloadOf(fields));
   const errors: Partial<Record<'name' | 'target_date' | 'owner_group_id', string>> = {};
   if (showErrors && !parsed.success) {
     for (const issue of parsed.error.issues) {
@@ -126,46 +126,46 @@ export function InitiativePanel({ projectId, initiative = null, onClose, onSaved
     if (!parsed.success || saving) return;
     setSaving(true);
     try {
-      if (initiative) {
+      if (section) {
         // Only what changed.
         const before = payloadOf(initial);
         const after = parsed.data;
         const changes = Object.fromEntries(
-          (Object.keys(after) as (keyof CreateInitiativeInput)[])
+          (Object.keys(after) as (keyof CreateProjectSectionInput)[])
             .filter((key) => JSON.stringify(after[key] ?? null) !== JSON.stringify(before[key] ?? null))
             .map((key) => [key, after[key]]),
-        ) as UpdateInitiativeInput;
+        ) as UpdateProjectSectionInput;
         // Changing one owner kind clears the other, so both travel together.
         if ('owner_member_id' in changes || 'owner_group_id' in changes) {
           changes.owner_member_id = after.owner_member_id ?? null;
           changes.owner_group_id = after.owner_group_id ?? null;
         }
-        if (Object.keys(changes).length > 0) await updateInitiative(projectId, initiative.id, changes, isDemoMode);
+        if (Object.keys(changes).length > 0) await updateProjectSection(projectId, section.id, changes, isDemoMode);
         toast('success', 'Saved');
-        onSaved?.(initiative.id);
+        onSaved?.(section.id);
       } else {
-        const created = await createInitiative(projectId, parsed.data, { isDemo: isDemoMode, memberId: teamMemberId ?? null });
-        toast('success', `${INITIATIVE_LABEL.singular} created`);
+        const created = await createProjectSection(projectId, parsed.data, { isDemo: isDemoMode, memberId: teamMemberId ?? null });
+        toast('success', `${PROJECT_SECTION_LABEL.singular} created`);
         onSaved?.(created.id);
       }
       onClose();
     } catch (error) {
-      toast('error', writeError(error, editing ? `Couldn't save the ${INITIATIVE_LABEL.lower}` : `Couldn't create the ${INITIATIVE_LABEL.lower}`));
+      toast('error', writeError(error, editing ? `Couldn't save the ${PROJECT_SECTION_LABEL.lower}` : `Couldn't create the ${PROJECT_SECTION_LABEL.lower}`));
     } finally {
       setSaving(false);
     }
   };
 
-  const title = editing ? initiative.name : `New ${INITIATIVE_LABEL.lower}`;
+  const title = editing ? section.name : `New ${PROJECT_SECTION_LABEL.lower}`;
 
   return (
     <TaskPanelShell
-      labelledBy="initiative-panel-title"
+      labelledBy="section-panel-title"
       onClose={requestClose}
       after={discardDialog}
       header={(
         <PanelHeader
-          id="initiative-panel-title"
+          id="section-panel-title"
           detail={!editing && project ? `In ${project.name}` : undefined}
           title={title}
           onClose={requestClose}
@@ -177,7 +177,7 @@ export function InitiativePanel({ projectId, initiative = null, onClose, onSaved
           <div className="flex items-center gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
             <Button type="submit" form={FORM_ID} size="sm" disabled={(editing && !dirty) || saving}>
-              {saving ? 'Saving' : editing ? 'Save changes' : `Create ${INITIATIVE_LABEL.lower}`}
+              {saving ? 'Saving' : editing ? 'Save changes' : `Create ${PROJECT_SECTION_LABEL.lower}`}
             </Button>
           </div>
         </div>
@@ -188,7 +188,7 @@ export function InitiativePanel({ projectId, initiative = null, onClose, onSaved
           <TextInput
             label="Name *"
             value={fields.name}
-            onChange={(name) => set({ name: name.slice(0, INITIATIVE_NAME_MAX) })}
+            onChange={(name) => set({ name: name.slice(0, PROJECT_SECTION_NAME_MAX) })}
             placeholder="Website relaunch"
             error={errors.name}
             autoFocus={!editing}
@@ -196,12 +196,12 @@ export function InitiativePanel({ projectId, initiative = null, onClose, onSaved
           <Textarea
             label="Description"
             value={fields.description}
-            onChange={(description) => set({ description: description.slice(0, INITIATIVE_DESCRIPTION_MAX) })}
+            onChange={(description) => set({ description: description.slice(0, PROJECT_SECTION_DESCRIPTION_MAX) })}
             placeholder="What this work is for, and what done looks like."
             rows={3}
             autoResize
             maxHeight={320}
-            maxLength={INITIATIVE_DESCRIPTION_MAX}
+            maxLength={PROJECT_SECTION_DESCRIPTION_MAX}
           />
         </Section>
 
@@ -221,17 +221,17 @@ export function InitiativePanel({ projectId, initiative = null, onClose, onSaved
           <Select
             label="Status"
             value={fields.status}
-            onChange={(status) => set({ status: status as InitiativeStatus })}
-            options={INITIATIVE_STATUSES.map((status) => ({ value: status, label: INITIATIVE_STATUS_LABELS[status] }))}
+            onChange={(status) => set({ status: status as ProjectSectionStatus })}
+            options={PROJECT_SECTION_STATUSES.map((status) => ({ value: status, label: PROJECT_SECTION_STATUS_LABELS[status] }))}
           />
           {fields.status === 'active' && (
             <Select
               label="Health"
               value={fields.health}
-              onChange={(health) => set({ health: health as InitiativeHealth | '' })}
+              onChange={(health) => set({ health: health as ProjectSectionHealth | '' })}
               options={[
                 { value: '', label: 'Not set' },
-                ...INITIATIVE_HEALTHS.map((health) => ({ value: health, label: INITIATIVE_HEALTH_LABELS[health] })),
+                ...PROJECT_SECTION_HEALTHS.map((health) => ({ value: health, label: PROJECT_SECTION_HEALTH_LABELS[health] })),
               ]}
               helperText="How the work is going right now."
             />

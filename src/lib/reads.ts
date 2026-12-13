@@ -40,7 +40,7 @@ import type {
 } from '@/lib/types';
 import { isInboxFilter, isInboxTab, type InboxAttention } from '@/lib/communications/inbox-view';
 import {
-  DEMO_ADMIN_TEAM_MEMBER_ID, demoInitiativeDetail, demoInitiativeEntryViews, demoInitiatives, demoInitiativeView, demoProjects,
+  DEMO_ADMIN_TEAM_MEMBER_ID, demoProjectSectionDetail, demoProjectSectionEntryViews, demoProjectSections, demoProjectSectionView, demoProjects,
   demoTaskTemplateRuns, demoTaskTemplates, demoTeam, demoTemplateDrafts, demoScheduleOccurrences, demoSchedules,
 } from '@/lib/demo-data';
 import { demoAgentActivityFor, demoAgentAutonomy, demoAgentContext, demoAgentDetail } from '@/lib/demo-agent-profile';
@@ -49,8 +49,8 @@ import { demoAgentTree, demoDecidedQuestions, demoOpenQuestions, demoRunDetail, 
 import type { AgentTreeNode } from '@/lib/api/agent-hierarchy';
 import type { ScheduleKind, ScheduleOccurrenceView, ScheduleView } from '@/lib/schedules';
 import { localDraftPreview, type TemplateDraftDetail, type TemplateDraftView } from '@/lib/template-ui';
-import { sortInitiatives, type InitiativeDetail, type InitiativeEntryView, type InitiativeView } from '@/lib/initiatives';
-import type { InitiativeEntryKind, InitiativeEntryStatus } from '@/lib/types';
+import { sortProjectSections, type ProjectSectionDetail, type ProjectSectionEntryView, type ProjectSectionView } from '@/lib/project-sections';
+import type { ProjectSectionEntryKind, ProjectSectionEntryStatus } from '@/lib/types';
 import type { ProfileActivityPage, TeamProfile } from '@/lib/team/profile';
 import type { GroupMemberView, GroupView } from '@/lib/groups';
 import type { IdentityView } from '@/lib/identities';
@@ -1436,7 +1436,7 @@ export function scheduleOccurrencesRead(scheduleId: string, isDemo = false): Rea
 export const TEMPLATE_DRAFT_TABLES = ['task_template_run_drafts', 'questions'] as const;
 
 /**
- * A project's drafts waiting for a decision, newest first (the Initiatives
+ * A project's drafts waiting for a decision, newest first (the Sections
  * tab's "Needs approval" cards). One read per project, without previews.
  */
 export function projectTemplateDraftsRead(projectId: string, isDemo = false): Read<TemplateDraftView[]> {
@@ -1476,70 +1476,70 @@ export function templateDraftRead(draftId: string, isDemo = false): Read<Templat
   };
 }
 
-// ── Initiatives ─────────────────────────────────────────────────────────
+// ── Sections ─────────────────────────────────────────────────────────
 
-/** The tables an initiative read comes from (progress on screen comes from the store's tasks: lib/initiatives progressByInitiative). */
-export const INITIATIVE_TABLES = ['initiatives', 'initiative_entries'] as const;
+/** The tables a section read comes from (progress on screen comes from the store's tasks: lib/project-sections progressByProjectSection). */
+export const PROJECT_SECTION_TABLES = ['initiatives', 'initiative_entries'] as const;
 
-const initiativesPath = (projectId: string) => `/api/workspace/projects/${encodeURIComponent(projectId)}/initiatives`;
+const projectSectionsPath = (projectId: string) => `/api/workspace/projects/${encodeURIComponent(projectId)}/initiatives`;
 
 /**
- * A project's initiatives, done ones included (the screen hides them behind
- * "Show done" with isOpenInitiative), in order, with owner and the log's open
- * issues. One read per project; the Initiatives tab, the task panel's picker
+ * A project's sections, done ones included (the screen hides them behind
+ * "Show done" with isOpenProjectSection), in order, with owner and the log's open
+ * issues. One read per project; the Sections tab, the task panel's picker
  * and the Tasks tab filter share it.
  */
-export function projectInitiativesRead(projectId: string, isDemo = false): Read<InitiativeView[]> {
+export function projectSectionsRead(projectId: string, isDemo = false): Read<ProjectSectionView[]> {
   return {
     key: `initiatives:${isDemo ? 'demo:' : ''}${projectId}`,
-    tables: INITIATIVE_TABLES,
+    tables: PROJECT_SECTION_TABLES,
     load: async () => {
-      if (isDemo) return sortInitiatives(demoInitiatives.filter((i) => i.project_id === projectId)).map(demoInitiativeView);
-      return allPages<InitiativeView>(`${initiativesPath(projectId)}?include_done=true`, 'initiatives');
+      if (isDemo) return sortProjectSections(demoProjectSections.filter((i) => i.project_id === projectId)).map(demoProjectSectionView);
+      return allPages<ProjectSectionView>(`${projectSectionsPath(projectId)}?include_done=true`, 'initiatives');
     },
   };
 }
 
-/** One initiative's page: header, open issues, recent entries, pinned brief and what the person may do. */
-export function initiativeRead(projectId: string, initiativeId: string, isDemo = false): Read<InitiativeDetail> {
+/** One section's page: header, open issues, recent entries, pinned brief and what the person may do. */
+export function projectSectionRead(projectId: string, initiativeId: string, isDemo = false): Read<ProjectSectionDetail> {
   return {
     key: `initiative:${isDemo ? 'demo:' : ''}${initiativeId}`,
-    tables: [...INITIATIVE_TABLES, 'project_context'],
+    tables: [...PROJECT_SECTION_TABLES, 'project_context'],
     load: async () => {
       if (isDemo) {
-        const found = demoInitiativeDetail(initiativeId);
-        if (!found) throw new Error('Initiative not found');
+        const found = demoProjectSectionDetail(initiativeId);
+        if (!found) throw new Error('Section not found');
         return found;
       }
-      return workspaceApi<InitiativeDetail>(`${initiativesPath(projectId)}/${encodeURIComponent(initiativeId)}`);
+      return workspaceApi<ProjectSectionDetail>(`${projectSectionsPath(projectId)}/${encodeURIComponent(initiativeId)}`);
     },
   };
 }
 
-export interface InitiativeEntryFilters {
-  kind?: InitiativeEntryKind | null;
-  status?: InitiativeEntryStatus | null;
+export interface ProjectSectionEntryFilters {
+  kind?: ProjectSectionEntryKind | null;
+  status?: ProjectSectionEntryStatus | null;
   /** From 1; 50 entries a page. */
   page?: number;
 }
 
-/** A page of an initiative's log, newest first (the Log panel, filtered by kind). */
-export function initiativeEntriesRead(projectId: string, initiativeId: string, isDemo = false, filters: InitiativeEntryFilters = {}): Read<{ rows: InitiativeEntryView[]; total: number }> {
+/** A page of a section's log, newest first (the Log panel, filtered by kind). */
+export function projectSectionEntriesRead(projectId: string, initiativeId: string, isDemo = false, filters: ProjectSectionEntryFilters = {}): Read<{ rows: ProjectSectionEntryView[]; total: number }> {
   const page = Math.max(1, filters.page ?? 1);
   return {
     key: `initiative-entries:${isDemo ? 'demo:' : ''}${initiativeId}:${filters.kind ?? 'all'}:${filters.status ?? 'all'}:${page}`,
     tables: ['initiative_entries'],
     load: async () => {
       if (isDemo) {
-        const rows = demoInitiativeEntryViews(initiativeId)
+        const rows = demoProjectSectionEntryViews(initiativeId)
           .filter((e) => (!filters.kind || e.kind === filters.kind) && (!filters.status || e.status === filters.status));
         return { rows: rows.slice((page - 1) * 50, page * 50), total: rows.length };
       }
       const query = new URLSearchParams({ page: String(page) });
       if (filters.kind) query.set('kind', filters.kind);
       if (filters.status) query.set('status', filters.status);
-      const data = await workspaceApi<{ entries: InitiativeEntryView[]; meta?: { total?: number } }>(
-        `${initiativesPath(projectId)}/${encodeURIComponent(initiativeId)}/entries?${query}`);
+      const data = await workspaceApi<{ entries: ProjectSectionEntryView[]; meta?: { total?: number } }>(
+        `${projectSectionsPath(projectId)}/${encodeURIComponent(initiativeId)}/entries?${query}`);
       return { rows: data.entries ?? [], total: data.meta?.total ?? data.entries?.length ?? 0 };
     },
   };

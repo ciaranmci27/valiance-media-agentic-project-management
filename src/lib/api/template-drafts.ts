@@ -6,7 +6,7 @@ import {
 import {
   assignTemplateKeys, keyDatesOf, mainKeyDate, taskCount, templateIssue, templateIssues,
   type DraftTemplateRunInput, type RunTaskTemplateInput, type TaskTemplateRunResult, type TemplateDraftStatus,
-  type TemplateField, type TemplateIssue, type TemplateKeyDate, type TemplateRole, type TemplateRunInitiative, type TemplateTask,
+  type TemplateField, type TemplateIssue, type TemplateKeyDate, type TemplateRole, type TemplateRunProjectSection, type TemplateTask,
 } from '@/lib/task-templates';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { callerChannel, callerHolds, type AgentCaller } from './agent-owners';
@@ -48,7 +48,7 @@ import {
  *   (only its read back failed): then the draft stays approved and links it.
  *   A template or project gone by then is 404 template_not_found or
  *   project_not_found, never read as the approval being hidden. The run and
- *   its initiative say who drafted it. Deciding the approval card in the app
+ *   its section say who drafted it. Deciding the approval card in the app
  *   does the same, since it is the same path.
  * - Expiry: a draft expires with its approval (a database trigger on
  *   pm.questions: the watchdog, a read that stores expiry, or a withdrawal).
@@ -664,7 +664,7 @@ async function recordedRunOf(service: SupabaseClient, row: Row): Promise<TaskTem
     })(),
     run.initiative_id
       ? service.from('initiatives').select('id, project_id, name, status, start_date, target_date, owner_member_id, owner_group_id').eq('id', run.initiative_id).is('deleted_at', null).maybeSingle()
-        .then(({ data: found }) => (found as TemplateRunInitiative | null) ?? null)
+        .then(({ data: found }) => (found as TemplateRunProjectSection | null) ?? null)
       : Promise.resolve(null),
   ]);
   return { run: presentRun(run, projects, names), tasks, notes: [], initiative };

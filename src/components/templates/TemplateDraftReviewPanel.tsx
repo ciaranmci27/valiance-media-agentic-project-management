@@ -10,7 +10,7 @@ import { useRead } from '@/lib/query-cache';
 import { openQuestionsRead, templateDraftRead } from '@/lib/reads';
 import { hasPermission } from '@/lib/access-control';
 import { groupTargetLabel } from '@/lib/groups';
-import { INITIATIVE_LABEL } from '@/lib/initiatives';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import type { QuestionView } from '@/lib/questions';
 import { TEMPLATE_DRAFT_NOTE_MAX } from '@/lib/task-templates';
 import { timeAgo } from '@/lib/task-times';
@@ -34,12 +34,12 @@ function deciderLine(approval: QuestionView | null): string {
 /**
  * Reviewing a run an agent drafted, in the side panel: who drafted it and
  * why (its note), the template change since when there is one, the
- * initiative it creates, then exactly what approving makes: the dated,
+ * section it creates, then exactly what approving makes: the dated,
  * assigned task list of a run preview, each step the agent added marked
  * "Added by <agent>", and the template's steps it left out. Approve and
  * Reject (with an optional note) decide its approval, so the approval's own
  * rules say who may: Approve is off for anyone else, and the server's answer
- * shows inline when it refuses. Opened from the project's Initiatives tab
+ * shows inline when it refuses. Opened from the project's Sections tab
  * ("Needs approval") and from the approval card ("Review").
  */
 export function TemplateDraftReviewPanel({ draftId, approval: given, onClose }: {
@@ -225,14 +225,14 @@ function Review({ draft, given, header, onClose }: {
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-zinc-100 break-words">{preview.initiative.name}</p>
                   <p className="mt-0.5 text-xs text-zinc-400">
-                    A new {INITIATIVE_LABEL.lower}
+                    A new {PROJECT_SECTION_LABEL.lower}
                     {preview.initiative.target_date ? `, targeting ${shortDate(preview.initiative.target_date)}` : ''}
                     {preview.initiative.owner?.name ? `, owned by ${preview.initiative.owner.name}` : ''}
                   </p>
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-zinc-400">The tasks go straight into {preview.project?.name ?? 'the project'}, with no {INITIATIVE_LABEL.lower}.</p>
+              <p className="text-xs text-zinc-400">The tasks go straight into {preview.project?.name ?? 'the project'}, with no {PROJECT_SECTION_LABEL.lower}.</p>
             )}
           </section>
 

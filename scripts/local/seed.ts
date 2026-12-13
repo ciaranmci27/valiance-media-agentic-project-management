@@ -79,8 +79,8 @@ async function main() {
   const { createGroupSchema } = await import('../../src/lib/groups');
   const { createAssistantSetup, provisionAssistants } = await import('../../src/lib/api/personal-agents');
   const { createAssistantSetupSchema, provisionAssistantsSchema } = await import('../../src/lib/personal-agents');
-  const { createInitiative, addEntry } = await import('../../src/lib/api/initiatives');
-  const { createInitiativeSchema, createInitiativeEntrySchema } = await import('../../src/lib/initiatives');
+  const { createProjectSection, addEntry } = await import('../../src/lib/api/project-sections');
+  const { createProjectSectionSchema, createProjectSectionEntrySchema } = await import('../../src/lib/project-sections');
   const { createTemplate } = await import('../../src/lib/api/task-templates');
   const { createTemplateSchedule, setTaskRepeat } = await import('../../src/lib/api/schedules');
   const { templateScheduleSchema, taskRepeatSchema } = await import('../../src/lib/schedules');
@@ -237,7 +237,7 @@ async function main() {
     projectIds[spec.name] = projectId;
     must(await service.from('project_members').insert([ownerId, ...spec.members].map((member_id) => ({ project_id: projectId, member_id }))), 'project members');
 
-    const initiative = await createInitiative(service, ownerCaller, projectId, createInitiativeSchema.parse({
+    const initiative = await createProjectSection(service, ownerCaller, projectId, createProjectSectionSchema.parse({
       ...spec.initiative, owner_member_id: ownerId, start_date: isoDay(-14), target_date: isoDay(21),
     }));
 
@@ -264,10 +264,10 @@ async function main() {
       }
     }
 
-    await addEntry(service, ownerCaller, projectId, initiative.id, createInitiativeEntrySchema.parse({
+    await addEntry(service, ownerCaller, projectId, initiative.id, createProjectSectionEntrySchema.parse({
       kind: 'update', title: 'Kickoff done', body: 'Scope agreed and the first tasks are underway.',
     }));
-    await addEntry(service, ownerCaller, projectId, initiative.id, createInitiativeEntrySchema.parse({
+    await addEntry(service, ownerCaller, projectId, initiative.id, createProjectSectionEntrySchema.parse({
       kind: 'issue', title: 'Waiting on final copy from the client',
     }));
     done(`${spec.name}: ${spec.tasks.length} tasks, subtasks, initiative "${spec.initiative.name}"`);

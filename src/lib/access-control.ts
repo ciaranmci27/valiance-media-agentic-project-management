@@ -97,7 +97,7 @@ export const API_ENDPOINT_PERMISSIONS = [
   'team.read', 'team.manage', 'audit.read', 'notifications.manage_own', 'notifications.send', 'reminders.manage_own',
   'projects.read', 'projects.read_all', 'projects.manage', 'project_members.manage',
   'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'tasks.manage_all',
-  // Initiatives: their logs (read and write) and changing them (create, edit).
+  // Sections: their logs (read and write) and changing them (create, edit).
   'initiatives.read', 'initiatives.manage',
   // Deciding, over the API, an approval that names a person (or as the Owner's
   // override): a person adds it to their own key on purpose. Admins and
@@ -421,8 +421,8 @@ export const PERMISSION_GROUPS: Array<{
       { key: 'tasks.create', label: 'Create tasks', description: 'Create tasks in the projects they can open.' },
       { key: 'tasks.manage_assigned', label: 'Manage assigned tasks', description: 'Edit tasks assigned to them.' },
       { key: 'tasks.manage_all', label: 'Manage all tasks', description: 'Edit any task in the projects they can open.' },
-      { key: 'initiatives.read', label: 'Use initiative logs', description: 'Read and write the dated logs of initiatives in the projects they can open. Never for guests. Anyone who can open a project sees its initiatives.' },
-      { key: 'initiatives.manage', label: 'Manage initiatives', description: 'Create and edit initiatives, and move to Trash the ones they made. Manage projects moves any to Trash.' },
+      { key: 'initiatives.read', label: 'Use section logs', description: 'Read and write the dated logs of sections in the projects they can open. Never for guests. Anyone who can open a project sees its sections.' },
+      { key: 'initiatives.manage', label: 'Manage sections', description: 'Create and edit sections, and move to Trash the ones they made. Manage projects moves any to Trash.' },
       { key: 'approvals.decide', label: 'Decide approvals over the API', description: 'Let a key approve or reject a request that names this person (for an Owner, any request), as if they clicked it. Without it, they decide in the app. A key gets it only when its person adds it, and a connected AI tool never does.' },
       { key: 'questions.ask', label: 'Ask people', description: 'Let a key ask people a question, or ask for an approval, that is not tied to a task or project. For an agent that works in another system.' },
       { key: 'templates.manage', label: 'Manage templates', description: 'Create, edit and remove task templates for everyone. Using a template only needs Create tasks.' },

@@ -47,7 +47,7 @@ export const ICONS = {
   /** Files attached to a project or task. */
   files: Paperclip,
   billing: Receipt,
-  /** An update posted to a project, an initiative or the portal. */
+  /** An update posted to a project, a section or the portal. */
   postedUpdate: Megaphone,
   /** Greeting a client (the portal welcome). */
   welcome: Hand,

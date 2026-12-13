@@ -3,8 +3,8 @@
  * a ?tab= value to what opens is checked on its own (scripts/verify-navigation.ts).
  *
  * The URL's ?tab= names a view, never just a tab: ?tab=initiatives opens the
- * Tasks tab on its Initiatives view. Every view has its own key, so a link
- * built before views were grouped under tabs (Initiatives, Brief,
+ * Tasks tab on its Sections view. Every view has its own key, so a link
+ * built before views were grouped under tabs (Sections, Brief,
  * Credentials, Client portal, an install's x-<key> tab) still opens the same
  * screen. A tab's own key is its first view's key.
  */
@@ -128,7 +128,7 @@ export function homeNavTabs(homeId: string, layout: readonly ProjectTabLayoutTab
 
 /**
  * Which of those entries is open: the tab the page shows for this ?tab=
- * (the same answer as the page, so Initiatives lights Tasks), or null away
+ * (the same answer as the page, so Sections lights Tasks), or null away
  * from the home project's page.
  */
 export function activeHomeNavTab(

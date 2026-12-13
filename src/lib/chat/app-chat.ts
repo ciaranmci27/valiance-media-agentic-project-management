@@ -53,7 +53,7 @@ export const appChatContextSchema = z.union([
 ]);
 export type AppChatContextInput = z.infer<typeof appChatContextSchema>;
 
-/** What a person can point a message at with @: a task, project, initiative or person they can open. */
+/** What a person can point a message at with @: a task, project, section or person they can open. */
 export const APP_CHAT_REF_KINDS = ['task', 'project', 'initiative', 'person'] as const;
 export type AppChatRefKind = typeof APP_CHAT_REF_KINDS[number];
 
@@ -64,7 +64,7 @@ export const APP_CHAT_REFS_MAX = 5;
 export const APP_CHAT_REF_NAME_MAX = 120;
 
 export const appChatRefSchema = z.object({
-  kind: z.enum(APP_CHAT_REF_KINDS, 'kind is task, project, initiative or person'),
+  kind: z.enum(APP_CHAT_REF_KINDS, 'kind is task, project, initiative (a project section) or person'),
   id: z.uuid('id is the record\'s id'),
 }).strict();
 export type AppChatRefInput = z.infer<typeof appChatRefSchema>;
@@ -158,15 +158,15 @@ export interface AppChatRefItem {
   kind: AppChatRefKind;
   id: string;
   name: string;
-  /** Where it opens: a task in the project's side panel, a project, an initiative, a person's page. */
+  /** Where it opens: a task in the project's side panel, a project, a section, a person's page. */
   path: string;
-  /** A few words under the name: the task's project, the initiative's project, the person's role. */
+  /** A few words under the name: the task's project, the section's project, the person's role. */
   meta: string | null;
   /** The record's status key (task: backlog, todo, in_progress, in_review, done; project: active, completed, archived; initiative: planned, active, paused, done), or null for a person. */
   status: string | null;
   /** A task's first assignee, or null. */
   assignee: { id: string; name: string; avatar: string | null } | null;
-  /** A task's due date (YYYY-MM-DD) or an initiative's target date, or null. */
+  /** A task's due date (YYYY-MM-DD) or a section's target date, or null. */
   due_date: string | null;
   /** A person's picture, or null. */
   avatar: string | null;

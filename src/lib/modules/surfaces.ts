@@ -303,7 +303,7 @@ export const CORE_TABLES: string[] = [
   'task_templates', 'task_template_runs', 'task_template_run_tasks', 'task_template_run_drafts',
   // Schedules (recurring templates and task repeats) and each date they ran for.
   'schedules', 'schedule_occurrences',
-  // Initiatives inside a project and their logs, as tasks are core.
+  // Sections inside a project and their logs, as tasks are core.
   'initiatives', 'initiative_entries',
   // Connect AI: registered tools, connections, codes, tokens and the endpoints' rate windows.
   'oauth_clients', 'oauth_grants', 'oauth_codes', 'oauth_tokens', 'oauth_rate_limit_windows',

@@ -8,7 +8,7 @@ type Params = { params: Promise<{ id: string }> };
 
 /**
  * A dry run as the signed-in member: what a run with this input would make
- * (dated, assigned tasks, dependencies, the initiative) and every reason it
+ * (dated, assigned tasks, dependencies, the section) and every reason it
  * would be refused. Writes nothing.
  */
 export async function POST(request: Request, { params }: Params) {

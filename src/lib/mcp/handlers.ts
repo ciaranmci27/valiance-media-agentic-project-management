@@ -5,10 +5,10 @@ import * as projects from '@/app/api/v1/projects/route';
 import * as project from '@/app/api/v1/projects/[id]/route';
 import * as projectContext from '@/app/api/v1/projects/[id]/context/route';
 import * as projectGoals from '@/app/api/v1/projects/[id]/goals/route';
-import * as projectInitiatives from '@/app/api/v1/projects/[id]/initiatives/route';
-import * as projectInitiative from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/route';
-import * as initiativeEntries from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/entries/route';
-import * as initiativeEntry from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/entries/[entryId]/route';
+import * as projectSections from '@/app/api/v1/projects/[id]/initiatives/route';
+import * as projectSection from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/route';
+import * as projectSectionEntries from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/entries/route';
+import * as projectSectionEntry from '@/app/api/v1/projects/[id]/initiatives/[initiativeId]/entries/[entryId]/route';
 import * as projectTime from '@/app/api/v1/projects/[id]/time-entries/route';
 import * as timePause from '@/app/api/v1/projects/[id]/time-entries/[entryId]/pause/route';
 import * as timeResume from '@/app/api/v1/projects/[id]/time-entries/[entryId]/resume/route';
@@ -179,10 +179,10 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/projects/{id}/agents/{agentId}': projectAgent,
   '/api/v1/projects/setup': projectSetup,
   '/api/v1/projects/{id}/goals': projectGoals,
-  '/api/v1/projects/{id}/initiatives': projectInitiatives,
-  '/api/v1/projects/{id}/initiatives/{initiativeId}': projectInitiative,
-  '/api/v1/projects/{id}/initiatives/{initiativeId}/entries': initiativeEntries,
-  '/api/v1/projects/{id}/initiatives/{initiativeId}/entries/{entryId}': initiativeEntry,
+  '/api/v1/projects/{id}/initiatives': projectSections,
+  '/api/v1/projects/{id}/initiatives/{initiativeId}': projectSection,
+  '/api/v1/projects/{id}/initiatives/{initiativeId}/entries': projectSectionEntries,
+  '/api/v1/projects/{id}/initiatives/{initiativeId}/entries/{entryId}': projectSectionEntry,
   '/api/v1/projects/{id}/time-entries': projectTime,
   '/api/v1/projects/{id}/time-entries/{entryId}/pause': timePause,
   '/api/v1/projects/{id}/time-entries/{entryId}/resume': timeResume,

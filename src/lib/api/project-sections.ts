@@ -1,11 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  INITIATIVE_READ_LIMITS, type Bounded, type CreateInitiativeEntryInput, type CreateInitiativeInput, type InitiativeBriefEntry,
-  type InitiativeDetail, type InitiativeEntryView, type InitiativeOwner, type InitiativeProgress, type InitiativeTemplateRun, type InitiativeView,
-  type UpdateInitiativeEntryInput, type UpdateInitiativeInput,
-} from '@/lib/initiatives';
+  PROJECT_SECTION_READ_LIMITS, type Bounded, type CreateProjectSectionEntryInput, type CreateProjectSectionInput, type ProjectSectionBriefEntry,
+  type ProjectSectionDetail, type ProjectSectionEntryView, type ProjectSectionOwner, type ProjectSectionProgress, type ProjectSectionTemplateRun, type ProjectSectionView,
+  type UpdateProjectSectionEntryInput, type UpdateProjectSectionInput,
+} from '@/lib/project-sections';
 import { keyDatesOf, mainKeyDate, type TemplateKeyDate } from '@/lib/task-templates';
-import type { Initiative, InitiativeEntry, InitiativeEntryKind, InitiativeEntryStatus } from '@/lib/types';
+import type { ProjectSection, ProjectSectionEntry, ProjectSectionEntryKind, ProjectSectionEntryStatus } from '@/lib/types';
 import { restoreFromTrash } from '@/lib/supabase/trash';
 import { accessAllowsProject } from './access';
 import { callerChannel, callerHolds, type AgentCaller } from './agent-owners';
@@ -15,11 +15,11 @@ import { ApiError, badRequest, forbidden, notFound } from './errors';
 import { readPage } from './pagination';
 
 /**
- * Initiatives for the API (v1, MCP) and the session routes. Routes run on
+ * Sections for the API (v1, MCP) and the session routes. Routes run on
  * the service role, so the rules are here (the database holds the same in
  * its row policies, for anything a member reads in the browser):
  * - Reading: whoever can open the project (projects.read and membership,
- *   or projects.read_all), guests included, as before initiatives had
+ *   or projects.read_all), guests included, as before sections had
  *   permissions of their own. Progress counts only the tasks the reader can
  *   see: everything in the project with tasks.read, their own (made by
  *   them, assigned to them, or holding such a subtask) with only
@@ -39,21 +39,25 @@ import { readPage } from './pagination';
 type Row = Record<string, any>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const INITIATIVE_COLUMNS = 'id, project_id, name, description, owner_member_id, owner_group_id, status, health, start_date, target_date, sort_order, created_by, principal_id, created_at, updated_at';
+export const PROJECT_SECTION_COLUMNS = 'id, project_id, name, description, owner_member_id, owner_group_id, status, health, start_date, target_date, sort_order, created_by, principal_id, created_at, updated_at';
 const ENTRY_COLUMNS = 'id, initiative_id, project_id, kind, title, body, task_id, status, resolved_at, resolved_by, created_by, principal_id, created_at, updated_at';
 
-/** A database without the initiative tables or tasks.initiative_id yet (new code before its migration). */
-export const missingInitiativesSchema = (error: { code?: string; message?: string } | null | undefined) =>
+/** A database without the section tables or tasks.initiative_id yet (new code before its migration). */
+export const missingProjectSectionsSchema = (error: { code?: string; message?: string } | null | undefined) =>
   !!error && (['42P01', '42703', 'PGRST205', 'PGRST204'].includes(error.code ?? '')
     || /initiative.*(does not exist|schema cache)/i.test(error.message ?? ''));
 
-export const initiativesMigrationPending = () => new ApiError(503, 'SERVICE_UNAVAILABLE',
-  'Initiatives work once the database update 20261126000100_initiatives.sql is applied', { reason: 'migration_pending' });
+export const projectSectionsMigrationPending = () => new ApiError(503, 'SERVICE_UNAVAILABLE',
+  'Sections work once the database update 20261126000100_initiatives.sql is applied', { reason: 'migration_pending' });
 
 function fail(error: { code?: string; message?: string } | null | undefined): never {
-  if (missingInitiativesSchema(error)) throw initiativesMigrationPending();
+  if (missingProjectSectionsSchema(error)) throw projectSectionsMigrationPending();
   // A rule the database enforces (a task in another project, an entry on a missing task).
-  if (error?.code === '23514' && error.message) throw new ApiError(422, 'VALIDATION_ERROR', error.message, { reason: 'rule' });
+  if (error?.code === '23514' && error.message) {
+    // Older database triggers still use the original name in their messages.
+    const message = error.message.replace(/\binitiative\b/g, 'section');
+    throw new ApiError(422, 'VALIDATION_ERROR', message, { reason: 'rule' });
+  }
   throw error;
 }
 
@@ -64,41 +68,41 @@ const unprocessable = (message: string, details: Record<string, unknown>) => new
 const reaches = (caller: AgentCaller, projectId: string) => accessAllowsProject(caller.access, projectId, callerChannel(caller));
 
 /** Holds initiatives.read: the log's permission (initiatives.manage never opens the log). */
-export function canReadInitiatives(caller: AgentCaller): boolean {
+export function canReadProjectSections(caller: AgentCaller): boolean {
   return callerHolds(caller, 'initiatives.read');
 }
 
-/** May create and change initiatives in a project the caller reaches: initiatives.manage. */
-export function canEditInitiatives(caller: AgentCaller): boolean {
+/** May create and change sections in a project the caller reaches: initiatives.manage. */
+export function canEditProjectSections(caller: AgentCaller): boolean {
   return callerHolds(caller, 'initiatives.manage');
 }
 
 /** May read and write the log: initiatives.read, never a guest. */
 export function canUseLog(caller: AgentCaller): boolean {
-  return caller.access.role !== 'guest' && canReadInitiatives(caller);
+  return caller.access.role !== 'guest' && canReadProjectSections(caller);
 }
 
-/** May move an initiative to Trash or restore it: projects.manage, or its creator. */
-export function canTrashInitiative(caller: AgentCaller, row: Pick<Initiative, 'created_by'>): boolean {
+/** May move a section to Trash or restore it: projects.manage, or its creator. */
+export function canTrashProjectSection(caller: AgentCaller, row: Pick<ProjectSection, 'created_by'>): boolean {
   return callerHolds(caller, 'projects.manage') || (!!row.created_by && row.created_by === caller.memberId);
 }
 
 const readsBrief = (caller: AgentCaller) => callerHolds(caller, 'project_context.read') || callerHolds(caller, 'project_context.manage');
 
 function requireEdit(caller: AgentCaller): void {
-  if (canEditInitiatives(caller)) return;
-  throw forbidden('Creating and changing initiatives needs permission to manage initiatives', {
+  if (canEditProjectSections(caller)) return;
+  throw forbidden('Creating and changing sections needs permission to manage sections', {
     reason: 'missing_permission', needs: 'initiatives.manage',
-    hint: 'Ask an Owner to grant you Manage initiatives, or to make the change.',
+    hint: 'Ask an Owner to grant you Manage sections, or to make the change.',
   });
 }
 
 function requireLog(caller: AgentCaller): void {
   if (canUseLog(caller)) return;
-  if (caller.access.role === 'guest') throw forbidden('Guests do not read or write initiative logs', { reason: 'guest' });
-  throw forbidden('The log needs permission to view initiatives', {
+  if (caller.access.role === 'guest') throw forbidden('Guests do not read or write section logs', { reason: 'guest' });
+  throw forbidden('The log requires permission to use section logs', {
     reason: 'missing_permission', needs: 'initiatives.read',
-    hint: 'Ask an Owner to grant you View initiatives.',
+    hint: 'Ask an Owner to grant you Use section logs.',
   });
 }
 
@@ -113,11 +117,11 @@ async function requireProject(service: SupabaseClient, caller: AgentCaller, proj
 
 async function loadRow(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<Row> {
   await requireProject(service, caller, projectId);
-  if (!UUID.test(initiativeId)) throw notFound('Initiative');
-  const { data, error } = await service.from('initiatives').select(INITIATIVE_COLUMNS)
+  if (!UUID.test(initiativeId)) throw notFound('Section');
+  const { data, error } = await service.from('initiatives').select(PROJECT_SECTION_COLUMNS)
     .eq('id', initiativeId).eq('project_id', projectId).is('deleted_at', null).maybeSingle();
   if (error) fail(error);
-  if (!data) throw notFound('Initiative');
+  if (!data) throw notFound('Section');
   return data as Row;
 }
 
@@ -125,7 +129,7 @@ async function loadRow(service: SupabaseClient, caller: AgentCaller, projectId: 
 
 const dateOnly = (value: unknown): string | null => (value ? String(value).slice(0, 10) : null);
 
-function bare(row: Row): Initiative {
+function bare(row: Row): ProjectSection {
   return {
     id: row.id,
     project_id: row.project_id,
@@ -146,10 +150,10 @@ function bare(row: Row): Initiative {
 }
 
 /** Active members and live groups by id: an owner who left, or a group in Trash, is no owner. */
-async function owners(service: SupabaseClient, rows: Row[]): Promise<Map<string, InitiativeOwner>> {
+async function owners(service: SupabaseClient, rows: Row[]): Promise<Map<string, ProjectSectionOwner>> {
   const memberIds = [...new Set(rows.map((r) => r.owner_member_id).filter((id): id is string => !!id))];
   const groupIds = [...new Set(rows.map((r) => r.owner_group_id).filter((id): id is string => !!id))];
-  const out = new Map<string, InitiativeOwner>();
+  const out = new Map<string, ProjectSectionOwner>();
   const [members, groups] = await Promise.all([
     memberIds.length ? service.from('team_members').select('id, name, status').in('id', memberIds) : Promise.resolve({ data: [], error: null }),
     groupIds.length ? service.from('groups').select('id, name').in('id', groupIds).is('deleted_at', null) : Promise.resolve({ data: [], error: null }),
@@ -163,7 +167,7 @@ async function owners(service: SupabaseClient, rows: Row[]): Promise<Map<string,
   return out;
 }
 
-function ownerOf(row: Row, named: Map<string, InitiativeOwner>): InitiativeOwner | null {
+function ownerOf(row: Row, named: Map<string, ProjectSectionOwner>): ProjectSectionOwner | null {
   if (row.owner_member_id) return named.get(`member:${row.owner_member_id}`) ?? null;
   if (row.owner_group_id) return named.get(`group:${row.owner_group_id}`) ?? null;
   return null;
@@ -180,12 +184,12 @@ async function idsIn<T>(ids: string[], read: (chunk: string[]) => PromiseLike<{ 
 }
 
 /**
- * Top-level tasks done and in all per initiative, of the tasks the caller
+ * Top-level tasks done and in all per section, of the tasks the caller
  * can see. One grouped count for whoever reads every task in the project;
  * for tasks.read_assigned alone, only their own (made by them, assigned to
  * them, or with such a subtask); null for someone who reads no tasks.
  */
-async function progressFor(service: SupabaseClient, caller: AgentCaller, ids: string[]): Promise<Map<string, InitiativeProgress> | null> {
+async function progressFor(service: SupabaseClient, caller: AgentCaller, ids: string[]): Promise<Map<string, ProjectSectionProgress> | null> {
   if (!ids.length) return new Map();
   if (callerHolds(caller, 'tasks.read')) {
     const { data, error } = await service.from('initiative_progress').select('initiative_id, total, done').in('initiative_id', ids);
@@ -202,7 +206,7 @@ async function progressFor(service: SupabaseClient, caller: AgentCaller, ids: st
   const assigned = new Set((await idsIn<Row>([...topIds, ...children.map((c) => c.id as string)], (chunk) => service.from('task_assignees')
     .select('task_id').eq('member_id', me).in('task_id', chunk))).map((a) => a.task_id as string));
   const viaChild = new Set(children.filter((c) => c.created_by === me || assigned.has(c.id)).map((c) => c.parent_task_id as string));
-  const out = new Map<string, InitiativeProgress>();
+  const out = new Map<string, ProjectSectionProgress>();
   for (const task of tops) {
     if (!(task.created_by === me || assigned.has(task.id) || viaChild.has(task.id))) continue;
     const row = out.get(task.initiative_id) ?? { done: 0, total: 0 };
@@ -220,7 +224,7 @@ async function logStats(service: SupabaseClient, ids: string[]): Promise<Map<str
   return new Map(((data ?? []) as Row[]).map((r) => [r.initiative_id as string, { open_issues: r.open_issues ?? 0, last_entry_at: r.last_entry_at ?? null }]));
 }
 
-async function present(service: SupabaseClient, caller: AgentCaller, rows: Row[]): Promise<InitiativeView[]> {
+async function present(service: SupabaseClient, caller: AgentCaller, rows: Row[]): Promise<ProjectSectionView[]> {
   const ids = rows.map((r) => r.id as string);
   const log = canUseLog(caller);
   const [named, progress, stats] = await Promise.all([
@@ -245,16 +249,16 @@ async function memberNames(service: SupabaseClient, ids: (string | null | undefi
   return new Map(((data ?? []) as Row[]).map((m) => [m.id as string, m.name as string]));
 }
 
-function bareEntry(row: Row): InitiativeEntry {
+function bareEntry(row: Row): ProjectSectionEntry {
   return {
     id: row.id,
     initiative_id: row.initiative_id,
     project_id: row.project_id,
-    kind: row.kind as InitiativeEntryKind,
+    kind: row.kind as ProjectSectionEntryKind,
     title: row.title,
     body: row.body ?? '',
     task_id: row.task_id ?? null,
-    status: (row.status ?? null) as InitiativeEntryStatus | null,
+    status: (row.status ?? null) as ProjectSectionEntryStatus | null,
     resolved_at: row.resolved_at ?? null,
     resolved_by: row.resolved_by ?? null,
     created_by: row.created_by ?? null,
@@ -264,7 +268,7 @@ function bareEntry(row: Row): InitiativeEntry {
   };
 }
 
-async function presentEntries(service: SupabaseClient, rows: Row[]): Promise<InitiativeEntryView[]> {
+async function presentEntries(service: SupabaseClient, rows: Row[]): Promise<ProjectSectionEntryView[]> {
   const names = await memberNames(service, rows.flatMap((r) => [r.created_by, r.resolved_by]));
   return rows.map((row) => ({
     ...bareEntry(row),
@@ -275,31 +279,31 @@ async function presentEntries(service: SupabaseClient, rows: Row[]): Promise<Ini
 
 // ── Reading ─────────────────────────────────────────────────────────────
 
-export interface InitiativeFilters {
+export interface ProjectSectionFilters {
   /** Done ones are left out unless asked for ("Show done"). */
   include_done?: boolean;
-  status?: Initiative['status'] | null;
+  status?: ProjectSection['status'] | null;
   offset: number;
   limit: number;
 }
 
-export function initiativeFiltersFrom(searchParams: URLSearchParams): Omit<InitiativeFilters, 'offset' | 'limit'> {
+export function projectSectionFiltersFrom(searchParams: URLSearchParams): Omit<ProjectSectionFilters, 'offset' | 'limit'> {
   const status = searchParams.get('status');
   if (status && !['planned', 'active', 'paused', 'done'].includes(status)) {
     throw unprocessable('status is planned, active, paused or done', { reason: 'invalid_filter' });
   }
-  return { include_done: searchParams.get('include_done') === 'true', status: (status as Initiative['status'] | null) || null };
+  return { include_done: searchParams.get('include_done') === 'true', status: (status as ProjectSection['status'] | null) || null };
 }
 
-/** A project's initiatives in order, with owner, progress and the log's open issues, paged. */
-export async function listInitiatives(
+/** A project's sections in order, with owner, progress and the log's open issues, paged. */
+export async function listProjectSections(
   service: SupabaseClient,
   caller: AgentCaller,
   projectId: string,
-  filters: InitiativeFilters,
-): Promise<{ rows: InitiativeView[]; total: number }> {
+  filters: ProjectSectionFilters,
+): Promise<{ rows: ProjectSectionView[]; total: number }> {
   await requireProject(service, caller, projectId);
-  let query = service.from('initiatives').select(INITIATIVE_COLUMNS, { count: 'exact' }).eq('project_id', projectId).is('deleted_at', null);
+  let query = service.from('initiatives').select(PROJECT_SECTION_COLUMNS, { count: 'exact' }).eq('project_id', projectId).is('deleted_at', null);
   if (filters.status) query = query.eq('status', filters.status);
   else if (!filters.include_done) query = query.neq('status', 'done');
   const { data, count, error } = await readPage(query.order('sort_order').order('created_at').order('id'), filters);
@@ -310,8 +314,8 @@ export async function listInitiatives(
 
 const cut = (text: string, max: number) => (text.length > max ? { text: `${text.slice(0, max)}…`, truncated: true } : { text, truncated: false });
 
-/** The initiative's pinned brief entries, newest first, at most SCOPED_PINNED_LIMITS.perScope. null before the update. */
-export async function pinnedInitiativeBrief(service: SupabaseClient, initiativeId: string): Promise<Bounded<InitiativeBriefEntry> | null> {
+/** The section's pinned brief entries, newest first, at most SCOPED_PINNED_LIMITS.perScope. null before the update. */
+export async function pinnedProjectSectionBrief(service: SupabaseClient, initiativeId: string): Promise<Bounded<ProjectSectionBriefEntry> | null> {
   const { data, error, count } = await service.from('project_context').select('id, section, content', { count: 'exact' })
     .eq('scope_type', 'initiative').eq('scope_id', initiativeId).eq('pinned', true).eq('is_active', true)
     .order('updated_at', { ascending: false }).limit(SCOPED_PINNED_LIMITS.perScope);
@@ -324,7 +328,7 @@ export async function pinnedInitiativeBrief(service: SupabaseClient, initiativeI
   return { rows, more: Math.max(0, (count ?? rows.length) - rows.length) };
 }
 
-async function boundedEntries(service: SupabaseClient, initiativeId: string, limit: number, openIssues: boolean): Promise<Bounded<InitiativeEntryView>> {
+async function boundedEntries(service: SupabaseClient, initiativeId: string, limit: number, openIssues: boolean): Promise<Bounded<ProjectSectionEntryView>> {
   let query = service.from('initiative_entries').select(ENTRY_COLUMNS, { count: 'exact' }).eq('initiative_id', initiativeId).is('deleted_at', null);
   if (openIssues) query = query.eq('kind', 'issue').eq('status', 'open');
   const { data, error, count } = await query.order('created_at', { ascending: false }).order('id').limit(limit);
@@ -334,11 +338,11 @@ async function boundedEntries(service: SupabaseClient, initiativeId: string, lim
 }
 
 /**
- * The template run that made this initiative (task_template_runs.initiative_id),
+ * The template run that made this section (task_template_runs.initiative_id),
  * with its key dates labelled from the run's own snapshot, in the template's
  * order; null when no run made it, or before the templates update.
  */
-export async function initiativeTemplateRun(service: SupabaseClient, initiativeId: string): Promise<InitiativeTemplateRun | null> {
+export async function projectSectionTemplateRun(service: SupabaseClient, initiativeId: string): Promise<ProjectSectionTemplateRun | null> {
   const { data, error } = await service.from('task_template_runs')
     .select('id, template_id, snapshot, key_dates, start_date, created_at, run_by_member:team_members(name)')
     .eq('initiative_id', initiativeId).order('created_at', { ascending: false }).limit(1).maybeSingle();
@@ -369,21 +373,21 @@ export async function initiativeTemplateRun(service: SupabaseClient, initiativeI
 }
 
 /**
- * One initiative's starting read: the header with progress, its open issues
+ * One section's starting read: the header with progress, its open issues
  * (newest 20) and last 10 entries for whoever may read the log, its pinned
  * brief entries for whoever reads project context, the template run that
  * made it (null when none did), and what the reader may do. `more` says how many were left out.
  */
-export async function getInitiative(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<InitiativeDetail> {
+export async function getProjectSection(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<ProjectSectionDetail> {
   const row = await loadRow(service, caller, projectId, initiativeId);
   const log = canUseLog(caller);
   const brief = readsBrief(caller);
   const [[view], openIssues, recent, pinned, templateRun] = await Promise.all([
     present(service, caller, [row]),
-    log ? boundedEntries(service, row.id, INITIATIVE_READ_LIMITS.openIssues, true) : Promise.resolve(null),
-    log ? boundedEntries(service, row.id, INITIATIVE_READ_LIMITS.recentEntries, false) : Promise.resolve(null),
-    brief ? pinnedInitiativeBrief(service, row.id) : Promise.resolve(null),
-    initiativeTemplateRun(service, row.id),
+    log ? boundedEntries(service, row.id, PROJECT_SECTION_READ_LIMITS.openIssues, true) : Promise.resolve(null),
+    log ? boundedEntries(service, row.id, PROJECT_SECTION_READ_LIMITS.recentEntries, false) : Promise.resolve(null),
+    brief ? pinnedProjectSectionBrief(service, row.id) : Promise.resolve(null),
+    projectSectionTemplateRun(service, row.id),
   ]);
   return {
     initiative: view,
@@ -392,8 +396,8 @@ export async function getInitiative(service: SupabaseClient, caller: AgentCaller
     recent_entries: recent,
     brief: pinned,
     can: {
-      edit: canEditInitiatives(caller),
-      trash: canTrashInitiative(caller, row as Initiative),
+      edit: canEditProjectSections(caller),
+      trash: canTrashProjectSection(caller, row as ProjectSection),
       log: canUseLog(caller),
       read_brief: brief,
       edit_brief: callerHolds(caller, 'project_context.manage'),
@@ -401,8 +405,8 @@ export async function getInitiative(service: SupabaseClient, caller: AgentCaller
   };
 }
 
-/** One initiative as lists show it (the header alone). */
-export async function getInitiativeView(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<InitiativeView> {
+/** One section as lists show it (the header alone). */
+export async function getProjectSectionView(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<ProjectSectionView> {
   const row = await loadRow(service, caller, projectId, initiativeId);
   return (await present(service, caller, [row]))[0];
 }
@@ -425,19 +429,18 @@ async function checkOwner(service: SupabaseClient, input: { owner_member_id?: st
   }
 }
 
-/** Health belongs to an active initiative. */
-function checkHealth(status: Initiative['status'], health: Initiative['health'] | undefined): void {
+/** Health belongs to an active section. */
+function checkHealth(status: ProjectSection['status'], health: ProjectSection['health'] | undefined): void {
   if (health && status !== 'active') {
-    throw unprocessable('Health is set only while the initiative is active', { reason: 'health_needs_active', fields: { health: 'Set the status to Active first.' } });
+    throw unprocessable('Health is set only while the section is active', { reason: 'health_needs_active', fields: { health: 'Set the status to Active first.' } });
   }
 }
 
 /**
- * Creates an initiative in a project (tasks.create there). The one way an
- * initiative is made, for the screens, the API, MCP and, later, templates.
+ * Creates a section in a project (initiatives.manage). Shared by the app, API, MCP and templates.
  * It goes last in the project's order unless sort_order says otherwise.
  */
-export async function createInitiative(service: SupabaseClient, caller: AgentCaller, projectId: string, input: CreateInitiativeInput): Promise<InitiativeView> {
+export async function createProjectSection(service: SupabaseClient, caller: AgentCaller, projectId: string, input: CreateProjectSectionInput): Promise<ProjectSectionView> {
   await requireProject(service, caller, projectId);
   requireEdit(caller);
   const status = input.status ?? 'planned';
@@ -462,23 +465,23 @@ export async function createInitiative(service: SupabaseClient, caller: AgentCal
     target_date: input.target_date ?? null,
     sort_order: sortOrder,
     created_by: caller.memberId,
-  }).select(INITIATIVE_COLUMNS).single();
+  }).select(PROJECT_SECTION_COLUMNS).single();
   if (error) fail(error);
   return (await present(service, caller, [data as Row]))[0];
 }
 
 /**
- * Changes an initiative: only what is sent. Naming a member owner clears a
+ * Changes a section: only what is sent. Naming a member owner clears a
  * group owner and the other way round (one owner at most). Health is
  * cleared when it stops being active.
  */
-export async function updateInitiative(
+export async function updateProjectSection(
   service: SupabaseClient,
   caller: AgentCaller,
   projectId: string,
   initiativeId: string,
-  input: UpdateInitiativeInput,
-): Promise<{ before: InitiativeView; initiative: InitiativeView }> {
+  input: UpdateProjectSectionInput,
+): Promise<{ before: ProjectSectionView; initiative: ProjectSectionView }> {
   const row = await loadRow(service, caller, projectId, initiativeId);
   requireEdit(caller);
   const status = input.status ?? row.status;
@@ -504,53 +507,53 @@ export async function updateInitiative(
     throw unprocessable('The target date cannot be before the start date', { reason: 'dates_order', fields: { target_date: 'Pick a date on or after the start date.' } });
   }
   if (Object.keys(changes).length === 0) return { before, initiative: before };
-  const { data, error } = await service.from('initiatives').update(changes).eq('id', initiativeId).is('deleted_at', null).select(INITIATIVE_COLUMNS).single();
+  const { data, error } = await service.from('initiatives').update(changes).eq('id', initiativeId).is('deleted_at', null).select(PROJECT_SECTION_COLUMNS).single();
   if (error) fail(error);
   return { before, initiative: (await present(service, caller, [data as Row]))[0] };
 }
 
 function requireTrash(caller: AgentCaller, row: Row): void {
-  if (canTrashInitiative(caller, row as Initiative)) return;
-  throw forbidden('Only whoever made it, or someone who manages projects, moves an initiative to Trash', {
+  if (canTrashProjectSection(caller, row as ProjectSection)) return;
+  throw forbidden('Only whoever made it, or someone who manages projects, moves a section to Trash', {
     reason: 'missing_permission', needs: 'projects.manage',
   });
 }
 
 /**
- * Moves an initiative to Trash (Settings > Trash lists and restores it). Its
+ * Moves a section to Trash (Settings > Trash lists and restores it). Its
  * tasks stay as they are: they keep the link and read as having no
- * initiative until it is restored. Its log goes out of reach with it.
+ * section until it is restored. Its log goes out of reach with it.
  */
-export async function trashInitiative(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<InitiativeView> {
+export async function trashProjectSection(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<ProjectSectionView> {
   const row = await loadRow(service, caller, projectId, initiativeId);
   requireTrash(caller, row);
   const [view] = await present(service, caller, [row]);
-  await trashForApi(service, 'initiatives', initiativeId, caller.memberId, 'Initiative');
+  await trashForApi(service, 'initiatives', initiativeId, caller.memberId, 'Section');
   return view;
 }
 
-/** Brings an initiative back from Trash, its tasks with it (they never let go). */
-export async function restoreInitiative(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<InitiativeView> {
+/** Brings a section back from Trash, its tasks with it (they never let go). */
+export async function restoreProjectSection(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string): Promise<ProjectSectionView> {
   await requireProject(service, caller, projectId);
-  if (!UUID.test(initiativeId)) throw notFound('Initiative');
-  const { data, error } = await service.from('initiatives').select(INITIATIVE_COLUMNS).eq('id', initiativeId).eq('project_id', projectId)
+  if (!UUID.test(initiativeId)) throw notFound('Section');
+  const { data, error } = await service.from('initiatives').select(PROJECT_SECTION_COLUMNS).eq('id', initiativeId).eq('project_id', projectId)
     .not('deleted_at', 'is', null).maybeSingle(); // includes-deleted: restoring reads the one in Trash
   if (error) fail(error);
-  if (!data) throw notFound('Initiative in Trash');
+  if (!data) throw notFound('Section in Trash');
   requireTrash(caller, data as Row);
   try {
     await restoreFromTrash(service, 'initiatives', initiativeId, caller.memberId);
   } catch (trashError) {
-    throw trashApiError(trashError, 'Initiative');
+    throw trashApiError(trashError, 'Section');
   }
-  return getInitiativeView(service, caller, projectId, initiativeId);
+  return getProjectSectionView(service, caller, projectId, initiativeId);
 }
 
 // ── The log ─────────────────────────────────────────────────────────────
 
 export interface EntryFilters {
-  kind?: InitiativeEntryKind | null;
-  status?: InitiativeEntryStatus | null;
+  kind?: ProjectSectionEntryKind | null;
+  status?: ProjectSectionEntryStatus | null;
   offset: number;
   limit: number;
 }
@@ -560,17 +563,17 @@ export function entryFiltersFrom(searchParams: URLSearchParams): Omit<EntryFilte
   const status = searchParams.get('status');
   if (kind && !['update', 'decision', 'issue', 'note'].includes(kind)) throw unprocessable('kind is update, decision, issue or note', { reason: 'invalid_filter' });
   if (status && !['open', 'resolved'].includes(status)) throw unprocessable('status is open or resolved', { reason: 'invalid_filter' });
-  return { kind: (kind as InitiativeEntryKind | null) || null, status: (status as InitiativeEntryStatus | null) || null };
+  return { kind: (kind as ProjectSectionEntryKind | null) || null, status: (status as ProjectSectionEntryStatus | null) || null };
 }
 
-/** An initiative's log, newest first, paged (50 a page by default). */
+/** A section's log, newest first, paged (50 a page by default). */
 export async function listEntries(
   service: SupabaseClient,
   caller: AgentCaller,
   projectId: string,
   initiativeId: string,
   filters: EntryFilters,
-): Promise<{ rows: InitiativeEntryView[]; total: number }> {
+): Promise<{ rows: ProjectSectionEntryView[]; total: number }> {
   await loadRow(service, caller, projectId, initiativeId);
   requireLog(caller);
   let query = service.from('initiative_entries').select(ENTRY_COLUMNS, { count: 'exact' }).eq('initiative_id', initiativeId).is('deleted_at', null);
@@ -582,7 +585,7 @@ export async function listEntries(
   return { rows: await presentEntries(service, rows), total: count ?? rows.length };
 }
 
-/** A task an entry names must be live and in the initiative's project. */
+/** A task an entry names must be live and in the section's project. */
 async function checkEntryTask(service: SupabaseClient, taskId: string | null | undefined, projectId: string): Promise<void> {
   if (!taskId) return;
   const { data, error } = await service.from('tasks').select('id, project_id').eq('id', taskId).is('deleted_at', null).maybeSingle();
@@ -598,8 +601,8 @@ export async function addEntry(
   caller: AgentCaller,
   projectId: string,
   initiativeId: string,
-  input: CreateInitiativeEntryInput,
-): Promise<InitiativeEntryView> {
+  input: CreateProjectSectionEntryInput,
+): Promise<ProjectSectionEntryView> {
   await loadRow(service, caller, projectId, initiativeId);
   requireLog(caller);
   await checkEntryTask(service, input.task_id, projectId);
@@ -636,8 +639,8 @@ export async function updateEntry(
   projectId: string,
   initiativeId: string,
   entryId: string,
-  input: UpdateInitiativeEntryInput,
-): Promise<{ before: InitiativeEntryView; entry: InitiativeEntryView }> {
+  input: UpdateProjectSectionEntryInput,
+): Promise<{ before: ProjectSectionEntryView; entry: ProjectSectionEntryView }> {
   const row = await loadEntry(service, caller, projectId, initiativeId, entryId);
   const authorFields = input.title !== undefined || input.body !== undefined || input.task_id !== undefined;
   if (authorFields && row.created_by !== caller.memberId) {
@@ -663,7 +666,7 @@ export async function updateEntry(
 }
 
 /** Moves an entry to Trash: its author's, or whoever manages projects. */
-export async function trashEntry(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string, entryId: string): Promise<InitiativeEntryView> {
+export async function trashEntry(service: SupabaseClient, caller: AgentCaller, projectId: string, initiativeId: string, entryId: string): Promise<ProjectSectionEntryView> {
   const row = await loadEntry(service, caller, projectId, initiativeId, entryId);
   if (row.created_by !== caller.memberId && !callerHolds(caller, 'projects.manage')) {
     throw forbidden('Only its author, or someone who manages projects, moves an entry to Trash', { reason: 'not_author' });
@@ -676,17 +679,17 @@ export async function trashEntry(service: SupabaseClient, caller: AgentCaller, p
 // ── Tasks ───────────────────────────────────────────────────────────────
 
 /**
- * A task's initiative, as a task write names it: a live initiative in the
+ * A task's section, as a task write names it: a live section in the
  * task's project (400 otherwise; 503 before the update). The database holds
  * the same rule; this answers it in words before anything is written.
  */
-export async function assertInitiativeInProject(supabase: SupabaseClient, initiativeId: string | null | undefined, projectId: string): Promise<void> {
+export async function assertProjectSectionInProject(supabase: SupabaseClient, initiativeId: string | null | undefined, projectId: string): Promise<void> {
   if (!initiativeId) return;
   if (!UUID.test(initiativeId)) throw badRequest('initiative_id must be a uuid');
   const { data, error } = await supabase.from('initiatives').select('id, project_id').eq('id', initiativeId).is('deleted_at', null).maybeSingle();
   if (error) fail(error);
   if (!data || (data as Row).project_id !== projectId) {
-    throw badRequest('initiative_id must name an initiative in the task\'s own project (not one in Trash)', { reason: 'initiative_not_in_project' });
+    throw badRequest('initiative_id must name a section in the task\'s own project (not one in Trash)', { reason: 'initiative_not_in_project' });
   }
 }
 
@@ -694,28 +697,28 @@ export async function assertInitiativeInProject(supabase: SupabaseClient, initia
  * A subtask always has its parent's initiative: naming another is refused.
  * Reads the parent's only when the write names one.
  */
-export async function assertSubtaskInitiative(supabase: SupabaseClient, parentId: string, initiativeId: string | null | undefined): Promise<void> {
+export async function assertSubtaskProjectSection(supabase: SupabaseClient, parentId: string, initiativeId: string | null | undefined): Promise<void> {
   if (initiativeId === undefined) return;
   const { data, error } = await supabase.from('tasks').select('initiative_id').eq('id', parentId).is('deleted_at', null).maybeSingle();
   if (error) fail(error);
   if (((data as Row | null)?.initiative_id ?? null) !== (initiativeId ?? null)) {
-    throw badRequest('A subtask is always in its parent task\'s initiative: leave out initiative_id, or change the parent\'s', { reason: 'subtask_initiative' });
+    throw badRequest('A subtask is always in its parent task\'s section: leave out initiative_id, or change the parent\'s', { reason: 'subtask_initiative' });
   }
 }
 
 /**
- * The initiative a task brief carries: its header and pinned brief entries,
+ * The section a task brief carries: its header and pinned brief entries,
  * null when the task has none, it is in Trash, or the tables are not there
  * yet. The description is cut to fit.
  */
-export async function initiativeForBrief(
+export async function projectSectionForBrief(
   supabase: SupabaseClient,
   initiativeId: string | null | undefined,
   options: { withBrief: boolean; descriptionMax: number },
 ): Promise<Row | null> {
   if (!initiativeId) return null;
-  const { data, error } = await supabase.from('initiatives').select(INITIATIVE_COLUMNS).eq('id', initiativeId).is('deleted_at', null).maybeSingle();
-  if (missingInitiativesSchema(error)) return null;
+  const { data, error } = await supabase.from('initiatives').select(PROJECT_SECTION_COLUMNS).eq('id', initiativeId).is('deleted_at', null).maybeSingle();
+  if (missingProjectSectionsSchema(error)) return null;
   if (error) throw error;
   if (!data) return null;
   const row = data as Row;
@@ -731,6 +734,6 @@ export async function initiativeForBrief(
     owner: ownerOf(row, named),
     start_date: dateOnly(row.start_date),
     target_date: dateOnly(row.target_date),
-    brief: options.withBrief ? await pinnedInitiativeBrief(supabase, row.id) : null,
+    brief: options.withBrief ? await pinnedProjectSectionBrief(supabase, row.id) : null,
   };
 }

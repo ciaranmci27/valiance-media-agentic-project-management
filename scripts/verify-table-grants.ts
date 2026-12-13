@@ -56,7 +56,7 @@ const MEMBER_TABLES: Record<string, string> = {
   analytics_tracking_starts: 'SELECT', answers: 'SELECT', api_audit_log: 'SELECT',
   api_keys: 'SELECT', attachments: 'SELECT', conversation_projects: 'SELECT',
   conversations: 'SELECT', group_members: 'SELECT', groups: 'SELECT',
-  // Initiatives and their logs: written by the server; members read them
+  // Sections and their logs: written by the server; members read them
   // (row policies initiatives_select, initiative_entries_select) and live sync needs SELECT.
   initiative_entries: 'SELECT', initiatives: 'SELECT',
   // Import from Asana (20261205000000): written by the server; whoever holds data.import reads a run's progress live.

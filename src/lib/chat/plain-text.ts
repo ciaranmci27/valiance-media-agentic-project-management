@@ -156,7 +156,7 @@ export function previewWords(row: { text?: string | null; quotes?: unknown }): s
 
 /**
  * The records a message points at, in order: the app's own links (a task,
- * project or initiative path, with any origin or none: /tasks/<id>,
+ * project or section path, with any origin or none: /tasks/<id>,
  * /projects/<id>/tasks/<id>, /projects/<id>?task=<id>,
  * /projects/<id>/initiatives/<id>, /projects/<id>) and bare ids. Links name
  * what they are; a bare id is looked up.

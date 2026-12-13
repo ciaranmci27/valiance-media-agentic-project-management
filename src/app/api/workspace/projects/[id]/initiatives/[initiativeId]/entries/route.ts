@@ -1,17 +1,17 @@
-import { addEntry, entryFiltersFrom, listEntries } from '@/lib/api/initiatives';
+import { addEntry, entryFiltersFrom, listEntries } from '@/lib/api/project-sections';
 import { pageFrom, pageMeta, readWorkspaceBody, workspaceRoute } from '@/lib/api/workspace-route';
-import { createInitiativeEntrySchema, INITIATIVE_READ_LIMITS } from '@/lib/initiatives';
+import { createProjectSectionEntrySchema, PROJECT_SECTION_READ_LIMITS } from '@/lib/project-sections';
 
 export const dynamic = 'force-dynamic';
 
 type Params = { params: Promise<{ id: string; initiativeId: string }> };
 
-/** An initiative's log, newest first, 50 a page (filters kind, status). Answers { entries, meta }. */
+/** A section's log, newest first, 50 a page (filters kind, status). Answers { entries, meta }. */
 export async function GET(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => {
     const { id, initiativeId } = await params;
     const searchParams = new URL(request.url).searchParams;
-    const { page, limit, offset } = pageFrom(searchParams, 100, INITIATIVE_READ_LIMITS.entriesPage);
+    const { page, limit, offset } = pageFrom(searchParams, 100, PROJECT_SECTION_READ_LIMITS.entriesPage);
     const { rows, total } = await listEntries(service, caller, id, initiativeId, { ...entryFiltersFrom(searchParams), offset, limit });
     return { entries: rows, meta: pageMeta(page, limit, total) };
   });
@@ -21,7 +21,7 @@ export async function GET(request: Request, { params }: Params) {
 export async function POST(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => {
     const { id, initiativeId } = await params;
-    const body = await readWorkspaceBody(request, createInitiativeEntrySchema);
+    const body = await readWorkspaceBody(request, createProjectSectionEntrySchema);
     return addEntry(service, caller, id, initiativeId, body);
   }, { status: 201 });
 }

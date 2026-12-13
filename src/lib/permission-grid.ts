@@ -49,7 +49,7 @@ export const GRID_AREAS = [
   { id: 'team', label: 'Team' },
   { id: 'agents', label: 'Agents' },
   { id: 'templates', label: 'Templates' },
-  { id: 'initiatives', label: 'Initiatives' },
+  { id: 'initiatives', label: 'Sections' },
   { id: 'time', label: 'Time' },
   { id: 'files', label: 'Files' },
   { id: 'project_context', label: 'Project context' },

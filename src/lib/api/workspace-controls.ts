@@ -167,7 +167,7 @@ const NAMED_TABLES: { table: string; column: string }[] = [
 
 /**
  * The names of who did it and who it was for; with `everything`, also of
- * each person, group, project, task, key, template and initiative a row
+ * each person, group, project, task, key, template and section a row
  * names (for the screen's plain labels: auditReferencedIds). A table a
  * database does not have is skipped.
  */

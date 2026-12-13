@@ -201,8 +201,8 @@ async function main() {
     const remindersRoute = await route('reminders');
     const reminder = await call(remindersRoute.POST, 'POST', '/api/v1/reminders', {}, s.keys.owner, { title: 'Call back', remind_on: '2026-02-30' });
     check('POST /reminders remind_on 2026-02-30 is 422 naming remind_on (was a 500)', reminder.status === 422 && fieldOf(reminder).includes('remind_on'), reminder.body);
-    const initiativesRoute = await route('projects/[id]/initiatives');
-    const initiative = await call(initiativesRoute.POST, 'POST', `/api/v1/projects/${s.project}/initiatives`, { id: s.project }, s.keys.owner, { name: 'Launch', target_date: '2026-13-01' });
+    const projectSectionsRoute = await route('projects/[id]/initiatives');
+    const initiative = await call(projectSectionsRoute.POST, 'POST', `/api/v1/projects/${s.project}/initiatives`, { id: s.project }, s.keys.owner, { name: 'Launch', target_date: '2026-13-01' });
     check('POST /projects/:id/initiatives target_date 2026-13-01 is 422 naming target_date (was a 500)', initiative.status === 422 && fieldOf(initiative).includes('target_date'), initiative.body);
     // A due date stored before dates were checked (the column is text).
     await s.q("UPDATE pm.tasks SET due_date = '2026-02-30' WHERE id = $1", [leapId]);

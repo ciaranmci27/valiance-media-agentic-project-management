@@ -14,7 +14,7 @@ import { TaskPanelShell } from './TaskPanelShell';
 import { PanelHeader } from '@/components/ui/PanelHeader';
 import { TemplatePicker } from '@/components/templates/UseTemplateButton';
 import { UseTemplatePanel } from '@/components/templates/UseTemplatePanel';
-import { InitiativeField } from '@/components/initiatives/InitiativeField';
+import { ProjectSectionField } from '@/components/project-sections/ProjectSectionField';
 import {
   DescriptionField, DetailRow, INLINE_DATE_CLASS, PeopleChips, PickField, PRIORITY_OPTIONS, STATUS_OPTIONS, TagsField, TitleField,
   taskTypeLabel, WHO_DOES_IT,
@@ -44,12 +44,12 @@ const dot = (color: string) => <span className={`h-2 w-2 flex-shrink-0 rounded-f
  * no empty task is ever left behind. Without managing every task, a new task
  * is yours, as the API makes it.
  */
-export function NewTaskPanel({ projectId, initialDueDate, initialInitiativeId = null, onClose, onCreated }: {
+export function NewTaskPanel({ projectId, initialDueDate, initialProjectSectionId = null, onClose, onCreated }: {
   projectId: string;
   /** A calendar day's click. */
   initialDueDate?: string;
-  /** The initiative it starts in (made from an initiative's board). */
-  initialInitiativeId?: string | null;
+  /** The section it starts in (made from a section's board). */
+  initialProjectSectionId?: string | null;
   onClose: () => void;
   /** The task it became; the caller opens it. */
   onCreated: (task: Task) => void;
@@ -70,7 +70,7 @@ export function NewTaskPanel({ projectId, initialDueDate, initialInitiativeId = 
     blocked_by_ids: [],
     task_type: null,
     ai_readiness: null,
-    initiative_id: initialInitiativeId,
+    initiative_id: initialProjectSectionId,
   }));
   const [creating, setCreating] = useState(false);
   // A template picked instead: its Use panel takes this one's place, and closing it comes back here.
@@ -150,8 +150,8 @@ export function NewTaskPanel({ projectId, initialDueDate, initialInitiativeId = 
       footer={
         <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3">
           <div className="flex min-w-0 items-center gap-3">
-            {/* Tasks from a template land in no initiative, so an initiative's board leaves it out. */}
-            {!initialInitiativeId && <TemplatePicker
+            {/* Tasks from a template land in no section, so a section's board leaves it out. */}
+            {!initialProjectSectionId && <TemplatePicker
               projectId={projectId}
               onPick={(template) => setUsingTemplate(template.id)}
               trigger={({ open, toggle }) => (
@@ -199,7 +199,7 @@ export function NewTaskPanel({ projectId, initialDueDate, initialInitiativeId = 
               onChange={([next]) => next && set('priority', next as Task['priority'])}
             />
           </DetailRow>
-          <InitiativeField
+          <ProjectSectionField
             projectId={projectId}
             value={draft.initiative_id}
             onChange={(initiativeId) => set('initiative_id', initiativeId)}

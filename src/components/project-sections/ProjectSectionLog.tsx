@@ -8,12 +8,12 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
 import { useRead } from '@/lib/query-cache';
-import { initiativeEntriesRead, type InitiativeEntryFilters } from '@/lib/reads';
-import { INITIATIVE_ENTRY_KINDS, type InitiativeEntryKind, type Task } from '@/lib/types';
+import { projectSectionEntriesRead, type ProjectSectionEntryFilters } from '@/lib/reads';
+import { PROJECT_SECTION_ENTRY_KINDS, type ProjectSectionEntryKind, type Task } from '@/lib/types';
 import {
-  INITIATIVE_ENTRY_BODY_MAX, INITIATIVE_ENTRY_KIND_LABELS, INITIATIVE_ENTRY_TITLE_MAX, INITIATIVE_LABEL, INITIATIVE_READ_LIMITS,
-  type InitiativeEntryView,
-} from '@/lib/initiatives';
+  PROJECT_SECTION_ENTRY_BODY_MAX, PROJECT_SECTION_ENTRY_KIND_LABELS, PROJECT_SECTION_ENTRY_TITLE_MAX, PROJECT_SECTION_LABEL, PROJECT_SECTION_READ_LIMITS,
+  type ProjectSectionEntryView,
+} from '@/lib/project-sections';
 import { timeAgo, taskTimesTooltip } from '@/lib/task-times';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -27,24 +27,24 @@ import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { CardHeader } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FilterButton, FilterOption, FilterSection } from '@/components/ui/FilterButton';
-import { addInitiativeEntry, trashInitiativeEntry, updateInitiativeEntry, writeError, restoreDemoInitiativeEntry } from './initiative-actions';
+import { addProjectSectionEntry, trashProjectSectionEntry, updateProjectSectionEntry, writeError, restoreDemoProjectSectionEntry } from './project-section-actions';
 
 /**
- * An initiative's log: the dated record of updates, decisions, issues and
+ * A section's log: the dated record of updates, decisions, issues and
  * notes, newest first, a page of 50 at a time. Standing knowledge belongs in
  * the brief; a proposed task is a task suggestion, never an entry. Anyone
  * who may log adds entries and resolves or reopens issues; an entry's author
  * edits it.
  */
 
-const KIND_STYLE: Record<InitiativeEntryKind, { icon: LucideIcon; tone: string; placeholder: string }> = {
+const KIND_STYLE: Record<ProjectSectionEntryKind, { icon: LucideIcon; tone: string; placeholder: string }> = {
   update: { icon: Megaphone, tone: 'bg-brand-500/15 text-brand-300', placeholder: 'Homepage wireframes done' },
   decision: { icon: Gavel, tone: 'bg-sky-500/[0.14] text-sky-300', placeholder: 'We go with a hosted CMS' },
   issue: { icon: CircleAlert, tone: 'bg-amber-500/[0.14] text-amber-300', placeholder: 'Waiting on the client for logo files' },
   note: { icon: StickyNote, tone: 'bg-white/[0.06] text-zinc-300', placeholder: 'Old URLs to redirect' },
 };
 
-type FilterKey = 'all' | InitiativeEntryKind | 'open';
+type FilterKey = 'all' | ProjectSectionEntryKind | 'open';
 
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -55,25 +55,25 @@ const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'open', label: 'Open issues' },
 ];
 
-const filtersOf = (key: FilterKey): InitiativeEntryFilters =>
+const filtersOf = (key: FilterKey): ProjectSectionEntryFilters =>
   key === 'all' ? {} : key === 'open' ? { kind: 'issue', status: 'open' } : { kind: key };
 
-export function InitiativeLog({ projectId, initiativeId, canLog, openIssueCount, linkableTasks, onOpenTask }: {
+export function ProjectSectionLog({ projectId, sectionId, canLog, openIssueCount, linkableTasks, onOpenTask }: {
   projectId: string;
-  initiativeId: string;
+  sectionId: string;
   canLog: boolean;
   /** For the Open issues filter's count. */
   openIssueCount: number;
-  /** Tasks an entry can point at: the initiative's own. */
+  /** Tasks an entry can point at: the section's own. */
   linkableTasks: Task[];
   onOpenTask: (taskId: string) => void;
 }) {
   const { isDemoMode } = useDemo();
   const [filter, setFilter] = useState<FilterKey>('all');
   const [pages, setPages] = useState(1);
-  const first = useRead(initiativeEntriesRead(projectId, initiativeId, isDemoMode, { ...filtersOf(filter), page: 1 }));
+  const first = useRead(projectSectionEntriesRead(projectId, sectionId, isDemoMode, { ...filtersOf(filter), page: 1 }));
   const total = first.data?.total ?? 0;
-  const pageSize = INITIATIVE_READ_LIMITS.entriesPage;
+  const pageSize = PROJECT_SECTION_READ_LIMITS.entriesPage;
   const remaining = Math.max(0, total - pages * pageSize);
 
   const pick = (key: FilterKey) => {
@@ -83,12 +83,12 @@ export function InitiativeLog({ projectId, initiativeId, canLog, openIssueCount,
 
   return (
     <div className="space-y-4">
-      {canLog && <Composer projectId={projectId} initiativeId={initiativeId} linkableTasks={linkableTasks} />}
+      {canLog && <Composer projectId={projectId} sectionId={sectionId} linkableTasks={linkableTasks} />}
 
       {/* One filter button in the log's own header (Rules 3 and 17), not a row of chips above it. */}
-      <section className="glass-card rounded-xl" aria-labelledby="initiative-log-heading">
+      <section className="glass-card rounded-xl" aria-labelledby="section-log-heading">
         <CardHeader
-          id="initiative-log-heading"
+          id="section-log-heading"
           title={filter === 'all' ? 'All entries' : FILTERS.find((f) => f.key === filter)?.label}
           icon={<ScrollText size={16} aria-hidden="true" />}
           afterTitle={!first.loading && total > 0 ? <span className="text-xs font-normal tabular-nums text-zinc-400">{total}</span> : null}
@@ -147,7 +147,7 @@ export function InitiativeLog({ projectId, initiativeId, canLog, openIssueCount,
                 key={index + 2}
                 page={index + 2}
                 projectId={projectId}
-                initiativeId={initiativeId}
+                sectionId={sectionId}
                 filters={filtersOf(filter)}
                 canLog={canLog}
                 onOpenTask={onOpenTask}
@@ -168,16 +168,16 @@ export function InitiativeLog({ projectId, initiativeId, canLog, openIssueCount,
 }
 
 /** A later page of the log, read when Show more asks for it. */
-function LogPage({ page, projectId, initiativeId, filters, canLog, onOpenTask }: {
+function LogPage({ page, projectId, sectionId, filters, canLog, onOpenTask }: {
   page: number;
   projectId: string;
-  initiativeId: string;
-  filters: InitiativeEntryFilters;
+  sectionId: string;
+  filters: ProjectSectionEntryFilters;
   canLog: boolean;
   onOpenTask: (taskId: string) => void;
 }) {
   const { isDemoMode } = useDemo();
-  const read = useRead(initiativeEntriesRead(projectId, initiativeId, isDemoMode, { ...filters, page }));
+  const read = useRead(projectSectionEntriesRead(projectId, sectionId, isDemoMode, { ...filters, page }));
   if (read.loading) {
     return (
       <li className="px-5 py-4">
@@ -201,7 +201,7 @@ function LogPage({ page, projectId, initiativeId, filters, canLog, onOpenTask }:
   );
 }
 
-function KindBadge({ kind }: { kind: InitiativeEntryKind }) {
+function KindBadge({ kind }: { kind: ProjectSectionEntryKind }) {
   const { icon: Icon, tone } = KIND_STYLE[kind];
   return (
     <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full ${tone}`} aria-hidden="true">
@@ -211,7 +211,7 @@ function KindBadge({ kind }: { kind: InitiativeEntryKind }) {
 }
 
 function EntryItem({ entry, projectId, canLog, onOpenTask }: {
-  entry: InitiativeEntryView;
+  entry: ProjectSectionEntryView;
   projectId: string;
   canLog: boolean;
   onOpenTask: (taskId: string) => void;
@@ -234,7 +234,7 @@ function EntryItem({ entry, projectId, canLog, onOpenTask }: {
   const setStatus = async (status: 'open' | 'resolved') => {
     setBusy(true);
     try {
-      await updateInitiativeEntry(projectId, entry.initiative_id, entry.id, { status }, demo);
+      await updateProjectSectionEntry(projectId, entry.initiative_id, entry.id, { status }, demo);
     } catch (error) {
       toast('error', writeError(error, status === 'resolved' ? "Couldn't resolve the issue" : "Couldn't reopen the issue"));
     } finally {
@@ -245,10 +245,10 @@ function EntryItem({ entry, projectId, canLog, onOpenTask }: {
   // Acts at once with Undo (DESIGN.md Rule 6).
   const trash = async () => {
     try {
-      await trashInitiativeEntry(projectId, entry.initiative_id, entry.id, isDemoMode);
+      await trashProjectSectionEntry(projectId, entry.initiative_id, entry.id, isDemoMode);
       undoTrash('initiative_entries', entry.id, {
         message: 'Entry moved to Trash',
-        ...(isDemoMode ? { restore: async (id: string) => restoreDemoInitiativeEntry(id) } : {}),
+        ...(isDemoMode ? { restore: async (id: string) => restoreDemoProjectSectionEntry(id) } : {}),
       });
     } catch (error) {
       toast('error', writeError(error, "Couldn't move the entry to Trash"));
@@ -271,7 +271,7 @@ function EntryItem({ entry, projectId, canLog, onOpenTask }: {
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-zinc-400">
-                  <span className="font-medium">{INITIATIVE_ENTRY_KIND_LABELS[entry.kind]}</span>
+                  <span className="font-medium">{PROJECT_SECTION_ENTRY_KIND_LABELS[entry.kind]}</span>
                   {isIssue && (
                     <span className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium normal-case ${
                       resolved ? 'bg-emerald-500/[0.14] text-emerald-300' : 'bg-amber-500/[0.14] text-amber-300'
@@ -346,7 +346,7 @@ function EntryItem({ entry, projectId, canLog, onOpenTask }: {
 }
 
 /** Its author changes the title and the details in place. */
-function EntryEditor({ entry, projectId, onDone }: { entry: InitiativeEntryView; projectId: string; onDone: () => void }) {
+function EntryEditor({ entry, projectId, onDone }: { entry: ProjectSectionEntryView; projectId: string; onDone: () => void }) {
   const { isDemoMode } = useDemo();
   const { teamMemberId } = useAuth();
   const [title, setTitle] = useState(entry.title);
@@ -360,7 +360,7 @@ function EntryEditor({ entry, projectId, onDone }: { entry: InitiativeEntryView;
     if (!dirty) { onDone(); return; }
     setSaving(true);
     try {
-      await updateInitiativeEntry(projectId, entry.initiative_id, entry.id, {
+      await updateProjectSectionEntry(projectId, entry.initiative_id, entry.id, {
         ...(title.trim() !== entry.title ? { title: title.trim() } : {}),
         ...(body !== entry.body ? { body } : {}),
       }, { isDemo: isDemoMode, memberId: teamMemberId ?? null });
@@ -374,8 +374,8 @@ function EntryEditor({ entry, projectId, onDone }: { entry: InitiativeEntryView;
 
   return (
     <form onSubmit={save} className="space-y-3" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onDone(); } }}>
-      <TextInput label="Title" value={title} onChange={(v) => setTitle(v.slice(0, INITIATIVE_ENTRY_TITLE_MAX))} autoFocus error={title.trim() ? undefined : 'Give it a title'} />
-      <Textarea label="Details" value={body} onChange={(v) => setBody(v.slice(0, INITIATIVE_ENTRY_BODY_MAX))} rows={3} autoResize maxHeight={360} />
+      <TextInput label="Title" value={title} onChange={(v) => setTitle(v.slice(0, PROJECT_SECTION_ENTRY_TITLE_MAX))} autoFocus error={title.trim() ? undefined : 'Give it a title'} />
+      <Textarea label="Details" value={body} onChange={(v) => setBody(v.slice(0, PROJECT_SECTION_ENTRY_BODY_MAX))} rows={3} autoResize maxHeight={360} />
       <div className="flex items-center justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
         <Button type="submit" size="sm" disabled={!title.trim() || saving}>{saving ? 'Saving' : 'Save'}</Button>
@@ -385,11 +385,11 @@ function EntryEditor({ entry, projectId, onDone }: { entry: InitiativeEntryView;
 }
 
 /** Adding an entry: a quiet line that opens into a short form. */
-function Composer({ projectId, initiativeId, linkableTasks }: { projectId: string; initiativeId: string; linkableTasks: Task[] }) {
+function Composer({ projectId, sectionId, linkableTasks }: { projectId: string; sectionId: string; linkableTasks: Task[] }) {
   const { isDemoMode } = useDemo();
   const { teamMemberId } = useAuth();
   const [open, setOpen] = useState(false);
-  const [kind, setKind] = useState<InitiativeEntryKind>('update');
+  const [kind, setKind] = useState<ProjectSectionEntryKind>('update');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [taskId, setTaskId] = useState('');
@@ -411,13 +411,13 @@ function Composer({ projectId, initiativeId, linkableTasks }: { projectId: strin
     if (!title.trim() || saving) return;
     setSaving(true);
     try {
-      await addInitiativeEntry(projectId, initiativeId, {
+      await addProjectSectionEntry(projectId, sectionId, {
         kind,
         title: title.trim(),
         ...(body.trim() ? { body: body.trim() } : {}),
         ...(taskId ? { task_id: taskId } : {}),
       }, { isDemo: isDemoMode, memberId: teamMemberId ?? null });
-      toast('success', `${INITIATIVE_ENTRY_KIND_LABELS[kind]} added`);
+      toast('success', `${PROJECT_SECTION_ENTRY_KIND_LABELS[kind]} added`);
       reset();
     } catch (error) {
       toast('error', writeError(error, "Couldn't add the entry"));
@@ -450,12 +450,12 @@ function Composer({ projectId, initiativeId, linkableTasks }: { projectId: strin
     <form
       onSubmit={submit}
       className="glass-card space-y-4 rounded-xl px-4 py-4 sm:px-5"
-      aria-label={`Add to the ${INITIATIVE_LABEL.lower} log`}
+      aria-label={`Add to the ${PROJECT_SECTION_LABEL.lower} log`}
       onKeyDown={(e) => { if (e.key === 'Escape' && !title && !body) { e.preventDefault(); reset(); } }}
     >
       <div className="max-w-full overflow-x-auto">
         <div role="radiogroup" aria-label="Kind of entry" className="seg-track seg-sm">
-          {INITIATIVE_ENTRY_KINDS.map((value) => {
+          {PROJECT_SECTION_ENTRY_KINDS.map((value) => {
             const Icon = KIND_STYLE[value].icon;
             return (
               <button
@@ -467,7 +467,7 @@ function Composer({ projectId, initiativeId, linkableTasks }: { projectId: strin
                 className={`seg-item flex items-center gap-1.5 ${kind === value ? 'is-active' : ''}`}
               >
                 <Icon size={14} aria-hidden="true" />
-                {INITIATIVE_ENTRY_KIND_LABELS[value]}
+                {PROJECT_SECTION_ENTRY_KIND_LABELS[value]}
               </button>
             );
           })}
@@ -476,7 +476,7 @@ function Composer({ projectId, initiativeId, linkableTasks }: { projectId: strin
       <TextInput
         label="Title *"
         value={title}
-        onChange={(v) => setTitle(v.slice(0, INITIATIVE_ENTRY_TITLE_MAX))}
+        onChange={(v) => setTitle(v.slice(0, PROJECT_SECTION_ENTRY_TITLE_MAX))}
         placeholder={KIND_STYLE[kind].placeholder}
         autoFocus
         error={tried && !title.trim() ? 'Give it a title' : undefined}
@@ -484,7 +484,7 @@ function Composer({ projectId, initiativeId, linkableTasks }: { projectId: strin
       <Textarea
         label="Details"
         value={body}
-        onChange={(v) => setBody(v.slice(0, INITIATIVE_ENTRY_BODY_MAX))}
+        onChange={(v) => setBody(v.slice(0, PROJECT_SECTION_ENTRY_BODY_MAX))}
         placeholder="What happened, why, and what comes next."
         rows={3}
         autoResize
@@ -505,7 +505,7 @@ function Composer({ projectId, initiativeId, linkableTasks }: { projectId: strin
       <div className="flex items-center justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={reset}>Cancel</Button>
         <Button type="submit" size="sm" disabled={saving}>
-          {saving ? 'Adding' : `Add ${INITIATIVE_ENTRY_KIND_LABELS[kind].toLowerCase()}`}
+          {saving ? 'Adding' : `Add ${PROJECT_SECTION_ENTRY_KIND_LABELS[kind].toLowerCase()}`}
         </Button>
       </div>
     </form>

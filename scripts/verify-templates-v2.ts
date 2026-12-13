@@ -489,10 +489,10 @@ async function main() {
       initiative: { owner_role: 'designer' },
     };
     as(LOGINS.owner);
-    const [tasksBefore, initiativesBefore] = [await tasks(), await initiatives()];
+    const [tasksBefore, projectSectionsBefore] = [await tasks(), await initiatives()];
     const preview = await session(previewRoute.POST, 'POST', `/api/workspace/task-templates/${launchId}/preview`, { id: launchId }, runInput);
     const p = preview.body?.data;
-    check('preview: writes nothing', preview.status === 200 && await tasks() === tasksBefore && await initiatives() === initiativesBefore
+    check('preview: writes nothing', preview.status === 200 && await tasks() === tasksBefore && await initiatives() === projectSectionsBefore
       && await count('SELECT count(*)::int AS n FROM pm.task_template_runs') === 0, preview.body);
     const due = Object.fromEntries((p?.tasks ?? []).map((t: Loose) => [t.key, t.due_date]));
     check('preview: due dates from their key dates, negative offsets before launch', p?.ok === true && due.brief === '2026-12-03' && due.assets === '2027-01-01'
@@ -533,10 +533,10 @@ async function main() {
       return !!row && row.due === t.due_date && JSON.stringify(row.assignees) === JSON.stringify(t.assignee_id ? [t.assignee_id] : []);
     }), { status: ran.status, flat: flat.map((t: Loose) => [t.title, t.due_date, t.assignee_id]), rows: rows.map((r) => [r.title, r.due, r.assignees]) });
     const initiative = ran.body?.data?.initiative;
-    const initiativeRow = (await s.q<Loose>('SELECT name, status, owner_member_id, left(target_date::text, 10) AS target, left(start_date::text, 10) AS start, project_id FROM pm.initiatives WHERE id = $1', [initiative?.id]))[0];
-    check('run: makes an active initiative targeting the main key date, owned by the designer, in the project', !!initiativeRow && initiativeRow.status === 'active'
-      && initiativeRow.target === '2027-01-15' && initiativeRow.start === '2026-12-01' && initiativeRow.owner_member_id === s.atlas && initiativeRow.project_id === s.launches
-      && initiativeRow.name === 'Product launch: Aurora, Major', initiativeRow);
+    const projectSectionRow = (await s.q<Loose>('SELECT name, status, owner_member_id, left(target_date::text, 10) AS target, left(start_date::text, 10) AS start, project_id FROM pm.initiatives WHERE id = $1', [initiative?.id]))[0];
+    check('run: makes an active initiative targeting the main key date, owned by the designer, in the project', !!projectSectionRow && projectSectionRow.status === 'active'
+      && projectSectionRow.target === '2027-01-15' && projectSectionRow.start === '2026-12-01' && projectSectionRow.owner_member_id === s.atlas && projectSectionRow.project_id === s.launches
+      && projectSectionRow.name === 'Product launch: Aurora, Major', projectSectionRow);
     check('run: every task, subtasks too, is inside the initiative', rows.every((r) => r.initiative_id === initiative?.id), rows.map((r) => r.initiative_id));
     const run = (await s.q<Loose>('SELECT * FROM pm.task_template_runs WHERE template_id = $1', [launchId]))[0];
     check('run: recorded with its key dates, role map and initiative; start_date is the first key date', run?.initiative_id === initiative?.id
@@ -567,9 +567,9 @@ async function main() {
     check('run: refuses a missing key date (422 missing_key_date), nothing made', noLaunchRun.status === 422 && reason(noLaunchRun) === 'missing_key_date' && await tasks() === beforeRefusals, noLaunchRun.body);
     const noDesigner = await session(previewRoute.POST, 'POST', `/api/workspace/task-templates/${launchId}/preview`, { id: launchId }, { ...runInput, roles: { copywriter: s.nina }, initiative: undefined, create_initiative: undefined });
     check('preview: a required role with nobody is an error at its path', noDesigner.body?.data?.errors?.some((e: Loose) => e.path === 'roles.designer' && e.code === 'role_unmapped'), noDesigner.body);
-    const noInitiative = await session(previewRoute.POST, 'POST', `/api/workspace/task-templates/${launchId}/preview`, { id: launchId }, { ...runInput, create_initiative: undefined, initiative: undefined });
-    check('initiative: off by default (create_initiative left out): the preview shows none and is otherwise clean', noInitiative.body?.data?.ok === true
-      && noInitiative.body.data.initiative === null && noInitiative.body.data.tasks.length === 6, noInitiative.body?.data);
+    const noProjectSection = await session(previewRoute.POST, 'POST', `/api/workspace/task-templates/${launchId}/preview`, { id: launchId }, { ...runInput, create_initiative: undefined, initiative: undefined });
+    check('initiative: off by default (create_initiative left out): the preview shows none and is otherwise clean', noProjectSection.body?.data?.ok === true
+      && noProjectSection.body.data.initiative === null && noProjectSection.body.data.tasks.length === 6, noProjectSection.body?.data);
     const orphanOwner = await session(previewRoute.POST, 'POST', `/api/workspace/task-templates/${launchId}/preview`, { id: launchId }, { ...runInput, create_initiative: undefined });
     check('initiative: initiative sent without create_initiative true is an error at its path, not silently ignored', orphanOwner.body?.data?.ok === false
       && orphanOwner.body.data.errors.some((e: Loose) => e.path === 'initiative' && e.code === 'invalid_value'), orphanOwner.body?.data?.errors);
@@ -631,13 +631,13 @@ async function main() {
     const runsBeforeGhost = await count('SELECT count(*)::int AS n FROM pm.task_template_runs');
     const ghost = await session(runRoute.POST, 'POST', `/api/workspace/task-templates/${launchId}/run`, { id: launchId }, { ...runInput, values: { product: 'Ghost', tier: 'Small' } });
     await s.q('DROP TRIGGER test_fail_v2_run ON pm.task_template_runs');
-    const ghostInitiative = await s.q<Loose>("SELECT id, deleted_at FROM pm.initiatives WHERE name = 'Product launch: Ghost, Small'");
+    const ghostProjectSection = await s.q<Loose>("SELECT id, deleted_at FROM pm.initiatives WHERE name = 'Product launch: Ghost, Small'");
     const ghostTops = await s.q<Loose>("SELECT deleted_at FROM pm.tasks WHERE title LIKE '%Ghost%' AND parent_task_id IS NULL");
     check('rollback: a run with create_initiative true failing as it is recorded sends the initiative and every task to Trash, and records no run', ghost.status >= 500
-      && ghostInitiative.length === 1 && !!ghostInitiative[0].deleted_at && ghostTops.length === 6 && ghostTops.every((t) => !!t.deleted_at)
+      && ghostProjectSection.length === 1 && !!ghostProjectSection[0].deleted_at && ghostTops.length === 6 && ghostTops.every((t) => !!t.deleted_at)
       && await count('SELECT count(*)::int AS n FROM pm.task_template_runs') === runsBeforeGhost
       && await count('SELECT count(*)::int AS n FROM pm.task_template_run_tasks t JOIN pm.tasks x ON x.id = t.task_id WHERE x.title LIKE $1', ['%Ghost%']) === 0,
-    { status: ghost.status, ghostInitiative, ghostTops: ghostTops.length });
+    { status: ghost.status, ghostProjectSection, ghostTops: ghostTops.length });
 
     // ── 2.0.34 templates and runs unchanged ────────────────────────────
     as(LOGINS.owner);

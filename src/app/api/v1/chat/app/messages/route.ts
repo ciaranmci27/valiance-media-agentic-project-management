@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic';
  * provider app), claims it, shows it is working and answers with
  * POST /api/v1/chat/messages/{id}/reply. context (task_id or project_id, one
  * the person can open) says what it is about; refs (at most 5 tasks, projects,
- * initiatives or people they can open) what it points at; quotes (at most 5
+ * sections or people they can open) what it points at; quotes (at most 5
  * parts of messages in this conversation, each with the reply tied to it;
  * 422 quote_not_found for one that is not) what it quotes, and text is then
  * the general message (quote_of, deprecated: one whole message). client_id makes a retry the

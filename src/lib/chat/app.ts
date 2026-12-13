@@ -540,7 +540,7 @@ const ROW_COLUMNS = 'id, connection_id, direction, status, text, created_at, mem
 /** app_context stays under this many characters as JSON. */
 const APP_CHAT_CONTEXT_MAX = 2000;
 const PERSON_COLUMNS = 'id, name, avatar, role, status, title';
-const missingInitiatives = (error: { code?: string; message?: string } | null | undefined) =>
+const missingProjectSections = (error: { code?: string; message?: string } | null | undefined) =>
   !!error && (error.code === '42P01' || error.code === 'PGRST205' || /initiatives/.test(error.message ?? ''));
 const refKey = (kind: string, id: string) => `${kind}:${id}`;
 const sentence = (word: string) => (word ? word[0].toUpperCase() + word.slice(1).replace(/_/g, ' ') : word);
@@ -551,7 +551,7 @@ interface RefRecord {
   id: string;
   name: string;
   path: string;
-  /** The project it lives in (a task, an initiative, the project itself); null for a person. */
+  /** The project it lives in (a task, a section, the project itself); null for a person. */
   projectId: string | null;
   /** It and its project are live (not in Trash); a person: active and not an agent. */
   live: boolean;
@@ -562,7 +562,7 @@ interface RefRecord {
 }
 
 /**
- * Reads these records (tasks, projects, initiatives, people) in a few batched
+ * Reads these records (tasks, projects, sections, people) in a few batched
  * queries, keyed kind:id. What does not exist is simply missing.
  */
 async function loadRefRecords(service: SupabaseClient, wanted: readonly AppChatRefInput[]): Promise<Map<string, RefRecord>> {
@@ -576,11 +576,11 @@ async function loadRefRecords(service: SupabaseClient, wanted: readonly AppChatR
     personIds.length ? service.from('team_members').select(PERSON_COLUMNS).in('id', personIds) : Promise.resolve({ data: [], error: null }),
   ]);
   if (tasks.error) fail(tasks.error);
-  if (initiatives.error && !missingInitiatives(initiatives.error)) fail(initiatives.error);
+  if (initiatives.error && !missingProjectSections(initiatives.error)) fail(initiatives.error);
   if (people.error) fail(people.error);
   const taskRows = (tasks.data ?? []) as Row[];
-  const initiativeRows = (initiatives.error ? [] : initiatives.data ?? []) as Row[];
-  const projectIds = [...new Set([...ids('project'), ...taskRows.map((row) => row.project_id), ...initiativeRows.map((row) => row.project_id)].filter(Boolean))];
+  const projectSectionRows = (initiatives.error ? [] : initiatives.data ?? []) as Row[];
+  const projectIds = [...new Set([...ids('project'), ...taskRows.map((row) => row.project_id), ...projectSectionRows.map((row) => row.project_id)].filter(Boolean))];
   const { data: projects, error } = projectIds.length
     ? await service.from('projects').select('id, name, status, deleted_at').in('id', projectIds)
     : { data: [], error: null };
@@ -601,7 +601,7 @@ async function loadRefRecords(service: SupabaseClient, wanted: readonly AppChatR
       status: task.status ?? null, dueDate: task.due_date ?? null, avatar: null,
     });
   }
-  for (const initiative of initiativeRows) {
+  for (const initiative of projectSectionRows) {
     out.set(refKey('initiative', initiative.id), {
       kind: 'initiative', id: initiative.id, name: String(initiative.name ?? ''), path: `/projects/${initiative.project_id}/initiatives/${initiative.id}`,
       projectId: initiative.project_id, live: !initiative.deleted_at && projectLive(initiative.project_id),
@@ -619,7 +619,7 @@ async function loadRefRecords(service: SupabaseClient, wanted: readonly AppChatR
   return out;
 }
 
-/** Whether this access opens the record: a live task, project or initiative in a project it reaches; a person, with team.read. */
+/** Whether this access opens the record: a live task, project or section in a project it reaches; a person, with team.read. */
 function opensRef(access: AccessContext | null, channel: 'app' | 'api', record: RefRecord | undefined): boolean {
   if (!access || !record || !record.live) return false;
   if (record.kind === 'person') return accessAllows(access, 'team.read', channel);
@@ -646,7 +646,7 @@ export async function agentOpensRecords(service: SupabaseClient, wanted: readonl
   return out;
 }
 
-const REF_MISSING: Record<AppChatRefKind, string> = { task: 'Task', project: 'Project', initiative: 'Initiative', person: 'Person' };
+const REF_MISSING: Record<AppChatRefKind, string> = { task: 'Task', project: 'Project', initiative: 'Section', person: 'Person' };
 
 /**
  * What a message points at, checked: the sender must open each one (404 of
@@ -719,10 +719,10 @@ const REF_FOUND = { task: 6, project: 5, initiative: 5, person: 5 } as const;
 
 /**
  * Records a person may point a message at, only ever ones they can open:
- * with q, those whose name matches (tasks, projects, initiatives, people);
+ * with q, those whose name matches (tasks, projects, sections, people);
  * without, their recent ones (tasks assigned to them that are not done, their
- * projects, initiatives in them); with ids, those records (tasks, projects,
- * initiatives, people). With agentId (an agent they write to), each says whether
+ * projects, sections in them); with ids, those records (tasks, projects,
+ * sections, people). With agentId (an agent they write to), each says whether
  * that agent may open it.
  */
 export async function listAppChatRefs(service: SupabaseClient, person: AppChatPerson, options: { q?: string | null; agentId?: string | null; ids?: string | null } = {}): Promise<{ results: AppChatRefItem[] }> {
@@ -778,7 +778,7 @@ export async function listAppChatRefs(service: SupabaseClient, person: AppChatPe
       none,
     ]);
     for (const [result, kind] of [[tasks, 'task'], [projectRows, 'project'], [initiatives, 'initiative'], [people, 'person']] as const) {
-      if (result.error && !(kind === 'initiative' && missingInitiatives(result.error))) fail(result.error);
+      if (result.error && !(kind === 'initiative' && missingProjectSections(result.error))) fail(result.error);
       if (result.error) continue;
       for (const row of (result.data ?? []) as Row[]) wanted.push({ kind, id: row.id as string });
     }

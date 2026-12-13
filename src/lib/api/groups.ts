@@ -371,7 +371,7 @@ export async function addGroupMembers(service: SupabaseClient, caller: AgentCall
 /**
  * What a group controls, for whoever reads the group: the agents it owns and
  * that escalate to it, the inboxes it handles, decides for or gets new work
- * from, the initiatives it owns and the assistant setups matching it. Each
+ * from, the sections it owns and the assistant setups matching it. Each
  * list is its count and the first GROUP_USAGE_NAMES names; a fixed number of
  * reads whatever the size. A table an older database lacks reads as none.
  */

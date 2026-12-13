@@ -95,7 +95,7 @@ export interface GroupMemberView {
 /**
  * What a group controls, so changing who is in it says what that changes:
  * agents it owns (its members manage them), agents that escalate to it,
- * inboxes it handles or decides for or gets new work from, initiatives it
+ * inboxes it handles or decides for or gets new work from, sections it
  * owns, and assistant setups that give its members an assistant. Each list
  * holds the first few names and the count of all.
  */

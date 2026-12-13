@@ -16,7 +16,7 @@ export const CONNECT_OAUTH_SCOPE = 'connect';
 
 /**
  * What a connection may do, as API scopes: the person's projects, tasks
- * (comments and questions ride on tasks.read), initiatives and reminders. Never admin
+ * (comments and questions ride on tasks.read), sections and reminders. Never admin
  * powers, keys, people, settings or agents, whatever the person's role. A
  * connection holds the ones the person holds when they allow it, and every
  * call is checked against their access again.
@@ -65,8 +65,8 @@ export function connectAbilities(scopes: readonly string[]): string[] {
   if (has('tasks.read')) lines.push('Read tasks, comments and questions', 'Comment, and ask or answer questions');
   if (has('tasks.create')) lines.push('Create tasks');
   if (has('tasks.manage_assigned')) lines.push('Update tasks assigned to you');
-  if (has('initiatives.read')) lines.push('Read and write initiative logs');
-  if (has('initiatives.manage')) lines.push('Create and change initiatives');
+  if (has('initiatives.read')) lines.push('Read and write section logs');
+  if (has('initiatives.manage')) lines.push('Create and change sections');
   if (has('inbound_email.personal')) lines.push('Set up your own inbox');
   if (has('reminders.manage_own')) lines.push('Add and change your reminders');
   if (has(CONNECT_MEMORY_SCOPE)) lines.push('Read and add to what your assistant remembers about you');

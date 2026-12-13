@@ -13,7 +13,7 @@ import { canRunTemplates, missingTemplatesSchema, runnerToday, templateErrors } 
  * Changing a live run's key dates (reflow), for the API (v1, MCP) and the
  * session routes. One function; dry_run answers what it would do, writing
  * nothing. The rules:
- * - Only a live run moves: one that made an initiative (the initiative page
+ * - Only a live run moves: one that made a section (the section page
  *   is the run page). Another is 409 run_not_live.
  * - Due dates recompute from key date plus offset only, from the run's own
  *   snapshot of the template; dependencies never drive dates.
@@ -25,14 +25,14 @@ import { canRunTemplates, missingTemplatesSchema, runnerToday, templateErrors } 
  *   tasks.manage_assigned on their own tasks and the subtasks of those);
  *   others come back as kept (reason cannot_edit). Using it needs
  *   tasks.create on the run's project.
- * - The initiative's dates follow under the same rule: its target the main
+ * - The section's dates follow under the same rule: its target the main
  *   key date, its start the earliest key date, each only while it still is
- *   the old date. While the initiative is in Trash nothing moves (409
+ *   the old date. While the section is in Trash nothing moves (409
  *   initiative_in_trash, a dry run too): restore it first.
  * - A warning names every new date (a key date or a task's due date) that
  *   lands before today in the caller's time zone.
  * - Writing (pm.reflow_task_template_run) is one transaction: the moved tasks
- *   and their planned dates, the run's key dates, the initiative's target,
+ *   and their planned dates, the run's key dates, the section's target,
  *   and one team activity entry as the caller. A run whose key dates changed
  *   since they were read is 409 run_changed: read it again.
  */
@@ -95,16 +95,16 @@ export interface ReflowResult {
   ignored: { task_id: string; item_key: string; title: string; reason: 'done' | 'trashed' }[];
   /** Tasks whose planned date does not change. */
   unchanged: number;
-  initiative: ReflowInitiative | null;
+  initiative: ReflowProjectSection | null;
   warnings: ReflowWarning[];
 }
 
 /**
- * The run's initiative and its dates: the target follows the main key date
+ * The run's section and its dates: the target follows the main key date
  * (from, to, follows), the start the earliest key date (start_from,
  * start_to, start_follows), each only while it still is the old date.
  */
-export interface ReflowInitiative {
+export interface ReflowProjectSection {
   id: string;
   name: string;
   target_date: string | null;
@@ -148,7 +148,7 @@ export async function reflowTemplateRun(service: SupabaseClient, caller: AgentCa
   // Out of reach and missing read the same.
   if (!run || !accessAllowsProject(caller.access, run.project_id, callerChannel(caller))) throw notFound('Run');
   if (!run.initiative_id) {
-    throw new ApiError(409, 'CONFLICT', 'Only a run that made an initiative stays live: this one made none, so its key dates cannot change', {
+    throw new ApiError(409, 'CONFLICT', 'Only a run that made a section stays live: this one made none, so its key dates cannot change', {
       reason: 'run_not_live', hint: 'Change its tasks\' due dates one by one, or run the template again with create_initiative true.',
     });
   }
@@ -199,17 +199,17 @@ export async function reflowTemplateRun(service: SupabaseClient, caller: AgentCa
 
   const manageAll = callerHolds(caller, 'tasks.manage_all');
   const manageAssigned = callerHolds(caller, 'tasks.manage_assigned');
-  const [tasks, mine, initiativeRow, today] = await Promise.all([
+  const [tasks, mine, projectSectionRow, today] = await Promise.all([
     inChunks<Row>(ids, (chunk) => service.from('tasks').select('id, title, status, due_date, deleted_at, parent_task_id').in('id', chunk)),
     manageAll || !manageAssigned ? Promise.resolve([] as Row[])
       : inChunks<Row>(ids, (chunk) => service.from('task_assignees').select('task_id').eq('member_id', caller.memberId).in('task_id', chunk)),
     service.from('initiatives').select('id, name, start_date, target_date, deleted_at').eq('id', run.initiative_id).maybeSingle(),
     runnerToday(service, caller.memberId),
   ]);
-  if (initiativeRow.error) throw initiativeRow.error;
+  if (projectSectionRow.error) throw projectSectionRow.error;
   // The run lives on its initiative: while that is in Trash, its dates stay
   // as they are (a dry run says so too), so the two never drift apart.
-  if ((initiativeRow.data as Row | null)?.deleted_at) throw initiativeInTrash();
+  if ((projectSectionRow.data as Row | null)?.deleted_at) throw projectSectionInTrash();
   const byId = new Map(tasks.map((task) => [task.id as string, task]));
   const assignedToMe = new Set(mine.map((row) => row.task_id as string));
   const mayEdit = (task: Row) => manageAll || (manageAssigned
@@ -262,7 +262,7 @@ export async function reflowTemplateRun(service: SupabaseClient, caller: AgentCa
     }
   }
 
-  const ini = initiativeRow.data as Row | null;
+  const ini = projectSectionRow.data as Row | null;
   const oldMain = from[mainKey] ?? null;
   const newMain = to[mainKey] ?? null;
   const target = ini ? dayOf(ini.target_date) : null;
@@ -271,7 +271,7 @@ export async function reflowTemplateRun(service: SupabaseClient, caller: AgentCa
   const oldStart = earliest(from);
   const newStart = earliest(to);
   const start = ini ? dayOf(ini.start_date) : null;
-  const initiative: ReflowInitiative | null = ini && !ini.deleted_at ? {
+  const initiative: ReflowProjectSection | null = ini && !ini.deleted_at ? {
     id: ini.id as string, name: ini.name as string, target_date: target, from: oldMain, to: newMain,
     follows: oldMain !== newMain && target === oldMain,
     start_date: start, start_from: oldStart, start_to: newStart,
@@ -311,7 +311,7 @@ export async function reflowTemplateRun(service: SupabaseClient, caller: AgentCa
     } : null,
   });
   if (error) {
-    if (/initiative_in_trash/.test(error.message ?? '')) throw initiativeInTrash();
+    if (/initiative_in_trash/.test(error.message ?? '')) throw projectSectionInTrash();
     if (/run_changed/.test(error.message ?? '')) {
       throw new ApiError(409, 'CONFLICT', 'This run\'s key dates changed a moment ago. Read it again.', {
         reason: 'run_changed', hint: 'Run the reflow again with dry_run true to see the new plan.',
@@ -339,6 +339,6 @@ export async function reflowTemplateRun(service: SupabaseClient, caller: AgentCa
   };
 }
 
-const initiativeInTrash = () => new ApiError(409, 'CONFLICT', 'This run\'s initiative is in Trash, so its dates cannot change. Restore the initiative first.', {
-  reason: 'initiative_in_trash', hint: 'Restore the initiative from Trash, then change the dates.',
+const projectSectionInTrash = () => new ApiError(409, 'CONFLICT', 'This run\'s section is in Trash, so its dates cannot change. Restore the section first.', {
+  reason: 'initiative_in_trash', hint: 'Restore the section from Trash, then change the dates.',
 });

@@ -21,7 +21,7 @@ import { CompositionWatcher, sameRef, useRefMenu } from './useRefMenu';
 
 /**
  * The message box under a conversation. Type @ to point the message at a
- * task, project, initiative or person (a chip above the box, up to 5), or /
+ * task, project, section or person (a chip above the box, up to 5), or /
  * at the start for a quick action whose words you can still edit. The page
  * on screen is offered as a dashed chip ("Add"), or already added when the
  * conversation was opened from it (Ask AI). Each chip says when the agent

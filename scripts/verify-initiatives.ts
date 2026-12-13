@@ -1,5 +1,5 @@
 /**
- * Initiatives (20261126000100_initiatives.sql; their own permissions,
+ * Sections (20261126000100_initiatives.sql; their own permissions,
  * initiatives.read and initiatives.manage, since 20261204700000), over the real schema, routes
  * and services (session routes with a signed-in member, v1 routes with keys,
  * MCP tools through routeCaller, a fake PostgREST over PGlite):
@@ -34,11 +34,12 @@ import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } fro
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
 import {
-  createInitiativeSchema, INITIATIVE_LABEL, initiativeProgress, initiativeStateLabel, progressByInitiative, progressLabel, progressPercent,
-  sortInitiatives, taskInitiativeId,
-} from '../src/lib/initiatives';
+  createProjectSectionSchema, PROJECT_SECTION_LABEL, projectSectionProgress, projectSectionStateLabel, progressByProjectSection, progressLabel, progressPercent,
+  sortProjectSections, taskProjectSectionId,
+} from '../src/lib/project-sections';
+import { permissionLabel } from '../src/lib/access-control';
 import { CONTEXT_SCOPES } from '../src/lib/context-scopes';
-import { INITIATIVE_WEBHOOK_EVENT_TYPES, WEBHOOK_EVENT_TYPES, WORK_WEBHOOK_EVENT_TYPES } from '../src/lib/types';
+import { PROJECT_SECTION_WEBHOOK_EVENT_TYPES, WEBHOOK_EVENT_TYPES, WORK_WEBHOOK_EVENT_TYPES } from '../src/lib/types';
 import { TRASH_TABLES, TRASH_TABLE_MODULE } from '../src/lib/supabase/trash';
 import { CORE_TABLES } from '../src/lib/modules/surfaces';
 import { profileSeesTool } from '../src/lib/mcp/profiles';
@@ -113,24 +114,27 @@ function pureChecks() {
     { initiative_id: 'b', parent_task_id: null, status: 'done' as const },
     { initiative_id: null, parent_task_id: null, status: 'done' as const },
   ];
-  const map = progressByInitiative(tasks);
+  const map = progressByProjectSection(tasks);
   check('progress: top-level tasks only, per initiative', map.get('a')?.done === 1 && map.get('a')?.total === 2 && map.get('b')?.total === 1 && map.size === 2, [...map]);
-  check('progress: one initiative, percent and words', initiativeProgress(tasks, 'a').total === 2 && progressPercent({ done: 1, total: 3 }) === 33
+  check('progress: one initiative, percent and words', projectSectionProgress(tasks, 'a').total === 2 && progressPercent({ done: 1, total: 3 }) === 33
     && progressPercent({ done: 0, total: 0 }) === 0 && progressLabel({ done: 1, total: 1 }) === '1 of 1 task done' && progressLabel(null) === 'No tasks yet');
-  check('labels: one constant names it on screen', INITIATIVE_LABEL.singular === 'Initiative' && INITIATIVE_LABEL.plural === 'Initiatives');
-  check('labels: health shows only while active', initiativeStateLabel({ status: 'active', health: 'at_risk' }) === 'Active, at risk'
-    && initiativeStateLabel({ status: 'paused', health: 'at_risk' }) === 'Paused');
-  check('a task in a trashed initiative reads as in none', taskInitiativeId({ initiative_id: 'gone' }, new Set(['a'])) === null && taskInitiativeId({ initiative_id: 'a' }, new Set(['a'])) === 'a');
-  const sorted = sortInitiatives([{ id: '2', sort_order: 1, created_at: '2026-01-01' }, { id: '1', sort_order: 0, created_at: '2026-02-01' }]);
+  check('labels: project sections in titles and sentences', PROJECT_SECTION_LABEL.singular === 'Section' && PROJECT_SECTION_LABEL.plural === 'Sections'
+    && PROJECT_SECTION_LABEL.lower === 'section' && PROJECT_SECTION_LABEL.lowerPlural === 'sections');
+  check('existing permission keys describe sections', permissionLabel('initiatives.read') === 'Use section logs'
+    && permissionLabel('initiatives.manage') === 'Manage sections');
+  check('labels: health shows only while active', projectSectionStateLabel({ status: 'active', health: 'at_risk' }) === 'Active, at risk'
+    && projectSectionStateLabel({ status: 'paused', health: 'at_risk' }) === 'Paused');
+  check('a task in a trashed initiative reads as in none', taskProjectSectionId({ initiative_id: 'gone' }, new Set(['a'])) === null && taskProjectSectionId({ initiative_id: 'a' }, new Set(['a'])) === 'a');
+  const sorted = sortProjectSections([{ id: '2', sort_order: 1, created_at: '2026-01-01' }, { id: '1', sort_order: 0, created_at: '2026-02-01' }]);
   check('order: sort_order, then age', sorted.map((r) => r.id).join() === '1,2');
-  check('schema: one owner at most, dates in order', !createInitiativeSchema.safeParse({ name: 'X', owner_member_id: id(1), owner_group_id: id(2) }).success
-    && !createInitiativeSchema.safeParse({ name: 'X', start_date: '2026-05-01', target_date: '2026-04-01' }).success
-    && createInitiativeSchema.safeParse({ name: 'X', start_date: '2026-04-01', target_date: '2026-04-01' }).success);
+  check('schema: one owner at most, dates in order', !createProjectSectionSchema.safeParse({ name: 'X', owner_member_id: id(1), owner_group_id: id(2) }).success
+    && !createProjectSectionSchema.safeParse({ name: 'X', start_date: '2026-05-01', target_date: '2026-04-01' }).success
+    && createProjectSectionSchema.safeParse({ name: 'X', start_date: '2026-04-01', target_date: '2026-04-01' }).success);
   check('registry: a context scope, Trash tables (core), core tables', CONTEXT_SCOPES.includes('initiative')
     && TRASH_TABLES.includes('initiatives') && TRASH_TABLES.includes('initiative_entries') && TRASH_TABLE_MODULE.initiatives === 'core'
     && CORE_TABLES.includes('initiatives') && CORE_TABLES.includes('initiative_entries'));
-  check('webhooks: initiative events exist and are never a new endpoint\'s default', INITIATIVE_WEBHOOK_EVENT_TYPES.every((e) => (WEBHOOK_EVENT_TYPES as readonly string[]).includes(e))
-    && !INITIATIVE_WEBHOOK_EVENT_TYPES.some((e) => (WORK_WEBHOOK_EVENT_TYPES as readonly string[]).includes(e)));
+  check('webhooks: initiative events exist and are never a new endpoint\'s default', PROJECT_SECTION_WEBHOOK_EVENT_TYPES.every((e) => (WEBHOOK_EVENT_TYPES as readonly string[]).includes(e))
+    && !PROJECT_SECTION_WEBHOOK_EVENT_TYPES.some((e) => (WORK_WEBHOOK_EVENT_TYPES as readonly string[]).includes(e)));
   check('profiles: the generic profile sees every initiative tool', TOOLS.every((name) => profileSeesTool('generic', name)));
 }
 
@@ -212,10 +216,10 @@ async function seed(db: PGlite) {
     morgan: await key(morgan, ['projects.read', 'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'initiatives.read', 'initiatives.manage']),
     // Tasks in full but only reading initiatives.
     morganNoCreate: await key(morgan, ['projects.read', 'tasks.read', 'tasks.create', 'initiatives.read']),
-    // Initiatives without any task read.
+    // Sections without any task read.
     morganProjectsOnly: await key(morgan, ['projects.read', 'initiatives.read']),
     // Tasks without initiatives.
-    morganNoInitiatives: await key(morgan, ['projects.read', 'tasks.read', 'tasks.create']),
+    morganNoProjectSections: await key(morgan, ['projects.read', 'tasks.read', 'tasks.create']),
     agent: await key(agent, ['projects.read', 'tasks.read', 'tasks.create', 'tasks.manage_assigned', 'initiatives.read', 'initiatives.manage', 'project_context.read', 'project_context.manage']),
     agentNoContext: await key(agent, ['projects.read', 'tasks.read', 'tasks.create', 'initiatives.read', 'initiatives.manage']),
   };
@@ -323,7 +327,7 @@ async function main() {
     const payrollInit = (await q<{ id: string }>("INSERT INTO pm.initiatives (project_id, name) VALUES ($1, 'Payroll run') RETURNING id", [s.payroll]))[0].id;
     const v1NoScope = await v1(v1List.POST, 'POST', `/api/v1/projects/${s.launch}/initiatives`, P(), s.keys.morganNoCreate, { name: 'Copy deck' });
     check('permissions: a key without the initiatives.manage scope is refused (tasks.create on it or not)', v1NoScope.status === 403 && reason(v1NoScope) === 'missing_key_scope', v1NoScope.body);
-    const v1NoRead = await v1(v1List.GET, 'GET', `/api/v1/projects/${s.launch}/initiatives`, P(), s.keys.morganNoInitiatives);
+    const v1NoRead = await v1(v1List.GET, 'GET', `/api/v1/projects/${s.launch}/initiatives`, P(), s.keys.morganNoProjectSections);
     check('permissions: a key without initiatives.read still lists them (projects.read, as before)', v1NoRead.status === 200, v1NoRead.body);
     const mcpCreate = await runTool(s.keys.agent, s.agent, 'create_initiative', { project_id: s.launch, name: 'Launch emails', status: 'planned' });
     check('mcp: an agent with initiatives.manage creates one (create_initiative)', mcpCreate.ok === true && mcpCreate.data.name === 'Launch emails' && mcpCreate.data.created_by === s.agent, mcpCreate);
@@ -457,7 +461,7 @@ async function main() {
       && mcpList.ok === true && mcpList.data.every((e: Loose) => e.kind === 'issue') && mcpList.data.length === 1, { mcpAdd, mcpList });
     const mcpResolve = await runTool(s.keys.agent, s.agent, 'update_initiative_entry', { project_id: s.launch, initiative_id: web, entry_id: issueId, status: 'open' });
     check('mcp: update_initiative_entry reopens an issue', mcpResolve.ok === true && mcpResolve.data.status === 'open' && mcpResolve.data.resolved_at === null, mcpResolve);
-    const noTasksRead = await v1(v1Entries.GET, 'GET', `/api/v1/projects/${s.launch}/initiatives/${web}/entries`, P(web), s.keys.morganNoInitiatives);
+    const noTasksRead = await v1(v1Entries.GET, 'GET', `/api/v1/projects/${s.launch}/initiatives/${web}/entries`, P(web), s.keys.morganNoProjectSections);
     check('log: a key without initiatives.read is refused', noTasksRead.status === 403, noTasksRead.body);
 
     // ── get_initiative bounds ────────────────────────────────────────
@@ -586,7 +590,7 @@ async function oldDatabaseChecks() {
   try {
     const { createPmClient } = await import('../src/lib/supabase/pm-client');
     const { resolveMemberAccess } = await import('../src/lib/api/access');
-    const { listInitiatives, assertInitiativeInProject } = await import('../src/lib/api/initiatives');
+    const { listProjectSections, assertProjectSectionInProject } = await import('../src/lib/api/project-sections');
     const { createTaskAs } = await import('../src/lib/api/create-task');
     const { buildTaskBrief } = await import('../src/lib/api/task-brief');
     const { scopeAccess, searchScopedContext } = await import('../src/lib/api/context-scopes');
@@ -597,8 +601,8 @@ async function oldDatabaseChecks() {
     const caller = { memberId: owner, access, scopes: [...API_ENDPOINT_PERMISSIONS] as string[] };
     const pending = (error: unknown) => (error as { statusCode?: number; details?: { reason?: string } })?.statusCode === 503
       && (error as { details?: { reason?: string } }).details?.reason === 'migration_pending';
-    check('old database: listing initiatives says the update is pending (503)', await listInitiatives(client, caller, project, { offset: 0, limit: 10 }).then(() => false, pending));
-    check('old database: naming an initiative on a task says the update is pending', await assertInitiativeInProject(client, randomUUID(), project).then(() => false, pending));
+    check('old database: listing initiatives says the update is pending (503)', await listProjectSections(client, caller, project, { offset: 0, limit: 10 }).then(() => false, pending));
+    check('old database: naming an initiative on a task says the update is pending', await assertProjectSectionInProject(client, randomUUID(), project).then(() => false, pending));
     const made = await createTaskAs({ supabase: client, memberId: owner, access, canAssignOthers: true }, createTaskSchema.parse({ project_id: project, title: 'Still works' }));
     check('old database: creating a task without an initiative still works', !!made?.id, made);
     const brief = await buildTaskBrief({ supabase: client, access, scopes: caller.scopes, teamMemberId: owner }, taskId);

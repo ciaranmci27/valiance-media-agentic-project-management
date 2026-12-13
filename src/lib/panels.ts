@@ -217,7 +217,7 @@ export function setAskTaskRoute(route: AskTaskRoute, { takeOpen = false } = {}):
   return () => { if (askTaskRoute === route) askTaskRoute = null; };
 }
 
-/** Opens a task or initiative in the record peek (replacing the one open); a task goes to its page while the Ask panel shows. */
+/** Opens a task or section in the record peek (replacing the one open); a task goes to its page while the Ask panel shows. */
 export function openRecord(ref: RecordRef, { fromUrl = false }: { fromUrl?: boolean } = {}) {
   if (ref.kind === 'task' && askTaskRoute) {
     // Quietly, as above: the navigation's address change closes any peek still showing.

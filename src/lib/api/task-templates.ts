@@ -4,7 +4,7 @@ import {
   TEMPLATE_FIELD_KEY, templateDocumentSchema, templateIssue, templateIssues, templateWarnings, templatePatchSchema, templateScope,
   type PlannedTask, type RunTaskTemplateInput, type TaskTemplateRunResult, type TaskTemplateRunView, type TaskTemplateSummary,
   type TaskTemplateView, type TemplateField, type TemplateIssue, type TemplateKeyDate, type TemplateRole,
-  type TemplateDateWarning, type TemplatePastDue, type TemplateRunInitiative, type TemplateRunVia, type TemplateScope, type TemplateTask,
+  type TemplateDateWarning, type TemplatePastDue, type TemplateRunProjectSection, type TemplateRunVia, type TemplateScope, type TemplateTask,
 } from '@/lib/task-templates';
 import { toLocalDateString } from '@/lib/date-utils';
 import { moveToTrash } from '@/lib/supabase/trash';
@@ -18,7 +18,7 @@ import { subtaskRuleError } from './subtasks';
 import { sanitizeSearch } from './pagination';
 import { assertProjectWritable } from './request-gate';
 import { trashForApi } from './trash';
-import { createInitiative } from './initiatives';
+import { createProjectSection } from './project-sections';
 import { ApiError, forbidden, notFound } from './errors';
 import { readPage } from './pagination';
 
@@ -43,12 +43,12 @@ import { readPage } from './pagination';
  *   assignee's reach). A role the runner maps to someone else needs
  *   tasks.manage_all (assigning others); assignees and default role members
  *   written in the template stand, since its author chose them. It makes the
- *   run's initiative when asked (create_initiative true; off by default,
+ *   run's section when asked (create_initiative true; off by default,
  *   so existing callers see no change), saves every task through save_task (so
  *   activity, task events and task.created webhooks follow as for any task),
  *   carries dependencies into task dependencies, then records the run and
  *   its task links in one transaction. If anything fails, the tasks and the
- *   initiative go to Trash and nothing is recorded, so a retry never doubles
+ *   section go to Trash and nothing is recorded, so a retry never doubles
  *   a playbook. previewTemplateRun is the same plan, writing nothing.
  * - A draft (template-drafts.ts) plans from the template as it saw it (its
  *   snapshot) with the steps it adds and removes; approved, it is made here
@@ -615,8 +615,8 @@ export interface RunRole {
   source: 'run' | 'default' | 'none';
 }
 
-/** The initiative a run will make. */
-export interface PlannedInitiative {
+/** The section a run will make. */
+export interface PlannedProjectSection {
   name: string;
   status: 'active';
   start_date: string | null;
@@ -722,14 +722,14 @@ export interface PreparedRun {
   allowed: Set<string> | null;
   notes: string[];
   errors: TemplateIssue[];
-  initiative: (PlannedInitiative & { owner_member_id: string | null; owner_group_id: string | null; description: string }) | null;
+  initiative: (PlannedProjectSection & { owner_member_id: string | null; owner_group_id: string | null; description: string }) | null;
   /** Who it is worked out for: their time zone says what today is (past_due). */
   callerId: string;
 }
 
 /**
  * Works a run out: the project, key dates, fill-in values, roles, the
- * initiative and every task, dated and assigned. Problems with the request
+ * section and every task, dated and assigned. Problems with the request
  * are collected in errors (each with its path and fix); the caller's own
  * rights (tasks.create, reaching the project) are refused at once.
  */
@@ -867,8 +867,8 @@ export async function prepareRun(service: SupabaseClient, caller: AgentCaller, t
   // no change), named from the run, targeting the main key date.
   let initiative: PreparedRun['initiative'] = null;
   if (input.initiative && input.create_initiative !== true) {
-    errors.push(templateIssue(['initiative'], 'invalid_value', 'initiative is used only when the run makes one',
-      'Send create_initiative: true with it, or leave initiative out.'));
+    errors.push(templateIssue(['initiative'], 'invalid_value', 'Section details apply only when the run creates a section',
+      'Send create_initiative: true or omit the initiative field.'));
   }
   if (input.create_initiative === true) {
     const asks = input.initiative ?? {};
@@ -963,7 +963,7 @@ export interface TemplateRunPreview {
   values: Record<string, string>;
   tasks: (ReturnType<typeof previewTask> & { depends_on: string[]; subtasks: ReturnType<typeof previewTask>[] })[];
   dependencies: { task: string; waits_on: string }[];
-  initiative: PlannedInitiative | null;
+  initiative: PlannedProjectSection | null;
   task_count: number;
   notes: string[];
   /** Every task and subtask the plan dates before today in the caller's time zone, in plan order (a note per task on screen). */
@@ -974,7 +974,7 @@ export interface TemplateRunPreview {
 
 /**
  * A dry run: the exact dated, assigned task list, dependencies and
- * initiative a run with this input would make. Writes nothing. An agent's
+ * section a run with this input would make. Writes nothing. An agent's
  * rules (paused, approval) are checked only by the run itself.
  */
 export async function previewTemplateRun(service: SupabaseClient, caller: AgentCaller, templateId: string, input: RunTaskTemplateInput): Promise<TemplateRunPreview> {
@@ -1023,10 +1023,10 @@ export interface CreateRunOptions {
 
 /**
  * Uses a template: the one way a run is made (by hand, API, MCP, and later
- * reflow, drafts and schedules). The run's initiative first (when asked),
+ * reflow, drafts and schedules). The run's section first (when asked),
  * then every task (and subtask) through the task service (save_task), then
  * dependencies, then the run and its task links in one transaction. via says
- * where the use came from. If anything fails, the tasks and the initiative
+ * where the use came from. If anything fails, the tasks and the section
  * go to Trash and no run is recorded. A 200-task playbook is about 70 round
  * trips in a row.
  */
@@ -1063,7 +1063,7 @@ export async function createTemplateRun(
   const draftedBy = options.draft ? options.draft.draftedByName || 'an agent' : null;
   const sourceNote = `From the template "${row.name}"${draftedBy ? `, drafted by ${draftedBy}` : ''}`.slice(0, 200);
   type Saved = Awaited<ReturnType<typeof insertTask>>;
-  let initiative: TemplateRunInitiative | null = null;
+  let initiative: TemplateRunProjectSection | null = null;
   const save = (task: Omit<PlannedTask, 'subtasks'>, parent: { id: string; order: number } | null): Promise<Saved> => insertTask(
     service,
     {
@@ -1076,7 +1076,7 @@ export async function createTemplateRun(
       tags: task.tags,
       created_by: caller.memberId,
       created_note: sourceNote,
-      // A subtask takes its parent's initiative in the database.
+      // A subtask takes its parent's section in the database.
       ...(initiative && !parent ? { initiative_id: initiative.id } : {}),
       ...(parent ? { parent_task_id: parent.id, sort_order: parent.order } : {}),
     } as Parameters<typeof insertTask>[1],
@@ -1089,7 +1089,7 @@ export async function createTemplateRun(
   let created: Saved[];
   try {
     if (prepared.initiative) {
-      const made = await createInitiative(service, caller, projectId, {
+      const made = await createProjectSection(service, caller, projectId, {
         name: prepared.initiative.name,
         description: prepared.initiative.description,
         status: 'active',
@@ -1162,13 +1162,13 @@ export async function createTemplateRun(
     runId = recordedId as string;
   } catch (error) {
     // Nothing half made, and nothing a retry would double: the tasks
-    // already created (their subtasks go with them) and the initiative go to Trash.
+    // already created (their subtasks go with them) and the section go to Trash.
     await Promise.all(parents.map((parent) => moveToTrash(service, 'tasks', parent.id, caller.memberId).catch((trashError: unknown) => {
       console.error('[task-templates] could not move a partly made task to Trash', parent.id, trashError);
     })));
     if (initiative) {
       await moveToTrash(service, 'initiatives', initiative.id, caller.memberId).catch((trashError: unknown) => {
-        console.error('[task-templates] could not move a partly made initiative to Trash', initiative?.id, trashError);
+        console.error('[task-templates] could not move a partly made section to Trash', initiative?.id, trashError);
       });
     }
     throw error;
@@ -1181,13 +1181,13 @@ export async function createTemplateRun(
   ]);
   if (readError) fail(readError);
   if (options.draft && initiative) {
-    // The initiative says where it came from. A note that cannot be written never undoes a recorded run.
+    // The section says where it came from. A note that cannot be written never undoes a recorded run.
     const { error: noteError } = await service.from('initiative_entries').insert({
       initiative_id: initiative.id, project_id: projectId, kind: 'note', title: `Drafted by ${draftedBy}`.slice(0, 200),
       body: `Made from a draft of the template "${row.name}", approved by ${names.get(caller.memberId) ?? 'a person'}.`.slice(0, 5000),
       created_by: caller.memberId,
     });
-    if (noteError) console.error('[task-templates] could not note the draft on the initiative', initiative.id, noteError);
+    if (noteError) console.error('[task-templates] could not note the draft on the section', initiative.id, noteError);
   }
   return {
     run: presentRun(run as Row, new Map([[projectId, projectName]]), names),

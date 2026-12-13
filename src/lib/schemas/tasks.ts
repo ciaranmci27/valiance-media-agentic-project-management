@@ -15,7 +15,7 @@ export const createTaskSchema = z.object({
   tags: tagList.default([]),
   assignee_ids: z.array(z.string().uuid()).default([]),
   project_goal_id: z.string().uuid().nullable().optional(),
-  // The initiative it belongs to, in the same project (a subtask takes its parent's).
+  // The section it belongs to, in the same project (a subtask takes its parent's).
   initiative_id: z.string().uuid().nullable().optional(),
   task_type: taskTypeEnum.nullable().optional(),
   ai_readiness: aiReadinessEnum.nullable().optional(),
@@ -58,7 +58,7 @@ export const updateTaskSchema = z.object({
   assignee_ids: z.array(z.string().uuid()).optional(),
   project_id: z.string().uuid().optional(),
   project_goal_id: z.string().uuid().nullable().optional(),
-  // The initiative it belongs to, in its project; null takes it out. A subtask follows its parent's.
+  // The section it belongs to, in its project; null takes it out. A subtask follows its parent's.
   initiative_id: z.string().uuid().nullable().optional(),
   task_type: taskTypeEnum.nullable().optional(),
   ai_readiness: aiReadinessEnum.nullable().optional(),

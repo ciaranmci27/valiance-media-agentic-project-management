@@ -94,7 +94,7 @@ export const SETTINGS_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/groups/:id/usage', group: 'Groups', scopes: ['team.read', 'groups.manage'],
-    description: 'What a group controls ("Used for" on its page): agents it owns and that escalate to it, inboxes it handles, is the default for or decides for, initiatives it owns, assistant setups that match it, each { total, names }. For whoever reads the group. MCP: get_group_usage.',
+    description: 'What a group controls ("Used for" on its page): agents it owns and that escalate to it, inboxes it handles, is the default for or decides for, sections it owns, assistant setups that match it, each { total, names }. For whoever reads the group. MCP: get_group_usage.',
     params: [idParam('The group')],
   },
   {

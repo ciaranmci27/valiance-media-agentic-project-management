@@ -14,7 +14,7 @@ import {
   demoLeadContacts, demoActivities,
   demoPortalSettings, demoPortalUpdates, demoPortalUpdateAttachments, demoEntityFiles, demoTimeEntries,
   demoProjectGoals, demoTaskSuggestions, demoAgentActivity, demoProjectInvoices, demoReminders, demoTaskTemplates,
-  demoInitiatives, demoInitiativeTemplateRuns,
+  demoProjectSections, demoProjectSectionTemplateRuns,
 } from '@/lib/demo-data';
 import {
   fetchTasks,
@@ -1694,9 +1694,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const assigneeIds = task.assignee_ids || [];
     const optimisticId = crypto.randomUUID();
     const now = new Date().toISOString();
-    // A subtask is in its parent's initiative (the database sets it the same way).
-    const parentInitiative = task.parent_task_id ? tasks.find(t => t.id === task.parent_task_id)?.initiative_id ?? null : undefined;
-    if (parentInitiative !== undefined) task = { ...task, initiative_id: parentInitiative };
+    // A subtask is in its parent's section (the database sets it the same way).
+    const parentProjectSection = task.parent_task_id ? tasks.find(t => t.id === task.parent_task_id)?.initiative_id ?? null : undefined;
+    if (parentProjectSection !== undefined) task = { ...task, initiative_id: parentProjectSection };
     const optimistic: Task = {
       ...task,
       id: optimisticId,
@@ -1752,11 +1752,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const reorderOnly = Object.keys(updates).every(k => k === 'sort_order');
     // Mirror the DB trigger: stamp completed_at when a task enters 'done',
     // clear it when it leaves
-    // A parent's subtasks follow its initiative (the database does the same).
-    const initiativeChange = updates.initiative_id !== undefined && existingTask && !existingTask.parent_task_id
+    // A parent's subtasks follow its section (the database does the same).
+    const projectSectionChange = updates.initiative_id !== undefined && existingTask && !existingTask.parent_task_id
       ? updates.initiative_id ?? null : undefined;
     setTasks(t => t.map(task => {
-      if (initiativeChange !== undefined && task.parent_task_id === id) return { ...task, initiative_id: initiativeChange };
+      if (projectSectionChange !== undefined && task.parent_task_id === id) return { ...task, initiative_id: projectSectionChange };
       if (task.id !== id) return task;
       const now = new Date().toISOString();
       const next = { ...task, ...updates, updated_at: reorderOnly ? task.updated_at : now };
@@ -1808,7 +1808,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       return true;
     } catch {
-      setTasks(rollbackScope(prev, task => task.id === id || (initiativeChange !== undefined && task.parent_task_id === id)));
+      setTasks(rollbackScope(prev, task => task.id === id || (projectSectionChange !== undefined && task.parent_task_id === id)));
       if (!options?.silent) toast('error', 'Failed to update task');
       return false;
     }
@@ -1857,7 +1857,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const leaving = new Set(removedMemberIds);
     setTasks(t => t.map(task => {
       if (task.id !== id && task.parent_task_id !== id) return task;
-      // Its goal and initiative were the old project's (the database clears them too).
+      // Its goal and section were the old project's (the database clears them too).
       const moved = { ...task, project_id: projectId, project_goal_id: null, initiative_id: null };
       if (!leaving.size) return moved;
       return {
@@ -1947,7 +1947,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       parent_task_id: parentId,
       project_id: parent?.project_id ?? row.project_id,
       ...(moved ? { project_goal_id: parent.project_goal_id ?? null } : {}),
-      // Under a parent it takes the parent's initiative; made top-level it keeps its own.
+      // Under a parent it takes the parent's section; made top-level it keeps its own.
       ...(parent ? { initiative_id: parent.initiative_id ?? null } : {}),
       sort_order: sortOrder,
       updated_at: new Date().toISOString(),
@@ -2003,7 +2003,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       keyDates, defaultAnchor: keyDateList[0].key, values: input.values ?? {}, runnerId: teamMemberId ?? null, roleMembers,
     });
     const now = new Date().toISOString();
-    // The initiative the run makes, when asked: named from the run, targeting the main key date.
+    // The section the run makes, when asked: named from the run, targeting the main key date.
     let initiative: TaskTemplateRunResult<Task>['initiative'] = null;
     if (input.create_initiative) {
       const asks = input.initiative ?? {};
@@ -2015,9 +2015,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         name: (asks.name ?? (shown.length ? `${template.name}: ${shown.join(', ')}` : template.name)).slice(0, 120),
         description: template.description, owner_member_id: owner, owner_group_id: asks.owner_group_id ?? null,
         status: 'active' as const, health: null, start_date: Object.values(keyDates).sort()[0] ?? null, target_date: target,
-        sort_order: demoInitiatives.filter(i => i.project_id === projectId).length, created_by: teamMemberId ?? null, created_at: now, updated_at: now,
+        sort_order: demoProjectSections.filter(i => i.project_id === projectId).length, created_by: teamMemberId ?? null, created_at: now, updated_at: now,
       };
-      demoInitiatives.push(row);
+      demoProjectSections.push(row);
       initiative = {
         id: row.id, project_id: projectId, name: row.name, status: row.status, start_date: row.start_date, target_date: row.target_date,
         owner_member_id: row.owner_member_id, owner_group_id: row.owner_group_id,
@@ -2056,7 +2056,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const project = projects.find(p => p.id === projectId);
     const runId = crypto.randomUUID();
     if (initiative) {
-      demoInitiativeTemplateRuns.push({
+      demoProjectSectionTemplateRuns.push({
         initiative_id: initiative.id,
         project_id: projectId,
         tasks: links,
@@ -2094,7 +2094,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return [...result.tasks.filter(t => !known.has(t.id)), ...prev];
     });
     invalidateTables(['task_template_runs']);
-    // A run that made an initiative: the project's Initiatives tab and its page read it fresh.
+    // A run that made a section: the project's Sections tab and its page read it fresh.
     if (result.initiative) invalidateTables(['initiatives']);
     kickWorkWebhooks();
     const project = projects.find(p => p.id === result.run.project_id);

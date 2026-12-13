@@ -18,7 +18,7 @@ import { openRefRecord, refHref, RefPreview } from './RefPreview';
  *   agent's words (or, for a bare id or bare link, the record's name), in
  *   the brand ink, wrapping like words. Each carries the words as written in
  *   data-plain, so a quote of a selection over it reads them.
- * - A task or initiative link opens beside the chat (the panel stack), never
+ * - A task or section link opens beside the chat (the panel stack), never
  *   navigating away; a project or person link opens its preview, where Open
  *   project or Open profile goes there. Hover (after 300ms) or keyboard focus
  *   shows the preview; Cmd/Ctrl-click or a middle click is the browser's new tab.

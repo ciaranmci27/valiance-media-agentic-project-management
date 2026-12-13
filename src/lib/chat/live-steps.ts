@@ -80,7 +80,8 @@ export function stepWords(step: Pick<LiveStep, 'tool' | 'label'>): string {
   if (label) return sentence(label);
   const { server, name } = splitToolName(step.tool.trim());
   if (server && !OWN_SERVERS.has(server.toLowerCase())) return `Using ${words(server)}`;
-  const key = name.toLowerCase();
+  // Keep saved tool identifiers readable in the app's current vocabulary.
+  const key = name.toLowerCase().replace(/(^|_)initiative(s?)(?=_|$)/g, '$1section$2');
   if (KNOWN[key]) return KNOWN[key];
   const [verb, ...rest] = key.split('_');
   const known = VERBS[verb];

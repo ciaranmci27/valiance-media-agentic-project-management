@@ -704,7 +704,7 @@ async function finishScenario(h: Harness) {
     await q(`INSERT INTO pm.import_people (source, external_id, name, email, member_id, set_by) VALUES
       ('asana', '9003', 'Pia Picked', 'pia@elsewhere.test', $1, $3), ('asana', '9001', 'Max Member', 'member@example.com', $2, $3), ('asana', '9004', 'Nora Nobody', 'nora@elsewhere.test', NULL, $3)`,
       [members.member, zed, members.owner]);
-    await q(`INSERT INTO pm.webhook_endpoints (name, url, secret, events) VALUES ('Initiatives', 'https://hooks.example.com/i', 'whsec_test', $1)`,
+    await q(`INSERT INTO pm.webhook_endpoints (name, url, secret, events) VALUES ('Sections', 'https://hooks.example.com/i', 'whsec_test', $1)`,
       [['initiative.created', 'initiative.updated', 'initiative.deleted']]);
 
     // Run A: Platform alone (Moved lives there).
@@ -849,7 +849,7 @@ async function finishScenario(h: Harness) {
     await drain(db, service, runD.id);
     check('re-run: an initiative emptied here stays empty', (await task('7101'))?.initiative_id === null, await task('7101'));
 
-    // Initiative status counts only tasks placed in its project: a task in the section that lives in another project says nothing.
+    // ProjectSection status counts only tasks placed in its project: a task in the section that lives in another project says nothing.
     data.sections[P1].push({ gid: '85', name: 'Phase 4' }, { gid: '86', name: 'Phase 5' });
     const elsewhere = (gid: string, name: string, section: { gid: string; name: string }, completed: boolean) => base(gid, name, {
       memberships: [at(P2, 'Platform', S.build), at(P1, 'Roadmap', section)], completed, completed_at: completed ? '2026-05-06T10:00:00.000Z' : null,

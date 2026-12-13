@@ -15,7 +15,7 @@ import { shortDate } from './RunPreviewList';
 import { TemplateDraftReviewPanel } from './TemplateDraftReviewPanel';
 
 /**
- * "Needs approval" on a project's Initiatives tab: one card per template run
+ * "Needs approval" on a project's Sections tab: one card per template run
  * an agent drafted here that waits for a person (template, who drafted it and
  * when, its key dates, the steps it adds or leaves out). A card opens the
  * review panel. Nothing shows when no draft waits.

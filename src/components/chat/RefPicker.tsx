@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, CalendarClock, Layers, MessageSquarePlus, Plus, X } from 'lucide-react';
 import type { AppChatRef, AppChatRefItem, AppChatRefKind } from '@/lib/chat/app-chat';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import type { SlashAction } from '@/lib/chat/compose';
 import { ICONS } from '@/lib/icons';
 import { Avatar } from '@/components/ui/Avatar';
@@ -11,7 +12,7 @@ import { Tooltip } from '@/components/ui/Tooltip';
 
 /**
  * The composer's pickers and chips: what a message points at.
- * - RefPicker: the @ list (Tasks, Projects, Initiatives, People), recent ones
+ * - RefPicker: the @ list (Tasks, Projects, Sections, People), recent ones
  *   before typing; driven from the textarea (combobox: the focus stays in the
  *   box, Up and Down move, Enter picks, Escape closes).
  * - SlashList: the / quick actions, in the same surface.
@@ -22,7 +23,7 @@ import { Tooltip } from '@/components/ui/Tooltip';
 const KIND_WORDS: Record<AppChatRefKind, { group: string; one: string }> = {
   task: { group: 'Tasks', one: 'Task' },
   project: { group: 'Projects', one: 'Project' },
-  initiative: { group: 'Initiatives', one: 'Initiative' },
+  initiative: { group: PROJECT_SECTION_LABEL.plural, one: PROJECT_SECTION_LABEL.singular },
   person: { group: 'People', one: 'Person' },
 };
 
@@ -94,7 +95,7 @@ export function RefPicker({ listId, items, loading, query, active, full, agentNa
   if (!items.length) {
     return loading
       ? <div className="space-y-2 p-3" aria-hidden="true">{[0, 1, 2].map((i) => <div key={i} className="h-6 animate-pulse rounded bg-white/[0.05]" />)}</div>
-      : <p className="px-3 py-2.5 text-xs text-zinc-400">{query ? `Nothing called "${query}" that you can open` : 'Type to find a task, project, initiative or person'}</p>;
+      : <p className="px-3 py-2.5 text-xs text-zinc-400">{query ? `Nothing called "${query}" that you can open` : `Type to find a task, project, ${PROJECT_SECTION_LABEL.lower} or person`}</p>;
   }
   const groups: { kind: AppChatRefKind; rows: { item: AppChatRefItem; index: number }[] }[] = [];
   items.forEach((item, index) => {

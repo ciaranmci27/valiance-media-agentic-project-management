@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.130 (2026-12-12)
+
+### Changed
+
+- Initiatives are now called Sections in projects, tasks, templates, chat, permissions and agent instructions. Existing links, saved work, API fields, tools and webhooks keep working.
+
 ## 2.0.129 (2026-12-12)
 
 ### Changed

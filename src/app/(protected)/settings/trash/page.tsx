@@ -19,7 +19,7 @@ import type { TrashItem } from '@/lib/types';
 import { useAuth } from '@/lib/auth-context';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { TRASH_TABLE_MODULE, type TrashTable } from '@/lib/supabase/trash';
-import { INITIATIVE_LABEL } from '@/lib/initiatives';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 
 type Group = 'all' | 'projects' | 'tasks' | 'billing' | 'clients' | 'files' | 'team';
 
@@ -39,8 +39,8 @@ const GROUPS: { key: Group; label: string; types: string[] }[] = [
 
 const TYPES: Record<string, { label: string; icon: LucideIcon }> = {
   projects: { label: 'Project', icon: FolderKanban },
-  initiatives: { label: INITIATIVE_LABEL.singular, icon: Layers },
-  initiative_entries: { label: `${INITIATIVE_LABEL.singular} log entry`, icon: ScrollText },
+  initiatives: { label: PROJECT_SECTION_LABEL.singular, icon: Layers },
+  initiative_entries: { label: `${PROJECT_SECTION_LABEL.singular} log entry`, icon: ScrollText },
   tasks: { label: 'Task', icon: CheckSquare },
   task_comments: { label: 'Comment', icon: MessageSquare },
   task_files: { label: 'Task file', icon: FileText },

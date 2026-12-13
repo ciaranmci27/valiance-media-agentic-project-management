@@ -633,8 +633,8 @@ const SCOPE_ENTRY_WORDS: Record<ScopeRef['scope_type'], EntryWords> = {
 
 /**
  * Context beyond a project, built from the brief's own pieces: company
- * knowledge (workspace), a group's knowledge, an agent's notes, an
- * initiative's brief, or what a person's assistant remembers. The server
+ * knowledge (workspace), a group's knowledge, an agent's notes, a
+ * section's brief, or what a person's assistant remembers. The server
  * decides who reads and who edits (can_edit); a reader who cannot edit is
  * told who does. Deleting from a person's memory deletes, everything else is
  * archived. The newest pinned entries go into the context of the agents the

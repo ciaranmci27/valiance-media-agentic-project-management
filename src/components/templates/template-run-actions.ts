@@ -1,7 +1,7 @@
 import { workspaceApi, WorkspaceApiError } from '@/lib/agent-workspace';
 import { invalidateTables } from '@/lib/query-cache';
-import { INITIATIVE_TABLES, TEMPLATE_DRAFT_TABLES } from '@/lib/reads';
-import { demoInitiatives, demoInitiativeTemplateRuns, demoTaskTemplates, demoTemplateDrafts } from '@/lib/demo-data';
+import { PROJECT_SECTION_TABLES, TEMPLATE_DRAFT_TABLES } from '@/lib/reads';
+import { demoProjectSections, demoProjectSectionTemplateRuns, demoTaskTemplates, demoTemplateDrafts } from '@/lib/demo-data';
 import { localReflow, type ReflowResult, type TemplateDraftView } from '@/lib/template-ui';
 import type { Task } from '@/lib/types';
 
@@ -14,7 +14,7 @@ import type { Task } from '@/lib/types';
 
 export interface ReflowRequest {
   runId: string;
-  initiativeId: string;
+  sectionId: string;
   /** Only the key dates that change. */
   keyDates: Record<string, string>;
   includeTaskIds: string[];
@@ -33,13 +33,13 @@ export async function reflowRun(request: ReflowRequest, demo: { isDemo: boolean;
   const body = { key_dates: request.keyDates, include_task_ids: request.includeTaskIds, dry_run: request.dryRun };
   if (!demo.isDemo) {
     const result = await workspaceApi<ReflowResult>(`/api/workspace/task-templates/runs/${encodeURIComponent(request.runId)}/reflow`, { method: 'POST', body });
-    if (!request.dryRun) invalidateTables([...INITIATIVE_TABLES, 'task_template_runs', 'tasks']);
+    if (!request.dryRun) invalidateTables([...PROJECT_SECTION_TABLES, 'task_template_runs', 'tasks']);
     return result;
   }
-  const entry = demoInitiativeTemplateRuns.find((r) => r.run.run_id === request.runId);
+  const entry = demoProjectSectionTemplateRuns.find((r) => r.run.run_id === request.runId);
   const template = entry && demoTaskTemplates.find((t) => t.id === entry.run.template_id);
   if (!entry || !template) throw new Error('This run is not in the demo.');
-  const initiative = demoInitiatives.find((i) => i.id === entry.initiative_id) ?? null;
+  const initiative = demoProjectSections.find((i) => i.id === entry.initiative_id) ?? null;
   const from = Object.fromEntries(entry.run.key_dates.map((k) => [k.key, k.date]));
   const result = localReflow({
     runId: request.runId, templateId: template.id, projectId: entry.project_id,
@@ -47,7 +47,7 @@ export async function reflowRun(request: ReflowRequest, demo: { isDemo: boolean;
     items: template.items, keyDates: template.key_dates ?? [], from, input: body, links: entry.tasks, tasks: demo.tasks, today: demo.today,
   });
   if (request.dryRun) return result;
-  // Applied: the run keeps its new dates, the moved tasks their new planned date, the initiative follows.
+  // Applied: the run keeps its new dates, the moved tasks their new planned date, the section follows.
   for (const keyDate of entry.run.key_dates) keyDate.date = result.key_dates.to[keyDate.key] ?? keyDate.date;
   for (const moved of result.moved) {
     const link = entry.tasks.find((l) => l.task_id === moved.task_id);
@@ -55,7 +55,7 @@ export async function reflowRun(request: ReflowRequest, demo: { isDemo: boolean;
   }
   if (initiative && result.initiative?.follows) initiative.target_date = result.initiative.to;
   if (initiative && result.initiative?.start_follows) initiative.start_date = result.initiative.start_to;
-  invalidateTables([...INITIATIVE_TABLES, 'task_template_runs']);
+  invalidateTables([...PROJECT_SECTION_TABLES, 'task_template_runs']);
   return { ...result, dry_run: false };
 }
 
@@ -67,7 +67,7 @@ export interface DraftDecision {
 
 /** Approves or rejects a draft by deciding its approval; an optional note goes with the decision. */
 export async function decideDraft(draftId: string, decision: 'approve' | 'reject', note: string, isDemo: boolean): Promise<DraftDecision> {
-  const refresh = () => invalidateTables([...TEMPLATE_DRAFT_TABLES, ...INITIATIVE_TABLES, 'task_template_runs', 'tasks', 'team_member_notifications']);
+  const refresh = () => invalidateTables([...TEMPLATE_DRAFT_TABLES, ...PROJECT_SECTION_TABLES, 'task_template_runs', 'tasks', 'team_member_notifications']);
   if (isDemo) {
     const draft = demoTemplateDrafts.find((d) => d.id === draftId);
     if (!draft) throw new Error('This draft is not in the demo.');

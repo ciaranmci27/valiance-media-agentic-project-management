@@ -10,7 +10,7 @@ import { canAccessProject, hasPermission } from '@/lib/access-control';
 import { setReadData, useRead } from '@/lib/query-cache';
 import { scheduleOccurrencesRead, scheduleRead, schedulesRead, taskTemplateRead, taskTemplateRunsRead } from '@/lib/reads';
 import { workspaceApi, WorkspaceApiError } from '@/lib/agent-workspace';
-import { INITIATIVE_LABEL } from '@/lib/initiatives';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import { keyDatesOf, RUNNER, templateSizeLabel, TEMPLATE_VALUE_MAX, type TaskTemplateView } from '@/lib/task-templates';
 import {
   addDays, BUILT_IN_FILLS, defaultRecurrence, occurrenceLabel, recurrenceSchema, scheduleDateLabel, scheduleFills, upcomingDates,
@@ -38,7 +38,7 @@ import { taskPath } from '@/lib/task-path';
  * time zone, a start and an optional end), where (a company-wide template
  * asks for the project), who fills each role, the fill-ins it needs (the
  * date and month fill themselves), how far each later key date sits from the
- * run's date, and whether each run makes an initiative or waits while the
+ * run's date, and whether each run makes a section or waits while the
  * last one is still open. Editing one adds its status with Pause or Resume,
  * Remove (at once, Undo in place) and what its last runs did.
  */
@@ -146,7 +146,7 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
   })));
   const [values, setValues] = useState<Record<string, string>>(() => ({ ...(schedule?.values ?? {}) }));
   const [offsets, setOffsets] = useState<Record<string, number>>(() => Object.fromEntries(keyDateList.slice(1).map((k) => [k.key, schedule?.key_date_offsets[k.key] ?? 0])));
-  const [createInitiative, setCreateInitiative] = useState(schedule?.create_initiative ?? false);
+  const [createProjectSection, setCreateProjectSection] = useState(schedule?.create_initiative ?? false);
   const [skipIfOpen, setSkipIfOpen] = useState(schedule?.skip_if_open ?? true);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -169,10 +169,10 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
     roles: Object.fromEntries(roles.map((r) => [r.key, roleMap[r.key] || null])),
     values: Object.fromEntries(askFields.map((f) => [f.key, (values[f.key] ?? '').trim()]).filter(([, v]) => v)),
     key_date_offsets: Object.fromEntries(keyDateList.slice(1).map((k) => [k.key, offsets[k.key] ?? 0])),
-    create_initiative: createInitiative,
+    create_initiative: createProjectSection,
     skip_if_open: skipIfOpen,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- askFields and keyDateList follow the template
-  }), [lockedTo, projectId, recurrence, timezone, startDate, endDate, roles, roleMap, values, offsets, createInitiative, skipIfOpen, t]);
+  }), [lockedTo, projectId, recurrence, timezone, startDate, endDate, roles, roleMap, values, offsets, createProjectSection, skipIfOpen, t]);
   const bodyKey = JSON.stringify(body);
   const [baseline] = useState(bodyKey);
   const dirty = editable && !isDemoMode && !isRemoved && (!schedule || bodyKey !== baseline);
@@ -300,7 +300,7 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
         <div role="status" className="flex flex-col items-center gap-3 px-5 py-14 text-center">
           <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.05] text-zinc-400" aria-hidden="true"><Trash2 size={18} /></span>
           <p className="text-sm font-medium text-zinc-100">Schedule removed</p>
-          <p className="max-w-xs text-xs text-zinc-400">It will not run again. Tasks and {INITIATIVE_LABEL.lowerPlural} it already made stay as they are.</p>
+          <p className="max-w-xs text-xs text-zinc-400">It will not run again. Tasks and {PROJECT_SECTION_LABEL.lowerPlural} it already made stay as they are.</p>
           <div className="mt-1 flex gap-2">
             <Button variant="secondary" size="sm" icon={<Undo2 size={14} aria-hidden="true" />} onClick={() => void undo()}>Undo</Button>
             <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
@@ -504,10 +504,10 @@ function ScheduleForm({ template: t, schedule, onOpen, onClose }: {
           <Section id="schedule-each-run" title="Each run">
             <div className="space-y-4">
               <Toggle
-                checked={createInitiative}
-                onChange={setCreateInitiative}
-                label={`Create an ${INITIATIVE_LABEL.lower} for each run`}
-                description={`Its tasks go in their own ${INITIATIVE_LABEL.lower}, with a board and a log.`}
+                checked={createProjectSection}
+                onChange={setCreateProjectSection}
+                label={`Create a ${PROJECT_SECTION_LABEL.lower} for each run`}
+                description={`Its tasks go in their own ${PROJECT_SECTION_LABEL.lower}, with a board and a log.`}
               />
               <Toggle
                 checked={skipIfOpen}
@@ -540,7 +540,7 @@ function ScheduleHistory({ schedule, templateId }: { schedule: ScheduleView; tem
   const linkFor = (o: ScheduleOccurrenceView): { href: string; label: string } | null => {
     if (o.task_id) return { href: taskPath(encodeURIComponent(o.task_id)), label: 'Open task' };
     const run = o.run_id ? runById.get(o.run_id) : undefined;
-    if (run?.initiative_id) return { href: `/projects/${encodeURIComponent(run.project_id)}/initiatives/${encodeURIComponent(run.initiative_id)}`, label: `Open ${INITIATIVE_LABEL.lower}` };
+    if (run?.initiative_id) return { href: `/projects/${encodeURIComponent(run.project_id)}/initiatives/${encodeURIComponent(run.initiative_id)}`, label: `Open ${PROJECT_SECTION_LABEL.lower}` };
     if (run?.task_ids[0]) return { href: taskPath(encodeURIComponent(run.task_ids[0])), label: run.task_ids.length > 1 ? `Open first of ${run.task_ids.length}` : 'Open task' };
     return null;
   };

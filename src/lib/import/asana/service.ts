@@ -7,7 +7,7 @@ import { clearSecret, readSecret, secretStatuses, SecretError, writeSecret } fro
 import { cleanFileName, cleanMime, cleanTaskLink, storeTaskFileBytes } from '@/lib/task-files/service';
 import { AsanaClient, AsanaError, AsanaRateLimited } from './client';
 import {
-  ATTACHMENT_FIELDS, commentRow, dependencyRow, downloadable, homeProject, initiativeRows, isComment, matchPerson, PROJECT_FIELDS,
+  ATTACHMENT_FIELDS, commentRow, dependencyRow, downloadable, homeProject, projectSectionRows, isComment, matchPerson, PROJECT_FIELDS,
   PROJECT_MEMBER_FIELDS, projectRow, SECTION_FIELDS, STORY_FIELDS, TASK_FIELDS, taskRow, taskSection,
   type AsanaAttachment, type AsanaProject, type AsanaSection, type AsanaStory, type AsanaTask, type AsanaUserRef, type PersonMatch,
 } from './rows';
@@ -534,7 +534,7 @@ async function save(worker: Worker, patch: Record<string, unknown>, progressed =
 
 /**
  * Where a run is: the project (by its place in the selection) and its
- * stage (its own row and initiatives, its pages of tasks, then settling
+ * stage (its own row and sections, its pages of tasks, then settling
  * its initiatives' status), the page and the tasks done in it. sections:
  * per Asana section of this project, whether it has tasks and whether one
  * is open, gathered page by page (seeing a page twice changes nothing).
@@ -569,12 +569,12 @@ async function projectMembers(client: AsanaClient, projectGid: string): Promise<
   }
 }
 
-/** A project's initiatives (one per section that makes one), and with flags their status. */
-async function applyInitiatives(worker: Worker, projectGid: string, sections: AsanaSection[], flags: Cursor['sections'] | null) {
+/** A project's sections (one per imported Asana section), and with flags their status. */
+async function applyProjectSections(worker: Worker, projectGid: string, sections: AsanaSection[], flags: Cursor['sections'] | null) {
   try {
-    await apply(worker, 'initiative', initiativeRows(projectGid, sections, flags ?? null));
+    await apply(worker, 'initiative', projectSectionRows(projectGid, sections, flags ?? null));
   } catch (error) {
-    // A database from before initiatives were imported: the run goes on without them.
+    // A database from before sections were imported: the run goes on without them.
     if ((error as { code?: string })?.code === '22023') return;
     throw error;
   }
@@ -654,8 +654,8 @@ async function rootOf(worker: Worker, task: AsanaTask, chosen: Set<string>, seen
 }
 
 /**
- * One step: a project's own row and initiatives, (part of) one page of its
- * tasks, or settling its initiatives once its tasks are read. A page is
+ * One step: a project's own row and sections, (part of) one page of its
+ * tasks, or settling its sections once its tasks are read. A page is
  * worked task by task, each task's comments, files and dependencies
  * written as soon as they are read, and the page's position saved after
  * each batch, so a step that runs out of time stops between tasks and the
@@ -707,8 +707,8 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
         unmatchedMembers.set(person.id, { id: person.id, name: person.name, email: person.email, items: 0 });
       }
     }
-    // Its initiatives first, so its tasks can join them; their status is settled once every task is read.
-    await applyInitiatives(worker, pick.id, await projectSections(client, pick.id), null);
+    // Its sections first, so its tasks can join them; their status is settled once every task is read.
+    await applyProjectSections(worker, pick.id, await projectSections(client, pick.id), null);
     await save(worker, {
       cursor: { project: cursor.project, stage: 'tasks', offset: null, done: [], sections: {} },
       progress,
@@ -719,7 +719,7 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
   }
 
   if (cursor.stage === 'settle') {
-    await applyInitiatives(worker, pick.id, await projectSections(client, pick.id), cursor.sections ?? {});
+    await applyProjectSections(worker, pick.id, await projectSections(client, pick.id), cursor.sections ?? {});
     await save(worker, { cursor: nextProject(), progress: { ...progress, projects_done: progress.projects_done + 1 }, message: null });
     return 'more';
   }

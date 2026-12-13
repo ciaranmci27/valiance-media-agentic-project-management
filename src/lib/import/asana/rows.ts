@@ -12,7 +12,7 @@
  *   sets the status of its tasks and makes nothing else; so does a priority
  *   section (High priority...) for the priority. Unnamed sections and the
  *   due-date buckets of My Tasks make nothing. Every other section becomes
- *   an initiative in its project, in Asana's order, and its tasks join it
+ *   a section in its project, in Asana's order, and its tasks join it
  *   (subtasks follow their parent). Completed in Asana is Done here, with
  *   when; a task in a done section that Asana has not completed is Done too.
  * - A task in several chosen Asana projects is made once, in its home
@@ -37,18 +37,18 @@
  * - What is missing is added. What was deleted here stays deleted unless
  *   the run brings deleted items back on purpose.
  * - A task already here takes Asana's title, description, status (with
- *   when it was done), due date, assignee and initiative, each only while
+ *   when it was done), due date, assignee and section, each only while
  *   the app still holds what the import last wrote there
  *   (pm.import_sources.snapshot). A field changed here is the app's from
  *   then on, unless it later agrees with Asana again. An assignee is one
  *   person: a task with someone else or several people assigned here keeps
- *   them. An initiative's name, order and status follow Asana the same way.
+ *   them. A section's name, order and status follow Asana the same way.
  * - A comment already here moves to its author once they match a member
  *   (without the "From Asana" line), and takes Asana's edits, while its
  *   text is still what the import wrote. An author who matched once and
  *   is no longer on the team keeps the comment, in the form it has.
  * - Rows imported before re-runs updated anything have no snapshot: an
- *   empty assignee or initiative is filled when Asana now has one; a
+ *   empty assignee or section is filled when Asana now has one; a
  *   "From Asana: <name>" comment whose text is still exactly as imported
  *   (that line plus Asana's text) moves to the member who now matches,
  *   without the line; any other field is taken on only where the app
@@ -456,7 +456,7 @@ export type SectionKind =
 /**
  * What a section makes: nothing (unnamed, a due bucket), a status (its name
  * says where work stands; "Ready to review / In review" when any part does),
- * a priority, or else an initiative named after it (trimmed to 120).
+ * a priority, or else a section named after it (trimmed to 120).
  */
 export function classifySection(name: string | null | undefined): SectionKind {
   const raw = (name ?? '').trim();
@@ -481,12 +481,12 @@ export function taskSection(task: AsanaTask, projectGid: string | null): { gid: 
 }
 
 /**
- * The initiatives a project's sections make, in Asana's order. With
+ * The project sections imported from Asana, in Asana's order. With
  * `flags` (per section: has tasks, has an open task), each carries its
  * status: done when it has tasks and Asana has completed them all, else
  * active. Without, the rows only make the missing ones (create_only).
  */
-export function initiativeRows(projectGid: string, sections: AsanaSection[], flags: Record<string, [boolean, boolean]> | null = null) {
+export function projectSectionRows(projectGid: string, sections: AsanaSection[], flags: Record<string, [boolean, boolean]> | null = null) {
   const rows: { external_id: string; label: string; project_external_id: string; name: string; sort_order: number; status?: 'active' | 'done'; create_only?: boolean }[] = [];
   for (const section of sections) {
     const made = classifySection(section.name);
@@ -656,15 +656,15 @@ export function taskRow(task: AsanaTask, context: {
   /** The Asana project it goes into when new (its home project). */
   projectGid: string;
   /**
-   * The Asana project whose section and initiative it takes: its home
+   * The Asana project whose section it takes: its home
    * project, or for a task already here the one it lives in. Null: none
    * (a subtask, or a task living where no Asana project of its own is),
-   * and its initiative is left as it is.
+   * and its section is left as it is.
    */
   placementGid?: string | null;
   /**
    * The Asana project being read. With no placement, its section in this
-   * project still sets the status and priority (never the initiative), so a
+   * project still sets the status and priority (never the section), so a
    * task that moved to another Asana project, or became a subtask, keeps
    * the status Asana shows. Defaults to projectGid.
    */
@@ -700,7 +700,7 @@ export function taskRow(task: AsanaTask, context: {
     /** Asana's assignee, kept so a later run can tell a reassignment from a person who left the team. */
     asana_assignee: personRef(task.assignee),
   };
-  // The initiative its section makes (null: none). Left out when there is no placement: the app's stands.
+  // The project section for this Asana placement (null: none). Left out when there is no placement: the app's stands.
   return placement ? { ...row, initiative_external_id: made.kind === 'initiative' && section ? section.gid : null } : row;
 }
 

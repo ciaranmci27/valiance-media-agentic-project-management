@@ -9,10 +9,10 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
 import { useRead, warmRead } from '@/lib/query-cache';
-import { initiativeRead, projectInitiativesRead } from '@/lib/reads';
+import { projectSectionRead, projectSectionsRead } from '@/lib/reads';
 import {
-  INITIATIVE_LABEL, isOpenInitiative, progressByInitiative, sortInitiatives, type InitiativeView,
-} from '@/lib/initiatives';
+  PROJECT_SECTION_LABEL, isOpenProjectSection, progressByProjectSection, sortProjectSections, type ProjectSectionView,
+} from '@/lib/project-sections';
 import { isDateOverdue } from '@/lib/date-utils';
 import { timeAgo } from '@/lib/task-times';
 import { Avatar } from '@/components/ui/Avatar';
@@ -21,60 +21,60 @@ import { Tooltip } from '@/components/ui/Tooltip';
 import { toast } from '@/components/ui/Toast';
 import { Bone, EmptyCard, Skeleton, TabToolbar, ToolbarButton } from '@/components/projects/TabLayout';
 import { NeedsApprovalDrafts } from '@/components/templates/TemplateDraftCards';
-import { InitiativePanel } from './InitiativePanel';
-import { InitiativeProgressBar, InitiativeStatusPill, shortDay } from './InitiativeBits';
-import { clearTrashNotice, peekTrashNotice, restoreInitiative, writeError } from './initiative-actions';
+import { ProjectSectionPanel } from './ProjectSectionPanel';
+import { ProjectSectionProgressBar, ProjectSectionStatusPill, shortDay } from './ProjectSectionBits';
+import { clearTrashNotice, peekTrashNotice, restoreProjectSection, writeError } from './project-section-actions';
 import { previewText } from '@/lib/link-text';
 
-export const initiativeHref = (projectId: string, initiativeId: string) =>
-  `/projects/${encodeURIComponent(projectId)}/initiatives/${encodeURIComponent(initiativeId)}`;
+export const projectSectionHref = (projectId: string, sectionId: string) =>
+  `/projects/${encodeURIComponent(projectId)}/initiatives/${encodeURIComponent(sectionId)}`;
 
 /**
- * A project's initiatives as cards: name, description, owner, status (and
+ * A project's sections as cards: name, description, owner, status (and
  * health while active), target date, progress from the tasks on screen and
  * the log's last update. Done ones wait behind "Show done". Anyone who may
- * manage initiatives starts a new one in the side panel. Template runs an
+ * manage sections starts a new one in the side panel. Template runs an
  * agent drafted here wait above them, under "Needs approval".
  */
-export function InitiativesTab({ projectId }: { projectId: string }) {
+export function ProjectSectionsTab({ projectId }: { projectId: string }) {
   const router = useRouter();
   const { isDemoMode } = useDemo();
   const { access } = useAuth();
   const { tasks } = useApp();
   const canCreate = hasPermission(access, 'initiatives.manage');
-  const read = useRead(projectInitiativesRead(projectId, isDemoMode));
+  const read = useRead(projectSectionsRead(projectId, isDemoMode));
   const [showDone, setShowDone] = useState(false);
   const [creating, setCreating] = useState(false);
-  // An initiative just moved to Trash from its page: one line with Undo.
+  // A section just moved to Trash from its page: one line with Undo.
   const [trashed, setTrashed] = useState(() => peekTrashNotice(projectId));
   const [undoing, setUndoing] = useState(false);
   useEffect(() => { if (trashed) clearTrashNotice(trashed.id); }, [trashed]);
 
   // Progress counts the project's top-level tasks the store holds (what this person can see).
-  const progress = useMemo(() => progressByInitiative(tasks.filter((task) => task.project_id === projectId)), [tasks, projectId]);
-  const all = useMemo(() => sortInitiatives(read.data ?? []), [read.data]);
-  const open = all.filter(isOpenInitiative);
-  const done = all.filter((initiative) => !isOpenInitiative(initiative));
+  const progress = useMemo(() => progressByProjectSection(tasks.filter((task) => task.project_id === projectId)), [tasks, projectId]);
+  const all = useMemo(() => sortProjectSections(read.data ?? []), [read.data]);
+  const open = all.filter(isOpenProjectSection);
+  const done = all.filter((section) => !isOpenProjectSection(section));
   const shown = showDone ? [...open, ...done] : open;
 
   const undo = async () => {
     if (!trashed) return;
     setUndoing(true);
     try {
-      await restoreInitiative(projectId, trashed.id, isDemoMode);
+      await restoreProjectSection(projectId, trashed.id, isDemoMode);
       setTrashed(null);
     } catch (error) {
-      toast('error', writeError(error, `Couldn't restore the ${INITIATIVE_LABEL.lower}`));
+      toast('error', writeError(error, `Couldn't restore the ${PROJECT_SECTION_LABEL.lower}`));
     } finally {
       setUndoing(false);
     }
   };
 
   const panel = creating && (
-    <InitiativePanel
+    <ProjectSectionPanel
       projectId={projectId}
       onClose={() => setCreating(false)}
-      onSaved={(id) => router.push(initiativeHref(projectId, id))}
+      onSaved={(id) => router.push(projectSectionHref(projectId, id))}
     />
   );
 
@@ -97,7 +97,7 @@ export function InitiativesTab({ projectId }: { projectId: string }) {
       <>
         {/* Only the tab's view switch, when there is one, so it is already in its place. */}
         <TabToolbar />
-        <Skeleton label={`Loading ${INITIATIVE_LABEL.lowerPlural}`} className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
+        <Skeleton label={`Loading ${PROJECT_SECTION_LABEL.lowerPlural}`} className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map((i) => (
             <div key={i} className="glass-card rounded-xl p-5 space-y-3">
               <Bone className="h-4 w-2/3" />
@@ -115,7 +115,7 @@ export function InitiativesTab({ projectId }: { projectId: string }) {
     return (
       <EmptyCard
         icon={<Layers />}
-        title={`Couldn't load ${INITIATIVE_LABEL.lowerPlural}`}
+        title={`Couldn't load ${PROJECT_SECTION_LABEL.lowerPlural}`}
         description="Check your connection and try again."
         action={<Button size="sm" variant="secondary" icon={<RefreshCw size={14} aria-hidden="true" />} onClick={read.reload}>Try again</Button>}
       />
@@ -129,11 +129,11 @@ export function InitiativesTab({ projectId }: { projectId: string }) {
         <NeedsApprovalDrafts projectId={projectId} />
         <EmptyCard
           icon={<Layers />}
-          title={`No ${INITIATIVE_LABEL.lowerPlural} yet`}
-          description={`An ${INITIATIVE_LABEL.lower} is a body of work inside this project, with an owner, its own board of tasks and a log of updates and decisions.`}
+          title={`No ${PROJECT_SECTION_LABEL.lowerPlural} yet`}
+          description={`A ${PROJECT_SECTION_LABEL.lower} is a body of work inside this project, with an owner, its own board of tasks and a log of updates and decisions.`}
           action={canCreate ? (
             <Button size="sm" icon={<Plus size={14} aria-hidden="true" />} onClick={() => setCreating(true)}>
-              New {INITIATIVE_LABEL.lower}
+              New {PROJECT_SECTION_LABEL.lower}
             </Button>
           ) : undefined}
         />
@@ -161,7 +161,7 @@ export function InitiativesTab({ projectId }: { projectId: string }) {
           />
         )}
         primary={canCreate && (
-          <ToolbarButton icon={<Plus />} label={`New ${INITIATIVE_LABEL.lower}`} onClick={() => setCreating(true)} />
+          <ToolbarButton icon={<Plus />} label={`New ${PROJECT_SECTION_LABEL.lower}`} onClick={() => setCreating(true)} />
         )}
       />
 
@@ -172,21 +172,21 @@ export function InitiativesTab({ projectId }: { projectId: string }) {
       {shown.length === 0 ? (
         <EmptyCard
           icon={<Layers />}
-          title={`Every ${INITIATIVE_LABEL.lower} is done`}
-          description={`Show done to see them, or start a new ${INITIATIVE_LABEL.lower}.`}
+          title={`Every ${PROJECT_SECTION_LABEL.lower} is done`}
+          description={`Show done to see them, or start a new ${PROJECT_SECTION_LABEL.lower}.`}
         />
       ) : (
         // Never more columns than cards, so one or two never sit in a third of the row (DESIGN.md Rule 19).
         <ul
           className={`grid gap-6 ${shown.length === 1 ? '' : shown.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'}`}
-          aria-label={INITIATIVE_LABEL.plural}
+          aria-label={PROJECT_SECTION_LABEL.plural}
         >
-          {shown.map((initiative) => (
-            <li key={initiative.id} className="min-w-0">
-              <InitiativeCard
-                initiative={initiative}
-                progress={progress.get(initiative.id) ?? { done: 0, total: 0 }}
-                onWarm={() => void warmRead(initiativeRead(projectId, initiative.id, isDemoMode))}
+          {shown.map((section) => (
+            <li key={section.id} className="min-w-0">
+              <ProjectSectionCard
+                section={section}
+                progress={progress.get(section.id) ?? { done: 0, total: 0 }}
+                onWarm={() => void warmRead(projectSectionRead(projectId, section.id, isDemoMode))}
               />
             </li>
           ))}
@@ -198,58 +198,58 @@ export function InitiativesTab({ projectId }: { projectId: string }) {
   );
 }
 
-function InitiativeCard({ initiative, progress, onWarm }: {
-  initiative: InitiativeView;
+function ProjectSectionCard({ section, progress, onWarm }: {
+  section: ProjectSectionView;
   progress: { done: number; total: number };
   onWarm: () => void;
 }) {
   const { team } = useApp();
-  const ownerMember = initiative.owner?.kind === 'member' ? team.find((member) => member.id === initiative.owner?.id) : undefined;
-  const isDone = initiative.status === 'done';
-  const overdue = !!initiative.target_date && !isDone && isDateOverdue(initiative.target_date);
-  const openIssues = initiative.open_issue_count ?? 0;
+  const ownerMember = section.owner?.kind === 'member' ? team.find((member) => member.id === section.owner?.id) : undefined;
+  const isDone = section.status === 'done';
+  const overdue = !!section.target_date && !isDone && isDateOverdue(section.target_date);
+  const openIssues = section.open_issue_count ?? 0;
 
   return (
     <Link
-      href={initiativeHref(initiative.project_id, initiative.id)}
+      href={projectSectionHref(section.project_id, section.id)}
       onMouseEnter={onWarm}
       onFocus={onWarm}
       className="group flex h-full flex-col rounded-xl p-4 lg:p-5 glass-card-interactive focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
     >
       <div className="flex items-start justify-between gap-3">
         <h3 className="min-w-0 text-sm lg:text-base font-semibold leading-snug text-white transition-colors group-hover:text-brand-300 line-clamp-2 break-words">
-          {initiative.name}
+          {section.name}
         </h3>
-        <InitiativeStatusPill initiative={initiative} />
+        <ProjectSectionStatusPill section={section} />
       </div>
 
       <p className="mt-1.5 text-xs lg:text-sm leading-relaxed text-zinc-400 line-clamp-2 break-words">
-        {previewText(initiative.description) || <span className="text-zinc-500">No description</span>}
+        {previewText(section.description) || <span className="text-zinc-500">No description</span>}
       </p>
 
-      <InitiativeProgressBar progress={progress} done={isDone} className="mt-4" />
+      <ProjectSectionProgressBar progress={progress} done={isDone} className="mt-4" />
 
       <div className="mt-auto pt-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/[0.06] pt-3 text-xs text-zinc-400">
           <span className="flex min-w-0 max-w-full items-center gap-1.5">
-            {initiative.owner ? (
+            {section.owner ? (
               <>
-                {initiative.owner.kind === 'member'
-                  ? <Avatar name={initiative.owner.name} src={ownerMember?.avatar || undefined} size="xs" />
+                {section.owner.kind === 'member'
+                  ? <Avatar name={section.owner.name} src={ownerMember?.avatar || undefined} size="xs" />
                   : <Users size={14} aria-hidden="true" />}
                 <span className="sr-only">Owner: </span>
-                <span className="truncate text-zinc-300">{initiative.owner.name}</span>
+                <span className="truncate text-zinc-300">{section.owner.name}</span>
               </>
             ) : (
               <span className="text-zinc-500">No owner</span>
             )}
           </span>
-          {initiative.target_date && (
+          {section.target_date && (
             <Tooltip content={overdue ? 'Past its target date' : 'Target date'}>
               <span className={`flex items-center gap-1 whitespace-nowrap ${overdue ? 'text-red-300' : ''}`}>
                 <Calendar size={14} aria-hidden="true" />
                 <span className="sr-only">Target date: </span>
-                {shortDay(initiative.target_date)}
+                {shortDay(section.target_date)}
               </span>
             </Tooltip>
           )}
@@ -259,11 +259,11 @@ function InitiativeCard({ initiative, progress, onWarm }: {
               {openIssues} open {openIssues === 1 ? 'issue' : 'issues'}
             </span>
           )}
-          {initiative.last_entry_at && (
+          {section.last_entry_at && (
             <span className="ml-auto flex items-center gap-1 whitespace-nowrap">
               <History size={14} aria-hidden="true" />
               <span className="sr-only">Last update </span>
-              <time dateTime={initiative.last_entry_at}>{timeAgo(initiative.last_entry_at)}</time>
+              <time dateTime={section.last_entry_at}>{timeAgo(section.last_entry_at)}</time>
             </span>
           )}
         </div>

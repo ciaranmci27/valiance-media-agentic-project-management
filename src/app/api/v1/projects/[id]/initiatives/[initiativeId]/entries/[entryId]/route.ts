@@ -1,8 +1,8 @@
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { logAudit } from '@/lib/api/audit';
-import { trashEntry, updateEntry } from '@/lib/api/initiatives';
-import { updateInitiativeEntrySchema, type UpdateInitiativeEntryInput } from '@/lib/initiatives';
+import { trashEntry, updateEntry } from '@/lib/api/project-sections';
+import { updateProjectSectionEntrySchema, type UpdateProjectSectionEntryInput } from '@/lib/project-sections';
 
 type Params = { id: string; initiativeId: string; entryId: string };
 
@@ -12,11 +12,11 @@ type Params = { id: string; initiativeId: string; entryId: string };
  *
  * Permission: initiatives.read; never a guest.
  */
-export const PATCH = withApi<UpdateInitiativeEntryInput, Params>(async ({ supabase, params, body, teamMemberId, access, scopes, apiKeyId }) => {
+export const PATCH = withApi<UpdateProjectSectionEntryInput, Params>(async ({ supabase, params, body, teamMemberId, access, scopes, apiKeyId }) => {
   const { before, entry } = await updateEntry(supabase, { memberId: teamMemberId, access, scopes }, params.id, params.initiativeId, params.entryId, body);
   logAudit(supabase, { method: 'PATCH', endpoint: `/api/v1/projects/${params.id}/initiatives/${params.initiativeId}/entries/${params.entryId}`, entityType: 'initiative_entry', entityId: params.entryId, apiKeyId, teamMemberId, requestBody: body, beforeSnapshot: before, afterSnapshot: entry, statusCode: 200 });
   return success(entry);
-}, { schema: updateInitiativeEntrySchema, permission: 'initiatives.read' });
+}, { schema: updateProjectSectionEntrySchema, permission: 'initiatives.read' });
 
 /**
  * Moves a log entry to Trash: its author's, or whoever manages projects.

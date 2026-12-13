@@ -20,7 +20,7 @@ import { EmptyCard, SubNav, TabViewSwitchProvider } from '@/components/projects/
 import { ProjectTaskViews } from '@/components/projects/ProjectTaskViews';
 import { useBoardScope } from '@/components/projects/useBoardScope';
 import { BOARD_SCOPE_PARAM } from '@/lib/board-default';
-import { InitiativesTab } from '@/components/initiatives/InitiativesTab';
+import { ProjectSectionsTab } from '@/components/project-sections/ProjectSectionsTab';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { FileAttachments } from '@/components/ui/FileAttachments';
 import { Button } from '@/components/ui/Button';
@@ -33,7 +33,7 @@ import { useDemo } from '@/lib/demo-context';
 import { useRead, warmRead, warmReads } from '@/lib/query-cache';
 import {
   agentTemplatesRead, encryptionStatusRead, inboxLandingRead, projectAgentsRead, projectBillingRunsRead, projectBriefRead, projectForecastRead,
-  projectInitiativesRead, projectPaymentsRead, projectsModeRead, useBillingToday,
+  projectSectionsRead, projectPaymentsRead, projectsModeRead, useBillingToday,
 } from '@/lib/reads';
 import { isRunning } from '@/lib/time-entry-utils';
 import { hasPermission, canOpenInbox } from '@/lib/access-control';
@@ -99,7 +99,7 @@ export default function ProjectDetailPage() {
 
   // Warms what a view reads when the pointer rests on its tab or its switch.
   const viewWarm: Partial<Record<ProjectView, () => void>> = {
-    initiatives: () => void warmRead(projectInitiativesRead(projectId, isDemoMode)),
+    initiatives: () => void warmRead(projectSectionsRead(projectId, isDemoMode)),
     agents: isDemoMode ? undefined : () => warmReads([projectAgentsRead(projectId), agentTemplatesRead(isDemoMode)]),
     brief: isDemoMode ? undefined : () => void warmRead(projectBriefRead(projectId)),
     communication: canReadInbox ? () => void warmRead(inboxLandingRead(projectId, isDemoMode)) : undefined,
@@ -261,7 +261,7 @@ export default function ProjectDetailPage() {
       case 'tasks':
         return <ProjectTaskViews projectId={projectId} mineNote onOpenTask={setViewingTaskId} onDeleteTask={handleDeleteTask} />;
       case 'initiatives':
-        return <InitiativesTab projectId={projectId} />;
+        return <ProjectSectionsTab projectId={projectId} />;
       case 'time':
         return timeTrackingOn ? (
           <TimeTrackingPanel projectId={projectId} projectColor={project.color} />

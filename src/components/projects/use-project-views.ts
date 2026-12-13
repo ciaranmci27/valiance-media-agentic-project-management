@@ -3,7 +3,7 @@
 import { useAuth } from '@/lib/auth-context';
 import { canOpenInbox, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useCustomProjectTabs } from '@/lib/extensions/hooks';
-import { INITIATIVE_LABEL } from '@/lib/initiatives';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import { projectTabLayout, type ProjectCoreView, type ProjectTabLayoutTab, type ProjectView } from '@/lib/project-tabs';
 import type { Project } from '@/lib/types';
 
@@ -11,7 +11,7 @@ import type { Project } from '@/lib/types';
 export const PROJECT_VIEW_LABELS: Record<ProjectCoreView, string> = {
   overview: 'Overview',
   tasks: 'Tasks',
-  initiatives: INITIATIVE_LABEL.plural,
+  initiatives: PROJECT_SECTION_LABEL.plural,
   communication: 'Communication',
   time: 'Time',
   files: 'Files',

@@ -29,7 +29,7 @@ interface TabToolbarProps {
 }
 
 /**
- * A tab's switch between its views (a project's Tasks | Initiatives), handed
+ * A tab's switch between its views (a project's Tasks | Sections), handed
  * to the view inside it. The view's TabToolbar puts it first on its row, so
  * the tab's switch and the view's own control (Board | List | Calendar) share
  * one row instead of stacking. A view with no toolbar leaves it to the page,
@@ -51,12 +51,13 @@ export const TabViewSwitchProvider = TabViewSwitchContext.Provider;
 export function TabToolbar({ search, filters, extra, actions, primary }: TabToolbarProps) {
   const phone = useMedia(PHONE_QUERY);
   const viewSwitch = useContext(TabViewSwitchContext);
+  const compact = viewSwitch && !search && !filters;
   if (!viewSwitch && !search && !filters && !extra && !actions && !primary) return null;
   return (
     <div className="flex flex-wrap items-center gap-2 mb-3 sm:gap-3 sm:mb-5">
       {viewSwitch && (
-        // First on the row from sm up; on phones a row of its own above the search.
-        <div data-tab-view-switch="" className="order-first w-full max-w-full overflow-x-auto scrollbar-none sm:order-none sm:w-auto">
+        // A count and the actions can share the switch's row when there is no search or filter.
+        <div data-tab-view-switch="" className={`order-first max-w-full overflow-x-auto scrollbar-none sm:order-none sm:w-auto ${compact ? '' : 'w-full'}`}>
           {viewSwitch}
         </div>
       )}
@@ -74,7 +75,7 @@ export function TabToolbar({ search, filters, extra, actions, primary }: TabTool
       )}
       {(filters || extra) && (
         // empty:hidden: an `extra` that renders nothing must not leave a blank row on phones.
-        <div className={`flex flex-wrap items-center gap-2 min-w-0 empty:hidden sm:contents ${search ? 'order-3 w-full' : 'order-1 flex-1'}`}>
+        <div className={`flex flex-wrap items-center gap-2 min-w-0 empty:hidden sm:contents ${search ? 'order-3 w-full' : compact ? 'order-1' : 'order-1 flex-1'}`}>
           {filters && <div className="max-w-full overflow-x-auto scrollbar-none">{filters}</div>}
           {extra}
         </div>

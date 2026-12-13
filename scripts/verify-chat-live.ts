@@ -238,7 +238,10 @@ const step = (id: string, tool: string, status: LiveStep['status'], extra: Parti
   check('a known tool', stepWords({ tool: 'web_search' }) === 'Searching the web');
   check('list reads as looking through', stepWords({ tool: 'mcp__pm__list_tasks' }) === 'Looking through tasks', stepWords({ tool: 'mcp__pm__list_tasks' }));
   check('get reads as reading a thing', stepWords({ tool: 'get_task' }) === 'Reading a task');
-  check('an before a vowel', stepWords({ tool: 'create_initiative' }) === 'Creating an initiative');
+  check('an before a vowel', stepWords({ tool: 'create_issue' }) === 'Creating an issue');
+  check('legacy tool names use section labels', stepWords({ tool: 'create_initiative' }) === 'Creating a section'
+    && stepWords({ tool: 'mcp__pm__list_initiatives' }) === 'Looking through sections'
+    && stepWords({ tool: 'add_initiative_entry' }) === 'Adding a section entry');
   check('"my" is left out', stepWords({ tool: 'get_my_status' }) === 'Reading a status', stepWords({ tool: 'get_my_status' }));
   check('short words keep their case', stepWords({ tool: 'get_ai_budget_usage' }) === 'Reading an AI budget usage', stepWords({ tool: 'get_ai_budget_usage' }));
   check('an unknown tool: Using its words', stepWords({ tool: 'mcp__pm__reconcile_ledgers' }) === 'Using reconcile ledgers', stepWords({ tool: 'mcp__pm__reconcile_ledgers' }));

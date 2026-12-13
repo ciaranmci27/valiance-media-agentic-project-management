@@ -7,7 +7,7 @@ import { focusPanelRegion, panelFocusTarget, usePanel } from '@/components/ui/pa
 import type { PanelKind } from '@/lib/panels';
 
 /**
- * The side panel a record opens in (a task, an initiative, a new task's
+ * The side panel a record opens in (a task, a section, a new task's
  * draft, the Ask chat): the panel sliding in from the right with its header,
  * a scrolling body and an optional footer. It joins the panel stack
  * (`@/components/ui/panel-stack`), which owns the backdrop, the scroll lock,
@@ -17,7 +17,7 @@ import type { PanelKind } from '@/lib/panels';
  * is marked defaultPrevented and left alone. `after` renders beside the
  * panel, for dialogs that belong to it.
  *
- * `kind`: 'record' (the default: a task, initiative or other record),
+ * `kind`: 'record' (the default: a task, section or other record),
  * 'chat' (the Ask panel) or 'form'. `name` is what a back control on the
  * panel above calls this one ("Chat with Atlas"); left out, its heading.
  *

@@ -489,9 +489,9 @@ export const CRM_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'delete_initiative',
-    lead: 'Move an initiative to Trash.',
-    progressLabel: 'Deleting an initiative',
-    detail: `projects.manage, or initiatives.manage for whoever made it. Its tasks stay and read as having no initiative until it comes back. ${TO_TRASH}`,
+    lead: 'Move a section to Trash.',
+    progressLabel: 'Deleting a section',
+    detail: `projects.manage, or initiatives.manage for whoever made it. Its tasks stay and read as having no section until it comes back. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), initiative_id: id('initiative_id') }).strict(),
     permission: ['projects.manage', 'initiatives.manage'],
     method: 'DELETE',
@@ -500,8 +500,8 @@ export const CRM_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'delete_initiative_entry',
-    lead: "Move an initiative's log entry to Trash.",
-    progressLabel: 'Deleting an initiative entry',
+    lead: "Move a section's log entry to Trash.",
+    progressLabel: 'Deleting a section entry',
     detail: `Needs initiatives.read: its author's, or any with projects.manage; never a guest. ${TO_TRASH}`,
     input: z.object({ project_id: id('project_id'), initiative_id: id('initiative_id'), entry_id: id('entry_id') }).strict(),
     permission: 'initiatives.read',

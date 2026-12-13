@@ -12,7 +12,7 @@
  *
  * On the full schema behind the real v1 routes and MCP server (the parity
  * harness):
- * - Initiatives: a projects-only key keeps the list and gets 403 on the log;
+ * - Sections: a projects-only key keeps the list and gets 403 on the log;
  *   initiatives.read reads and writes the log; creating needs
  *   initiatives.manage; projects.manage still moves one to Trash; a task
  *   brief shows its initiative to any key that reads the task, as before;

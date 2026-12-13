@@ -10,7 +10,7 @@ import { useRead } from '@/lib/query-cache';
 import { allGroupsRead, taskTemplateRead, taskTemplateRunsRead, useBillingToday } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { canAccessProject, hasPermission } from '@/lib/access-control';
-import { INITIATIVE_LABEL } from '@/lib/initiatives';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import {
   isCalendarDate, keyDateOrderWarnings, keyDatesOf, mainKeyDate, missingValues, RUNNER, templateSizeLabel, type RunTaskTemplateInput, type TaskTemplateRunResult,
   type TaskTemplateView,
@@ -39,8 +39,8 @@ const stepOfPath = (path: string): StepKey => (path.startsWith('roles') ? 'roles
  * (and the project, when the template does not say), who fills each role
  * (required ones before Next), its fill-in fields, then the exact dated and
  * assigned task list the run will make, with what each task waits on and the
- * initiative it creates (on by default, its name and owner editable). Create
- * makes it all at once; with an initiative, its page opens.
+ * section it creates (on by default, its name and owner editable). Create
+ * makes it all at once; with a section, its page opens.
  */
 export function UseTemplatePanel({ templateId, projectId: presetProject, onClose, onDone }: {
   templateId: string;
@@ -122,8 +122,8 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
     });
   }, [projectId, runs.data, roles, team]);
 
-  const [createInitiative, setCreateInitiative] = useState(true);
-  const [initiativeName, setInitiativeName] = useState<string | null>(null);
+  const [createProjectSection, setCreateProjectSection] = useState(true);
+  const [projectSectionName, setProjectSectionName] = useState<string | null>(null);
   const [owner, setOwner] = useState('');
   const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -155,15 +155,15 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
     }
     const ownerInput = owner.startsWith('role:') ? { owner_role: owner.slice(5) } : owner.startsWith('m:') ? { owner_member_id: owner.slice(2) }
       : owner.startsWith('g:') ? { owner_group_id: owner.slice(2) } : {};
-    const name = initiativeName?.trim();
+    const name = projectSectionName?.trim();
     return {
       ...(lockedTo || !projectId ? {} : { project_id: projectId }),
       key_dates: Object.fromEntries(Object.entries(dates).filter(([, value]) => value)),
       ...(Object.keys(roleInput).length ? { roles: roleInput } : {}),
       values,
-      ...(createInitiative ? { create_initiative: true, ...(name || Object.keys(ownerInput).length ? { initiative: { ...(name ? { name } : {}), ...ownerInput } } : {}) } : {}),
+      ...(createProjectSection ? { create_initiative: true, ...(name || Object.keys(ownerInput).length ? { initiative: { ...(name ? { name } : {}), ...ownerInput } } : {}) } : {}),
     };
-  }, [roles, roleMap, teamMemberId, owner, initiativeName, lockedTo, projectId, dates, values, createInitiative]);
+  }, [roles, roleMap, teamMemberId, owner, projectSectionName, lockedTo, projectId, dates, values, createProjectSection]);
 
   // Each step's own check before Next.
   const dateProblems: Record<string, string> = {};
@@ -237,7 +237,7 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
 
   const count = shownPreview?.tasks.reduce((sum, task) => sum + 1 + task.subtasks.length, 0) ?? t.task_count;
   const nextLabel = current !== 'preview' ? 'Next'
-    : createInitiative ? `Create ${INITIATIVE_LABEL.lower} and ${count} ${count === 1 ? 'task' : 'tasks'}`
+    : createProjectSection ? `Create ${PROJECT_SECTION_LABEL.lower} and ${count} ${count === 1 ? 'task' : 'tasks'}`
       : `Create ${count} ${count === 1 ? 'task' : 'tasks'}`;
   const dateLabel = (key: string) => keyDateList.find((k) => k.key === key)?.label ?? key;
 
@@ -294,7 +294,7 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
               <DateInput
                 key={keyDate.key}
                 label={keyDate.label}
-                description={keyDate.key === mainKey && keyDateList.length > 1 ? `The main date: the ${INITIATIVE_LABEL.lower} targets it.` : undefined}
+                description={keyDate.key === mainKey && keyDateList.length > 1 ? `The main date: the ${PROJECT_SECTION_LABEL.lower} targets it.` : undefined}
                 value={dates[keyDate.key] ?? ''}
                 onChange={(value) => setDates((d) => ({ ...d, [keyDate.key]: value }))}
                 error={showErrors ? dateProblems[keyDate.key] : undefined}
@@ -396,19 +396,19 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
                   </div>
                 )}
 
-                {/* The initiative the run makes. */}
+                {/* The section the run makes. */}
                 <div className="rounded-lg bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
                   <Toggle
-                    checked={createInitiative}
-                    onChange={setCreateInitiative}
-                    label={`Creates an ${INITIATIVE_LABEL.lower}`}
-                    description={createInitiative
-                      ? `Its tasks go in one ${INITIATIVE_LABEL.lower} with its own board and log${shownPreview.initiative?.target_date ? `, targeting ${shortDate(shownPreview.initiative.target_date)} (${dateLabel(shownPreview.main_key_date)})` : ''}.`
+                    checked={createProjectSection}
+                    onChange={setCreateProjectSection}
+                    label={`Creates a ${PROJECT_SECTION_LABEL.lower}`}
+                    description={createProjectSection
+                      ? `Its tasks go in one ${PROJECT_SECTION_LABEL.lower} with its own board and log${shownPreview.initiative?.target_date ? `, targeting ${shortDate(shownPreview.initiative.target_date)} (${dateLabel(shownPreview.main_key_date)})` : ''}.`
                       : 'The tasks go straight into the project.'}
                   />
-                  {createInitiative && (
+                  {createProjectSection && (
                     <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                      <TextInput size="sm" label="Name" value={initiativeName ?? shownPreview.initiative?.name ?? ''} onChange={setInitiativeName} maxLength={120} />
+                      <TextInput size="sm" label="Name" value={projectSectionName ?? shownPreview.initiative?.name ?? ''} onChange={setProjectSectionName} maxLength={120} />
                       <Select
                         size="sm"
                         label="Owner"
@@ -437,7 +437,7 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
                 <PastDueNotes items={shownPreview.past_due ?? []} />
 
                 <RunPreviewList tasks={shownPreview.tasks} roles={shownPreview.roles} pastDue={shownPreview.past_due ?? []} dimmed={!fresh} />
-                {createInitiative && (
+                {createProjectSection && (
                   <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
                     <Layers size={12} aria-hidden="true" />Its page opens once it is created.
                   </p>

@@ -3,7 +3,7 @@ import { routeTool, type PmTool } from '../core';
 import { id } from './shared';
 
 const asanaId = (what: string) => z.string().trim().regex(/^\d{1,40}$/, `${what} is an Asana id (digits)`);
-const NEVER = 'One way, and the app always wins: it adds what is missing and updates tasks (title, description, status, due date, assignee, initiative), comments (author once matched, text) and initiatives made from Asana sections (name, order, status) already here, each field only while it still holds what the import wrote, never one changed here. Sections become initiatives unless their name is a status or priority; people match by the pick made for them, else by email. Nothing is removed, and anything imported and then deleted here stays deleted.';
+const NEVER = 'One way, and the app always wins: it adds what is missing and updates tasks (title, description, status, due date, assignee, section), comments (author once matched, text) and sections made from Asana sections (name, order, status) already here, each field only while it still holds what the import wrote, never one changed here. Asana sections become sections unless their name is a status or priority; people match by the pick made for them, else by email. Nothing is removed, and anything imported and then deleted here stays deleted.';
 
 /**
  * Import from Asana (Settings > Data): the same routes and permission

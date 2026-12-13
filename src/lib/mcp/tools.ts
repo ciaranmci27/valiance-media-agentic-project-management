@@ -12,7 +12,7 @@ import { planSchema } from '@/lib/communications/plan-schemas';
 import { AGENT_MESSAGE_STATUSES, triageSchema } from '@/lib/communications/schemas';
 import { MAIL_TOPICS, RULE_ACTIONS } from '@/lib/communications/sorting';
 import {
-  runInitiativeSchema, TEMPLATE_DRAFT_EXTRA_MAX, TEMPLATE_DRAFT_NOTE_MAX, TEMPLATE_DRAFT_STATUSES, TEMPLATE_SCOPES, templateDocumentSchema, templatePatchSchema,
+  runProjectSectionSchema, TEMPLATE_DRAFT_EXTRA_MAX, TEMPLATE_DRAFT_NOTE_MAX, TEMPLATE_DRAFT_STATUSES, TEMPLATE_SCOPES, templateDocumentSchema, templatePatchSchema,
   templateTaskSchema,
 } from '@/lib/task-templates';
 import {
@@ -111,9 +111,9 @@ const WEBHOOK_EVENT = z.enum(WEBHOOK_EVENT_TYPES);
 // generic, an install's profile or an Owner's own (list_agent_profiles); the route checks it exists.
 const AGENT_PROFILE = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'A profile value is lowercase letters, numbers and dashes').describe('generic, or a value list_agent_profiles names');
 const CONTEXT_SCOPE = z.enum(['workspace', 'group', 'project', 'agent', 'member', 'initiative']);
-const INITIATIVE_STATUS = z.enum(['planned', 'active', 'paused', 'done']);
-const INITIATIVE_HEALTH = z.enum(['on_track', 'at_risk', 'blocked']);
-const INITIATIVE_ENTRY_KIND = z.enum(['update', 'decision', 'issue', 'note']);
+const PROJECT_SECTION_STATUS = z.enum(['planned', 'active', 'paused', 'done']);
+const PROJECT_SECTION_HEALTH = z.enum(['on_track', 'at_risk', 'blocked']);
+const PROJECT_SECTION_ENTRY_KIND = z.enum(['update', 'decision', 'issue', 'note']);
 /** What run_task_template and preview_task_template_run take (besides template_id). */
 const runFields = {
   project_id: id('project_id').optional(),
@@ -122,8 +122,8 @@ const runFields = {
   key_dates: z.record(z.string(), date).optional().describe('A date for each key date, by key: { "launch": "2027-03-01" }'),
   roles: z.record(z.string(), z.union([z.literal('runner'), z.uuid('A role maps to a member id'), z.null()])).optional()
     .describe('One member per role, by role key: a member id (a person or an agent), "runner" (you) or null'),
-  create_initiative: z.boolean().optional().describe('Default false. true: make an initiative for the run, its tasks inside it'),
-  initiative: runInitiativeSchema.optional().describe('With create_initiative true: its name, and one owner (owner_role, owner_member_id or owner_group_id; default you)'),
+  create_initiative: z.boolean().optional().describe('Default false. true: make a section for the run, its tasks inside it'),
+  initiative: runProjectSectionSchema.optional().describe('With create_initiative true: its name, and one owner (owner_role, owner_member_id or owner_group_id; default you)'),
 };
 const atLeastOne = (fields: string[]) => (value: Record<string, unknown>) =>
   fields.some((field) => value[field] !== undefined);
@@ -443,7 +443,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'search_context',
     lead: 'Search context at every level by words.',
     progressLabel: 'Searching context',
-    detail: 'Full text across every scope you read at once: company knowledge (workspace), your groups, the projects you reach and their initiatives\' briefs (initiative), your own notes (agent) and, for a personal agent whose person allows it, their memory (member). Best match first: words, "a phrase", -word to leave out. Each entry has scope_type, scope_id, its section, pinned and rank. scope_types narrows it. Pinned entries are already in get_task_brief and pm_guide; search finds the rest. limit 1 to 50 (default 20).',
+    detail: 'Full text across every scope you read at once: company knowledge (workspace), your groups, the projects you reach and their sections\' briefs (initiative), your own notes (agent) and, for a personal agent whose person allows it, their memory (member). Best match first: words, "a phrase", -word to leave out. Each entry has scope_type, scope_id, its section, pinned and rank. scope_types narrows it. Pinned entries are already in get_task_brief and pm_guide; search finds the rest. limit 1 to 50 (default 20).',
     input: z.object({
       q: z.string().min(1).max(500),
       scope_types: z.array(CONTEXT_SCOPE).min(1).max(6).optional(),
@@ -458,7 +458,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'add_context',
     lead: 'Add a context note at any level: your notes, a memory.',
     progressLabel: 'Adding context',
-    detail: "scope_type agent with your own id keeps a note for yourself; member with your person's id (works_for) saves something they want you to remember, only while they turned on Remember things for me; workspace, group, project or initiative follow their own rules (the workspace: an Owner; a project, and an initiative's brief: project_context.manage on its project). scope_id names the group, project, agent, person or initiative (leave it out for the workspace). An initiative's brief is standing knowledge about that body of work; dated news, decisions and issues go in its log (add_initiative_entry). section defaults to overview; pinned is set by a person: you cannot pin your own notes or your person's memory (403 agent_cannot_pin); ask a manager to pin what every run needs. Recorded as written by an agent.",
+    detail: "scope_type agent with your own id keeps a note for yourself; member with your person's id (works_for) saves something they want you to remember, only while they turned on Remember things for me; workspace, group, project or initiative (a section's brief) follow their own rules (the workspace: an Owner; a project, and a section's brief: project_context.manage on its project). scope_id names the group, project, agent, person or section (leave it out for the workspace). A section's brief is standing knowledge about that body of work; dated news, decisions and issues go in its log (add_initiative_entry). section defaults to overview; pinned is set by a person: you cannot pin your own notes or your person's memory (403 agent_cannot_pin); ask a manager to pin what every run needs. Recorded as written by an agent.",
     input: z.object({
       scope_type: CONTEXT_SCOPE,
       scope_id: id('scope_id').optional(),
@@ -521,16 +521,16 @@ export const PM_TOOLS: PmTool[] = [
     request: ({ project_id, ...query }) => ({ params: { id: project_id }, query }),
   }),
 
-  // Initiatives: a body of work inside a project, with its own board (the
+  // Sections (wire name initiative): a body of work inside a project, with its own board (the
   // project's tasks tagged with it), log and brief. A goal is an outcome.
   routeTool({
     name: 'list_initiatives',
-    lead: "List a project's initiatives: its bodies of work.",
-    progressLabel: 'Listing initiatives',
-    detail: 'An initiative is a named body of work inside a project, with an owner, a status, its own board (the tasks tagged with it) and a log; a goal (list_project_goals) is an outcome to reach, a different thing. In order; done ones only with include_done or status done. Each with owner, status, health (while active), dates, progress (top-level tasks done of those you can see) and, if you may read the log, open_issue_count. Read one with get_initiative before you work on its tasks.',
+    lead: "List a project's sections (initiatives): its bodies of work.",
+    progressLabel: 'Listing sections',
+    detail: 'A section is a named body of work inside a project, with an owner, a status, its own board (the tasks tagged with it) and a log; a goal (list_project_goals) is an outcome to reach, a different thing. In order; done ones only with include_done or status done. Each with owner, status, health (while active), dates, progress (top-level tasks done of those you can see) and, if you may read the log, open_issue_count. Read one with get_initiative before you work on its tasks.',
     input: z.object({
       project_id: id('project_id'),
-      status: INITIATIVE_STATUS.optional(),
+      status: PROJECT_SECTION_STATUS.optional(),
       include_done: z.boolean().optional(),
       page, limit: limit(25),
     }).strict(),
@@ -541,9 +541,9 @@ export const PM_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'get_initiative',
-    lead: 'Get an initiative: its header, open issues and log.',
-    progressLabel: 'Reading an initiative',
-    detail: "Your starting read for a body of work: the initiative (description, owner, status, health, dates, progress), its open issues (newest 20), its last 10 log entries and its pinned brief entries, each with more (how many were left out), and template_run: the template run that made it (template, key dates with labels, who ran it; null when none did; change its dates with reflow_template_run). The log (list_initiative_entries) is the dated record; the brief (search_context with scope_types initiative, add_context) is standing knowledge. Its tasks: search_tasks with initiative_id. get_task_brief also carries a task's initiative.",
+    lead: 'Get a section (initiative): its header, open issues and log.',
+    progressLabel: 'Reading a section',
+    detail: "Your starting read for a body of work: the section (description, owner, status, health, dates, progress), its open issues (newest 20), its last 10 log entries and its pinned brief entries, each with more (how many were left out), and template_run: the template run that made it (template, key dates with labels, who ran it; null when none did; change its dates with reflow_template_run). The log (list_initiative_entries) is the dated record; the brief (search_context with scope_types initiative, add_context) is standing knowledge. Its tasks: search_tasks with initiative_id. get_task_brief also carries a task's section.",
     input: z.object({ project_id: id('project_id'), initiative_id: id('initiative_id') }).strict(),
     permission: 'projects.read',
     method: 'GET',
@@ -552,8 +552,8 @@ export const PM_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'create_initiative',
-    lead: 'Create an initiative: a body of work in a project.',
-    progressLabel: 'Creating an initiative',
+    lead: 'Create a section (initiative): a body of work in a project.',
+    progressLabel: 'Creating a section',
     detail: 'Needs initiatives.manage in the project. description says what it is for (an outcome to track is a goal). One owner at most: owner_member_id or owner_group_id. status planned (default), active, paused or done; health on_track, at_risk or blocked only while active; dates YYYY-MM-DD. Then tag tasks with create_task or update_task initiative_id.',
     input: z.object({
       project_id: id('project_id'),
@@ -561,8 +561,8 @@ export const PM_TOOLS: PmTool[] = [
       description: z.string().max(5000).optional(),
       owner_member_id: id('owner_member_id').nullable().optional(),
       owner_group_id: id('owner_group_id').nullable().optional(),
-      status: INITIATIVE_STATUS.optional(),
-      health: INITIATIVE_HEALTH.nullable().optional(),
+      status: PROJECT_SECTION_STATUS.optional(),
+      health: PROJECT_SECTION_HEALTH.nullable().optional(),
       start_date: date.nullable().optional(),
       target_date: date.nullable().optional(),
       idempotency_key: idempotencyKeyInput,
@@ -574,8 +574,8 @@ export const PM_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'update_initiative',
-    lead: 'Change an initiative: status, health, owner or dates.',
-    progressLabel: 'Updating an initiative',
+    lead: 'Change a section (initiative): status, owner or dates.',
+    progressLabel: 'Updating a section',
     detail: 'Needs initiatives.manage in the project. Send only what changes. Naming a member owner clears a group owner and the other way round; health is cleared when it stops being active. Its project never changes. delete_initiative moves one to Trash.',
     input: z.object({
       project_id: id('project_id'),
@@ -584,8 +584,8 @@ export const PM_TOOLS: PmTool[] = [
       description: z.string().max(5000).optional(),
       owner_member_id: id('owner_member_id').nullable().optional(),
       owner_group_id: id('owner_group_id').nullable().optional(),
-      status: INITIATIVE_STATUS.optional(),
-      health: INITIATIVE_HEALTH.nullable().optional(),
+      status: PROJECT_SECTION_STATUS.optional(),
+      health: PROJECT_SECTION_HEALTH.nullable().optional(),
       start_date: date.nullable().optional(),
       target_date: date.nullable().optional(),
     }).strict().refine(
@@ -599,13 +599,13 @@ export const PM_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'list_initiative_entries',
-    lead: "List an initiative's log: updates, decisions, issues.",
-    progressLabel: 'Listing initiative entries',
+    lead: "List a section's log: updates, decisions, issues.",
+    progressLabel: 'Listing section entries',
     detail: 'The dated record, newest first, 50 a page: kind update, decision, issue (status open or resolved) or note, each with its author. Filters: kind, status. Needs initiatives.read; guests never read it.',
     input: z.object({
       project_id: id('project_id'),
       initiative_id: id('initiative_id'),
-      kind: INITIATIVE_ENTRY_KIND.optional(),
+      kind: PROJECT_SECTION_ENTRY_KIND.optional(),
       status: z.enum(['open', 'resolved']).optional(),
       page,
       limit: limit(50),
@@ -617,13 +617,13 @@ export const PM_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'add_initiative_entry',
-    lead: 'Log an update, decision, issue or note on an initiative.',
-    progressLabel: 'Adding an initiative entry',
+    lead: 'Log an update, decision, issue or note on a section.',
+    progressLabel: 'Adding a section entry',
     detail: 'The log is the dated record of the work: what happened (update), what was decided and why (decision), what stands in the way (issue, starts open) or anything worth keeping (note). Standing knowledge everyone should always know goes in its brief instead (add_context, scope_type initiative); work you propose is a task suggestion (create_task_suggestion), never an entry. task_id ties it to a task in the same project. Posted under your own name.',
     input: z.object({
       project_id: id('project_id'),
       initiative_id: id('initiative_id'),
-      kind: INITIATIVE_ENTRY_KIND,
+      kind: PROJECT_SECTION_ENTRY_KIND,
       title: z.string().min(1).max(200),
       body: z.string().max(20_000).optional(),
       task_id: id('task_id').nullable().optional(),
@@ -637,7 +637,7 @@ export const PM_TOOLS: PmTool[] = [
   routeTool({
     name: 'update_initiative_entry',
     lead: 'Change a log entry, or resolve or reopen an issue.',
-    progressLabel: 'Updating an initiative entry',
+    progressLabel: 'Updating a section entry',
     detail: 'Its author changes title, body and task_id. status resolved or open resolves or reopens an issue, for anyone who may log (only issues have a status).',
     input: z.object({
       project_id: id('project_id'),
@@ -669,7 +669,7 @@ export const PM_TOOLS: PmTool[] = [
       task_type: TASK_TYPE.optional(),
       ai_readiness: AI_READINESS.optional(),
       project_goal_id: id('project_goal_id').optional(),
-      initiative_id: z.union([id('initiative_id'), z.literal('none')]).optional().describe('Only the tasks of this initiative (subtasks included), or none for tasks in no initiative'),
+      initiative_id: z.union([id('initiative_id'), z.literal('none')]).optional().describe('Only the tasks of this section (subtasks included), or none for tasks in no section'),
       parent_task_id: id('parent_task_id').optional().describe("Only this task's subtasks"),
       top_level: z.boolean().optional().describe('Only top-level tasks, no subtasks'),
       sort: z.enum(['created_at', 'updated_at', 'title', 'status', 'priority', 'due_date']).optional(),
@@ -698,7 +698,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Get everything you need to start work on a task.',
     progressLabel: 'Reading a task brief',
     detail:
-      'One call before you start: the task (acceptance criteria, subtasks, blockers and dependencies_met; project_goal_id is its goal, the outcome), its project and the project\'s active context entries, its initiative (the body of work it belongs to: header and pinned brief entries; null if none), the newest 10 comments, its files and links, the open question if it is waiting on someone, who holds the claim, the latest agent run on it, and your own rules (self_assign, close_policy, create_policy, escalate_to). Long text is cut and flagged; parts your key cannot read are listed in omitted.',
+      'One call before you start: the task (acceptance criteria, subtasks, blockers and dependencies_met; project_goal_id is its goal, the outcome), its project and the project\'s active context entries, its section (the body of work it belongs to: header and pinned brief entries; null if none), the newest 10 comments, its files and links, the open question if it is waiting on someone, who holds the claim, the latest agent run on it, and your own rules (self_assign, close_policy, create_policy, escalate_to). Long text is cut and flagged; parts your key cannot read are listed in omitted.',
     input: z.object({ task_id: id('task_id') }).strict(),
     permission: 'tasks.read',
     method: 'GET',
@@ -821,7 +821,7 @@ export const PM_TOOLS: PmTool[] = [
       tags: z.array(z.string().min(1).max(100)).max(50).optional(),
       assignee_ids: z.array(id('assignee_ids')).max(20).optional(),
       project_goal_id: id('project_goal_id').nullable().optional(),
-      initiative_id: id('initiative_id').nullable().optional().describe("The initiative (body of work) it belongs to, in the same project; a subtask takes its parent's"),
+      initiative_id: id('initiative_id').nullable().optional().describe("The section (body of work) it belongs to, in the same project; a subtask takes its parent's"),
       task_type: TASK_TYPE.nullable().optional(),
       ai_readiness: AI_READINESS.nullable().optional(),
       acceptance_criteria: z.array(z.string().min(1).max(2000)).max(50).optional(),
@@ -840,7 +840,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: "Change a task's fields, status or blockers.",
     progressLabel: 'Updating a task',
     detail:
-      'Send only what changes. acceptance_criteria REPLACES every criterion and clears their satisfied flags; use add_acceptance_criterion or update_acceptance_criterion for one. Changing assignees needs tasks.manage_all. project_id moves it: you must be able to change it and to create tasks in the new project; its subtasks, comments, files and reminders go with it and its goal and initiative are cleared (unless you name an initiative there). Anyone on it who cannot open the new project refuses the move by name: send lost_access unassign to take them off, or add_to_project to add them (needs project_members.manage). If your rules send finished work to review, status done moves it to in_review instead (sent_to_review: true). Answers with the bare task row.',
+      'Send only what changes. acceptance_criteria REPLACES every criterion and clears their satisfied flags; use add_acceptance_criterion or update_acceptance_criterion for one. Changing assignees needs tasks.manage_all. project_id moves it: you must be able to change it and to create tasks in the new project; its subtasks, comments, files and reminders go with it and its goal and section are cleared (unless you name a section there). Anyone on it who cannot open the new project refuses the move by name: send lost_access unassign to take them off, or add_to_project to add them (needs project_members.manage). If your rules send finished work to review, status done moves it to in_review instead (sent_to_review: true). Answers with the bare task row.',
     input: z.object({
       task_id: id('task_id'),
       title: z.string().min(1).max(500).optional(),
@@ -852,7 +852,7 @@ export const PM_TOOLS: PmTool[] = [
       assignee_ids: z.array(id('assignee_ids')).max(20).optional(),
       project_id: id('project_id').optional(),
       project_goal_id: id('project_goal_id').nullable().optional(),
-      initiative_id: id('initiative_id').nullable().optional().describe("The initiative it belongs to, in its project; null takes it out. A subtask follows its parent's"),
+      initiative_id: id('initiative_id').nullable().optional().describe("The section it belongs to, in its project; null takes it out. A subtask follows its parent's"),
       task_type: TASK_TYPE.nullable().optional(),
       ai_readiness: AI_READINESS.nullable().optional(),
       acceptance_criteria: z.array(z.string().min(1).max(2000)).max(50).optional(),
@@ -998,7 +998,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'get_task_template',
     lead: 'Read one task template in full.',
     progressLabel: 'Reading a task template',
-    detail: 'items are its tasks in order, each with key (stable), title, description, priority, tags, assignee ("runner" for whoever uses it, a member id, or null), role (assigned by the member a run maps it to), anchor (the key date due_in_days counts from), due_in_days (negative is before it), depends_on (keys of top-level tasks it waits on) and subtasks. Also key_dates (main: the initiative targets it), roles (default_member_id, required), fields ({key} fill-ins with type text, date, member or choice), guidance (how to fill it in) and scope.',
+    detail: 'items are its tasks in order, each with key (stable), title, description, priority, tags, assignee ("runner" for whoever uses it, a member id, or null), role (assigned by the member a run maps it to), anchor (the key date due_in_days counts from), due_in_days (negative is before it), depends_on (keys of top-level tasks it waits on) and subtasks. Also key_dates (main: the section targets it), roles (default_member_id, required), fields ({key} fill-ins with type text, date, member or choice), guidance (how to fill it in) and scope.',
     input: z.object({ template_id: id('template_id') }).strict(),
     permission: ['tasks.create', 'templates.manage'],
     method: 'GET',
@@ -1036,7 +1036,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'preview_task_template_run',
     lead: 'Preview a template run: dated, assigned tasks.',
     progressLabel: 'Previewing a task template run',
-    detail: 'A dry run with what run_task_template takes: answers the exact tasks it would make (keys, titles with fill-ins, due dates from key_dates, assignees from roles, subtasks), dependencies ({ task, waits_on } by key), the initiative (name, target_date, owner), notes, past_due (each task due before today in your time zone) and date_warnings (key dates set out of order, a task due before a task it waits on: warnings, the run still works), writing nothing. ok false lists every reason the run would be refused (missing_key_date, missing_values, role_unmapped, cannot_assign_others, ...) with path and hint. Run with the same input once ok is true.',
+    detail: 'A dry run with what run_task_template takes: answers the exact tasks it would make (keys, titles with fill-ins, due dates from key_dates, assignees from roles, subtasks), dependencies ({ task, waits_on } by key), the section (name, target_date, owner), notes, past_due (each task due before today in your time zone) and date_warnings (key dates set out of order, a task due before a task it waits on: warnings, the run still works), writing nothing. ok false lists every reason the run would be refused (missing_key_date, missing_values, role_unmapped, cannot_assign_others, ...) with path and hint. Run with the same input once ok is true.',
     input: z.object({ template_id: id('template_id'), ...runFields }).strict(),
     permission: 'tasks.create',
     method: 'POST',
@@ -1049,7 +1049,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'run_task_template',
     lead: 'Use a task template: create all its tasks at once.',
     progressLabel: 'Running task template',
-    detail: 'Creates every task and subtask in the project: fill-ins replaced by values (one per field, by key), due dates counted from key_dates (by key; start defaults to today, start_date sets it too), tasks with a role assigned to the member roles maps it to ("runner" is you; mapping someone else needs tasks.manage_all), dependencies carried into task dependencies. With create_initiative true it also makes an active initiative named from the run, targeting the main key date, owned by you (initiative.owner_role, owner_member_id or owner_group_id to change), with the tasks inside it; by default it makes none. Leave out project_id for a project\'s own template; another project is 422 locked_to_project. Needs tasks.create on the project. Preview first with preview_task_template_run. Answers { run, tasks, initiative, notes }: notes say who was left unassigned because they cannot open the project.',
+    detail: 'Creates every task and subtask in the project: fill-ins replaced by values (one per field, by key), due dates counted from key_dates (by key; start defaults to today, start_date sets it too), tasks with a role assigned to the member roles maps it to ("runner" is you; mapping someone else needs tasks.manage_all), dependencies carried into task dependencies. With create_initiative true it also makes an active section named from the run, targeting the main key date, owned by you (initiative.owner_role, owner_member_id or owner_group_id to change), with the tasks inside it; by default it makes none. Leave out project_id for a project\'s own template; another project is 422 locked_to_project. Needs tasks.create on the project. Preview first with preview_task_template_run. Answers { run, tasks, initiative, notes }: notes say who was left unassigned because they cannot open the project.',
     input: z.object({ template_id: id('template_id'), ...runFields, idempotency_key: idempotencyKeyInput }).strict(),
     permission: 'tasks.create',
     method: 'POST',
@@ -1094,7 +1094,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'reflow_template_run',
     lead: "Change a live template run's key dates.",
     progressLabel: 'Reflowing template run',
-    detail: 'For a run that made an initiative (run_task_template with create_initiative true; its id is run.id). key_dates holds only the key dates that change. Due dates recompute from key date plus offset only (dependencies never move dates). A task moves only while it is not done, not in Trash and still due on the date the run planned; one someone changed by hand comes back in kept (reason hand_changed) and moves only when its id is in include_task_ids. Tasks you may not edit come back in kept (cannot_edit); done and trashed ones in ignored. The initiative target date follows the main key date the same way. warnings name every new date before today. Send dry_run true first to see the plan, then the same call without it. 409 run_not_live: the run made no initiative; 409 run_changed: read it again.',
+    detail: 'For a run that made a section (run_task_template with create_initiative true; its id is run.id). key_dates holds only the key dates that change. Due dates recompute from key date plus offset only (dependencies never move dates). A task moves only while it is not done, not in Trash and still due on the date the run planned; one someone changed by hand comes back in kept (reason hand_changed) and moves only when its id is in include_task_ids. Tasks you may not edit come back in kept (cannot_edit); done and trashed ones in ignored. The section target date follows the main key date the same way. warnings name every new date before today. Send dry_run true first to see the plan, then the same call without it. 409 run_not_live: the run made no section; 409 run_changed: read it again.',
     input: z.object({
       run_id: id('run_id'),
       key_dates: z.record(z.string(), date).describe('Only the key dates that change, by key: { "launch": "2027-03-08" }'),
@@ -1276,7 +1276,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'set_task_repeat',
     lead: 'Make a task repeat: every Monday, the 1st, every N days.',
     progressLabel: 'Setting task repeat',
-    detail: 'recurrence as create_template_schedule takes it. Copies are due on its dates, counted from the task\'s due date (a task without one gets the first date on or after today, and due_date_set true). mode schedule (default): the next copy is made when this one falls due, so one copy is always ahead; after_done: when this one is completed, due on the next date after that day. Each copy keeps the title, description, assignees, project, initiative, tags and priority, with subtasks copied unchecked and their due dates shifted alike. end_date: no copy is due after it. Top-level tasks only. Replaces any repeat the task has. Needs to be able to edit the task and tasks.create. Answers { repeat, due_date, due_date_set }.',
+    detail: 'recurrence as create_template_schedule takes it. Copies are due on its dates, counted from the task\'s due date (a task without one gets the first date on or after today, and due_date_set true). mode schedule (default): the next copy is made when this one falls due, so one copy is always ahead; after_done: when this one is completed, due on the next date after that day. Each copy keeps the title, description, assignees, project, section, tags and priority, with subtasks copied unchecked and their due dates shifted alike. end_date: no copy is due after it. Top-level tasks only. Replaces any repeat the task has. Needs to be able to edit the task and tasks.create. Answers { repeat, due_date, due_date_set }.',
     input: taskRepeatSchema.extend({ task_id: id('task_id') }).strict(),
     permission: 'tasks.manage_assigned',
     method: 'PUT',

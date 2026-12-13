@@ -5,7 +5,7 @@ import { ArrowRight, Check, CornerDownRight, RefreshCw, TriangleAlert } from 'lu
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { useBillingToday } from '@/lib/reads';
-import { INITIATIVE_LABEL, type InitiativeTemplateRun } from '@/lib/initiatives';
+import { PROJECT_SECTION_LABEL, type ProjectSectionTemplateRun } from '@/lib/project-sections';
 import type { ReflowKept, ReflowResult, ReflowTask } from '@/lib/template-ui';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
@@ -21,21 +21,21 @@ const SECTION = 'space-y-3 border-t border-white/[0.06] px-5 py-5 first:border-t
 
 /**
  * Changing a live run's key dates, in the side panel, from the strip on its
- * initiative's page: the run's key dates (editable), then the server's dry
+ * section's page: the run's key dates (editable), then the server's dry
  * run, fresh on every change: the tasks that move (old to new date), the ones
  * that keep their date (a hand-changed one can be ticked to move too; one the
  * person may not edit is shown, disabled, with the reason), the done and
- * trashed ones summarised, the initiative's target, and a warning for every
+ * trashed ones summarised, the section's target, and a warning for every
  * new date before today. Apply moves them all at once and leaves one result
  * line. Someone else changing the dates first reads "Dates changed since you
  * opened this" with Refresh.
  */
-export function ChangeDatesPanel({ run, initiativeName, initiativeId, onClose, onRefresh }: {
-  run: InitiativeTemplateRun;
-  initiativeName: string;
-  initiativeId: string;
+export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, onRefresh }: {
+  run: ProjectSectionTemplateRun;
+  projectSectionName: string;
+  sectionId: string;
   onClose: () => void;
-  /** Reads the initiative (and its run) again. */
+  /** Reads the section (and its run) again. */
   onRefresh: () => void;
 }) {
   const { isDemoMode } = useDemo();
@@ -71,7 +71,7 @@ export function ChangeDatesPanel({ run, initiativeName, initiativeId, onClose, o
     setPreviewError(null);
     const timer = window.setTimeout(async () => {
       try {
-        const data = await reflowRun({ runId: run.run_id, initiativeId, keyDates: changed, includeTaskIds: [...include], dryRun: true }, { isDemo: isDemoMode, tasks, today });
+        const data = await reflowRun({ runId: run.run_id, sectionId, keyDates: changed, includeTaskIds: [...include], dryRun: true }, { isDemo: isDemoMode, tasks, today });
         if (!cancelled) setPreview({ key: requestKey, data });
       } catch (error) {
         if (cancelled) return;
@@ -92,7 +92,7 @@ export function ChangeDatesPanel({ run, initiativeName, initiativeId, onClose, o
     setBusy(true);
     setApplyError(null);
     try {
-      const result = await reflowRun({ runId: run.run_id, initiativeId, keyDates: changed, includeTaskIds: [...include], dryRun: false }, { isDemo: isDemoMode, tasks, today });
+      const result = await reflowRun({ runId: run.run_id, sectionId, keyDates: changed, includeTaskIds: [...include], dryRun: false }, { isDemo: isDemoMode, tasks, today });
       // The demo has no server: its tasks take their new dates here (live sync does it otherwise).
       if (isDemoMode) await Promise.all(result.moved.map((task) => updateTask(task.task_id, { due_date: task.to })));
       setApplied(result);
@@ -123,7 +123,7 @@ export function ChangeDatesPanel({ run, initiativeName, initiativeId, onClose, o
   const applyLabel = moves ? `Move ${plural(moves, 'task')}` : 'Save new dates';
 
   const header = (
-    <PanelHeader id="change-dates-title" title="Change dates" detail={`${initiativeName}, from the template ${run.template_name}`} onClose={requestClose} />
+    <PanelHeader id="change-dates-title" title="Change dates" detail={`${projectSectionName}, from the template ${run.template_name}`} onClose={requestClose} />
   );
 
   const footer = (
@@ -173,7 +173,7 @@ export function ChangeDatesPanel({ run, initiativeName, initiativeId, onClose, o
           <DateInput
             key={keyDate.key}
             label={keyDate.label}
-            description={keyDate.main && run.key_dates.length > 1 ? `The main date: the ${INITIATIVE_LABEL.lower} targets it.` : undefined}
+            description={keyDate.main && run.key_dates.length > 1 ? `The main date: the ${PROJECT_SECTION_LABEL.lower} targets it.` : undefined}
             value={dates[keyDate.key] ?? ''}
             onChange={(value) => setDates((d) => ({ ...d, [keyDate.key]: value || base[keyDate.key] }))}
             disabled={stale}
@@ -223,15 +223,15 @@ export function ChangeDatesPanel({ run, initiativeName, initiativeId, onClose, o
             {shown.initiative && shown.initiative.from !== shown.initiative.to && (
               <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-xs text-zinc-300">
                 {shown.initiative.follows
-                  ? <>{INITIATIVE_LABEL.singular} target moves: <DateChange from={shown.initiative.from} to={shown.initiative.to} /></>
-                  : `${INITIATIVE_LABEL.singular} target stays ${shown.initiative.target_date ? shortDate(shown.initiative.target_date) : 'unset'}: it was set by hand.`}
+                  ? <>{PROJECT_SECTION_LABEL.singular} target moves: <DateChange from={shown.initiative.from} to={shown.initiative.to} /></>
+                  : `${PROJECT_SECTION_LABEL.singular} target stays ${shown.initiative.target_date ? shortDate(shown.initiative.target_date) : 'unset'}: it was set by hand.`}
               </p>
             )}
             {shown.initiative && shown.initiative.start_from !== shown.initiative.start_to && (
               <p className="rounded-lg bg-white/[0.03] px-3 py-2 text-xs text-zinc-300">
                 {shown.initiative.start_follows
-                  ? <>{INITIATIVE_LABEL.singular} start moves: <DateChange from={shown.initiative.start_from} to={shown.initiative.start_to} /></>
-                  : `${INITIATIVE_LABEL.singular} start stays ${shown.initiative.start_date ? shortDate(shown.initiative.start_date) : 'unset'}: it was set by hand.`}
+                  ? <>{PROJECT_SECTION_LABEL.singular} start moves: <DateChange from={shown.initiative.start_from} to={shown.initiative.start_to} /></>
+                  : `${PROJECT_SECTION_LABEL.singular} start stays ${shown.initiative.start_date ? shortDate(shown.initiative.start_date) : 'unset'}: it was set by hand.`}
               </p>
             )}
 
@@ -305,7 +305,7 @@ function SummaryLine({ result }: { result: ReflowResult }) {
 function resultLine(result: ReflowResult): string {
   const moved = result.moved.length;
   const kept = result.kept.length;
-  const target = result.initiative?.follows && result.initiative.to ? ` The ${INITIATIVE_LABEL.lower} now targets ${shortDate(result.initiative.to)}.` : '';
+  const target = result.initiative?.follows && result.initiative.to ? ` The ${PROJECT_SECTION_LABEL.lower} now targets ${shortDate(result.initiative.to)}.` : '';
   const start = result.initiative?.start_follows && result.initiative.start_to ? ` It now starts ${shortDate(result.initiative.start_to)}.` : '';
   return `Dates saved. Moved ${plural(moved, 'task')}${kept ? `, kept ${kept}` : ''}.${target}${start}`;
 }

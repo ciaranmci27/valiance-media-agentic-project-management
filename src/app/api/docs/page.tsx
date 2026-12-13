@@ -563,6 +563,8 @@ mcp_servers:
             const Icon = group.meta.icon;
             return (
               <section key={group.slug} id={group.slug} className="scroll-mt-16 lg:scroll-mt-6">
+                {/* Keep existing #initiatives links pointing to the Sections group. */}
+                {group.slug === 'sections' && <span id="initiatives" className="block scroll-mt-16 lg:scroll-mt-6" aria-hidden="true" />}
                 <div className="bg-white rounded-xl border border-zinc-200 p-5 lg:p-6">
                   {/* Group header */}
                   <div className="flex items-center gap-3 mb-5">

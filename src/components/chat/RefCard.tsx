@@ -10,8 +10,8 @@ import { RefIcon, refKindWord } from './RefPicker';
 
 /**
  * The one compact row under an answer that names exactly one record (a task,
- * project or initiative): icon, name, status, assignee, due date and a
- * chevron, 40px, the whole row a button. A task or initiative opens beside
+ * project or section): icon, name, status, assignee, due date and a
+ * chevron, 40px, the whole row a button. A task or section opens beside
  * the chat; a project opens its preview. Two or more records get no row:
  * the ref links in the text are enough (where each opens: DESIGN.md Rule 1).
  */

@@ -791,7 +791,7 @@ async function notifyPaused(service: SupabaseClient, row: Row, reason: string): 
   }));
 }
 
-/** Makes the next copy of a task, due on `dueOn`: same title, description, people, initiative, tags and priority; subtasks unchecked, their dates shifted alike. */
+/** Makes the next copy of a task, due on `dueOn`: same title, description, people, section, tags and priority; subtasks unchecked, their dates shifted alike. */
 async function copyTask(service: SupabaseClient, caller: AgentCaller, source: Row, dueOn: string): Promise<string> {
   const [{ data: subs, error: subsError }, { data: people, error: peopleError }] = await Promise.all([
     service.from('tasks').select('id, title, description, priority, tags, due_date, sort_order').eq('parent_task_id', source.id).is('deleted_at', null).order('sort_order'),

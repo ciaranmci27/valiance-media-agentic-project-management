@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { BookOpen, Bot, ChevronLeft, Inbox, MessageCircleQuestion, Pencil, RefreshCw, Search, Star, Target, Trash2, UserMinus, UserPlus, Users, UsersRound, type LucideIcon } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -43,7 +44,7 @@ import { ContextBrief } from '@/components/projects/BriefTab';
 
 /**
  * One group: what it is for, what it controls (agents it owns, inboxes,
- * initiatives, assistant setups), who is in it (leads first), and for an
+ * sections, assistant setups), who is in it (leads first), and for an
  * Owner or someone with Manage groups, editing it, adding and removing
  * members, making leads, and moving it to Trash. Each of those dialogs says
  * what the change does beyond questions, since membership is how a person
@@ -331,7 +332,7 @@ function UsedFor({ usage, loading, failed, onRetry, groupName }: { usage: GroupU
     { key: 'agents', icon: Bot, label: 'Agents it owns', list: usage.owns_agents, says: 'Its members manage these agents: settings, notes and project setup.' },
     { key: 'escalations', icon: MessageCircleQuestion, label: 'Agents that ask it', list: usage.escalations, says: 'These agents send their questions here.' },
     { key: 'inboxes', icon: Inbox, label: 'Inboxes', list: usage.inboxes, says: 'It handles these inboxes, gets their new work or makes their decisions.' },
-    { key: 'initiatives', icon: Target, label: 'Initiatives it owns', list: usage.initiatives, says: 'It answers for these initiatives.' },
+    { key: 'initiatives', icon: Target, label: `${PROJECT_SECTION_LABEL.plural} it owns`, list: usage.initiatives, says: `It answers for these ${PROJECT_SECTION_LABEL.lowerPlural}.` },
     { key: 'assistants', icon: ICONS.ai, label: 'Assistant setups', list: usage.assistant_setups, says: 'People who join get the assistant these setups give.' },
   ].filter((row) => row.list.total > 0) : [];
   return (
@@ -341,7 +342,7 @@ function UsedFor({ usage, loading, failed, onRetry, groupName }: { usage: GroupU
       ) : failed && !usage ? (
         <EmptyState variant="error" compact title="Could not load what it controls" onRetry={onRetry} />
       ) : rows.length === 0 ? (
-        <p className="text-sm text-zinc-400">Only questions so far. It owns no agents, inboxes or initiatives.</p>
+        <p className="text-sm text-zinc-400">Only questions so far. It owns no agents, inboxes or {PROJECT_SECTION_LABEL.lowerPlural}.</p>
       ) : (
         <>
           <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">

@@ -5,12 +5,12 @@ import { reflowTemplateRun } from '@/lib/api/template-reflow';
 import { reflowTemplateRunSchema, type ReflowTemplateRunInput } from '@/lib/task-templates';
 
 /**
- * Changes a live run's key dates (a run that made an initiative). Due dates
+ * Changes a live run's key dates (a run that made a section). Due dates
  * recompute from key date plus offset only; a task moves only while it is not
  * done, not in Trash and still due on its planned date (include_task_ids
- * moves a hand-changed one anyway); the initiative's target date follows the
+ * moves a hand-changed one anyway); the section's target date follows the
  * main key date the same way. dry_run true answers the same plan, writing
- * nothing. Answers { moved, kept, ignored, unchanged, initiative, warnings,
+ * nothing. Answers { moved, kept, ignored, unchanged, section, warnings,
  * key_dates }. A run whose dates changed since it was read is 409 run_changed.
  *
  * Permission: tasks.create, on the run's project; only tasks the key may edit move.

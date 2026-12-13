@@ -9,8 +9,8 @@ import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useRead } from '@/lib/query-cache';
-import { initiativeRead } from '@/lib/reads';
-import { INITIATIVE_LABEL, inInitiative, initiativeProgress } from '@/lib/initiatives';
+import { projectSectionRead } from '@/lib/reads';
+import { PROJECT_SECTION_LABEL, inProjectSection, projectSectionProgress } from '@/lib/project-sections';
 import { isDateOverdue } from '@/lib/date-utils';
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import { Header } from '@/components/layout/Header';
@@ -25,34 +25,34 @@ import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
 import { Card } from '@/components/ui/Card';
 import { ProjectTaskViews } from '@/components/projects/ProjectTaskViews';
 import { ContextBrief } from '@/components/projects/BriefTab';
-import { InitiativePanel } from '@/components/initiatives/InitiativePanel';
-import { InitiativeLog } from '@/components/initiatives/InitiativeLog';
-import { InitiativeTemplateStrip } from '@/components/initiatives/InitiativeTemplateStrip';
+import { ProjectSectionPanel } from '@/components/project-sections/ProjectSectionPanel';
+import { ProjectSectionLog } from '@/components/project-sections/ProjectSectionLog';
+import { ProjectSectionTemplateStrip } from '@/components/project-sections/ProjectSectionTemplateStrip';
 import { ChangeDatesPanel } from '@/components/templates/ChangeDatesPanel';
-import { InitiativeProgressBar, InitiativeStatusPill, initiativeDatesLabel } from '@/components/initiatives/InitiativeBits';
-import { leaveTrashNotice, trashInitiative, writeError } from '@/components/initiatives/initiative-actions';
+import { ProjectSectionProgressBar, ProjectSectionStatusPill, projectSectionDatesLabel } from '@/components/project-sections/ProjectSectionBits';
+import { leaveTrashNotice, trashProjectSection, writeError } from '@/components/project-sections/project-section-actions';
 
 type Segment = 'board' | 'log' | 'brief';
 
 const CHIP = 'inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-white/[0.04] px-2.5 py-1 text-xs text-zinc-300';
 
 /**
- * One initiative: its header (status and health, owner, dates, progress,
+ * One section: its header (status and health, owner, dates, progress,
  * open issues), then Board (the project's task views kept to its tasks; a
  * new task starts in it), Log (the dated record) and Brief (standing
  * knowledge, with the agents module). Guests read the board, not the log.
  */
-export default function InitiativePage() {
+export default function ProjectSectionPage() {
   const params = useParams();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const projectId = params.id as string;
-  const initiativeId = params.initiativeId as string;
+  const sectionId = params.initiativeId as string;
   const { isDemoMode } = useDemo();
   const { access } = useAuth();
   const { getProject, tasks, team, setFilters } = useApp();
-  const read = useRead(initiativeRead(projectId, initiativeId, isDemoMode));
+  const read = useRead(projectSectionRead(projectId, sectionId, isDemoMode));
   const [editing, setEditing] = useState(false);
   const [changingDates, setChangingDates] = useState(false);
   const trashTask = useTrashTask();
@@ -61,15 +61,15 @@ export default function InitiativePage() {
 
   const project = getProject(projectId);
   const detail = read.data;
-  const initiative = detail?.initiative;
+  const section = detail?.initiative;
   const backHref = `/projects/${encodeURIComponent(projectId)}?tab=initiatives`;
 
   // A task opens over the page (the shell's peek).
   const { openTask } = useTaskUrlParam();
 
-  const board = useMemo(() => inInitiative(initiativeId), [initiativeId]);
-  const progress = initiativeProgress(tasks.filter((t) => t.project_id === projectId), initiativeId);
-  const linkableTasks = tasks.filter((t) => t.project_id === projectId && t.initiative_id === initiativeId);
+  const board = useMemo(() => inProjectSection(sectionId), [sectionId]);
+  const progress = projectSectionProgress(tasks.filter((t) => t.project_id === projectId), sectionId);
+  const linkableTasks = tasks.filter((t) => t.project_id === projectId && t.initiative_id === sectionId);
 
   // Guests read no log; the brief is the agents module's and needs its own grant (as the project's Brief tab).
   const canReadLog = !!detail && detail.recent_entries !== null;
@@ -102,7 +102,7 @@ export default function InitiativePage() {
       className="inline-flex max-w-full items-center gap-1 text-zinc-400 hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded"
     >
       <ChevronLeft size={14} className="flex-shrink-0" aria-hidden="true" />
-      <span className="truncate">{project ? `${project.name}, ${INITIATIVE_LABEL.plural}` : INITIATIVE_LABEL.plural}</span>
+      <span className="truncate">{project ? `${project.name}, ${PROJECT_SECTION_LABEL.plural}` : PROJECT_SECTION_LABEL.plural}</span>
     </Link>
   );
 
@@ -110,7 +110,7 @@ export default function InitiativePage() {
     return (
       <div className="animate-fadeIn min-h-screen">
         <Header
-          title={read.failed ? `${INITIATIVE_LABEL.singular} not found` : (
+          title={read.failed ? `${PROJECT_SECTION_LABEL.singular} not found` : (
             <span className="inline-block h-7 w-56 max-w-full rounded bg-white/[0.06] motion-safe:animate-pulse align-middle">
               <span className="sr-only">Loading</span>
             </span>
@@ -121,12 +121,12 @@ export default function InitiativePage() {
           {read.failed ? (
             <EmptyCard
               icon={<Layers />}
-              title={`This ${INITIATIVE_LABEL.lower} isn't here`}
+              title={`This ${PROJECT_SECTION_LABEL.lower} isn't here`}
               description="It may have moved to Trash, or you may not have access to its project."
-              action={<Link href={backHref}><Button size="sm" variant="secondary">Back to {INITIATIVE_LABEL.lowerPlural}</Button></Link>}
+              action={<Link href={backHref}><Button size="sm" variant="secondary">Back to {PROJECT_SECTION_LABEL.lowerPlural}</Button></Link>}
             />
           ) : (
-            <Skeleton label={`Loading the ${INITIATIVE_LABEL.lower}`} className="glass-card rounded-xl p-5 space-y-3">
+            <Skeleton label={`Loading the ${PROJECT_SECTION_LABEL.lower}`} className="glass-card rounded-xl p-5 space-y-3">
               <Bone className="h-4 w-1/3" />
               <Bone className="h-3 w-2/3" />
               <Bone className="h-1.5 w-1/2 mt-4" />
@@ -137,25 +137,25 @@ export default function InitiativePage() {
     );
   }
 
-  const live = initiative!;
+  const live = section!;
   const ownerMember = live.owner?.kind === 'member' ? team.find((m) => m.id === live.owner?.id) : undefined;
-  const dates = initiativeDatesLabel(live);
+  const dates = projectSectionDatesLabel(live);
   const overdue = !!live.target_date && live.status !== 'done' && isDateOverdue(live.target_date);
   const openIssues = live.open_issue_count;
 
-  // Acts at once: the Initiatives tab it lands on offers Undo in place.
+  // Acts at once: the Sections tab it lands on offers Undo in place.
   const doTrash = async () => {
     try {
-      await trashInitiative(projectId, live.id, isDemoMode);
+      await trashProjectSection(projectId, live.id, isDemoMode);
       leaveTrashNotice({ projectId, id: live.id, name: live.name });
       router.push(backHref);
     } catch (error) {
-      toast('error', writeError(error, `Couldn't move the ${INITIATIVE_LABEL.lower} to Trash`));
+      toast('error', writeError(error, `Couldn't move the ${PROJECT_SECTION_LABEL.lower} to Trash`));
     }
   };
 
   const menu = [
-    ...(detail.can.edit ? [{ label: `Edit ${INITIATIVE_LABEL.lower}`, icon: <Edit size={14} />, onClick: () => setEditing(true) }] : []),
+    ...(detail.can.edit ? [{ label: `Edit ${PROJECT_SECTION_LABEL.lower}`, icon: <Edit size={14} />, onClick: () => setEditing(true) }] : []),
     ...(detail.can.trash ? [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, divider: detail.can.edit, onClick: () => void doTrash() }] : []),
   ];
 
@@ -163,21 +163,20 @@ export default function InitiativePage() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title={live.name}
+        wrapTitle
         subtitle={back}
-        actions={(
+        actions={menu.length > 0 && (
           <div className="flex items-center gap-2">
             {detail.can.edit && (
               <Button variant="secondary" size="sm" icon={<Edit size={14} aria-hidden="true" />} onClick={() => setEditing(true)} className="max-sm:hidden">
                 Edit
               </Button>
             )}
-            {menu.length > 0 && (
-              <RowActionsMenu
-                label={`${INITIATIVE_LABEL.singular} actions`}
-                triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
-                actions={menu}
-              />
-            )}
+            <RowActionsMenu
+              label={`${PROJECT_SECTION_LABEL.singular} actions`}
+              triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
+              actions={menu}
+            />
           </div>
         )}
       />
@@ -185,7 +184,7 @@ export default function InitiativePage() {
       <div className="px-4 lg:px-6 pt-4 space-y-6 pb-4 lg:pb-6">
         {/* A template run made it: which template, the run's key dates, and Change dates for whoever may create tasks here. */}
         {detail.template_run && (
-          <InitiativeTemplateStrip
+          <ProjectSectionTemplateStrip
             run={detail.template_run}
             action={detail.can.edit ? (
               <Button variant="ghost" size="sm" icon={<CalendarCog size={14} aria-hidden="true" />} onClick={() => setChangingDates(true)}>
@@ -197,17 +196,17 @@ export default function InitiativePage() {
         {changingDates && detail.template_run && (
           <ChangeDatesPanel
             run={detail.template_run}
-            initiativeId={live.id}
-            initiativeName={live.name}
+            sectionId={live.id}
+            projectSectionName={live.name}
             onClose={() => setChangingDates(false)}
             onRefresh={read.reload}
           />
         )}
 
         {/* What it is and where it stands. */}
-        <section className="glass-card rounded-xl px-4 py-4 sm:px-5" aria-label={`About this ${INITIATIVE_LABEL.lower}`}>
+        <section className="glass-card rounded-xl px-4 py-4 sm:px-5" aria-label={`About this ${PROJECT_SECTION_LABEL.lower}`}>
           <div className="flex flex-wrap items-center gap-2">
-            <InitiativeStatusPill initiative={live} size="md" />
+            <ProjectSectionStatusPill section={live} size="md" />
             <span className={CHIP}>
               {live.owner ? (
                 <>
@@ -245,14 +244,14 @@ export default function InitiativePage() {
               Add a description
             </button>
           ) : null}
-          <InitiativeProgressBar progress={progress} done={live.status === 'done'} className="mt-4 max-w-md" />
+          <ProjectSectionProgressBar progress={progress} done={live.status === 'done'} className="mt-4 max-w-md" />
         </section>
 
         {/* The page's sections are underline tabs, so the task views'
             Board, List and Calendar below are the only segmented control (Rule 3). */}
         {segments.length > 1 && (
           <Tabs
-            label={`${INITIATIVE_LABEL.singular} sections`}
+            label={`${PROJECT_SECTION_LABEL.singular} views`}
             idPrefix="initiative"
             active={segment}
             onChange={setSegment}
@@ -265,11 +264,11 @@ export default function InitiativePage() {
             <ProjectTaskViews
               projectId={projectId}
               taskFilter={board}
-              newTaskInitiativeId={initiativeId}
-              emptyTitle={`No tasks in this ${INITIATIVE_LABEL.lower} yet`}
+              newTaskProjectSectionId={sectionId}
+              emptyTitle={`No tasks in this ${PROJECT_SECTION_LABEL.lower} yet`}
               emptyDescription={{
-                canCreate: `Use Add task, or pick this ${INITIATIVE_LABEL.lower} on any task in the project.`,
-                cannot: `Tasks in this ${INITIATIVE_LABEL.lower} will show here.`,
+                canCreate: `Use Add task, or pick this ${PROJECT_SECTION_LABEL.lower} on any task in the project.`,
+                cannot: `Tasks in this ${PROJECT_SECTION_LABEL.lower} will show here.`,
               }}
               onOpenTask={openTask}
               onDeleteTask={(id) => void trashTask(id)}
@@ -279,9 +278,9 @@ export default function InitiativePage() {
 
         {canReadLog && kept.has('log') && (
           <div hidden={segment !== 'log'} {...panelProps('log')}>
-            <InitiativeLog
+            <ProjectSectionLog
               projectId={projectId}
-              initiativeId={initiativeId}
+              sectionId={sectionId}
               canLog={detail.can.log}
               openIssueCount={openIssues ?? 0}
               linkableTasks={linkableTasks}
@@ -293,14 +292,14 @@ export default function InitiativePage() {
         {canReadBrief && kept.has('brief') && (
           <div hidden={segment !== 'brief'} {...panelProps('brief')}>
             <Card
-              title={`${INITIATIVE_LABEL.singular} brief`}
+              title={`${PROJECT_SECTION_LABEL.singular} brief`}
               icon={<BookOpen size={16} aria-hidden="true" />}
               description="What every agent and person working on it should know. Pinned entries go into the context of agents on its tasks."
             >
               <ContextBrief
-                scope={{ scope_type: 'initiative', scope_id: initiativeId }}
-                label={`${INITIATIVE_LABEL.lower} brief`}
-                emptyText={`Nothing here yet. Add what someone joining this ${INITIATIVE_LABEL.lower} should know.`}
+                scope={{ scope_type: 'initiative', scope_id: sectionId }}
+                label={`${PROJECT_SECTION_LABEL.lower} brief`}
+                emptyText={`Nothing here yet. Add what someone joining this ${PROJECT_SECTION_LABEL.lower} should know.`}
               />
             </Card>
           </div>
@@ -308,7 +307,7 @@ export default function InitiativePage() {
       </div>
 
       {editing && (
-        <InitiativePanel projectId={projectId} initiative={live} onClose={() => setEditing(false)} />
+        <ProjectSectionPanel projectId={projectId} section={live} onClose={() => setEditing(false)} />
       )}
 
     </div>

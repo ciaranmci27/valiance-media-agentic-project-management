@@ -71,9 +71,9 @@ export const APP_CHAT_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/chat/app/refs', group: 'Chat', scopes: OWN,
-    description: 'What you may point a message at (refs on POST /api/v1/chat/app/messages), only ever records you can open: { results: [{ kind (task, project, initiative, person), id, name, path (where it opens), meta (the project, or the person\'s title or role), status, assignee ({ id, name, avatar } or null), due_date, avatar, agent_can_open (with agent_id; else null) }] }. Never cached. MCP: list_app_chat_refs.',
+    description: 'What you may point a message at (refs on POST /api/v1/chat/app/messages), only ever records you can open: { results: [{ kind (task, project, initiative (a section), person), id, name, path (where it opens), meta (the project, or the person\'s title or role), status, assignee ({ id, name, avatar } or null), due_date, avatar, agent_can_open (with agent_id; else null) }] }. Never cached. MCP: list_app_chat_refs.',
     queryParams: [
-      { name: 'q', type: 'string', description: '1 to 100 characters: tasks, projects, initiatives and people by name. Left out: your recent ones' },
+      { name: 'q', type: 'string', description: '1 to 100 characters: tasks, projects, sections and people by name. Left out: your recent ones' },
       { name: 'ids', type: 'string', description: 'Comma separated ids (at most 20) of any kind: those records instead' },
       { name: 'agent_id', type: 'uuid', description: 'An agent you write to: each result says whether it may open it' },
     ],

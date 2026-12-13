@@ -8,7 +8,7 @@ import { liveTaskIds } from '@/lib/api/task-guards';
 import { subtaskSummaries } from '@/lib/api/subtasks';
 import { hiddenSubtaskIds, postgrestList, trashedProjectIds } from '@/lib/supabase/trash';
 import { badRequest } from '@/lib/api/errors';
-import { initiativesMigrationPending, missingInitiativesSchema } from '@/lib/api/initiatives';
+import { projectSectionsMigrationPending, missingProjectSectionsSchema } from '@/lib/api/project-sections';
 import { hiddenHomeProjectId } from '@/lib/api/home-project';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -86,7 +86,7 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
   if (searchParams.get('top_level') === 'true') query = query.is('parent_task_id', null);
   const goalId = searchParams.get('project_goal_id');
   if (goalId) query = query.eq('project_goal_id', goalId);
-  // An initiative's tasks (subtasks included: they share it). "none": tasks in no initiative.
+  // A section's tasks (subtasks included: they share it). "none": tasks in no section.
   const initiativeId = searchParams.get('initiative_id');
   if (initiativeId === 'none') query = query.is('initiative_id', null);
   else if (initiativeId) {
@@ -103,7 +103,7 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
     .order('id'), { offset, limit });
 
   if (error) {
-    if (initiativeId && missingInitiativesSchema(error)) throw initiativesMigrationPending();
+    if (initiativeId && missingProjectSectionsSchema(error)) throw projectSectionsMigrationPending();
     throw error;
   }
 

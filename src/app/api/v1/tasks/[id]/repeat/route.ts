@@ -13,7 +13,7 @@ export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, t
  * dates, counted from the task's due date (a task without one gets the
  * first date on or after today). mode schedule (default): the next copy is
  * made when this one falls due; after_done: when it is completed. Each copy
- * keeps the title, description, assignees, initiative, tags and priority,
+ * keeps the title, description, assignees, section, tags and priority,
  * with its subtasks unchecked. Answers { repeat, due_date, due_date_set }.
  * Permission: editing the task (tasks.manage_assigned on your own, or
  * tasks.manage_all) and tasks.create.

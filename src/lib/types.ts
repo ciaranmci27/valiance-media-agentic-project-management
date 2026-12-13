@@ -270,8 +270,8 @@ export interface Task {
   created_by?: string | null;
   project_goal_id?: string | null;
   /**
-   * The initiative it belongs to, in its own project (lib/initiatives). A
-   * subtask always has its parent's. One whose initiative is in Trash keeps
+   * The section it belongs to, in its own project (lib/project-sections). A
+   * subtask always has its parent's. One whose section is in Trash keeps
    * the id and reads as having none.
    */
   initiative_id?: string | null;
@@ -512,7 +512,7 @@ export interface FilterState {
   search: string;
   /** Only tasks unread by the viewer: new to them, or changed by someone else since they looked. */
   unread?: boolean;
-  /** A project's Tasks tab: tasks in these initiatives (the no-initiative sentinel for none). */
+  /** A project's Tasks tab: tasks in these sections (the no-initiative sentinel for none). */
   initiativeIds?: string[];
 }
 
@@ -1198,11 +1198,11 @@ export const WORK_WEBHOOK_EVENT_TYPES = [
 ] as const;
 
 /**
- * Initiative events: an initiative made, changed or moved to Trash, and its
+ * Project section events: a section made, changed or moved to Trash, and its
  * log entries added or changed. Need only the Webhooks module. Opt in: never
  * a new endpoint's default.
  */
-export const INITIATIVE_WEBHOOK_EVENT_TYPES = [
+export const PROJECT_SECTION_WEBHOOK_EVENT_TYPES = [
   'initiative.created', 'initiative.updated', 'initiative.deleted',
   'initiative_entry.created', 'initiative_entry.updated',
 ] as const;
@@ -1233,7 +1233,7 @@ export const ASSISTANT_WEBHOOK_EVENT_TYPES = ['assistant.message'] as const;
  */
 export const CHAT_WEBHOOK_EVENT_TYPES = ['chat.message'] as const;
 
-export const WEBHOOK_EVENT_TYPES = [...WORK_WEBHOOK_EVENT_TYPES, ...INITIATIVE_WEBHOOK_EVENT_TYPES, ...AGENT_EVENT_WEBHOOK_EVENT_TYPES, ...ASSISTANT_WEBHOOK_EVENT_TYPES, ...CHAT_WEBHOOK_EVENT_TYPES, ...INVOICE_WEBHOOK_EVENT_TYPES] as const;
+export const WEBHOOK_EVENT_TYPES = [...WORK_WEBHOOK_EVENT_TYPES, ...PROJECT_SECTION_WEBHOOK_EVENT_TYPES, ...AGENT_EVENT_WEBHOOK_EVENT_TYPES, ...ASSISTANT_WEBHOOK_EVENT_TYPES, ...CHAT_WEBHOOK_EVENT_TYPES, ...INVOICE_WEBHOOK_EVENT_TYPES] as const;
 export type WebhookEventType = typeof WEBHOOK_EVENT_TYPES[number];
 
 export const WEBHOOK_DELIVERY_STATUSES = ['pending', 'delivering', 'succeeded', 'failed'] as const;
@@ -1380,25 +1380,25 @@ export interface ProjectGoal {
 }
 
 // ============================================================
-// INITIATIVES (a body of work inside a project; lib/initiatives.ts)
+// PROJECT_SECTIONS (a body of work inside a project; lib/project-sections.ts)
 // ============================================================
 
-export const INITIATIVE_STATUSES = ['planned', 'active', 'paused', 'done'] as const;
-export type InitiativeStatus = typeof INITIATIVE_STATUSES[number];
+export const PROJECT_SECTION_STATUSES = ['planned', 'active', 'paused', 'done'] as const;
+export type ProjectSectionStatus = typeof PROJECT_SECTION_STATUSES[number];
 
-/** How an active initiative is going; null for any other status. */
-export const INITIATIVE_HEALTHS = ['on_track', 'at_risk', 'blocked'] as const;
-export type InitiativeHealth = typeof INITIATIVE_HEALTHS[number];
+/** How an active section is going; null for any other status. */
+export const PROJECT_SECTION_HEALTHS = ['on_track', 'at_risk', 'blocked'] as const;
+export type ProjectSectionHealth = typeof PROJECT_SECTION_HEALTHS[number];
 
 /** What a log entry records: news, a decision made, an issue (open or resolved), or a note. */
-export const INITIATIVE_ENTRY_KINDS = ['update', 'decision', 'issue', 'note'] as const;
-export type InitiativeEntryKind = typeof INITIATIVE_ENTRY_KINDS[number];
+export const PROJECT_SECTION_ENTRY_KINDS = ['update', 'decision', 'issue', 'note'] as const;
+export type ProjectSectionEntryKind = typeof PROJECT_SECTION_ENTRY_KINDS[number];
 
-export const INITIATIVE_ENTRY_STATUSES = ['open', 'resolved'] as const;
-export type InitiativeEntryStatus = typeof INITIATIVE_ENTRY_STATUSES[number];
+export const PROJECT_SECTION_ENTRY_STATUSES = ['open', 'resolved'] as const;
+export type ProjectSectionEntryStatus = typeof PROJECT_SECTION_ENTRY_STATUSES[number];
 
 /** A row of pm.initiatives, as the server answers it (Trash columns left out). */
-export interface Initiative {
+export interface ProjectSection {
   id: string;
   project_id: string;
   name: string;
@@ -1406,8 +1406,8 @@ export interface Initiative {
   description: string;
   owner_member_id: string | null;
   owner_group_id: string | null;
-  status: InitiativeStatus;
-  health: InitiativeHealth | null;
+  status: ProjectSectionStatus;
+  health: ProjectSectionHealth | null;
   /** Calendar dates, YYYY-MM-DD. */
   start_date: string | null;
   target_date: string | null;
@@ -1418,17 +1418,17 @@ export interface Initiative {
   updated_at: string;
 }
 
-/** A row of pm.initiative_entries: one dated entry in an initiative's log. */
-export interface InitiativeEntry {
+/** A row of pm.initiative_entries: one dated entry in a section's log. */
+export interface ProjectSectionEntry {
   id: string;
   initiative_id: string;
   project_id: string;
-  kind: InitiativeEntryKind;
+  kind: ProjectSectionEntryKind;
   title: string;
   body: string;
   task_id: string | null;
   /** Issues only: open or resolved. Null for every other kind. */
-  status: InitiativeEntryStatus | null;
+  status: ProjectSectionEntryStatus | null;
   resolved_at: string | null;
   resolved_by: string | null;
   created_by: string | null;

@@ -7,8 +7,8 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { projectInitiativesRead } from '@/lib/reads';
-import { INITIATIVE_LABEL, sortInitiatives } from '@/lib/initiatives';
+import { projectSectionsRead } from '@/lib/reads';
+import { PROJECT_SECTION_LABEL, sortProjectSections } from '@/lib/project-sections';
 import { canBeAssignedInProject, canEditTask, canManageAllTasks, hasPermission } from '@/lib/access-control';
 import type { Task, ViewMode } from '@/lib/types';
 import { Popover } from '@/components/ui/Popover';
@@ -16,7 +16,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
-import { TaskFilterControl, UNASSIGNED_FILTER_ID, NO_INITIATIVE_FILTER_ID } from '@/components/tasks/TaskFilterControl';
+import { TaskFilterControl, UNASSIGNED_FILTER_ID, NO_PROJECT_SECTION_FILTER_ID } from '@/components/tasks/TaskFilterControl';
 import { UnreadNotice } from '@/components/tasks/TaskUnread';
 import type { SubtaskMatch } from '@/components/tasks/TaskCard';
 import { parentsMatching, subtaskMatchLabel } from '@/lib/subtasks';
@@ -30,7 +30,7 @@ import { ProjectTemplatesPanel } from '@/components/templates/ProjectTemplatesPa
 import { BoardView } from '@/components/views/BoardView';
 import { ListView } from '@/components/views/ListView';
 import { CalendarView } from '@/components/views/CalendarView';
-import { InitiativeNamesProvider } from '@/components/initiatives/InitiativeBits';
+import { ProjectSectionNamesProvider } from '@/components/project-sections/ProjectSectionBits';
 import { EmptyCard, NoMatches, SubNav, TabToolbar, ToolbarButton } from './TabLayout';
 import { restoreOrder, useUndoTrash } from './useUndoTrash';
 
@@ -40,7 +40,7 @@ const viewModes: { id: ViewMode; label: string }[] = [
   { id: 'calendar', label: 'Calendar' },
 ];
 
-const NO_INITIATIVES = new Map<string, string>();
+const NO_PROJECT_SECTIONS = new Map<string, string>();
 
 /** What the finish-subtasks question says: which tasks are done, and how many subtasks are still open. */
 function finishSubtasksMessage(parents: Task[], openCount: number): string {
@@ -51,21 +51,21 @@ function finishSubtasksMessage(parents: Task[], openCount: number): string {
 /**
  * A project's task views: the toolbar (search, Board, List and Calendar,
  * filters, Add task), the bulk menu for a list selection, and the views.
- * The project's Tasks tab shows every task; an initiative's Board passes a
- * predicate that keeps its tasks and the initiative new tasks start in.
+ * The project's Tasks tab shows every task; a section's Board passes a
+ * predicate that keeps its tasks and the section new tasks start in.
  * Filters are the store's (the page sets them when it opens: on the
  * viewer's own tasks or everyone's, useBoardScope). Opening a
  * task and the single-task delete confirm belong to the page, which owns
  * the task panel.
  */
-export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = null, emptyTitle = 'No tasks yet', emptyDescription, mineNote = false, onOpenTask, onDeleteTask }: {
+export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionId = null, emptyTitle = 'No tasks yet', emptyDescription, mineNote = false, onOpenTask, onDeleteTask }: {
   projectId: string;
   /** Say so while only the viewer's own tasks show, with a way to everyone's (the project's Tasks tab). */
   mineNote?: boolean;
   /** Which of the project's tasks these views show; all of them when left out. */
   taskFilter?: (task: Task) => boolean;
-  /** The initiative a new task starts in (an initiative's own board). Its board shows no initiative filter or tags. */
-  newTaskInitiativeId?: string | null;
+  /** The section a new task starts in (a section's own board). Its board shows no section filter or tags. */
+  newTaskProjectSectionId?: string | null;
   emptyTitle?: string;
   emptyDescription?: { canCreate: string; cannot: string };
   onOpenTask: (taskId: string) => void;
@@ -79,7 +79,7 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
     getProject, getTasksByProject, getSubtasks, taskUnread, team, deleteTask, updateTask, reorderTasks, filters, setFilters, tasks,
   } = useApp();
   const project = getProject(projectId);
-  const scoped = !!newTaskInitiativeId;
+  const scoped = !!newTaskProjectSectionId;
 
   const [viewMode, setViewMode] = useState<ViewMode>('board');
   // A new task being drafted in the side panel, with a calendar day's date when it came from one.
@@ -97,13 +97,13 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
   // Parents just moved to Done with subtasks still open, and those subtasks.
   const [finishSubtasks, setFinishSubtasks] = useState<{ parents: Task[]; subtaskIds: string[] } | null>(null);
 
-  // The project's live initiatives: the filter's choices and the tags' names.
-  // An initiative's own board needs neither.
-  const initiativesRead = useRead(scoped ? null : projectInitiativesRead(projectId, isDemoMode));
-  const initiatives = useMemo(() => sortInitiatives(initiativesRead.data ?? []), [initiativesRead.data]);
-  const initiativeNames = useMemo(
-    () => (scoped ? NO_INITIATIVES : new Map(initiatives.map((initiative) => [initiative.id, initiative.name]))),
-    [scoped, initiatives],
+  // The project's live sections: the filter's choices and the tags' names.
+  // A section's own board needs neither.
+  const sectionList = useRead(scoped ? null : projectSectionsRead(projectId, isDemoMode));
+  const sections = useMemo(() => sortProjectSections(sectionList.data ?? []), [sectionList.data]);
+  const projectSectionNames = useMemo(
+    () => (scoped ? NO_PROJECT_SECTIONS : new Map(sections.map((section) => [section.id, section.name]))),
+    [scoped, sections],
   );
 
   const keep = taskFilter ?? (() => true);
@@ -137,10 +137,10 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
       && !(filters.assigneeIds.includes(UNASSIGNED_FILTER_ID) && t.assignee_ids.length === 0)
       && !t.assignee_ids.some(id => filters.assigneeIds.includes(id))) return false;
     if (initiativeIds.length > 0) {
-      // A subtask follows its parent's initiative, so the parent's decides.
+      // A subtask follows its parent's section, so the parent's decides.
       // One in Trash reads as none, like everywhere else.
-      const live = parent.initiative_id && initiativeNames.has(parent.initiative_id) ? parent.initiative_id : null;
-      if (!(live ? initiativeIds.includes(live) : initiativeIds.includes(NO_INITIATIVE_FILTER_ID))) return false;
+      const live = parent.initiative_id && projectSectionNames.has(parent.initiative_id) ? parent.initiative_id : null;
+      if (!(live ? initiativeIds.includes(live) : initiativeIds.includes(NO_PROJECT_SECTION_FILTER_ID))) return false;
     }
     if (filters.tags.length > 0 && !t.tags.some(tag => filters.tags.includes(tag))) return false;
     if (search && !t.title.toLowerCase().includes(search) && !t.description.toLowerCase().includes(search)) return false;
@@ -293,10 +293,10 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
   const bulkSetDueDate = (date: string | null) =>
     runBulk('Updated', id => updateTask(id, { due_date: date }, { silent: true }));
 
-  // A subtask follows its parent, so only top-level tasks change initiative from a selection.
-  const bulkSetInitiative = (initiativeId: string | null) => {
+  // A subtask follows its parent, so only top-level tasks change section from a selection.
+  const bulkSetProjectSection = (sectionId: string | null) => {
     const topLevel = new Set(tasks.filter(t => selectedTaskIds.has(t.id) && !t.parent_task_id).map(t => t.id));
-    return runBulk('Updated', id => (topLevel.has(id) ? updateTask(id, { initiative_id: initiativeId }, { silent: true }) : Promise.resolve(true)));
+    return runBulk('Updated', id => (topLevel.has(id) ? updateTask(id, { initiative_id: sectionId }, { silent: true }) : Promise.resolve(true)));
   };
 
   // A subtask moves with its parent, so only top-level tasks move from a selection.
@@ -309,10 +309,10 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
     setShowBulkMenu(false);
   };
 
-  const liveInitiatives = initiatives.filter((initiative) => initiative.status !== 'done');
+  const liveProjectSections = sections.filter((section) => section.status !== 'done');
 
   return (
-    <InitiativeNamesProvider names={initiativeNames}>
+    <ProjectSectionNamesProvider names={projectSectionNames}>
       {/* Tasks toolbar: the shared tab toolbar, search first */}
       <TabToolbar
         search={{
@@ -406,16 +406,16 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
                     Unassign all
                   </button>
                 </>}
-                {!scoped && liveInitiatives.length > 0 && <>
+                {!scoped && liveProjectSections.length > 0 && <>
                   <div className="border-t border-white/[0.06] my-1" />
-                  <GroupLabel className="px-3 py-1.5">{INITIATIVE_LABEL.singular}</GroupLabel>
-                  {liveInitiatives.map(initiative => (
-                    <button key={initiative.id} onClick={() => bulkSetInitiative(initiative.id)} className="w-full truncate text-left px-3 py-1.5 text-sm text-zinc-300 hover:bg-white/[0.03]">
-                      {initiative.name}
+                  <GroupLabel className="px-3 py-1.5">{PROJECT_SECTION_LABEL.singular}</GroupLabel>
+                  {liveProjectSections.map(section => (
+                    <button key={section.id} onClick={() => bulkSetProjectSection(section.id)} className="w-full truncate text-left px-3 py-1.5 text-sm text-zinc-300 hover:bg-white/[0.03]">
+                      {section.name}
                     </button>
                   ))}
-                  <button onClick={() => bulkSetInitiative(null)} className="w-full text-left px-3 py-1.5 text-sm text-zinc-400 hover:bg-white/[0.03]">
-                    No {INITIATIVE_LABEL.lower}
+                  <button onClick={() => bulkSetProjectSection(null)} className="w-full text-left px-3 py-1.5 text-sm text-zinc-400 hover:bg-white/[0.03]">
+                    No {PROJECT_SECTION_LABEL.lower}
                   </button>
                 </>}
                 <div className="border-t border-white/[0.06] my-1" />
@@ -452,12 +452,12 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
         </>}
         actions={<>
           {allProjectTasks.length > 0 && (
-            <TaskFilterControl tasks={everyProjectTask} initiatives={scoped ? undefined : initiatives} />
+            <TaskFilterControl tasks={everyProjectTask} sections={scoped ? undefined : sections} />
           )}
         </>}
         primary={canCreateTasks && (
           <>
-            {/* Tasks from a template land in no initiative, so an initiative's board offers only Add task. */}
+            {/* Tasks from a template land in no section, so a section's board offers only Add task. */}
             {!scoped && (
               <TemplatePicker
                 projectId={projectId}
@@ -544,7 +544,7 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
         <NewTaskPanel
           projectId={projectId}
           initialDueDate={newTask.dueDate}
-          initialInitiativeId={newTaskInitiativeId}
+          initialProjectSectionId={newTaskProjectSectionId}
           onClose={() => setNewTask(null)}
           onCreated={(task) => {
             setNewTask(null);
@@ -594,6 +594,6 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskInitiativeId = 
         confirmLabel="Clear due dates"
         variant="default"
       />
-    </InitiativeNamesProvider>
+    </ProjectSectionNamesProvider>
   );
 }

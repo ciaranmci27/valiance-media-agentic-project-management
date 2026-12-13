@@ -7,7 +7,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 /**
  * Closing a form with unsaved edits asks first: the edits live only in the
  * form, so they cannot be brought back. Leaving the page warns too. The one
- * guard every side panel form uses (Edit project, a template, an initiative).
+ * guard every side panel form uses (Edit project, a template, a section).
  * Render `dialog` beside the form (TaskPanelShell's `after`) and close with
  * `requestClose`.
  *

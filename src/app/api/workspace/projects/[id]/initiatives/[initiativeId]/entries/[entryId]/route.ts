@@ -1,6 +1,6 @@
-import { trashEntry, updateEntry } from '@/lib/api/initiatives';
+import { trashEntry, updateEntry } from '@/lib/api/project-sections';
 import { readWorkspaceBody, workspaceRoute } from '@/lib/api/workspace-route';
-import { updateInitiativeEntrySchema } from '@/lib/initiatives';
+import { updateProjectSectionEntrySchema } from '@/lib/project-sections';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,7 +10,7 @@ type Params = { params: Promise<{ id: string; initiativeId: string; entryId: str
 export async function PATCH(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => {
     const { id, initiativeId, entryId } = await params;
-    const body = await readWorkspaceBody(request, updateInitiativeEntrySchema);
+    const body = await readWorkspaceBody(request, updateProjectSectionEntrySchema);
     return (await updateEntry(service, caller, id, initiativeId, entryId, body)).entry;
   });
 }

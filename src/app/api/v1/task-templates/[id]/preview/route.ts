@@ -6,7 +6,7 @@ import { runTaskTemplateSchema, type RunTaskTemplateInput } from '@/lib/task-tem
 /**
  * A dry run: takes what POST /api/v1/task-templates/:id/run takes and
  * answers what that run would make, writing nothing: { ok, errors, tasks
- * (dated, assigned, keyed, with subtasks), dependencies, initiative, roles,
+ * (dated, assigned, keyed, with subtasks), dependencies, section, roles,
  * key_dates, values, notes }. ok false lists every reason the run would be
  * refused, each with its path and a fix. An agent's own rules (paused on the
  * project, new tasks needing approval) are checked only by the run.

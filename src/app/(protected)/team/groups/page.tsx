@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Plus, UsersRound } from 'lucide-react';
 import { useApp, defaultFilters } from '@/lib/store';
+import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { hasPermission } from '@/lib/access-control';
@@ -88,7 +89,7 @@ export default function GroupsPage() {
         <Card
           title="Groups"
           icon={<UsersRound size={16} aria-hidden="true" />}
-          description="Ask a group instead of one person: every member gets the question and any of them can answer. A group can also own agents, handle an inbox and own initiatives."
+          description={`Ask a group instead of one person. Every member gets the question and any of them can answer. A group can also own agents, handle an inbox and own ${PROJECT_SECTION_LABEL.lowerPlural}.`}
           bodyClassName="pb-1"
         >
           {list.failed && !list.rows.length ? (

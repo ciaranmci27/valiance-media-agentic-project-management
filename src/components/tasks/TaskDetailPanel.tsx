@@ -80,7 +80,7 @@ import { useMoveTaskMenuAction } from './MoveTaskDialog';
 import { claimUntil, liveClaim, occurrenceLabel } from '@/lib/claims';
 import { useOpenQuestions } from '@/lib/reads';
 import { QuestionCard } from '@/components/questions/QuestionCard';
-import { InitiativeField } from '@/components/initiatives/InitiativeField';
+import { ProjectSectionField } from '@/components/project-sections/ProjectSectionField';
 import { TaskRepeatRow } from '@/components/schedules/TaskRepeatField';
 import {
   DescriptionField, DetailRow, INLINE_DATE_CLASS, PeopleChips, PickField, PRIORITY_OPTIONS, STATUS_OPTIONS, TagsField, TitleField,
@@ -600,7 +600,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
         </div>
       </DetailRow>
 
-      <InitiativeField
+      <ProjectSectionField
         projectId={task.project_id}
         value={parentTask ? parentTask.initiative_id : task.initiative_id}
         onChange={(initiative_id) => updateTask(task.id, { initiative_id })}

@@ -147,7 +147,7 @@ async function migrationChecks() {
     const head = `CREATE OR REPLACE FUNCTION pm.${fn}(`;
     const inMigration = MIGRATION_SQL.slice(MIGRATION_SQL.indexOf(head), MIGRATION_SQL.indexOf('\n$$;', MIGRATION_SQL.indexOf(head)));
     const inSchema = SCHEMA_SQL.slice(SCHEMA_SQL.indexOf(head), SCHEMA_SQL.indexOf('\n$$;', SCHEMA_SQL.indexOf(head)));
-    // Later releases redefine it in their own sections (INITIATIVES first); the first definition is this one.
+    // Later releases redefine it in their own sections (PROJECT_SECTIONS first); the first definition is this one.
     check(`schema.sql: ${fn} is edited in place where Trash is defined, as the migration has it`, inMigration.includes('task_templates') && inMigration === inSchema
       && SCHEMA_SQL.indexOf(head) < at, fn);
   }

@@ -65,7 +65,7 @@ export interface ParentMatches<T> {
  * filter at once (so one task must pass them all, never one filter on the
  * parent and another on a subtask). `passes` gets the task and its parent
  * (the task itself for a parent), so a filter a subtask follows its parent
- * on, like the initiative, tests the parent. A subtask whose parent is not
+ * on, like the section, tests the parent. A subtask whose parent is not
  * in `tasks` never shows. No filter (null) shows every top-level task.
  */
 export function parentsMatching<T extends Pick<Task, 'id' | 'parent_task_id'>>(
