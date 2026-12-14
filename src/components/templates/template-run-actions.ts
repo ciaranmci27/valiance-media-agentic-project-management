@@ -14,11 +14,12 @@ import type { Task } from '@/lib/types';
 
 export interface ReflowRequest {
   runId: string;
-  sectionId: string;
+  sectionId: string | null;
   /** Only the key dates that change. */
   keyDates: Record<string, string>;
   includeTaskIds: string[];
   dryRun: boolean;
+  previewToken?: string;
 }
 
 /** The server's reason on a refused write (run_changed, draft_decided, ...), or null. */
@@ -30,7 +31,7 @@ export function reasonOf(error: unknown): string | null {
 
 /** Moves a live run to new key dates, or with dryRun answers what that would do. */
 export async function reflowRun(request: ReflowRequest, demo: { isDemo: boolean; tasks: readonly Task[]; today: string }): Promise<ReflowResult> {
-  const body = { key_dates: request.keyDates, include_task_ids: request.includeTaskIds, dry_run: request.dryRun };
+  const body = { key_dates: request.keyDates, include_task_ids: request.includeTaskIds, dry_run: request.dryRun, preview_token: request.previewToken };
   if (!demo.isDemo) {
     const result = await workspaceApi<ReflowResult>(`/api/workspace/task-templates/runs/${encodeURIComponent(request.runId)}/reflow`, { method: 'POST', body });
     if (!request.dryRun) invalidateTables([...PROJECT_SECTION_TABLES, 'task_template_runs', 'tasks']);
@@ -46,7 +47,10 @@ export async function reflowRun(request: ReflowRequest, demo: { isDemo: boolean;
     initiative: initiative ? { id: initiative.id, name: initiative.name, target_date: initiative.target_date, start_date: initiative.start_date } : null,
     items: template.items, keyDates: template.key_dates ?? [], from, input: body, links: entry.tasks, tasks: demo.tasks, today: demo.today,
   });
-  if (request.dryRun) return result;
+  const token = JSON.stringify({ ...result, dry_run: true });
+  if (request.dryRun) return { ...result, preview_token: token };
+  if (request.previewToken && request.previewToken !== token) throw new Error('This schedule changed. Preview the dates again.');
+  if (result.date_warnings.length) throw new Error('Resolve the date conflicts before applying.');
   // Applied: the run keeps its new dates, the moved tasks their new planned date, the section follows.
   for (const keyDate of entry.run.key_dates) keyDate.date = result.key_dates.to[keyDate.key] ?? keyDate.date;
   for (const moved of result.moved) {

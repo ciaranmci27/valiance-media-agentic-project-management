@@ -5,6 +5,9 @@ import { useRouter } from 'next/navigation';
 import { FolderKanban, Inbox, ListTodo, Search, UserCircle, Users } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
 import { GroupLabel } from '@/components/ui/GroupLabel';
+import { useApp } from '@/lib/store';
+import { useAuth } from '@/lib/auth-context';
+import { demoQuickSearch } from '@/lib/demo-quick-search';
 import { useDemo } from '@/lib/demo-context';
 import {
   emptyQuickSearchResult,
@@ -51,6 +54,8 @@ type State =
 export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
   const { isDemoMode } = useDemo();
+  const { access } = useAuth();
+  const { tasks, visibleProjects } = useApp();
   const [query, setQuery] = useState('');
   const [state, setState] = useState<State>({ kind: 'idle' });
   // The last answer stays on screen while the next one loads, so nothing jumps.
@@ -59,8 +64,11 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
   const listId = useId();
   const optionId = (index: number) => `${listId}-option-${index}`;
 
-  const rows = useMemo(() => flattenQuickSearch(shown), [shown]);
   const q = quickSearchTerm(query);
+  const demo = useMemo(() => open && isDemoMode ? demoQuickSearch(q, access, visibleProjects, tasks) : null,
+    [q, access, visibleProjects, tasks, open, isDemoMode]);
+  const result = demo ?? shown;
+  const rows = useMemo(() => flattenQuickSearch(result), [result]);
 
   // A fresh box each time it opens.
   useEffect(() => {
@@ -72,7 +80,12 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
   }, [open]);
 
   useEffect(() => {
-    if (!open || isDemoMode) return;
+    if (!open) return;
+    if (demo) {
+      setState({ kind: 'done', query: q, result: demo });
+      setActive(flattenQuickSearch(demo).length ? 0 : -1);
+      return;
+    }
     if (!q) {
       setState({ kind: 'idle' });
       setShown(emptyQuickSearchResult());
@@ -87,6 +100,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
         if (!response.ok) throw new Error(`search ${response.status}`);
         const body = await response.json() as { data?: QuickSearchResult };
         const result = { ...emptyQuickSearchResult(), ...body.data };
+        if (controller.signal.aborted) return;
         setShown(result);
         setActive(flattenQuickSearch(result).length ? 0 : -1);
         setState({ kind: 'done', query: q, result });
@@ -102,7 +116,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
       clearTimeout(timer);
       controller.abort();
     };
-  }, [q, open, isDemoMode]);
+  }, [q, open, demo]);
 
   // Keep the highlighted row in view as the arrows move.
   useEffect(() => {
@@ -129,10 +143,8 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
   };
 
   const nothing = state.kind === 'done' && rows.length === 0;
-  const line = isDemoMode
-    ? 'Search works in your own workspace, not in the demo.'
-    : !q
-      ? 'Type to find tasks, projects, people, contacts and email.'
+  const line = !q
+      ? isDemoMode ? 'Type to find demo tasks and projects.' : 'Type to find tasks, projects, people, contacts and email.'
       : state.kind === 'error'
         ? 'Search did not work. Check your connection and type again.'
         : nothing
@@ -155,7 +167,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search tasks, projects, people and email"
+            placeholder={isDemoMode ? 'Search demo tasks and projects' : 'Search tasks, projects, people and email'}
             aria-label="Search"
             role="combobox"
             aria-autocomplete="list"
@@ -172,7 +184,7 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
 
         {line && <p className="px-1 text-sm text-zinc-400" role="status">{line}</p>}
 
-        {rows.length > 0 && !isDemoMode && q && (
+        {rows.length > 0 && q && (
           <div
             id={listId}
             role="listbox"
@@ -180,13 +192,13 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
             aria-busy={state.kind === 'loading' || undefined}
             className={`max-h-[55dvh] space-y-3 overflow-y-auto transition-opacity motion-reduce:transition-none ${state.kind === 'loading' ? 'opacity-70' : ''}`}
           >
-            {QUICK_SEARCH_GROUPS.filter((group) => shown[group].length > 0).map((group) => {
+            {QUICK_SEARCH_GROUPS.filter((group) => result[group].length > 0).map((group) => {
               const Icon = GROUP_ICONS[group];
               const labelId = `${listId}-${group}`;
               return (
                 <div key={group} role="group" aria-labelledby={labelId}>
                   <GroupLabel id={labelId} className="mb-1 px-2">{QUICK_SEARCH_LABELS[group]}</GroupLabel>
-                  {shown[group].map((hit) => {
+                  {result[group].map((hit) => {
                     index += 1;
                     const at = index;
                     const selected = at === active;

@@ -19,7 +19,7 @@ export const dynamic = 'force-dynamic';
  */
 export const GET = withApi(async ({ supabase, access, teamMemberId }) => {
   assertPersonCaller(access);
-  return success(await myAssistantView(supabase, teamMemberId, access));
+  return success(await myAssistantView(supabase, teamMemberId, access, 'api'));
 }, { permission: 'tasks.read' });
 
 /**

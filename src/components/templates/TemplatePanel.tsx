@@ -7,12 +7,15 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { PROJECT_SECTION_LABEL } from '@/lib/project-sections';
+import { ChangeDatesPanel } from './ChangeDatesPanel';
+import { shortDate } from './RunPreviewList';
+import { canAccessProject, hasPermission } from '@/lib/access-control';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
 import { taskTemplateRead, taskTemplateRunsRead, TEMPLATE_TABLES } from '@/lib/reads';
 import { workspaceApi, WorkspaceApiError } from '@/lib/agent-workspace';
-import { timeAgo } from '@/lib/task-times';
+import { appLocale } from '@/lib/region';
 import {
   DEFAULT_KEY_DATE, dueLabel, RUNNER, templateWarnings, syncFields, taskCount, TEMPLATE_DESCRIPTION_MAX, TEMPLATE_GUIDANCE_MAX, TEMPLATE_ITEMS_MAX,
   TEMPLATE_KEY_DATES_MAX, TEMPLATE_LABEL_MAX, TEMPLATE_NAME_MAX, TEMPLATE_ROLES_MAX, TEMPLATE_SUBTASKS_MAX, TEMPLATE_TITLE_MAX,
@@ -56,10 +59,20 @@ export interface TemplateDraft {
 type DraftKeyDate = { uid: string; key: string; label: string; main: boolean; saved: boolean };
 type DraftRole = { uid: string; key: string; label: string; required: boolean; default_member_id: string | null; saved: boolean };
 type DraftSub = { uid: string; key?: string; title: string; description: string; priority: TemplatePriority; tags: string[];
-  assignee: TemplateTask['assignee']; roleUid: string | null; anchorUid: string | null; due_in_days: number | null };
+  assignee: TemplateTask['assignee']; roleUid: string | null; anchorUid: string | null; due_in_days: number | null;
+  start_in_days?: number | null; milestone?: boolean; buffer_days?: number };
 type DraftTask = DraftSub & { key: string; depends_on: string[]; subtasks: DraftSub[] };
 
 const uid = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+
+function scheduleLabel(task: Pick<TemplateSubtask, 'start_in_days' | 'due_in_days' | 'buffer_days' | 'milestone'>, anchor?: string) {
+  return [
+    task.milestone && 'Milestone',
+    task.start_in_days != null && dueLabel(task.start_in_days, anchor, 'Starts'),
+    dueLabel(task.due_in_days ?? null, anchor),
+    task.buffer_days && `${task.buffer_days} day${task.buffer_days === 1 ? '' : 's'} of buffer`,
+  ].filter(Boolean).join(' · ');
+}
 
 interface Draft {
   name: string;
@@ -82,6 +95,7 @@ function draftOf(origin: TemplateDraft | TaskTemplateView | null, presetProject:
   const roleUid = (key: string | null | undefined) => (key ? roles.find((r) => r.key === key)?.uid ?? null : null);
   const sub = (s: TemplateSubtask): DraftSub => ({
     uid: uid(), key: s.key, title: s.title, description: s.description ?? '', priority: s.priority ?? 'medium', tags: s.tags ?? [],
+    start_in_days: s.start_in_days, milestone: s.milestone, buffer_days: s.buffer_days,
     assignee: s.assignee ?? null, roleUid: roleUid(s.role), anchorUid: anchorUid(s.anchor), due_in_days: s.due_in_days ?? null,
   });
   const taken = new Set<string>();
@@ -130,6 +144,9 @@ function documentOf(draft: Draft) {
     tags: task.tags,
     assignee: task.roleUid ? null : task.assignee,
     due_in_days: task.due_in_days,
+    ...(task.start_in_days != null ? { start_in_days: task.start_in_days } : {}),
+    ...(task.milestone ? { milestone: true } : {}),
+    ...(task.buffer_days ? { buffer_days: task.buffer_days } : {}),
     ...(task.anchorUid && dateKeys.has(task.anchorUid) ? { anchor: dateKeys.get(task.anchorUid) } : {}),
     role: task.roleUid ? roleKeys.get(task.roleUid) ?? null : null,
   });
@@ -270,7 +287,6 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const undoTrash = useUndoTrash();
-  const runs = useRead(template ? taskTemplateRunsRead(template.id, isDemoMode) : null);
 
   const doc = useMemo(() => documentOf(draft), [draft]);
   const docKey = JSON.stringify(doc);
@@ -422,11 +438,11 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
   // Problems no box on screen shows (a duplicate key, say), listed at the foot.
   const placed = (path: string) => /^(name|description|guidance|project_id|items)$/.test(path)
     || /^(key_dates|roles|fields)\[\d+\]\.(label|main|default_member_id|options|type|key)$/.test(path)
-    || /^items\[\d+\](\.subtasks\[\d+\])?\.(title|description|anchor|due_in_days|role|assignee|priority|tags|key)$/.test(path)
+    || /^items\[\d+\](\.subtasks\[\d+\])?\.(title|description|anchor|due_in_days|start_in_days|buffer_days|role|assignee|priority|tags|key)$/.test(path)
     || /^items\[\d+\]\.depends_on(\[\d+\])?$/.test(path);
   const stray = shown.filter((issue) => !placed(issue.path));
 
-  if (!editable) return <TemplateReadView template={template as TaskTemplateView} onClose={onClose} onUse={onUse} onSchedule={onSchedule} runs={runs.data?.rows ?? null} />;
+  if (!editable) return <TemplateReadView template={template as TaskTemplateView} onClose={onClose} onUse={onUse} onSchedule={onSchedule} />;
 
   // Only empty required boxes so far: a plain nudge, not a red count.
   const status = shown.length ? `${shown.length} ${shown.length === 1 ? 'problem' : 'problems'} to fix`
@@ -600,7 +616,7 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
               const waits = task.depends_on.map((key) => draft.items.find((t) => t.key === key)?.title.trim() || 'a task');
               const summary = [
                 whoLabel(task),
-                dueLabel(task.due_in_days, task.due_in_days === null ? undefined : anchorLabel(task)),
+                scheduleLabel(task, anchorLabel(task)),
                 waits.length ? `waits on ${waits.join(', ')}` : null,
                 task.subtasks.length ? `${task.subtasks.length} subtask${task.subtasks.length === 1 ? '' : 's'}` : null,
               ].filter(Boolean).join(' · ');
@@ -635,7 +651,7 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                       <Select size="sm" label="Who does it" visibleLabel="Who does it" value={whoValue(task)} onChange={(value) => patchTask(task.uid, whoPatch(value))} options={whoOptions} searchable={whoOptions.length > 8}
                         error={errorAt(`items[${index}].role`) ?? errorAt(`items[${index}].assignee`)} />
                       <DueField task={task} keyDates={draft.keyDates} onChange={(patch) => patchTask(task.uid, patch)}
-                        error={errorAt(`items[${index}].due_in_days`) ?? errorAt(`items[${index}].anchor`)} label={`Task ${index + 1}`} />
+                        error={errorAt(`items[${index}].start_in_days`) ?? errorAt(`items[${index}].buffer_days`) ?? errorAt(`items[${index}].due_in_days`) ?? errorAt(`items[${index}].anchor`)} label={`Task ${index + 1}`} />
                       {draft.items.length > 1 && (
                         <div>
                           <MultiSelect
@@ -678,7 +694,7 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
                                   error={errorAt(`items[${index}].subtasks[${j}].title`)} />
                                 <Select size="sm" ariaLabel="Who does the subtask" value={whoValue(subtask)} onChange={(value) => patchSub(task.uid, subtask.uid, whoPatch(value))} options={whoOptions} searchable={whoOptions.length > 8} />
                                 <DueField task={subtask} keyDates={draft.keyDates} onChange={(patch) => patchSub(task.uid, subtask.uid, patch)} compact
-                                  error={errorAt(`items[${index}].subtasks[${j}].due_in_days`) ?? errorAt(`items[${index}].subtasks[${j}].anchor`)} label="Subtask" />
+                                  error={errorAt(`items[${index}].subtasks[${j}].start_in_days`) ?? errorAt(`items[${index}].subtasks[${j}].buffer_days`) ?? errorAt(`items[${index}].subtasks[${j}].due_in_days`) ?? errorAt(`items[${index}].subtasks[${j}].anchor`)} label="Subtask" />
                               </div>
                               <button type="button" onClick={() => patchTask(task.uid, { subtasks: task.subtasks.filter((s) => s.uid !== subtask.uid) })} aria-label="Remove subtask" className={`${ICON_BUTTON} mt-1.5`}><X size={14} aria-hidden="true" /></button>
                             </li>
@@ -739,7 +755,7 @@ function TemplateEditor({ template, starter, presetProject, onClose, onUse, onSc
           <Textarea value={draft.guidance} onChange={(guidance) => set({ guidance })} rows={3} autoResize maxLength={TEMPLATE_GUIDANCE_MAX} placeholder="Set the launch date from the release plan." aria-label="Note for whoever runs it" error={errorAt('guidance')} />
         </Section>
 
-        {template && <RecentRuns template={template} runs={runs.data?.rows ?? null} loading={runs.loading} />}
+        {template && <RecentRuns template={template} />}
 
         {stray.length > 0 && (
           <div role="alert" className="rounded-lg bg-red-500/[0.08] px-3 py-2">
@@ -767,6 +783,8 @@ function DueField({ task, keyDates, onChange, error, label, compact = false }: {
   compact?: boolean;
 }) {
   const parts = duePartsOf(task.due_in_days);
+  const start = duePartsOf(task.start_in_days ?? null);
+  const [details, setDetails] = useState(task.start_in_days != null || !!task.buffer_days || !!task.milestone);
   const anchor = task.anchorUid && keyDates.some((k) => k.uid === task.anchorUid) ? task.anchorUid : keyDates[0]?.uid ?? '';
   const setParts = (when: DueWhen, count: number) => onChange({ due_in_days: daysOfParts(when, count) });
   return (
@@ -777,7 +795,7 @@ function DueField({ task, keyDates, onChange, error, label, compact = false }: {
           <NumberInput size="sm" min={1} max={3650} value={parts.count} onChange={(value) => setParts(parts.when, value === '' ? 1 : value)} aria-label={`${label}: days`} className="w-20" />
         )}
         <Select size="sm" ariaLabel={`${label}: when it is due`} value={parts.when} onChange={(value) => setParts(value as DueWhen, parts.count)} options={DUE_WHEN} className="w-32" />
-        {parts.when !== 'none' && (
+        {(parts.when !== 'none' || start.when !== 'none') && (
           <Select
             size="sm"
             ariaLabel={`${label}: key date`}
@@ -788,47 +806,105 @@ function DueField({ task, keyDates, onChange, error, label, compact = false }: {
           />
         )}
       </div>
+      <button type="button" className={`${ADD_LINK} mt-2`} aria-expanded={details} onClick={() => setDetails(!details)}>
+        {details ? 'Hide schedule options' : 'Start date, buffer and milestone'}
+      </button>
+      {details && (
+        <div className="mt-2 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-zinc-400">Start</span>
+            {(start.when === 'before' || start.when === 'after') && (
+              <NumberInput size="sm" min={1} max={3650} value={start.count}
+                onChange={value => onChange({ start_in_days: daysOfParts(start.when, value === '' ? 1 : value) })}
+                aria-label={`${label}: start offset`} className="w-20" />
+            )}
+            <Select size="sm" ariaLabel={`${label}: when it starts`} value={start.when}
+              onChange={value => onChange({ start_in_days: daysOfParts(value as DueWhen, start.count) })}
+              options={DUE_WHEN.map(option => option.value === 'none' ? { ...option, label: 'No start date' } : option)} className="w-32" />
+            {start.when !== 'none' && <span className="break-words text-xs text-zinc-400">{keyDates.find(k => k.uid === anchor)?.label}</span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <NumberInput size="sm" label="Buffer days" min={0} max={365} value={task.buffer_days ?? 0}
+              onChange={value => onChange({ buffer_days: value === '' ? 0 : value })} className="w-32" />
+            <Checkbox label="Milestone" checked={!!task.milestone} onChange={milestone => onChange({ milestone })} />
+          </div>
+        </div>
+      )}
       <ErrorLine message={error} />
     </div>
   );
 }
 
-function RecentRuns({ template, runs, loading }: { template: TaskTemplateView; runs: { id: string; run_by_name: string | null; task_ids: string[]; project_name: string | null; created_at: string; via: string }[] | null; loading: boolean }) {
+function RecentRuns({ template }: { template: TaskTemplateView }) {
+  const { access } = useAuth();
+  const { isDemoMode } = useDemo();
+  const [page, setPage] = useState(1);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const history = useRead(taskTemplateRunsRead(template.id, isDemoMode, page));
+  const rows = history.data?.rows ?? [];
+  const selected = rows.find(run => run.id === selectedId);
+  const canChange = (id: string) => hasPermission(access, 'tasks.create') && canAccessProject(access, id);
+  const pages = Math.ceil((history.data?.total ?? 0) / 10);
+  const when = new Intl.DateTimeFormat(appLocale(), { dateStyle: 'medium', timeStyle: 'short' });
   return (
     <Section id="template-history" title="Recent runs">
-      {loading ? <p role="status" className="text-xs text-zinc-400">Loading runs</p>
-        : !runs?.length ? <p className="text-xs text-zinc-400">Not run yet.</p>
+      {history.failed && !history.data ? (
+        <Button variant="secondary" size="sm" onClick={history.reload}>Retry loading runs</Button>
+      ) : history.loading && !history.data ? <p role="status" className="text-xs text-zinc-400">Loading runs</p>
+        : !rows.length ? <p className="text-xs text-zinc-400">Not run yet.</p>
         : (
-          <ul className="space-y-1.5">
-            {runs.map((run) => (
-              <li key={run.id} className="text-xs text-zinc-300">
-                <span className="text-zinc-100">{run.run_by_name ?? 'Someone'}</span>
-                {' made '}{run.task_ids.length || 'its'} {run.task_ids.length === 1 ? 'task' : 'tasks'}
-                {run.project_name ? ` in ${run.project_name}` : ''}
-                <span className="text-zinc-500"> · {timeAgo(run.created_at)}{run.via !== 'app' ? ` · ${run.via === 'mcp' ? 'MCP' : run.via === 'api' ? 'API' : 'Schedule'}` : ''}</span>
-              </li>
-            ))}
+          <ul className="divide-y divide-white/[0.06]">
+            {rows.map(run => {
+              const dates = run.schedule_dates ?? [];
+              const main = dates.find(date => date.main) ?? dates[0];
+              const name = run.run_name || run.template_name;
+              return (
+                <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs text-zinc-400">
+                  <div className="min-w-40 flex-1 space-y-1">
+                    <p className="break-words font-medium text-zinc-100">{name}</p>
+                    <p>{[run.project_name, main && `${main.label} ${shortDate(main.date)}`].filter(Boolean).join(' · ')}</p>
+                    <p>{run.run_by_name ?? 'Someone'} · {when.format(new Date(run.created_at))}{run.task_ids.length > 0 && ` · ${run.task_ids.length} ${run.task_ids.length === 1 ? 'task' : 'tasks'}`}{run.via !== 'app' && ` · ${run.via === 'mcp' ? 'MCP' : run.via === 'api' ? 'API' : 'Schedule'}`}</p>
+                  </div>
+                  {main && canChange(run.project_id) && (
+                    <Button variant="secondary" size="sm" onClick={() => setSelectedId(run.id)}>Change dates</Button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
+      {(pages > 1 || page > 1) && (
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <Button size="sm" variant="ghost" disabled={page === 1} onClick={() => setPage(page - 1)}>Newer</Button>
+          <span className="text-xs text-zinc-400">Page {page}</span>
+          <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => setPage(page + 1)}>Older</Button>
+        </div>
+      )}
       <p className="mt-3 text-[11px] text-zinc-500">Version {template.version}{template.created_by_name ? `, set up by ${template.created_by_name}` : ''}.</p>
+      {selected && selected.schedule_dates?.length && canChange(selected.project_id) ? (
+        <ChangeDatesPanel run={{
+          run_id: selected.id, template_id: selected.template_id, template_name: selected.template_name,
+          key_dates: selected.schedule_dates, run_by_name: selected.run_by_name, created_at: selected.created_at,
+        }} projectSectionName={selected.run_name || selected.template_name} runDetail={when.format(new Date(selected.created_at))} sectionId={selected.initiative_id ?? null}
+          onClose={() => setSelectedId(null)} onRefresh={history.reload} />
+      ) : null}
     </Section>
   );
 }
 
 /** A template for someone who may use it but not change it: what it makes, when, and by whom. */
-function TemplateReadView({ template, onClose, onUse, onSchedule, runs }: {
+function TemplateReadView({ template, onClose, onUse, onSchedule }: {
   template: TaskTemplateView;
   onClose: () => void;
   onUse?: (templateId: string) => void;
   onSchedule?: (templateId: string) => void;
-  runs: Parameters<typeof RecentRuns>[0]['runs'];
 }) {
   const { team } = useApp();
   const keyDates: TemplateKeyDate[] = template.key_dates?.length ? template.key_dates : [{ ...DEFAULT_KEY_DATE }];
   const labelOfDate = (key?: string) => keyDates.find((k) => k.key === key)?.label ?? keyDates[0].label;
   const who = (task: TemplateSubtask) => (task.role ? template.roles?.find((r) => r.key === task.role)?.label ?? 'A role'
     : task.assignee === RUNNER ? 'Whoever runs it' : task.assignee ? team.find((m) => m.id === task.assignee)?.name ?? 'Someone' : 'Nobody');
-  const line = (task: TemplateSubtask) => `${who(task)} · ${dueLabel(task.due_in_days ?? null, task.due_in_days === null ? undefined : labelOfDate(task.anchor))}`;
+  const line = (task: TemplateSubtask) => `${who(task)} · ${scheduleLabel(task, labelOfDate(task.anchor))}`;
   return (
     <TaskPanelShell
       labelledBy="template-title"
@@ -882,7 +958,7 @@ function TemplateReadView({ template, onClose, onUse, onSchedule, runs }: {
             ))}
           </ol>
         </Section>
-        <RecentRuns template={template} runs={runs} loading={runs === null} />
+        <RecentRuns template={template} />
       </div>
     </TaskPanelShell>
   );

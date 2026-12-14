@@ -29,6 +29,10 @@ type Person = { id: string; tasks: number; projects: number; email_match: { id: 
 
 async function main() {
   const data = sampleData();
+  data.tasks['2001'][1].completed = false;
+  data.tasks['2001'][1].completed_at = null;
+  data.tasks['2001'][1].memberships[0].section.gid = '901';
+  data.tasks['2001'][0].memberships[0].section.gid = '902';
   // A project member with no tasks, whom nobody here matches.
   data.users.push({ gid: '9003', name: 'Pat Partner', email: 'pat@partner.test' });
   data.projects[0].members = [{ gid: '9000', name: 'Olive Owner', email: 'owner@example.com' }, { gid: '9003', name: 'Pat Partner', email: 'pat@partner.test' }];
@@ -67,6 +71,11 @@ async function scenario(h: Harness) {
 
   // ── Who has work ──────────────────────────────────────────────────────
   const first = await people();
+  const preview = first.json.data?.sections;
+  check('preview: open work under Done and dates kept in notes, with optional status mapping',
+    preview?.some((s: { section_id: string; conflicts: string[] }) => s.section_id === '901' && s.conflicts.includes('Write the copy'))
+    && preview?.some((s: { section_id: string; suggestion: string }) => s.section_id === '902' && s.suggestion === 'in_progress')
+    && first.json.data?.details?.['Start date'] === 1, first.json.data);
   const ids = (first.json.data?.people ?? []).map((p: Person) => p.id);
   check('list: the unmatched assignee and the unmatched project member, nobody matched by email', first.status === 200
     && JSON.stringify(ids) === JSON.stringify(['9002', '9003']), first.json);

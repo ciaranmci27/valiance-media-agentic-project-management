@@ -1,5 +1,6 @@
 'use client';
 
+import { forwardingAddress } from '@/lib/communications/email/relay';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, Copy } from 'lucide-react';
 import { toast } from '@/components/ui/Toast';
@@ -114,6 +115,7 @@ export function EmailConnectChecklist({
       ? `last email ${relativeTime(lastReceivedAt)}`
       : `verified ${relativeTime(connectedAt)}`
     : null;
+  if (!forwardingAddress(routingAddress)) return null;
   const testTarget = publicAddress ?? routingAddress;
   const showSteps = !offNote && (!connected || open);
 

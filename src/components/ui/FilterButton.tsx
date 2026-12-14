@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Filter } from 'lucide-react';
 import { Popover } from '@/components/ui/Popover';
 
@@ -16,7 +16,7 @@ import { Popover } from '@/components/ui/Popover';
  *     </FilterSection>
  *   </FilterButton>
  */
-export function FilterButton({ activeCount, onClear, label = 'Filter', title = 'Filters', width = 320, align = 'end', iconOnly = false, children }: {
+export function FilterButton({ activeCount, onClear, label = 'Filter', title = 'Filters', width = 320, align = 'end', iconOnly = false, focusPanel = false, children }: {
   /** How many filters are on; shown on the button. */
   activeCount: number;
   /** Turns every filter off; shown in the panel while any is on. */
@@ -29,15 +29,26 @@ export function FilterButton({ activeCount, onClear, label = 'Filter', title = '
   align?: 'start' | 'end';
   /** The icon alone at every width, for a narrow column's toolbar (the word stays its accessible name). */
   iconOnly?: boolean;
+  /** Move keyboard focus to the portalled options and return it on dismissal. */
+  focusPanel?: boolean;
   children: ReactNode;
 }) {
   const anchorRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const active = activeCount > 0;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const enter = useCallback((panel: HTMLDivElement | null) => {
+    panel?.querySelector<HTMLButtonElement>('button[aria-pressed]')?.focus({ preventScroll: true });
+  }, []);
+  const close = () => {
+    setOpen(false);
+    if (focusPanel) trigger.current?.focus({ preventScroll: true });
+  };
 
   return (
     <div ref={anchorRef} className="relative">
       <button
+        ref={trigger}
         type="button"
         onClick={() => setOpen(!open)}
         aria-label={active ? `${label}, ${activeCount} active` : label}
@@ -55,18 +66,18 @@ export function FilterButton({ activeCount, onClear, label = 'Filter', title = '
       <Popover
         anchorRef={anchorRef}
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         align={align}
         width={width}
         className="bg-surface-raised rounded-xl shadow-xl border border-white/[0.08] p-4 space-y-4"
       >
-        <div role="dialog" aria-label={title} className="space-y-4">
+        <div ref={focusPanel ? enter : undefined} role="dialog" aria-label={title} className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-medium text-zinc-200">{title}</h3>
             {active && onClear && (
               <button
                 type="button"
-                onClick={onClear}
+                onClick={() => { onClear(); if (focusPanel) close(); }}
                 className="rounded text-xs text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               >
                 Clear all

@@ -47,6 +47,8 @@ import { reminderGroup } from '@/lib/reminders';
 import { placeNavItems } from '@/lib/extensions/registry';
 import { navActive } from '@/lib/nav';
 import { activeHomeNavTab, homeNavTabs, type ProjectView } from '@/lib/project-tabs';
+import { useProjectExperience } from '@/components/projects/useProjectExperience';
+import { projectDestination, resolveExperience } from '@/lib/project-experience';
 import { useProjectViews } from '@/components/projects/use-project-views';
 import { AiNudgeCard } from './AiNudge';
 import { openQuickSearch } from './QuickSearch';
@@ -191,8 +193,11 @@ export function Sidebar() {
   // module or permission is off is gone here too; Billing never shows.
   const homeProject = homeOnly ? getProject(homeOnly.id) : undefined;
   const homeViews = useProjectViews(homeProject);
-  const homeActive = homeProject ? activeHomeNavTab(pathname, searchParams.get('tab'), homeProject.id, homeViews.layout, homeViews.customTabs) : null;
-  const homeEntries: NavEntry[] = homeProject ? homeNavTabs(homeProject.id, homeViews.layout).map(({ tab, href }) => ({
+  const homeExperience = useProjectExperience(homeProject?.id ?? null);
+  const homeLanding = homeProject && homeExperience.data ? resolveExperience(homeExperience.data, homeProject.created_at).landing : 'overview';
+  const homeTarget = projectDestination(searchParams, homeLanding);
+  const homeActive = homeProject ? activeHomeNavTab(pathname, homeTarget, homeProject.id, homeViews.layout, homeViews.customTabs) : null;
+  const homeEntries: NavEntry[] = homeProject ? homeNavTabs(homeProject.id, homeViews.layout, true).map(({ tab, href }) => ({
     href,
     icon: homeTabIcon(tab, homeViews.customTabs),
     label: homeViews.tabLabel(tab),

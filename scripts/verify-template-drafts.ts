@@ -11,7 +11,7 @@
  *   before today is warned about; dry_run writes nothing; the initiative's
  *   target follows the main key date only while untouched; moved tasks get
  *   their new planned date; the change is logged in the team activity log as
- *   the caller; a run without an initiative is not live; an agent moves only
+ *   the caller; a run without an initiative keeps its own schedule; an agent moves only
  *   what it may edit.
  * - Drafts: an agent whose create policy is approval (403 on run) drafts; an
  *   approval is created, asked_to the template's owner; the draft's preview
@@ -211,6 +211,8 @@ async function seed(db: PGlite) {
   const keys = {
     // initiatives.*: a key with tasks.read and tasks.create gains them (20261204700000_permission_gaps.sql).
     owner: await key(owner, ['tasks.create', 'tasks.read', 'initiatives.read', 'initiatives.manage', 'tasks.manage_all', 'projects.read', 'projects.read_all', 'templates.manage', 'approvals.decide']),
+    manage: await key(owner, ['tasks.create', 'tasks.manage_all']),
+    createOnly: await key(owner, ['tasks.create']),
     atlas: await key(atlas, AGENT),
     rex: await key(rex, AGENT),
     pia: await key(pia, [...AGENT, 'approvals.decide']),
@@ -225,7 +227,7 @@ async function seed(db: PGlite) {
       { key: 'brief', title: 'Brief for {product}', anchor: 'kickoff', due_in_days: 2 },
       { key: 'assets', title: 'Assets for {product}', role: 'designer', anchor: 'launch', due_in_days: -14, subtasks: [{ key: 'assets.social', title: 'Social cards', anchor: 'launch', due_in_days: -12 }] },
       { key: 'copy', title: 'Copy for {product}', role: 'writer', anchor: 'launch', due_in_days: -7, depends_on: ['assets'] },
-      { key: 'ship', title: 'Ship {product}', anchor: 'launch', due_in_days: 0, depends_on: ['copy'] },
+      { key: 'ship', title: 'Ship {product}', anchor: 'launch', due_in_days: 0, depends_on: ['copy', 'assets'] },
       { key: 'retro', title: 'Retro on {product}', anchor: 'launch', due_in_days: 14 },
     ]),
   ]))[0].id;
@@ -245,6 +247,28 @@ async function main() {
   installSession(server.url);
   try {
     const runRoute = await import('../src/app/api/workspace/task-templates/[id]/run/route');
+    const { localReflow } = await import('../src/lib/template-ui');
+    const { demoProjectSectionTemplateRuns, demoTaskTemplates } = await import('../src/lib/demo-data');
+    const launch = demoProjectSectionTemplateRuns.find(r => r.tasks.some(t => t.item_key === 'review'))!;
+    const launchTemplate = demoTaskTemplates.find(t => t.id === launch.run.template_id)!;
+    const demo = localReflow({
+      runId: launch.run.run_id, templateId: launchTemplate.id, projectId: launch.project_id, initiative: null,
+      items: launchTemplate.items, keyDates: launchTemplate.key_dates ?? [], from: { kickoff: '2026-12-01', launch: '2027-01-06' },
+      input: { key_dates: { launch: '2027-01-13' }, dry_run: true }, today: '2026-12-25',
+      links: [
+        { task_id: 'outside', item_key: 'assets', planned_due_date: '2026-12-23' },
+        { task_id: 'review', item_key: 'review', planned_due_date: '2027-01-03' },
+        { task_id: 'ship', item_key: 'ship', planned_due_date: '2027-01-06' },
+      ],
+      tasks: [
+        { id: 'outside', project_id: 'another-project', title: 'Other project title', due_date: '2026-12-23', parent_task_id: null, status: 'todo' },
+        { id: 'review', project_id: launch.project_id, title: 'Review', due_date: '2027-01-03', parent_task_id: null, status: 'todo' },
+        { id: 'ship', project_id: launch.project_id, title: 'Launch', due_date: '2027-01-08', parent_task_id: null, status: 'todo' },
+      ],
+    });
+    check('demo: moved tasks are skipped without details', JSON.stringify(demo.ignored) === '[{"reason":"moved_project"}]'
+      && !JSON.stringify(demo).includes('Other project title'), demo.ignored);
+    check('demo: a January 10 review conflicts with a January 8 launch', demo.date_warnings?.[0]?.message === 'Launch is due Jan 8, 2027 but waits on Review, due Jan 10, 2027', demo.date_warnings);
     const reflowRoute = await import('../src/app/api/workspace/task-templates/runs/[runId]/reflow/route');
     const draftRoute = await import('../src/app/api/workspace/task-templates/[id]/drafts/route');
     const draftOne = await import('../src/app/api/workspace/task-templates/drafts/[draftId]/route');
@@ -319,13 +343,35 @@ async function main() {
     check('reflow: dry run writes nothing', await dueOf(task.assets) === before.assets && await dueOf(task['assets.social']) === before.social && await activities() === before.activity
       && (await s.q<Loose>('SELECT key_dates FROM pm.task_template_runs WHERE id = $1', [runId]))[0].key_dates.launch === '2027-03-01'
       && day((await s.q<Loose>('SELECT target_date FROM pm.initiatives WHERE id = $1', [initiativeId]))[0].target_date) === '2027-03-01', before);
+    const conflict = await session(reflowRoute.POST, 'POST', `/api/workspace/task-templates/runs/${runId}/reflow`, { runId }, { key_dates: { launch: '2027-04-01' }, dry_run: true });
+    check('reflow: a held ship date conflicts with a later prerequisite, excluding trashed steps',
+      conflict.body?.data?.date_warnings?.length === 1 && conflict.body.data.date_warnings[0].keys.join() === 'ship,assets'
+      && conflict.body.data.date_warnings[0].message.includes('Mar 3, 2027') && conflict.body.data.date_warnings[0].message.includes('Mar 18, 2027'), conflict.body?.data?.date_warnings);
+    const resolved = await session(reflowRoute.POST, 'POST', `/api/workspace/task-templates/runs/${runId}/reflow`, { runId }, { key_dates: { launch: '2027-04-01' }, include_task_ids: [task.ship], dry_run: true });
+    check('reflow: opting in removes that conflict without writing during preview',
+      resolved.body?.data?.date_warnings?.length === 0 && await dueOf(task.ship) === '2027-03-03', resolved.body?.data?.date_warnings);
+    await s.q("UPDATE pm.tasks SET fixed_date = true WHERE id = $1", [task.ship]);
+    const heldInput = { key_dates: { launch: '2027-04-01' }, include_task_ids: [task.ship] };
+    const checkReflow = (body: Loose) => session(reflowRoute.POST, 'POST', `/api/workspace/task-templates/runs/${runId}/reflow`, { runId }, body);
+    const held = await checkReflow({ ...heldInput, dry_run: true });
+    check('reflow: a fixed launch cannot opt into moving and the later prerequisite is flagged once',
+      held.body?.data?.kept?.some((t: Loose) => t.reason === 'fixed_date' && t.task_id === task.ship && !t.can_include)
+      && held.body.data.date_warnings.length === 1, held.body?.data?.kept);
+    const blocked = await checkReflow(heldInput);
+    check('reflow: an unresolved conflict cannot apply', blocked.status === 409 && reason(blocked) === 'date_conflict'
+      && await dueOf(task.ship) === '2027-03-03' && await dueOf(task.assets) === before.assets, blocked.status);
+    const outOfDate = await checkReflow({ key_dates: { launch: '2027-03-08' }, preview_token: d.preview_token });
+    check('reflow: a hold changed after preview requires another preview', outOfDate.status === 409 && reason(outOfDate) === 'run_changed', outOfDate.status);
+    await s.q("UPDATE pm.tasks SET fixed_date = false WHERE id = $1", [task.ship]);
+    const reversed = await session(reflowRoute.POST, 'POST', `/api/workspace/task-templates/runs/${runId}/reflow`, { runId }, { key_dates: { kickoff: '2027-04-01' }, dry_run: true });
+    check('reflow: key date order is checked', reversed.body?.data?.date_warnings?.some((w: Loose) => w.code === 'key_dates_out_of_order'), reversed.body?.data?.date_warnings);
     const past = await session(reflowRoute.POST, 'POST', `/api/workspace/task-templates/runs/${runId}/reflow`, { runId }, { key_dates: { kickoff: '2020-01-06' }, dry_run: true });
     check('reflow: a new date before today is warned about (the key date and each task)', past.status === 200 && past.body.data.warnings.some((w: Loose) => w.code === 'date_in_past' && w.key_date === 'kickoff')
       && past.body.data.warnings.some((w: Loose) => w.code === 'date_in_past' && w.task_id === task.brief && w.date === '2020-01-08'), past.body?.data?.warnings);
     const unknown = await session(reflowRoute.POST, 'POST', `/api/workspace/task-templates/runs/${runId}/reflow`, { runId }, { key_dates: { golive: '2027-03-01' }, dry_run: true });
     check('reflow: an unknown key date is refused at its path', unknown.status === 422 && unknown.body?.error?.details?.errors?.[0]?.path === 'key_dates.golive', unknown.body);
 
-    const applied = await session(reflowRoute.POST, 'POST', `/api/workspace/task-templates/runs/${runId}/reflow`, { runId }, { key_dates: { launch: '2027-03-08' } });
+    const applied = await checkReflow({ key_dates: { launch: '2027-03-08' }, preview_token: d.preview_token });
     const planned = async (taskId: string) => day((await s.q<Loose>('SELECT planned_due_date FROM pm.task_template_run_tasks WHERE task_id = $1', [taskId]))[0]?.planned_due_date);
     check('reflow: applied, untouched tasks move and get their new planned date', applied.status === 200 && applied.body.data.moved.length === 2
       && await dueOf(task.assets) === '2027-02-22' && await planned(task.assets) === '2027-02-22' && await dueOf(task['assets.social']) === '2027-02-24', applied.body);
@@ -368,14 +414,67 @@ async function main() {
 
     const plain = await session(runRoute.POST, 'POST', `/api/workspace/task-templates/${T}/run`, { id: T }, { ...runInput, values: { product: 'Plain' }, create_initiative: undefined });
     const plainRun = plain.body?.data?.run?.id as string;
-    const notLive = await session(reflowRoute.POST, 'POST', `/api/workspace/task-templates/runs/${plainRun}/reflow`, { runId: plainRun }, { key_dates: { launch: '2027-03-08' } });
-    check('reflow: a run without an initiative is not live (409 run_not_live)', notLive.status === 409 && reason(notLive) === 'run_not_live', notLive.body);
+    const shift = (id: string, launch: string, dry_run = false) => session(reflowRoute.POST, 'POST',
+      `/api/workspace/task-templates/runs/${id}/reflow`, { runId: id }, { key_dates: { launch }, dry_run });
+    const plainShift = await shift(plainRun, '2027-03-08');
+    check('reflow: a run without a section moves its own tasks', plainShift.status === 200 && plainShift.body.data.initiative === null
+      && plainShift.body.data.moved.some((m: Loose) => m.item_key === 'ship' && m.to === '2027-03-08')
+      && plain.body.data.run.schedule_dates?.some((k: Loose) => k.key === 'launch' && k.label === 'Launch date' && k.main), plainShift.status);
+    const createRunInSection = (product: string) => session(runRoute.POST, 'POST', `/api/workspace/task-templates/${T}/run`,
+      { id: T }, { ...runInput, create_initiative: false, initiative_id: handMade, values: { product } });
+    await s.q("UPDATE pm.initiatives SET target_date = '2027-03-01' WHERE id = $1", [handMade]);
+    const first = await createRunInSection('First');
+    const second = await createRunInSection('Second');
+    const firstId = first.body?.data?.run?.id;
+    const secondId = second.body?.data?.run?.id;
+    const separate = await shift(firstId, '2027-03-15');
+    const launchFor = async (id: string) => (await s.q<Loose>("SELECT key_dates->>'launch' AS launch FROM pm.task_template_runs WHERE id = $1", [id]))[0]?.launch;
+    check('reflow: two runs sharing a section keep separate dates, neither owns the section',
+      separate.status === 200 && separate.body.data.initiative === null && await launchFor(firstId) === '2027-03-15'
+      && await launchFor(secondId) === '2027-03-01' && await launchFor(plainRun) === '2027-03-08'
+      && day((await s.q<Loose>('SELECT target_date FROM pm.initiatives WHERE id = $1', [handMade]))[0].target_date) === '2027-03-01', separate.status);
+    await s.q('UPDATE pm.initiatives SET deleted_at = now() WHERE id = $1', [handMade]);
+    const archived = await shift(secondId, '2027-03-15', true);
+    check('reflow: a reused section in Trash prevents a change', archived.status === 409 && reason(archived) === 'initiative_in_trash', archived.status);
+    await s.q('UPDATE pm.initiatives SET deleted_at = NULL WHERE id = $1', [handMade]);
     // An agent moves only what it may edit (nothing here is assigned to it).
     const agentDry = await runTool(s.keys.rex, s.rex, 'reflow_template_run', { run_id: runId, key_dates: { launch: '2027-03-20' }, dry_run: true });
     check('reflow (MCP): an agent moves only what it may edit; the rest is kept (cannot_edit)', agentDry.ok === true && agentDry.data.moved.length === 0
       && agentDry.data.kept.length >= 3 && agentDry.data.kept.every((k: Loose) => k.reason === 'cannot_edit' && k.can_include === false), agentDry);
     const v1Dry = await v1(v1Reflow.POST, 'POST', `/api/v1/task-templates/runs/${runId}/reflow`, { runId }, s.keys.owner, { key_dates: { launch: '2027-03-20' }, dry_run: true });
     check('reflow (v1): a key with tasks.manage_all sees the full plan', v1Dry.status === 200 && v1Dry.body.data.moved.length === 3, v1Dry.body);
+
+    const scopedReflow = (key: string, dry_run: boolean) => v1(v1Reflow.POST, 'POST', `/api/v1/task-templates/runs/${runId}/reflow`,
+      { runId }, key, { key_dates: { launch: '2027-03-20' }, dry_run });
+    const manager = await scopedReflow(s.keys.manage, true);
+    check('reflow: tasks.manage_all includes reading linked tasks without an explicit tasks.read scope',
+      manager.status === 200 && manager.body.data.moved.length === 3, manager.body?.data?.moved);
+    const otherProject = (await s.q<{ id: string }>("INSERT INTO pm.projects (name) VALUES ('Elsewhere') RETURNING id"))[0].id;
+    // A move requires clearing any cross-project dependency first.
+    await s.q('DELETE FROM pm.task_dependencies WHERE task_id = $1 OR blocked_by_task_id = $1', [task.ship]);
+    await s.q("UPDATE pm.tasks SET project_id = $1, initiative_id = null, title = 'Other project title' WHERE id = $2", [otherProject, task.ship]);
+    const previousShip = await dueOf(task.ship);
+    // Simulate a request that finished planning before the move to Elsewhere.
+    const stalePlan = await s.q<{ moved: string[] }>(`
+      SELECT pm.reflow_task_template_run(id, key_dates, key_dates, start_date, $2::jsonb, null)->'moved' AS moved
+      FROM pm.task_template_runs WHERE id = $1
+    `, [runId, JSON.stringify([{ task_id: task.ship, due_date: '2028-01-01', force: true }])]);
+    check('reflow: even a forced write cannot follow a task to another project',
+      stalePlan[0].moved.length === 0 && await dueOf(task.ship) === previousShip, stalePlan);
+    const limited = await scopedReflow(s.keys.createOnly, true);
+    check('reflow: create alone does not reveal moved or same-project task details',
+      limited.status === 200 && !limited.body.data.ignored.length && !limited.body.data.moved.length && !limited.body.data.kept.length
+      && !JSON.stringify(limited.body.data).includes(task.ship));
+    const anotherProject = await scopedReflow(s.keys.owner, true);
+    check('reflow: a linked task outside this project is distinct from Trash and redacted',
+      anotherProject.status === 200 && anotherProject.body.data.ignored.some((row: Loose) => row.reason === 'moved_project')
+      && anotherProject.body.data.ignored.filter((row: Loose) => row.reason === 'trashed').length === 1
+      && ![otherProject, task.ship, 'Other project title'].some(value => JSON.stringify(anotherProject.body.data).includes(value)),
+      anotherProject.body?.data?.ignored);
+    const appliedManager = await scopedReflow(s.keys.manage, false);
+    check('reflow: a manage-only key applies visible moves and leaves the other project alone',
+      appliedManager.status === 200 && appliedManager.body.data.moved.length === 2 && await dueOf(task.assets) === '2027-03-06'
+      && await dueOf(task.ship) === previousShip, appliedManager.body?.data?.moved);
 
     // ══ Drafts ═══════════════════════════════════════════════════════════
     const draftInput = {

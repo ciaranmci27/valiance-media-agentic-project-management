@@ -4,7 +4,7 @@ import type { InboxReplyDraft } from './inbox-types';
 import { InboxError, loadTriageableThread, many, one, type InboxContext } from './inbox-service';
 import { comms } from '@/lib/communications/db';
 import { inboxDecisionRecipients, primaryPersonHandler } from './inbox-handlers';
-import { inboxOwnerOf } from './inbox-visibility';
+import { grantedInboxIds, inboxOwnerOf } from './inbox-visibility';
 import { findPersonalAgent, readAssistantSettings, readPreferences } from '@/lib/api/assistant';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 
@@ -111,6 +111,7 @@ export interface DraftWriter {
   writer: { id: string; name: string } | null;
   /** Why a draft cannot be asked for now, in words for the person; null when it can. */
   refusal: string | null;
+  switchOff?: boolean;
 }
 
 /**
@@ -127,7 +128,16 @@ export async function draftWriter(service: SupabaseClient, access: AccessContext
   const handler = handlerId
     ? await one<{ id: string; name: string; role: string; delegate_of: string | null }>(service.from('team_members').select('id, name, role, delegate_of').eq('id', handlerId).maybeSingle())
     : null;
-  if (handler?.role === 'agent') return writerOf(service, handler);
+  if (handler?.role === 'agent') {
+    // A personal assistant may remain primary after sorting is turned off.
+    // Drafting is independent, but the writer must still be able to read.
+    if (handler.delegate_of) {
+      const [owner, granted] = await Promise.all([inboxOwnerOf(service, inboxId), grantedInboxIds(service, handler.id)]);
+      if (owner !== handler.delegate_of) return { writer: null, refusal: 'This assistant only handles its own person’s inbox. Choose another handler in inbox settings.' };
+      if (!granted.has(inboxId)) return { writer: null, refusal: 'The assistant needs inbox access. Ask the inbox owner to review sharing or turn on Sort my inbox before requesting a draft.' };
+    }
+    return writerOf(service, handler);
+  }
   const owner = await inboxOwnerOf(service, inboxId);
   if (owner && isModuleEnabled(access, 'agents') && (await readAssistantSettings(service)).enabled) {
     const assistant = await findPersonalAgent(service, owner);
@@ -150,7 +160,7 @@ async function writerOf(service: SupabaseClient, agent: { id: string; name: stri
   const preferences = await readPreferences(service, agent.id);
   return preferences.switches.draft_replies
     ? { writer, refusal: null }
-    : { writer, refusal: `${agent.name} has Draft replies switched off, so it writes no drafts. Its person turns it on from their Assistant page.` };
+    : { writer: null, switchOff: true, refusal: `${agent.name} has Draft replies switched off, so it writes no drafts. Its person turns it on from their Assistant page.` };
 }
 
 /**

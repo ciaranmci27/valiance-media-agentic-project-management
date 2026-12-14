@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  assignTemplateKeys, isCalendarDate, issuesFromZod, keyDatesOf, mainKeyDate, missingValues, pastDueOf, planRun, RUNNER, runDateWarnings, taskCount,
+  assignTemplateKeys, isCalendarDate, issuesFromZod, keyDatesOf, mainKeyDate, missingValues, pastDueOf, planRun, plannedDateIssues, RUNNER, runDateWarnings, taskCount,
   TEMPLATE_FIELD_KEY, templateDocumentSchema, templateIssue, templateIssues, templateWarnings, templatePatchSchema, templateScope,
   type PlannedTask, type RunTaskTemplateInput, type TaskTemplateRunResult, type TaskTemplateRunView, type TaskTemplateSummary,
   type TaskTemplateView, type TemplateField, type TemplateIssue, type TemplateKeyDate, type TemplateRole,
@@ -517,7 +517,13 @@ export function presentRun(row: Row, projects: Map<string, string>, names: Map<s
   // A date column: YYYY-MM-DD, however the driver hands it over.
   const startDate = String(row.start_date ?? '').slice(0, 10);
   const keyDates = objectOf(row.key_dates);
+  const keys = keyDatesOfRow(row.snapshot ?? {});
+  const main = mainKeyDate(keys).key;
   return {
+    run_name: row.snapshot?.run_name ?? row.snapshot?.name ?? '',
+    schedule_dates: keys.filter(k => keyDates[k.key]).map(k => ({
+      key: k.key, label: k.label, date: keyDates[k.key], main: k.key === main,
+    })),
     id: row.id,
     template_id: row.template_id,
     template_version: row.template_version,
@@ -722,6 +728,7 @@ export interface PreparedRun {
   allowed: Set<string> | null;
   notes: string[];
   errors: TemplateIssue[];
+  existingSection: { id: string; name: string } | null;
   initiative: (PlannedProjectSection & { owner_member_id: string | null; owner_group_id: string | null; description: string }) | null;
   /** Who it is worked out for: their time zone says what today is (past_due). */
   callerId: string;
@@ -863,6 +870,20 @@ export async function prepareRun(service: SupabaseClient, caller: AgentCaller, t
     return { key: role.key, label: role.label, member_id: memberId, member_name: memberId ? active.get(memberId) ?? null : null, source };
   });
 
+  // An existing section is a destination only. Never include it in this run's
+  // rollback or let the run own the section's dates.
+  let existingSection: PreparedRun['existingSection'] = null;
+  if (input.initiative_id && input.create_initiative) {
+    errors.push(templateIssue(['initiative_id'], 'invalid_value', 'Choose one section destination', 'Remove create_initiative or initiative_id.'));
+  } else if (input.initiative_id && projectId) {
+    const { data, error } = await service.from('initiatives').select('id, name, status')
+      .eq('id', input.initiative_id).eq('project_id', projectId).is('deleted_at', null).maybeSingle();
+    if (error) throw error;
+    if (!data || data.status === 'done') {
+      errors.push(templateIssue(['initiative_id'], 'invalid_value', 'Choose an open section in this project', 'Select another section or remove initiative_id.'));
+    } else existingSection = { id: data.id, name: data.name };
+  }
+
   // The initiative: only when asked (off by default, so existing callers see
   // no change), named from the run, targeting the main key date.
   let initiative: PreparedRun['initiative'] = null;
@@ -921,6 +942,7 @@ export async function prepareRun(service: SupabaseClient, caller: AgentCaller, t
   const plan = planRun(items, {
     keyDates, defaultAnchor: keyDateList[0].key, values: display, runnerId: caller.memberId, roleMembers,
   });
+  errors.push(...plannedDateIssues(plan));
   let allowed: Set<string> | null = null;
   if (projectId && projectName) {
     const resolved = await resolveAssignees(service, plan, projectId, projectName, caller);
@@ -929,7 +951,7 @@ export async function prepareRun(service: SupabaseClient, caller: AgentCaller, t
   }
   return {
     row, items, fields, keyDateList, roleList, projectId, projectName, keyDates, startDate, mainKey, values, display, roles, roleMembers,
-    plan, allowed, notes, errors, initiative, callerId: caller.memberId,
+    plan, allowed, notes, errors, initiative, existingSection, callerId: caller.memberId,
   };
 }
 
@@ -943,6 +965,10 @@ function previewTask(task: Omit<PlannedTask, 'subtasks'>, allowed: Set<string> |
     priority: task.priority,
     tags: task.tags,
     due_date: task.due_date,
+    start_date: task.start_date ?? null,
+    start_in_days: task.start_in_days ?? null,
+    milestone: task.milestone ?? false,
+    buffer_days: task.buffer_days ?? 0,
     anchor: task.anchor ?? null,
     due_in_days: task.due_in_days ?? null,
     role: task.role ?? null,
@@ -964,6 +990,7 @@ export interface TemplateRunPreview {
   tasks: (ReturnType<typeof previewTask> & { depends_on: string[]; subtasks: ReturnType<typeof previewTask>[] })[];
   dependencies: { task: string; waits_on: string }[];
   initiative: PlannedProjectSection | null;
+  existing_initiative?: { id: string; name: string } | null;
   task_count: number;
   notes: string[];
   /** Every task and subtask the plan dates before today in the caller's time zone, in plan order (a note per task on screen). */
@@ -1003,6 +1030,7 @@ export async function previewOfPrepared(service: SupabaseClient, prepared: Prepa
     values: prepared.display,
     tasks,
     dependencies: tasks.flatMap((task) => task.depends_on.map((waitsOn) => ({ task: task.key as string, waits_on: waitsOn }))),
+    existing_initiative: prepared.existingSection,
     initiative: prepared.initiative ? {
       name: prepared.initiative.name, status: prepared.initiative.status, start_date: prepared.initiative.start_date,
       target_date: prepared.initiative.target_date, owner: prepared.initiative.owner,
@@ -1073,11 +1101,14 @@ export async function createTemplateRun(
       status: 'todo',
       priority: task.priority,
       due_date: task.due_date,
+      start_date: task.start_date,
+      milestone: task.milestone,
+      buffer_days: task.buffer_days,
       tags: task.tags,
       created_by: caller.memberId,
       created_note: sourceNote,
       // A subtask takes its parent's section in the database.
-      ...(initiative && !parent ? { initiative_id: initiative.id } : {}),
+      ...(!parent ? { initiative_id: initiative?.id ?? prepared.existingSection?.id } : {}),
       ...(parent ? { parent_task_id: parent.id, sort_order: parent.order } : {}),
     } as Parameters<typeof insertTask>[1],
     task.assignee_id && allowed.has(task.assignee_id) ? [task.assignee_id] : [],
@@ -1143,6 +1174,8 @@ export async function createTemplateRun(
         snapshot: {
           name: row.name, description: row.description ?? '', fields: prepared.fields, items: prepared.items,
           key_dates: prepared.keyDateList, roles: prepared.roleList, guidance: row.guidance ?? '',
+          run_name: initiative?.name ?? [row.name, ...Object.values(prepared.display).filter(Boolean)].join(' · ').slice(0, 120),
+          ...(prepared.existingSection ? { existing_initiative_id: prepared.existingSection.id } : {}),
           ...(options.draft?.id ? { draft: { id: options.draft.id, drafted_by: options.draft.draftedBy ?? null, drafted_by_name: options.draft.draftedByName ?? null } } : {}),
         },
         project_id: projectId,

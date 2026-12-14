@@ -375,7 +375,7 @@ export function AgentCard({ cardKey, scope, triage, agentName, items, tasks, rem
     || !!decision || hasQuestion || !!draft || notDone.length > 0;
 
   return (
-    <section data-agent-card aria-label={heading} aria-busy={!!activity} className={cardChrome(!!meeting)}>
+    <section data-agent-card aria-label={heading} className={cardChrome(!!meeting)}>
       <AgentCardHeader
         who={who}
         avatar={avatar}

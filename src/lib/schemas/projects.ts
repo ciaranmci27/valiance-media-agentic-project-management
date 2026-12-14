@@ -1,7 +1,38 @@
 import { z } from 'zod';
-import { clearableDate, longText, nameText } from './shared';
+import { calendarDate, clearableDate, longText, nameText } from './shared';
 
+export const PROJECT_DATE_ERROR = 'The due date is before the start date.';
+const dateIssue = { path: ['due_date'], message: PROJECT_DATE_ERROR };
+function orderedDates({ start_date, due_date }: { start_date?: string | null; due_date?: string | null }) {
+  return !start_date || !due_date || start_date <= due_date;
+}
+
+export const calendarSchema = z.object({
+  weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).refine(days => new Set(days).size === days.length),
+  holidays: z.array(calendarDate).max(366),
+  policy: z.enum(['warn', 'consume', 'preserve']),
+}).strict();
+export const deliverySchema = z.object({
+  lead_id: z.string().uuid().nullable().optional(),
+  project_brief: z.string().trim().max(4000).optional(),
+  delivery_health: z.enum(['on_track','at_risk','off_track']).nullable().optional(),
+  health_note: z.string().trim().max(2000).optional(),
+  schedule_calendar: calendarSchema.nullable().optional(),
+});
+
+export const projectDatesSchema = z.object({
+  start_date: clearableDate.nullable().optional(),
+  due_date: clearableDate.nullable().optional(),
+}).refine(orderedDates, dateIssue);
+
+export const DELIVERY_CREATE_ERROR = 'Set delivery details after creating the project.';
+const patchOnly = z.never({ error: DELIVERY_CREATE_ERROR }).optional();
 export const createProjectSchema = z.object({
+  lead_id: patchOnly,
+  project_brief: patchOnly,
+  delivery_health: patchOnly,
+  health_note: patchOnly,
+  schedule_calendar: patchOnly,
   name: nameText(),
   description: longText().default(''),
   color: z.string().regex(/^(#[0-9a-fA-F]{6})?$/).default(''),
@@ -28,9 +59,10 @@ export const createProjectSchema = z.object({
     phone: z.string().default(''),
     company: z.string().default(''),
   }).optional(),
-});
+}).refine(orderedDates, dateIssue);
 
 export const updateProjectSchema = z.object({
+  ...deliverySchema.shape,
   name: nameText().optional(),
   description: longText().optional(),
   color: z.string().regex(/^(#[0-9a-fA-F]{6})?$/).optional(),
@@ -56,4 +88,4 @@ export const updateProjectSchema = z.object({
   billing_address: z.string().max(2000).nullable().optional(),
   billing_email: z.string().max(320).nullable().optional(),
   tax_rate: z.number().min(0).max(100).nullable().optional(),
-});
+}).refine(orderedDates, dateIssue);

@@ -1,5 +1,6 @@
 'use client';
 
+import { projectProgress } from '@/lib/project-metrics';
 import { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -82,11 +83,7 @@ function ProjectsContent() {
   const completedProjects = filtered.filter(p => p.status === 'completed');
   const archivedProjects = filtered.filter(p => p.status === 'archived');
 
-  const getProgress = (project: Project) => {
-    const tasks = getTasksByProject(project.id);
-    const done = tasks.filter(t => t.status === 'done').length;
-    return { pct: tasks.length > 0 ? Math.round((done / tasks.length) * 100) : 0, total: tasks.length };
-  };
+  const getProgress = (project: Project) => projectProgress(getTasksByProject(project.id));
 
   // The home project never goes to Trash: Settings > Workspace > Projects hides it instead.
   const buildActions = (p: Project): RowAction[] => [

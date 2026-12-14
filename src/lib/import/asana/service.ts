@@ -1,4 +1,5 @@
 import 'server-only';
+import type { SectionMapping } from './section-mappings';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ApiError, notFound } from '@/lib/api/errors';
 import { upsertNotification } from '@/lib/api/notifications';
@@ -7,9 +8,9 @@ import { clearSecret, readSecret, secretStatuses, SecretError, writeSecret } fro
 import { cleanFileName, cleanMime, cleanTaskLink, storeTaskFileBytes } from '@/lib/task-files/service';
 import { AsanaClient, AsanaError, AsanaRateLimited } from './client';
 import {
-  ATTACHMENT_FIELDS, commentRow, dependencyRow, downloadable, homeProject, projectSectionRows, isComment, matchPerson, PROJECT_FIELDS,
+  ATTACHMENT_FIELDS, classifySection, commentRow, dependencyRow, downloadable, homeProject, projectSectionRows, isComment, matchPerson, PROJECT_FIELDS,
   PROJECT_MEMBER_FIELDS, projectRow, SECTION_FIELDS, STORY_FIELDS, TASK_FIELDS, taskRow, taskSection,
-  type AsanaAttachment, type AsanaProject, type AsanaSection, type AsanaStory, type AsanaTask, type AsanaUserRef, type PersonMatch,
+  type AsanaAttachment, type AsanaProject, type AsanaSection, type AsanaStory, type AsanaTask, type AsanaUserRef, type PersonMatch, type TaskStatus,
 } from './rows';
 import {
   addedSentence,
@@ -52,7 +53,7 @@ interface JobRow {
   created_by: string | null;
   workspace_id: string;
   workspace_name: string;
-  selection: { id: string; name: string }[];
+  selection: { id: string; name: string; section_mappings?: SectionMapping[]; all_sections?: boolean }[];
   people: PersonMatch[];
   cursor: Partial<Cursor>;
   restore_deleted: boolean;
@@ -80,7 +81,7 @@ export function jobView(row: JobRow, options: { failures?: number } = {}): Impor
     id: row.id,
     status: row.status,
     workspace: { id: row.workspace_id, name: row.workspace_name },
-    projects: row.selection,
+    projects: row.selection.map(({ id, name }) => ({ id, name })),
     restore_deleted: !!row.restore_deleted,
     counts: { added: row.counts?.added ?? {}, updated: row.counts?.updated ?? {}, present: row.counts?.present ?? {}, deleted: row.counts?.deleted ?? {}, skipped: row.counts?.skipped ?? {} },
     failure_count: row.failure_count,
@@ -325,8 +326,23 @@ async function importedProjects(service: SupabaseClient, gids: string[]): Promis
 export interface StartInput {
   workspace_id: string;
   project_ids: string[];
+  section_mappings?: SectionMapping[];
   /** Bring back what was imported before and deleted here since (only in the chosen projects). */
   restore_deleted?: boolean;
+}
+
+/**
+ * A project's original import owns its section policy. An older import
+ * skipped workflow headings, so inserting those on a repeat would reorder
+ * the project and move its tasks. A missing old job is treated as legacy.
+ */
+async function legacyProjects(service: SupabaseClient, ids: string[]) {
+  const projects = await readByIds<{ external_id: string; job_id: string | null }>(ids, slice =>
+    service.from('import_sources').select('external_id, job_id').eq('source', 'asana').eq('entity_type', 'project').in('external_id', slice));
+  const jobs = await readByIds<Pick<JobRow, 'id' | 'selection'>>(projects.flatMap(p => p.job_id ? [p.job_id] : []), slice =>
+    service.from('import_jobs').select('id, selection').eq('source', 'asana').in('id', slice));
+  const policies = new Map(jobs.map(j => [j.id, new Set(j.selection.filter(p => p.all_sections).map(p => p.id))]));
+  return new Set(projects.filter(p => !p.job_id || !policies.get(p.job_id)?.has(p.external_id)).map(p => p.external_id));
 }
 
 export async function startAsanaImport(service: SupabaseClient, memberId: string, input: StartInput, options: RunOptions = {}): Promise<ImportJobView> {
@@ -339,7 +355,7 @@ export async function startAsanaImport(service: SupabaseClient, memberId: string
   const token = await savedToken(service);
   const client = clientFor(token, { ...options, deadline: Date.now() + 25_000 });
   let workspaceName = '';
-  let selection: { id: string; name: string }[];
+  let selection: JobRow['selection'];
   let people: AsanaPreviewPerson[];
   try {
     const me = await client.get<{ data: { workspaces?: { gid: string; name?: string }[] } }>('/users/me', { opt_fields: 'workspaces.name' });
@@ -353,7 +369,11 @@ export async function startAsanaImport(service: SupabaseClient, memberId: string
     const byId = new Map(projects.map((p) => [p.gid, p.name ?? 'Untitled project']));
     const missing = ids.filter((id) => !byId.has(id));
     if (missing.length) throw new ApiError(422, 'VALIDATION_ERROR', 'Some projects are not in that Asana workspace.', { reason: 'unknown_projects', project_ids: missing });
-    selection = ids.map((id) => ({ id, name: byId.get(id)! }));
+    const legacy = await legacyProjects(service, ids);
+    selection = ids.map((id) => {
+      const mappings = input.section_mappings?.filter(m => m.project_id === id);
+      return { id, name: byId.get(id)!, all_sections: !legacy.has(id), ...(mappings?.length ? { section_mappings: mappings } : {}) };
+    });
     people = await matchPeople(service, users);
   } catch (error) {
     asanaRefusal(error);
@@ -570,9 +590,10 @@ async function projectMembers(client: AsanaClient, projectGid: string): Promise<
 }
 
 /** A project's sections (one per imported Asana section), and with flags their status. */
-async function applyProjectSections(worker: Worker, projectGid: string, sections: AsanaSection[], flags: Cursor['sections'] | null) {
+async function applyProjectSections(worker: Worker, pick: JobRow['selection'][number], sections: AsanaSection[], flags: Cursor['sections'] | null) {
   try {
-    await apply(worker, 'initiative', projectSectionRows(projectGid, sections, flags ?? null));
+    const kept = pick.all_sections ? sections : sections.filter(s => classifySection(s.name).kind === 'initiative');
+    await apply(worker, 'initiative', projectSectionRows(pick.id, kept, flags ?? null));
   } catch (error) {
     // A database from before sections were imported: the run goes on without them.
     if ((error as { code?: string })?.code === '22023') return;
@@ -602,12 +623,12 @@ export async function readByIds<T>(ids: string[], read: (slice: string[]) => Pro
  * the task is still here, and the Asana project its project here came from
  * (null when its project here was not imported from Asana).
  */
-async function placedHere(service: SupabaseClient, gids: string[]): Promise<Map<string, { live: boolean; asanaProject: string | null }>> {
-  const out = new Map<string, { live: boolean; asanaProject: string | null }>();
+async function placedHere(service: SupabaseClient, gids: string[]) {
+  const out = new Map<string, { live: boolean; asanaProject: string | null; status?: TaskStatus }>();
   if (gids.length === 0) return out;
-  const entries = await readByIds<{ external_id: string; entity_id: string }>(gids, (slice) =>
-    service.from('import_sources').select('external_id, entity_id').eq('source', 'asana').eq('entity_type', 'task').in('external_id', slice));
-  const byEntity = new Map(entries.map((row) => [row.entity_id, row.external_id]));
+  const entries = await readByIds<{ external_id: string; entity_id: string; snapshot: { status?: TaskStatus } | null }>(gids, (slice) =>
+    service.from('import_sources').select('external_id, entity_id, snapshot').eq('source', 'asana').eq('entity_type', 'task').in('external_id', slice));
+  const byEntity = new Map(entries.map(row => [row.entity_id, row]));
   if (byEntity.size === 0) return out;
   // includes-deleted: a task deleted here is answered as not live, so it is made again only on purpose.
   const rows = await readByIds<{ id: string; project_id: string; deleted_at: string | null }>([...byEntity.keys()], (slice) =>
@@ -616,7 +637,13 @@ async function placedHere(service: SupabaseClient, gids: string[]): Promise<Map<
   const projects = await readByIds<{ external_id: string; entity_id: string }>(rows.map((row) => row.project_id), (slice) =>
     service.from('import_sources').select('external_id, entity_id').eq('source', 'asana').eq('entity_type', 'project').in('entity_id', slice));
   const asanaOf = new Map(projects.map((row) => [row.entity_id, row.external_id]));
-  for (const row of rows) out.set(byEntity.get(row.id)!, { live: !row.deleted_at, asanaProject: asanaOf.get(row.project_id) ?? null });
+  for (const row of rows) {
+    const source = byEntity.get(row.id)!;
+    out.set(source.external_id, {
+      live: !row.deleted_at, asanaProject: asanaOf.get(row.project_id) ?? null,
+      status: row.deleted_at ? undefined : source.snapshot?.status,
+    });
+  }
   return out;
 }
 
@@ -708,7 +735,7 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
       }
     }
     // Its sections first, so its tasks can join them; their status is settled once every task is read.
-    await applyProjectSections(worker, pick.id, await projectSections(client, pick.id), null);
+    await applyProjectSections(worker, pick, await projectSections(client, pick.id), null);
     await save(worker, {
       cursor: { project: cursor.project, stage: 'tasks', offset: null, done: [], sections: {} },
       progress,
@@ -719,7 +746,7 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
   }
 
   if (cursor.stage === 'settle') {
-    await applyProjectSections(worker, pick.id, await projectSections(client, pick.id), cursor.sections ?? {});
+    await applyProjectSections(worker, pick, await projectSections(client, pick.id), cursor.sections ?? {});
     await save(worker, { cursor: nextProject(), progress: { ...progress, projects_done: progress.projects_done + 1 }, message: null });
     return 'more';
   }
@@ -800,8 +827,15 @@ async function step(worker: Worker, job: JobRow, pageSize: number): Promise<'mor
   };
 
   // The tasks themselves: quick, and a second time adds nothing (again).
-  const topRows = await apply(worker, 'task', tops.map(({ task, projectGid, placementGid }) => taskRow(task, { projectGid, placementGid, readingGid: pick.id, parentGid: null, people, zone: worker.zone })));
-  const subRows = await apply(worker, 'task', subtasks.map(({ task, top, parentName }) => taskRow(task, { projectGid: pick.id, parentGid: top, parentName, people, zone: worker.zone })));
+  const mappings = job.selection.flatMap(p => p.section_mappings ?? []);
+  const sectionsByProject = new Set(job.selection.filter(p => p.all_sections).map(p => p.id));
+  const childPlacements = await placedHere(worker.service, subtasks.map(s => s.task.gid).filter(id => !placed.has(id)));
+  const policy = (task: AsanaTask, project: string) => ({
+    mappings, legacy: !sectionsByProject.has(project),
+    previousStatus: (placed.get(task.gid) ?? childPlacements.get(task.gid))?.status,
+  });
+  const topRows = await apply(worker, 'task', tops.map(({ task, projectGid, placementGid }) => taskRow(task, { ...policy(task, placementGid ?? pick.id), projectGid, placementGid, readingGid: pick.id, parentGid: null, people, zone: worker.zone })));
+  const subRows = await apply(worker, 'task', subtasks.map(({ task, top, parentName }) => taskRow(task, { ...policy(task, pick.id), projectGid: pick.id, parentGid: top, parentName, people, zone: worker.zone })));
   const all = [...tops.map((t) => t.task), ...subtasks.map((s) => s.task)];
   const outcome = new Map([...topRows, ...subRows].map((row) => [row.external_id, row]));
   for (const task of all) if (firstMet(outcome.get(task.gid)?.status)) noteUnmatched(task.assignee);

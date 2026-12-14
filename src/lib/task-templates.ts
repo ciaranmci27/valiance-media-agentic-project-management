@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { calendarDate } from '@/lib/schemas/shared';
+import { calendarDate, isApiDate, DATE_YEAR_MIN, DATE_YEAR_MAX } from '@/lib/schemas/shared';
 
 /**
  * Task templates: one task, or a playbook (an ordered list of tasks, each
@@ -93,7 +93,10 @@ const taskFields = {
   due_in_days: z.number().int('Days are whole numbers')
     .min(-TEMPLATE_DUE_DAYS_MAX, `Days are ${TEMPLATE_DUE_DAYS_MAX} at most either side of the key date`)
     .max(TEMPLATE_DUE_DAYS_MAX, `Days are ${TEMPLATE_DUE_DAYS_MAX} at most either side of the key date`).nullable().default(null),
-  /** The key date due_in_days counts from; left out, the template's first. */
+  start_in_days: z.number().int().min(-TEMPLATE_DUE_DAYS_MAX).max(TEMPLATE_DUE_DAYS_MAX).nullable().optional(),
+  milestone: z.boolean().optional(),
+  buffer_days: z.number().int().min(0).max(365).optional(),
+  /** The key date both offsets count from; left out, the template's first. */
   anchor: refKey('An anchor').optional(),
   /** Assigned by this role when the run maps it (the mapped member wins over assignee). */
   role: refKey('A role').nullable().optional(),
@@ -231,6 +234,8 @@ export const runTaskTemplateSchema = z.object({
   roles: z.record(z.string(), z.union([z.literal(RUNNER), z.string().regex(UUID, 'A role maps to a member id, "runner" or null'), z.null()])).optional(),
   /** Default false. true: the run makes a section named from the run, targeting the main key date, active, its tasks inside it. */
   create_initiative: z.boolean().optional(),
+  /** An existing open section. Its dates and ownership stay untouched. */
+  initiative_id: z.string().regex(UUID, 'initiative_id must be a uuid').optional(),
   initiative: runProjectSectionSchema.optional(),
 }).strict();
 export type RunTaskTemplateInput = z.infer<typeof runTaskTemplateSchema>;
@@ -258,6 +263,7 @@ export type DraftTemplateRunInput = z.infer<typeof draftTemplateRunSchema>;
 
 /** What a reflow takes: the key dates that change, the hand-changed tasks to move anyway, and whether to write. */
 export const reflowTemplateRunSchema = z.object({
+  preview_token: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   key_dates: z.record(z.string(), date).refine((value) => Object.keys(value).length > 0, 'Send at least one key date'),
   include_task_ids: z.array(z.string().regex(UUID, 'include_task_ids holds task ids')).max(TEMPLATE_TASKS_MAX).optional(),
   dry_run: z.boolean().optional(),
@@ -332,6 +338,9 @@ export type TemplateRunVia = 'app' | 'api' | 'mcp' | 'schedule';
 
 /** One use of a template. */
 export interface TaskTemplateRunView {
+  /** Saved with the snapshot so later template edits cannot rename this run or its dates. */
+  run_name?: string;
+  schedule_dates?: { key: string; label: string; date: string; main: boolean }[];
   id: string;
   template_id: string;
   template_version: number;
@@ -461,6 +470,23 @@ export function runDateWarnings(
   return [...keyDateOrderWarnings(keyDateList, keyDates), ...late];
 }
 
+/** Recheck the run's dependency rules after manual holds, edit permissions and opt-ins. */
+export function reflowDateWarnings(
+  plan: readonly PlannedTask[],
+  active: ReadonlyMap<string, { title: string; due_date: string | null }>,
+  moved: readonly { item_key: string; to: string | null }[],
+  keyDates: readonly TemplateKeyDate[],
+  to: Readonly<Record<string, string>>,
+) {
+  const changes = new Map(moved.map(task => [task.item_key, task.to]));
+  const effective = plan.flatMap(({ key, depends_on }) => {
+    const task = key && active.get(key);
+    if (!key || !task) return [];
+    return [{ key, depends_on, title: task.title, due_date: changes.has(key) ? changes.get(key)! : task.due_date }];
+  });
+  return runDateWarnings(effective, keyDates, to);
+}
+
 /** The fill-ins a text uses, in order, each once. */
 export function placeholdersIn(text: string): string[] {
   return [...new Set([...text.matchAll(PLACEHOLDER)].map((match) => match[1]))];
@@ -543,12 +569,12 @@ export function templateSizeLabel(count: { item_count: number; task_count: numbe
  * Launch date": a relative due date in words. anchor is the key date's
  * label (default "start").
  */
-export function dueLabel(days: number | null, anchor?: string): string {
-  if (days === null) return 'No due date';
+export function dueLabel(days: number | null, anchor?: string, label: 'Due' | 'Starts' = 'Due'): string {
+  if (days === null) return label === 'Due' ? 'No due date' : 'No start date';
   const name = anchor ?? 'start';
-  if (days === 0) return anchor ? `Due on ${anchor}` : 'Due on the start date';
+  if (days === 0) return anchor ? `${label} on ${anchor}` : `${label} on the start date`;
   const count = Math.abs(days);
-  return `Due ${count} day${count === 1 ? '' : 's'} ${days > 0 ? 'after' : 'before'} ${name}`;
+  return `${label} ${count} day${count === 1 ? '' : 's'} ${days > 0 ? 'after' : 'before'} ${name}`;
 }
 
 /** The fields a use left empty (a field with required false may be). */
@@ -605,6 +631,10 @@ export interface PlannedTask {
   /** The member to assign, or null. */
   assignee_id: string | null;
   due_date: string | null;
+  start_date?: string | null;
+  start_in_days?: number | null;
+  milestone?: boolean;
+  buffer_days?: number;
   /** The key date its due date counts from, and the days from it. */
   anchor?: string | null;
   due_in_days?: number | null;
@@ -651,12 +681,36 @@ export function planRun(
       tags: [...new Set(task.tags ?? [])],
       assignee_id: mapped ?? own,
       due_date: days === null || !base ? null : addDays(base, days),
-      anchor: days === null ? null : anchor,
+      ...(task.start_in_days != null ? { start_in_days: task.start_in_days, start_date: base ? addDays(base, task.start_in_days) : null } : {}),
+      ...(task.milestone !== undefined ? { milestone: task.milestone } : {}),
+      ...(task.buffer_days !== undefined ? { buffer_days: task.buffer_days } : {}),
+      anchor: days === null && task.start_in_days == null ? null : anchor,
       due_in_days: days,
       role: task.role ?? null,
     };
   };
   return tasks.map((task) => ({ ...one(task), depends_on: [...new Set(task.depends_on ?? [])], subtasks: (task.subtasks ?? []).map(one) }));
+}
+
+/** Validate the calculated days as well as the anchor. Even a legal offset can leave the supported calendar. */
+export function plannedDateIssues(plan: PlannedTask[]) {
+  const issues: TemplateIssue[] = [];
+  function check(task: Omit<PlannedTask, 'subtasks'>, path: (string | number)[]) {
+    for (const field of ['start_date', 'due_date'] as const) {
+      const date = task[field];
+      if (date && !isApiDate(date)) {
+        issues.push(templateIssue([...path, field], 'invalid_date', `${task.title} falls outside ${DATE_YEAR_MIN} to ${DATE_YEAR_MAX}`, 'Change the key date or offset.'));
+      }
+    }
+    if (task.start_date && task.due_date && task.start_date > task.due_date) {
+      issues.push(templateIssue([...path, 'start_date'], 'invalid_date', `${task.title} starts after its due date`, 'Shorten the start offset.'));
+    }
+  }
+  plan.forEach((task, i) => {
+    check(task, ['items', i]);
+    task.subtasks.forEach((child, j) => check(child, ['items', i, 'subtasks', j]));
+  });
+  return issues;
 }
 
 // ── Template rules beyond the shape ──────────────────────────────────────
@@ -733,7 +787,7 @@ export function issuesFromZod(error: z.ZodError, prefix: (string | number)[] = [
       }
       continue;
     }
-    if (last === 'due_in_days' && (issue.code === 'too_small' || issue.code === 'too_big')) {
+    if ((last === 'due_in_days' || last === 'start_in_days') && (issue.code === 'too_small' || issue.code === 'too_big')) {
       out.push(templateIssue(segments, 'offset_out_of_range', issue.message,
         `Use whole days from -${TEMPLATE_DUE_DAYS_MAX} to ${TEMPLATE_DUE_DAYS_MAX}: negative is before the key date, or null for no due date.`));
       continue;
@@ -851,6 +905,9 @@ export function templateIssues(document: Loose): TemplateIssue[] {
       if (seenKeys.has(key)) {
         issues.push(templateIssue([...path, 'key'], 'duplicate_key', `The task key "${key}" is used twice (also at ${seenKeys.get(key)})`, 'Give every task and subtask its own key.'));
       } else seenKeys.set(key, formatIssuePath(path));
+    }
+    if (typeof raw?.start_in_days === 'number' && typeof raw.due_in_days === 'number' && raw.start_in_days > raw.due_in_days) {
+      issues.push(templateIssue([...path, 'start_in_days'], 'invalid_date', 'The start falls after the due date', 'Start on or before the due date.'));
     }
     const anchor = text(raw?.anchor);
     if (anchor && anchorKeys.length && !anchorKeys.includes(anchor)) {

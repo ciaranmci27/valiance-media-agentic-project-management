@@ -5,7 +5,14 @@ import { clearableDate, commentText, criterionText, longText, tagList, titleText
 const taskTypeEnum = z.enum(['engineering', 'research', 'audit', 'marketing', 'copywriting', 'operations', 'general']);
 const aiReadinessEnum = z.enum(AI_READINESS);
 
+const planFields = {
+  start_date: clearableDate.nullable().optional(),
+  milestone: z.boolean().optional(),
+  fixed_date: z.boolean().optional(),
+  buffer_days: z.number().int().min(0).max(365).optional(),
+};
 export const createTaskSchema = z.object({
+  ...planFields,
   project_id: z.string().uuid('project_id must be a UUID'),
   title: titleText(),
   description: longText().default(''),
@@ -49,6 +56,9 @@ export const createApiTaskSchema = createTaskSchema.extend({
 });
 
 export const updateTaskSchema = z.object({
+  reviewer_id: z.string().uuid().nullable().optional(),
+  ...planFields,
+  delay_note: z.string().trim().min(1).max(1000).nullable().optional(),
   title: titleText().optional(),
   description: longText().optional(),
   status: z.enum(['backlog', 'todo', 'in_progress', 'in_review', 'done']).optional(),

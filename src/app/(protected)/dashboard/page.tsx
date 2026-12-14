@@ -1,5 +1,6 @@
 'use client';
 
+import { projectProgress, taskDueWindow } from '@/lib/project-metrics';
 import { Pill } from '@/components/ui/Pill';
 import { Suspense, useState, useMemo, useEffect, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
@@ -23,7 +24,8 @@ import { useTaskWarmer } from '@/lib/reads';
 import type { Task } from '@/lib/types';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { StatStrip } from '@/components/ui/StatStrip';
-import { parseDateOnly, toLocalDateKey } from '@/lib/date-utils';
+import { daysBetween } from '@/lib/schedules';
+import { toLocalDateString, toLocalDateKey } from '@/lib/date-utils';
 import { formatAgo, formatCalendarDay } from '@/lib/time-format';
 import { hasPermission } from '@/lib/access-control';
 import { computeCompanyFinanceSummary, computeMemberEarningsSummary } from '@/lib/finance/summary';
@@ -99,7 +101,7 @@ function DashboardContent() {
   const { openTask } = useTaskUrlParam();
   const warmTask = useTaskWarmer();
   const [overdueShown, setOverdueShown] = useState(5);
-  const { projects, tasks, contacts, leads, activities, getTeamMember, invoicesLoading, loadErrors, projectInvoices, timeEntries, team, employeeEarnings, homeOnly, visibleProjects } = useApp();
+  const { projects, tasks, getTasksByProject, contacts, leads, activities, getTeamMember, invoicesLoading, loadErrors, projectInvoices, timeEntries, team, employeeEarnings, homeOnly, visibleProjects } = useApp();
   const { user, teamMemberId, access } = useAuth();
   const canManageProjects = hasPermission(access, 'projects.manage');
   // <name> only (Settings > Workspace > Projects): no new projects from here; they would be hidden.
@@ -136,21 +138,11 @@ function DashboardContent() {
   const inProgressTasks = scopedTasks.filter(t => t.status === 'in_progress');
   const doneTasks = scopedTasks.filter(t => t.status === 'done');
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const thisWeekEnd = new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000);
-  const weekAgo = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000);
-
-  const dueThisWeek = scopedTasks.filter(t => {
-    if (!t.due_date || t.status === 'done' || t.status === 'backlog') return false;
-    const due = parseDateOnly(t.due_date);
-    return due >= today && due <= thisWeekEnd;
-  });
-
-  const overdue = scopedTasks.filter(t => {
-    if (!t.due_date || t.status === 'done' || t.status === 'backlog') return false;
-    return parseDateOnly(t.due_date) < today;
-  });
+  const today = toLocalDateString();
+  const { upcoming, overdue } = taskDueWindow(scopedTasks, today);
+  const weekAgo = new Date();
+  weekAgo.setHours(0, 0, 0, 0);
+  weekAgo.setDate(weekAgo.getDate() - 6);
 
   const recentTasks = [...scopedTasks]
     .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
@@ -167,8 +159,10 @@ function DashboardContent() {
   // a DB trigger when a task enters 'done'; updated_at fallback for legacy/demo
   // rows). Powers the Activity chart and the Completed sparkline.
   const dayBuckets = Array.from({ length: 7 }, (_, i) => {
-    const start = new Date(weekAgo.getTime() + i * 24 * 60 * 60 * 1000);
-    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const start = new Date(weekAgo);
+    start.setDate(start.getDate() + i);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
     return { label: start.toLocaleDateString(locale, { weekday: 'short' }), start, end };
   });
   const completedPerDay = dayBuckets.map(b =>
@@ -237,11 +231,11 @@ function DashboardContent() {
         { label: 'Active projects', value: activeProjects.length, icon: FolderKanban, context: `${visibleProjects.length} total` },
         ...(canViewLeads
           ? [{ label: 'Active leads', value: activeLeads.length, icon: Target, context: newLeadsThisWeek > 0 ? `${newLeadsThisWeek} new this week` : `${leads.length} total`, up: newLeadsThisWeek > 0 } as Kpi]
-          : [{ label: 'In progress', value: inProgressTasks.length, icon: Clock, context: `${dueThisWeek.length} due this week` } as Kpi]),
+          : [{ label: 'In progress', value: inProgressTasks.length, icon: Clock, context: `${upcoming.length} due in the next 7 days` } as Kpi]),
       ]
     : [
         { label: 'Active projects', value: activeProjects.length, icon: FolderKanban, context: `${visibleProjects.length} total` },
-        { label: 'In progress', value: inProgressTasks.length, icon: Clock, context: `${dueThisWeek.length} due this week` },
+        { label: 'In progress', value: inProgressTasks.length, icon: Clock, context: `${upcoming.length} due in the next 7 days` },
         { label: 'Completed', value: doneTasks.length, icon: CheckCircle, context: completedThisWeek > 0 ? `${completedThisWeek} this week` : 'this week', up: completedThisWeek > 0, spark: completedPerDay },
         ...(canViewLeads ? [{ label: 'Active leads', value: activeLeads.length, icon: Target, context: newLeadsThisWeek > 0 ? `${newLeadsThisWeek} new this week` : `${leads.length} total`, up: newLeadsThisWeek > 0 } as Kpi] : []),
         ...(canViewContacts && !canViewLeads ? [{ label: 'Contacts', value: contacts.length, icon: Users, context: `${contacts.length} total` } as Kpi] : []),
@@ -267,7 +261,7 @@ function DashboardContent() {
   // One line under the greeting that says where things stand, in words.
   const standing = [
     `${inProgressTasks.length} in progress`,
-    `${dueThisWeek.length} due this week`,
+    `${upcoming.length} due in the next 7 days`,
     overdue.length > 0 ? `${overdue.length} overdue` : 'nothing overdue',
   ].join(', ');
 
@@ -350,7 +344,7 @@ function DashboardContent() {
             bodyClassName="px-4 pb-3 lg:px-5"
           >
             {overdue.slice(0, overdueShown).map((task) => {
-              const daysOverdue = Math.floor((today.getTime() - parseDateOnly(task.due_date!).getTime()) / (1000 * 60 * 60 * 24));
+              const daysOverdue = daysBetween(task.due_date!, today);
               return taskRow(task, <span className="text-red-300">{daysOverdue === 1 ? '1 day late' : `${daysOverdue} days late`}</span>);
             })}
             <ShowMore shown={Math.min(overdueShown, overdue.length)} total={overdue.length} step={10} noun="overdue tasks" onMore={() => setOverdueShown(n => n + 10)} className="!pb-0" />
@@ -414,7 +408,7 @@ function DashboardContent() {
           )}
         </CardRow>
 
-        {/* Recent tasks beside what is due this week: one height, each list scrolls in its own area. */}
+        {/* Recent tasks beside what is due in the next 7 days: one height, each list scrolls in its own area. */}
         <CardRow className="lg:grid-cols-3 gap-6">
           <Card
             fill
@@ -425,7 +419,7 @@ function DashboardContent() {
             bodyClassName="px-4 pb-3 lg:px-5"
           >
             {recentTasks.length > 0 ? (
-              // Six rows at most: this list sets the row's height, and Due this week scrolls beside it.
+              // Six rows at most: this list sets the row's height, and Next 7 days scrolls beside it.
               <div>{recentTasks.map((task) => taskRow(task, STATUS_WORD[task.status]))}</div>
             ) : (
               <EmptyState compact icon={<CheckCircle />} title="No tasks yet" description="Tasks show here as they are added and moved." />
@@ -434,19 +428,19 @@ function DashboardContent() {
 
           <Card
             fill
-            title="Due this week"
+            title="Next 7 days"
             icon={<CalendarClock />}
-            afterTitle={<span className="text-xs font-normal text-zinc-500 tabular-nums">{dueThisWeek.length}</span>}
+            afterTitle={<span className="text-xs font-normal text-zinc-500 tabular-nums">{upcoming.length}</span>}
             bodyClassName="px-4 pb-3 lg:px-5"
           >
-            {dueThisWeek.length > 0 ? (
+            {upcoming.length > 0 ? (
               <div className="card-scroll -mx-2.5 px-2.5">
-                {[...dueThisWeek]
+                {[...upcoming]
                   .sort((a, b) => (a.due_date! < b.due_date! ? -1 : a.due_date! > b.due_date! ? 1 : 0))
                   .map((task) => taskRow(task, formatCalendarDay(task.due_date!, { weekday: true })))}
               </div>
             ) : (
-              <EmptyState compact icon={<CalendarClock />} title="Nothing due this week" description="Tasks due in the next 7 days show here." />
+              <EmptyState compact icon={<CalendarClock />} title="Nothing due in the next 7 days" description="Unfinished tasks due today or in the following six days show here." />
             )}
           </Card>
         </CardRow>
@@ -459,11 +453,7 @@ function DashboardContent() {
           >
             <div className={`grid grid-cols-1 gap-3 ${overviewCols}`}>
               {overviewProjects.map((project) => {
-                // Backlog is not committed work, so it does not count against
-                // progress; neither do subtasks, which are part of their task.
-                const projectTasks = tasks.filter(t => t.project_id === project.id && t.status !== 'backlog' && !t.parent_task_id);
-                const done = projectTasks.filter(t => t.status === 'done').length;
-                const progress = projectTasks.length > 0 ? Math.round((done / projectTasks.length) * 100) : 0;
+                const { done, total, pct: progress } = projectProgress(getTasksByProject(project.id));
                 return (
                   <Link
                     key={project.id}
@@ -474,13 +464,17 @@ function DashboardContent() {
                       {project.color && <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: project.color }} aria-hidden="true" />}
                       <span className="text-sm font-medium text-white truncate">{project.name}</span>
                     </span>
-                    <span className="mt-3 block h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
-                      <span className="block h-full rounded-full bg-brand-500 transition-all" style={{ width: `${progress}%` }} />
-                    </span>
-                    <span className="mt-2 flex items-center justify-between text-xs text-zinc-500 tabular-nums">
-                      <span>{done} of {projectTasks.length} {projectTasks.length === 1 ? 'task' : 'tasks'} done</span>
-                      <span>{progress}%</span>
-                    </span>
+                    {total > 0 ? (
+                      <>
+                        <span className="mt-3 block h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+                          <span className="block h-full rounded-full bg-brand-500 transition-all" style={{ width: `${progress}%` }} />
+                        </span>
+                        <span className="mt-2 flex items-center justify-between text-xs text-zinc-500 tabular-nums">
+                          <span>{done} of {total} {total === 1 ? 'task' : 'tasks'} done</span>
+                          <span>{progress}%</span>
+                        </span>
+                      </>
+                    ) : <span className="mt-3 block text-xs text-zinc-500">No tasks</span>}
                   </Link>
                 );
               })}

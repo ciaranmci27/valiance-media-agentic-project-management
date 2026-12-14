@@ -163,6 +163,8 @@ export type InboxSettingsRequest = z.infer<typeof inboxSettingsSchema>;
 
 /** Connecting or changing your own inbox: your address, the agent that sorts it (or nobody) and who else reads it. */
 export const myInboxSchema = z.object({
+  // Explicitly resume an inbox created before a real relay was configured.
+  use_workspace_relay: z.boolean().optional(),
   address: z.string().trim().toLowerCase().min(3).max(320),
   handler_member_id: z.string().uuid().nullable(),
   enabled: z.boolean(),
@@ -171,6 +173,13 @@ export const myInboxSchema = z.object({
   auto_apply: z.boolean().optional(),
 }).strict();
 export type MyInboxRequest = z.infer<typeof myInboxSchema>;
+
+// Repairing a route never requires sending a snapshot of permissions or settings.
+export const updateMyInboxSchema = z.union([
+  z.object({ use_workspace_relay: z.literal(true) }).strict(),
+  myInboxSchema,
+]);
+export type UpdateMyInboxRequest = z.infer<typeof updateMyInboxSchema>;
 
 /** Turning someone's personal inbox off or on. */
 export const inboxSwitchSchema = z.object({ enabled: z.boolean() }).strict();

@@ -311,7 +311,38 @@ async function main() {
     const off = await settings.setPersonalInboxEnabled(owner, ids.personal, false);
     check('settings: an Owner turns a personal inbox off', off.enabled === false);
     await settings.setPersonalInboxEnabled(owner, ids.personal, true);
-    const created = await settings.createMyInbox(ned, { address: 'ned@partner.example', handler_member_id: ids.scout, enabled: true, access_member_ids: [] });
+    const nedInput = { address: 'ned@partner.example', handler_member_id: ids.scout, enabled: true, access_member_ids: [] };
+    await db.query("UPDATE pm.business_settings SET inbound_email_domain = 'relay.example.com'");
+    check('no personal forwarding before setup', (await settings.listMyInboxes(ned)).relay_domain === ''
+      && await status(() => settings.createMyInbox(ned, nedInput)) === 422);
+    await db.query("UPDATE pm.business_settings SET inbound_email_domain = 'relay.example.test'");
+    const created = await settings.createMyInbox(ned, nedInput);
+    await db.query("UPDATE pm.inboxes SET routing_domain = 'relay.example.com' WHERE id = $1", [created.id]);
+    const damaged = (await settings.listInboxSettings(owner)).personal?.find(row => row.id === created.id);
+    check('an Owner sees the broken connection without a private forwarding address',
+      damaged?.needs_repair === true && !('routing_address' in damaged) && !('routing_domain' in damaged));
+    const unchanged = await settings.updateMyInbox(ned, created.id, nedInput);
+    check('unrelated edits never move mail', unchanged.routing_domain === 'relay.example.com');
+    const repair = { use_workspace_relay: true } as const;
+    check('only the inbox owner can repair it', await status(() => settings.updateMyInbox(mia, created.id, repair)) === 404);
+    await db.query("UPDATE pm.inboxes SET enabled = false WHERE id = $1", [created.id]);
+    await db.query("UPDATE pm.inboxes SET routing_local_part = 'ned' WHERE id = $1", [ids.shared]);
+    check('a taken destination reports a conflict without moving either inbox',
+      await status(() => settings.updateMyInbox(ned, created.id, repair)) === 409
+      && (await settings.listMyInboxes(ned)).inboxes.find((item) => item.id === created.id)?.routing_domain === 'relay.example.com');
+    await db.query("UPDATE pm.inboxes SET routing_local_part = 'scout' WHERE id = $1", [ids.shared]);
+    const repaired = await settings.updateMyInbox(ned, created.id, repair);
+    check('repair leaves the inbox, handler, sharing and disabled state intact', repaired.id === created.id
+      && repaired.handler_member_id === ids.scout && repaired.access_member_ids.includes(ids.scout) && !repaired.enabled);
+    check('explicitly resuming replaces a placeholder with the saved relay', repaired.routing_address === 'ned@relay.example.test');
+    await db.query("UPDATE pm.business_settings SET inbound_email_domain = 'mail.new.test'");
+    const repeat = await settings.updateMyInbox(ned, created.id, repair);
+    check('the notice clears once repaired, even if the workspace chooses a different domain',
+      (await settings.listInboxSettings(owner)).personal?.find(row => row.id === created.id)?.needs_repair === false);
+    check('repair never reassigns a real address', repeat.routing_address === repaired.routing_address);
+    const retained = await settings.updateMyInbox(ned, created.id, { ...nedInput, use_workspace_relay: true });
+    check('even a repeated repair leaves a real address alone', retained.routing_address === repaired.routing_address);
+    await db.query("UPDATE pm.business_settings SET inbound_email_domain = 'relay.example.test'");
     check('settings: a Member connects their own inbox, owned by them, its agent granted', created.owner_member_id === ids.ned && created.access_member_ids.includes(ids.scout));
     check('settings: their list holds only their own', (await settings.listMyInboxes(ned)).inboxes.every((row) => row.owner_member_id === ids.ned));
     // Apply automatically: off for every inbox; a personal inbox's owner changes theirs, whoever

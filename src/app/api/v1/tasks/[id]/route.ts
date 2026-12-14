@@ -1,3 +1,4 @@
+import { assertDeliveryPerson } from '@/lib/api/delivery-people';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { updateTaskSchema } from '@/lib/schemas';
@@ -38,6 +39,14 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
   if (!before) throw notFound('Task');
   const { assignee_ids, acceptance_criteria, blocked_by_ids, parent_task_id, lost_access, ...updates } = body as any;
   const canManageAll = scopes.includes('tasks.manage_all') && accessAllows(access, 'tasks.manage_all', 'api');
+  // Check the combined dates before a move or parent change has side effects.
+  const start = updates.start_date === undefined ? before.start_date : updates.start_date;
+  const due = updates.due_date === undefined ? before.due_date : updates.due_date;
+  if (start && due && start > due) throw badRequest('The due date is before the start date.');
+  if (updates.reviewer_id !== undefined) {
+    if (!canManageAll) throw forbidden('Choosing a reviewer requires the tasks.manage_all API scope');
+    if (updates.reviewer_id) await assertDeliveryPerson(supabase, 'reviewer', id, updates.reviewer_id, assignee_ids);
+  }
   // An agent whose rules send finished work to review cannot set done: the
   // task goes to In Review instead, with a comment saying why.
   const member = updates.status === 'done' && access.role === 'agent' ? await loadMemberRules(supabase, teamMemberId) : null;

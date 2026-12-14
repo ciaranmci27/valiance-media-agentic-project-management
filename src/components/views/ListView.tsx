@@ -3,11 +3,16 @@
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { Task } from '@/lib/types';
-import { TaskRow, TaskRowDesktop, LIST_GRID_COLS } from '@/components/tasks/TaskRow';
+import { TaskRow, TaskRowDesktop, listGrid } from '@/components/tasks/TaskRow';
+import { SubtaskRow } from '@/components/tasks/SubtaskRow';
 import type { SubtaskMatch } from '@/components/tasks/TaskCard';
-import { LayoutGrid, ArrowUp, ArrowDown, ArrowUpDown, ChevronDown } from 'lucide-react';
+import { LayoutGrid, ArrowUp, ArrowDown, ArrowUpDown, ChevronDown, Pencil, Plus } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
-import { parseDateOnly } from '@/lib/date-utils';
+import { Checkbox } from '@/components/ui/inputs/Checkbox';
+import { IconButton } from '@/components/ui/IconButton';
+import { Button } from '@/components/ui/Button';
+import { sectionGroups, visibleInSection } from '@/lib/project-rows';
+import { projectSectionHref } from '@/components/project-sections/ProjectSectionsTab';
 
 type SortField = 'title' | 'priority' | 'due_date' | 'updated';
 type SortDir = 'asc' | 'desc';
@@ -26,6 +31,20 @@ const STATUS_GROUPS: { key: Task['status']; label: string; dot: string }[] = [
 
 interface ListViewProps {
   tasks: Task[];
+  editable: (task: Task) => boolean;
+  priorityColumn: boolean;
+  updatedColumn: boolean;
+  sections?: ReadonlyMap<string, string>;
+  finishedSections: Set<string>;
+  projectId: string;
+  selectVisible?: { all: boolean; busy: boolean; toggle: () => void };
+  inline?: { key: string; form: React.ReactNode };
+  onAdd?: (sectionId: string | null) => void;
+  onMoveSection?: (task: Task, sectionId: string | null) => void;
+  onEditSection?: (sectionId: string) => void;
+  collapsed: Set<string>;
+  toggleGroup: (group: string) => void;
+  matchingChildren?: Map<string, Task[]>;
   onViewTask?: (task: Task) => void;
   onDeleteTask?: (id: string) => void;
   selectedIds?: Set<string>;
@@ -37,7 +56,7 @@ interface ListViewProps {
 }
 
 interface ListDropIndicator {
-  group: Task['status'];
+  group: string;
   index: number;
 }
 
@@ -46,14 +65,9 @@ interface ListDropIndicator {
 const SCROLL_EDGE_PX = 72;
 const SCROLL_MAX_STEP_PX = 16;
 
-export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggleSelect, onStatusChange, onReorder, subtaskMatches }: ListViewProps) {
+export function ListView({ tasks, editable, sections, projectId, priorityColumn, updatedColumn, selectVisible, inline, onAdd, onEditSection, onMoveSection, finishedSections, collapsed, toggleGroup, matchingChildren, onViewTask, onDeleteTask, selectedIds, onToggleSelect, onStatusChange, onReorder, subtaskMatches }: ListViewProps) {
   const [sortField, setSortField] = useState<SortField | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>('asc');
-  // Done starts folded: on a mature project it is the largest group and the
-  // least useful to scan, and it buried the live work under history. Backlog
-  // too: it is looked at rarely, on purpose.
-  const [collapsed, setCollapsed] = useState<Set<Task['status']>>(() => new Set(['done', 'backlog']));
-
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<ListDropIndicator | null>(null);
   const draggedTaskIdRef = useRef<string | null>(null);
@@ -65,7 +79,7 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
   // would land somewhere other than where the row was released; rows are
   // simply not draggable until the sort is cleared (third click on the
   // active header).
-  const canDrag = sortField === null && Boolean(onReorder || onStatusChange);
+  const canDrag = sortField === null && (sections ? !!onMoveSection : Boolean(onReorder || onStatusChange));
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -82,7 +96,7 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
     }
   };
 
-  const autoScrollStep = useCallback(() => {
+  const autoScrollStep = useCallback(function scrollWhileDragging() {
     const y = dragPointerYRef.current;
     if (y === null) {
       autoScrollRafRef.current = null;
@@ -95,7 +109,7 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
     } else if (fromBottom < SCROLL_EDGE_PX) {
       window.scrollBy(0, SCROLL_MAX_STEP_PX * Math.min(1, 1 - fromBottom / SCROLL_EDGE_PX));
     }
-    autoScrollRafRef.current = requestAnimationFrame(autoScrollStep);
+    autoScrollRafRef.current = requestAnimationFrame(scrollWhileDragging);
   }, []);
 
   const trackDragPointer = useCallback((e: React.DragEvent) => {
@@ -129,19 +143,11 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
     stopAutoScroll();
   };
 
-  const toggleGroup = (status: Task['status']) => {
-    setCollapsed(prev => {
-      const next = new Set(prev);
-      if (next.has(status)) next.delete(status); else next.add(status);
-      return next;
-    });
-  };
-
-  // Sort applies WITHIN each status group; the groups themselves are the
-  // structure and never reorder.
   const sortedTasks = useMemo(() => {
     // Manual mode: the board's exact per-group order (sort_order), so the
     // two views tell the same story and drag indices mean the same thing.
+    // Section membership has its own order, unaffected by Board moves.
+    if (!sortField && sections) return [...tasks].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
     if (!sortField) return [...tasks].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
     return [...tasks].sort((a, b) => {
       let cmp = 0;
@@ -153,10 +159,10 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
           cmp = (PRIORITY_ORDER[a.priority] ?? 99) - (PRIORITY_ORDER[b.priority] ?? 99);
           break;
         case 'due_date': {
-          if (!a.due_date && !b.due_date) cmp = 0;
-          else if (!a.due_date) cmp = 1;
-          else if (!b.due_date) cmp = -1;
-          else cmp = parseDateOnly(a.due_date).getTime() - parseDateOnly(b.due_date).getTime();
+          const left = a.due_date || a.start_date;
+          const right = b.due_date || b.start_date;
+          if (!left || !right) return Number(!left) - Number(!right);
+          cmp = left.localeCompare(right);
           break;
         }
         case 'updated':
@@ -165,18 +171,19 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
       }
       return sortDir === 'desc' ? -cmp : cmp;
     });
-  }, [tasks, sortField, sortDir]);
+  }, [tasks, sortField, sortDir, sections]);
 
-  const groups = STATUS_GROUPS
+  const groups = sections ? sectionGroups(sortedTasks, sections)
+    .filter(g => !matchingChildren || g.tasks.length || g.key === inline?.key) : STATUS_GROUPS
     .map(g => ({ ...g, tasks: sortedTasks.filter(t => t.status === g.key) }))
     // Backlog stays even when empty: its header is where a row is dropped to shelve it.
     .filter(g => g.tasks.length > 0 || g.key === 'backlog');
 
-  const groupTasksOf = (group: Task['status']) =>
+  const groupTasksOf = (group: string) =>
     groups.find(g => g.key === group)?.tasks ?? [];
 
-  const handleRowDragOver = (e: React.DragEvent, group: Task['status'], rowIndex: number) => {
-    if (!canDrag || !draggedTaskIdRef.current) return;
+  const handleRowDragOver = (e: React.DragEvent, group: string, rowIndex: number) => {
+    if (sections || !canDrag || !draggedTaskIdRef.current) return;
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'move';
@@ -198,7 +205,7 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
     setDropIndicator({ group, index: insertIndex });
   };
 
-  const handleGroupDragOver = (e: React.DragEvent, group: Task['status']) => {
+  const handleGroupDragOver = (e: React.DragEvent, group: string) => {
     if (!canDrag || !draggedTaskIdRef.current) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
@@ -216,12 +223,19 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
     }
   };
 
-  const handleGroupDrop = (e: React.DragEvent, group: Task['status']) => {
+  const handleGroupDrop = (e: React.DragEvent, group: string) => {
     if (!canDrag) return;
     e.preventDefault();
     const taskId = e.dataTransfer.getData('text/plain');
     const task = tasks.find(t => t.id === taskId);
-    if (!task) return;
+    if (!task || !editable(task) || draggedTaskIdRef.current !== taskId) return;
+    if (sections) {
+      if (!finishedSections.has(group) && !groupTasksOf(group).includes(task)) {
+        onMoveSection?.(task, group === 'none' ? null : group);
+      }
+      setDropIndicator(null);
+      return;
+    }
 
     if (task.status === group && onReorder && dropIndicator) {
       const groupTasks = groupTasksOf(group);
@@ -233,7 +247,7 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
       }
     } else if (task.status !== group && onStatusChange) {
       const targetIndex = dropIndicator ? dropIndicator.index : groupTasksOf(group).length;
-      onStatusChange(taskId, group, targetIndex);
+      onStatusChange(taskId, group as Task['status'], targetIndex);
     }
     setDropIndicator(null);
   };
@@ -245,7 +259,7 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
     </div>
   );
 
-  if (tasks.length === 0) {
+  if (!sections && tasks.length === 0) {
     return (
       <div className="glass-card rounded-xl flex flex-col items-center justify-center p-5 py-10 text-center">
         <div className="w-10 h-10 rounded-full bg-white/[0.06] flex items-center justify-center mb-3">
@@ -281,21 +295,30 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
     <div className="glass-card rounded-xl overflow-hidden">
       {/* Header: same grid template as every row. Cell order mirrors
           TaskRowDesktop exactly. */}
-      <div className={`hidden lg:grid ${LIST_GRID_COLS} py-2.5 border-b border-white/[0.06]`}>
-        <div />
+      <div className={`hidden lg:grid ${listGrid(priorityColumn, updatedColumn)} py-2.5 border-b border-white/[0.06]`}>
+        <div className="flex items-center">
+          {selectVisible && <Checkbox size="sm" checked={selectVisible.all} disabled={selectVisible.busy}
+            indeterminate={!!selectedIds?.size && !selectVisible.all}
+            ariaLabel={selectVisible.all ? 'Deselect all' : 'Select visible'} onChange={selectVisible.toggle} />}
+        </div>
         <SortHeader field="title" hint="Sort alphabetically by title; third click returns to your manual order">Task</SortHeader>
         <Tooltip content="Who the task is assigned to">
           <span className="text-[11px] font-semibold text-zinc-400 cursor-default">Assignees</span>
         </Tooltip>
-        <SortHeader field="priority" hint="Sort by priority, urgent first">Priority</SortHeader>
-        <div className="hidden xl:block">
+        {priorityColumn && <SortHeader field="priority" hint="Sort by priority, urgent first">Priority</SortHeader>}
+        {updatedColumn && <div className="hidden xl:block">
           <SortHeader field="updated" hint="Sort by last activity on the task">Updated</SortHeader>
-        </div>
-        <SortHeader field="due_date" hint="Sort by due date; tasks without one sort last">Due</SortHeader>
+        </div>}
+        <SortHeader field="due_date" hint="Sort by deadline, or by start if there’s no deadline. Undated tasks come last.">Dates</SortHeader>
         <div />
       </div>
 
-      {groups.map((group, index) => (
+      {sections && tasks.some(t => t.status === 'done') && (
+        <Button variant="ghost" size="sm" className="mx-2 my-1" onClick={() => toggleGroup('completed')}>
+          {collapsed.has('completed') ? 'Show' : 'Hide'} completed ({tasks.filter(t => t.status === 'done').length})
+        </Button>
+      )}
+      {groups.map(group => (
         <div
           key={group.key}
           onDragOver={(e) => handleGroupDragOver(e, group.key)}
@@ -318,29 +341,50 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
           {/* A quiet section label, not a boxed bar: no background and no
               border of its own, so the group reads as structure instead of
               competing with the rows for attention. */}
+          <div className="flex items-center gap-1 pr-2 border-b border-white/[0.08]">
           <button
             type="button"
             onClick={() => toggleGroup(group.key)}
             aria-expanded={!collapsed.has(group.key)}
-            className={`w-full flex items-center gap-2 px-4 py-3 text-left transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500 ${
-              index === groups.length - 1 && collapsed.has(group.key)
-                ? ''
-                : 'border-b border-white/[0.08]'
-            }`}
+            className="flex min-w-0 flex-1 items-center gap-2 px-4 py-3 text-left transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
           >
             <ChevronDown
               size={14}
               className={`text-zinc-500 transition-transform ${collapsed.has(group.key) ? '-rotate-90' : ''}`}
               aria-hidden="true"
             />
-            <span className={`w-2 h-2 rounded-full ${group.dot}`} aria-hidden="true" />
-            <GroupLabel as="span" className="">{group.label}</GroupLabel>
-            <span className="text-xs text-zinc-500 tabular-nums">{group.tasks.length}</span>
+            {!sections && <span className={`w-2 h-2 rounded-full ${group.dot}`} aria-hidden="true" />}
+            <span className="flex min-w-0 flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:gap-2">
+            <GroupLabel as="span" className="max-w-full break-words">{group.label}</GroupLabel>
+            <span className="shrink-0 text-xs text-zinc-500 tabular-nums">
+              {sections && !matchingChildren ? `${group.tasks.filter(t => t.status === 'done').length}/${group.tasks.length} done` :
+                matchingChildren && sections ? `${group.tasks.length} matching` : group.tasks.length}
+            </span>
+            </span>
           </button>
+          {sections && group.key !== 'none' && (
+            <Button variant="ghost" size="sm" href={projectSectionHref(projectId, group.key)} aria-label={`Details for ${group.label}`}>Details</Button>
+          )}
+          {sections && onEditSection && group.key !== 'none' && (
+            <IconButton icon={<Pencil />} label={`Edit ${group.label}`} onClick={() => onEditSection(group.key)} />
+          )}
+          {sections && onAdd && !finishedSections.has(group.key) && (
+            <IconButton icon={<Plus />} label={`Add task to ${group.label}`} onClick={() => {
+              if (collapsed.has(group.key)) toggleGroup(group.key);
+              onAdd(group.key === 'none' ? null : group.key);
+            }} />
+          )}
+          </div>
+          {sections && inline?.key === group.key && inline.form}
+          {sections && finishedSections.has(group.key) && (
+            <p className="px-4 py-1 text-xs text-zinc-400">
+              {group.tasks.some(t => t.status !== 'done') ? 'Completed section with unfinished work' : 'Completed section'}
+            </p>
+          )}
 
           {!collapsed.has(group.key) && (
             <div className="divide-y divide-white/[0.04]">
-              {group.tasks.map((task, rowIndex) => (
+              {group.tasks.filter(t => !sections || visibleInSection(t, sections, collapsed)).map((task, rowIndex) => (
                 <div key={task.id}>
                   {draggedTaskId
                     && dropIndicator?.group === group.key
@@ -348,27 +392,37 @@ export function ListView({ tasks, onViewTask, onDeleteTask, selectedIds, onToggl
                     && draggedTaskId !== task.id
                     && rowIndicator}
                   <div
-                    draggable={canDrag}
-                    onDragStart={(e) => handleRowDragStart(e, task.id)}
+                    draggable={canDrag && editable(task)}
+                    onDragStart={e => { if (canDrag && editable(task)) handleRowDragStart(e, task.id); else e.preventDefault(); }}
                     onDragEnd={handleRowDragEnd}
                     onDragOver={(e) => handleRowDragOver(e, group.key, rowIndex)}
-                    className={`transition-opacity duration-150 ${draggedTaskId === task.id ? 'opacity-40' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                    className={`transition-opacity duration-150 ${draggedTaskId === task.id ? 'opacity-40' : ''} ${canDrag && editable(task) ? 'cursor-grab active:cursor-grabbing' : ''}`}
                   >
                     <TaskRow
+                      showStatus={!!sections}
+                      priorityColumn={priorityColumn}
+                      updatedColumn={updatedColumn}
                       task={task}
                       onView={onViewTask}
                       onDelete={onDeleteTask}
                       matchLabel={subtaskMatches?.get(task.id)?.label}
                     />
                     <TaskRowDesktop
+                      showStatus={!!sections}
+                      priorityColumn={priorityColumn}
+                      updatedColumn={updatedColumn}
                       task={task}
                       matchLabel={subtaskMatches?.get(task.id)?.label}
                       onView={onViewTask}
                       onDelete={onDeleteTask}
                       selected={selectedIds?.has(task.id)}
-                      onToggleSelect={onToggleSelect}
+                      onToggleSelect={subtaskMatches?.has(task.id) ? undefined : onToggleSelect}
                     />
                   </div>
+                  {matchingChildren?.get(task.id)?.map(child => (
+                    <SubtaskRow key={child.id} task={child} parent={task}
+                      className="pl-6 sm:pl-12" onOpen={t => onViewTask?.(t)} />
+                  ))}
                 </div>
               ))}
               {draggedTaskId

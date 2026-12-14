@@ -44,10 +44,12 @@ const dot = (color: string) => <span className={`h-2 w-2 flex-shrink-0 rounded-f
  * no empty task is ever left behind. Without managing every task, a new task
  * is yours, as the API makes it.
  */
-export function NewTaskPanel({ projectId, initialDueDate, initialProjectSectionId = null, onClose, onCreated }: {
+export function NewTaskPanel({ projectId, assignMe = false, initialDueDate, initialStatus = 'todo', initialProjectSectionId = null, onClose, onCreated }: {
   projectId: string;
   /** A calendar day's click. */
   initialDueDate?: string;
+  initialStatus?: Task['status'];
+  assignMe?: boolean;
   /** The section it starts in (made from a section's board). */
   initialProjectSectionId?: string | null;
   onClose: () => void;
@@ -62,10 +64,11 @@ export function NewTaskPanel({ projectId, initialDueDate, initialProjectSectionI
   const [draft, setDraft] = useState<Draft>(() => ({
     title: '',
     description: '',
-    status: 'todo',
+    status: initialStatus,
     priority: 'medium',
     due_date: initialDueDate ?? '',
-    assignee_ids: !canAssignOthers && teamMemberId ? [teamMemberId] : [],
+    assignee_ids: teamMemberId && (!canAssignOthers || (assignMe && team.some(member =>
+      member.id === teamMemberId && project && canBeAssignedInProject(member, project)))) ? [teamMemberId] : [],
     tags: [],
     blocked_by_ids: [],
     task_type: null,
@@ -119,7 +122,7 @@ export function NewTaskPanel({ projectId, initialDueDate, initialProjectSectionI
   const priority = PRIORITY_OPTIONS.find((option) => option.value === draft.priority)!;
 
   if (usingTemplate) {
-    return <UseTemplatePanel templateId={usingTemplate} projectId={projectId} onClose={() => setUsingTemplate(null)} onDone={() => onClose()} />;
+    return <UseTemplatePanel currentSectionId={draft.initiative_id} templateId={usingTemplate} projectId={projectId} onClose={() => setUsingTemplate(null)} onDone={() => onClose()} />;
   }
 
   return (
@@ -150,8 +153,7 @@ export function NewTaskPanel({ projectId, initialDueDate, initialProjectSectionI
       footer={
         <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3">
           <div className="flex min-w-0 items-center gap-3">
-            {/* Tasks from a template land in no section, so a section's board leaves it out. */}
-            {!initialProjectSectionId && <TemplatePicker
+            <TemplatePicker
               projectId={projectId}
               onPick={(template) => setUsingTemplate(template.id)}
               trigger={({ open, toggle }) => (
@@ -166,7 +168,7 @@ export function NewTaskPanel({ projectId, initialDueDate, initialProjectSectionI
                   From a template
                 </button>
               )}
-            />}
+            />
             <p className="hidden truncate text-xs text-zinc-400 sm:block">Enter in the title creates it.</p>
           </div>
           <Button size="sm" onClick={() => void create()} disabled={!(typed || draft.title).trim() || creating}>

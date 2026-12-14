@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/Button';
 import { Pill } from '@/components/ui/Pill';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { AiDiagram } from '@/components/guides/ai/AiDiagram';
+import { sortingFor } from '@/components/ai/assistant/inbox-status';
 import { useAiGuide, withArticle, type AiGuideData } from '@/components/guides/ai/ai-guide-data';
 import {
   GuideCallout, GuideFacts, GuideGlossary, GuideHero, GuideLiveState, GuidePage, GuidePrompts, GuideRows, GuideSteps, GuideText, type GuideSection,
@@ -89,7 +90,7 @@ export default function YourAssistantGuide() {
               { icon: <CheckSquare />, title: SWITCH_WORDS.create_tasks.label, aside: switchPill(switches?.create_tasks), detail: SWITCH_WORDS.create_tasks.help },
               { icon: <BellRing />, title: SWITCH_WORDS.remind_me.label, aside: switchPill(switches?.remind_me), detail: SWITCH_WORDS.remind_me.help },
               { icon: <MessageCircle />, title: SWITCH_WORDS.draft_replies.label, aside: switchPill(switches?.draft_replies), detail: `${SWITCH_WORDS.draft_replies.help} It never sends them.` },
-              { icon: <Inbox />, title: SWITCH_WORDS.sort_inbox.label, aside: switchPill(switches?.sort_inbox), detail: `${SWITCH_WORDS.sort_inbox.help} Only your own inbox.` },
+              { icon: <Inbox />, title: SWITCH_WORDS.sort_inbox.label, aside: switchPill(switches?.sort_inbox), detail: assistant ? sortingFor(assistant).message : SWITCH_WORDS.sort_inbox.help },
             ]}
           />
           <div>

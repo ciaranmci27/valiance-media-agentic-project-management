@@ -265,7 +265,7 @@ export const CORE_ROUTES: string[] = [
   // Signing in with Google: leaving for Google (sign-in, an invite, the first Owner, linking) and the sign-in methods switch (Owner).
   'api/auth', 'api/workspace/sign-in-methods',
   // Settings > Workspace > Projects: the home project shown or hidden (Owner changes it; everyone reads it).
-  'api/workspace/projects-mode',
+  'api/workspace/projects-mode', 'api/workspace/project-experience', 'api/workspace/project-schedule', 'api/v1/project-experience',
   // Context at every level (company knowledge, a group's, an agent's notes, a person's memory), as the project brief is core.
   'api/v1/context', 'api/workspace/context',
   // Groups and linked identities (chat accounts) are about people, with AI agents on or off.
@@ -293,7 +293,8 @@ export const CORE_ROUTES: string[] = [
 /** Core tables: projects, tasks, questions, team, files, reminders, settings, keys, context, audit. */
 export const CORE_TABLES: string[] = [
   'activities', 'api_audit_log', 'api_idempotency_keys', 'member_idempotency_keys', 'api_keys', 'api_rate_limit_windows', 'business_settings', 'entity_files',
-  'permission_modules', 'project_context', 'project_members', 'projects', 'questions', 'reminders', 'role_permissions',
+  'permission_modules', 'project_context', 'project_experience', 'project_members', 'projects', 'questions', 'reminders', 'role_permissions',
+  'schedule_batches', 'task_schedule_events',
   'smtp_accounts', 'task_acceptance_criteria', 'task_assignees', 'task_comments', 'task_dependencies',
   'task_events', 'task_files', 'task_reviews', 'task_subtasks', 'task_views', 'tasks',
   'team_invites', 'team_member_notifications', 'member_snoozes', 'notification_deliveries', 'team_member_permissions', 'team_members', 'trash_events', 'workspace_brand',

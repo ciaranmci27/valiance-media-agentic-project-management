@@ -2,7 +2,7 @@
 
 import { Pill } from '@/components/ui/Pill';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Loader2 } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { Avatar } from '@/components/ui/Avatar';
@@ -56,7 +56,7 @@ export function AgentCardHeader({ who, avatar, at, status, activity = null, mark
   at: string | null;
   /** What it did here, in one line: "Created 1 task", "Drafted a reply". */
   status: ReactNode;
-  /** What it is doing right now ("Reading this email"), with a spinner, before what it did. */
+  /** What is still outstanding. A request is not evidence of execution. */
   activity?: string | null;
   /** Beside the Agent pill (Urgent). */
   marks?: ReactNode;
@@ -82,7 +82,6 @@ export function AgentCardHeader({ who, avatar, at, status, activity = null, mark
           <p className="min-w-0 flex-1 text-xs text-zinc-300">
             {activity && (
               <span role="status" className="mr-2 inline-flex items-center gap-1.5 font-medium text-brand-300">
-                <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 {activity}
               </span>
             )}

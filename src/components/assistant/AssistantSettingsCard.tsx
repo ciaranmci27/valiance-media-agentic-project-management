@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Pause, Play, SlidersHorizontal } from 'lucide-react';
+import { InboxSorting } from '@/components/ai/assistant/InboxSorting';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -212,18 +213,20 @@ export function AssistantSettingsCard({ assistant, isDemo }: { assistant: Assist
           </div>
         )}
 
-        <div className="space-y-3 border-t border-white/[0.06] pt-4">
+        <div id="draft-replies" className="scroll-mt-24 space-y-3 border-t border-white/[0.06] pt-4">
           <h3 className="text-xs font-medium text-zinc-400">What it does for you</h3>
           {ASSISTANT_SWITCHES.map((key) => {
-            const noInbox = key === 'sort_inbox' && !assistant.has_personal_inbox;
+            if (key === 'sort_inbox') return assistant.has_personal_inbox ? (
+              <Button key={key} variant="ghost" size="sm" href="#sort-inbox">Sort my inbox</Button>
+            ) : <InboxSorting key={key} assistant={assistant} isDemo={isDemo} />;
             return (
               <Toggle
                 key={key}
-                checked={assistant.preferences.switches[key] && !noInbox}
+                checked={assistant.preferences.switches[key]}
                 onChange={(value) => void flip(key, value)}
-                disabled={isDemo || busy === key || noInbox}
+                disabled={isDemo || busy === key}
                 label={SWITCH_WORDS[key].label}
-                description={noInbox ? 'Connect your own inbox first, in Settings > Email.' : SWITCH_WORDS[key].help}
+                description={SWITCH_WORDS[key].help}
               />
             );
           })}

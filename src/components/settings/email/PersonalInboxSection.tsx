@@ -14,11 +14,19 @@ import { toast } from '@/components/ui/Toast';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { CopyValueButton, EmailConnectChecklist, relativeTime } from '@/components/settings/EmailConnectChecklist';
 import { currentError, inboxStatus, isWaiting, STATUS_DOT } from '@/components/settings/email/inbox-status';
+import { WorkspaceRelayRepair } from './WorkspaceRelayRepair';
+import { useTurnOnLine } from '@/components/settings/email/ForwardingGuide';
+import { useSettingsAccess } from '@/components/settings/settings-groups';
+import { forwardingAddress, RELAY_REQUIRED } from '@/lib/communications/email/relay';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
 import { AUTO_APPLY_WORDS, OWNERS_READ_PERSONAL_LINE, type InboxSettings, type MyInboxInput } from '@/lib/communications/inbox-types';
+import { SortingNotice } from '@/components/inbox/SortingNotice';
+import { HandlerNotice } from './HandlerNotice';
+import { handlerIssue, handlerOption } from './handler-readiness';
+import type { MyInboxList } from '@/lib/communications/inbox-types';
 import { AutoApplyToggle } from '@/components/settings/email/InboxForm';
 import type { TeamMember } from '@/lib/types';
 
@@ -71,6 +79,8 @@ function inputOfInbox(inbox: InboxSettings, enabled = inbox.enabled): MyInboxInp
 
 export function PersonalInboxSection() {
   const { isDemoMode } = useDemo();
+  const { show } = useSettingsAccess();
+  const turnOnLine = useTurnOnLine();
   const { team, emailsRefreshSignal } = useApp();
   const { access } = useAuth();
   const myId = access?.member_id ?? null;
@@ -80,6 +90,8 @@ export function PersonalInboxSection() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [inboxes, setInboxes] = useState<InboxSettings[]>([]);
+  const [relay, setRelay] = useState('');
+  const [sorting, setSorting] = useState<Pick<MyInboxList, 'inbox_sorting' | 'sorting_agents'>>({});
   const [ownersRead, setOwnersRead] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -93,15 +105,20 @@ export function PersonalInboxSection() {
   const [offTarget, setOffTarget] = useState<InboxSettings | null>(null);
   const [removeTarget, setRemoveTarget] = useState<InboxSettings | null>(null);
 
-  const agents = useMemo(() => team.filter((m) => m.role === 'agent' && m.status !== 'suspended').sort(byName), [team]);
+  const agents = useMemo(() => team.filter((m) => m.role === 'agent' && (!m.delegate_of || m.delegate_of === myId)).sort(byName), [team, myId]);
 
   // ─── Fetch ──────────────────────────────────────────────────────────────────
 
+  const generation = useRef(0);
   const load = useCallback(async (quiet = false) => {
+    const request = ++generation.current;
     try {
       const data = await client.myInboxes();
+      if (request !== generation.current) return;
+      setSorting({ inbox_sorting: data.inbox_sorting, sorting_agents: data.sorting_agents });
       setInboxes(data.inboxes);
       setOwnersRead(data.owners_read_personal);
+      setRelay(data.relay_domain);
       setLoadError(null);
     } catch (error) {
       if (!quiet) setLoadError(errorMessage(error, 'Could not load your inbox'));
@@ -125,7 +142,7 @@ export function PersonalInboxSection() {
     void load(true);
   }, [emailsRefreshSignal, load]);
 
-  const anyWaiting = inboxes.some(isWaiting);
+  const anyWaiting = inboxes.some((inbox) => forwardingAddress(inbox.routing_address) && isWaiting(inbox));
   useEffect(() => {
     if (!anyWaiting || loadError) return;
     const timer = setInterval(() => {
@@ -140,7 +157,7 @@ export function PersonalInboxSection() {
     if (inbox && togglingRef.current.has(inbox.id)) return;
     setForm(inbox
       ? { address: inbox.address, handler: inbox.handler_member_id ?? NOBODY, access_member_ids: inbox.access_member_ids.filter((id) => id !== inbox.handler_member_id), auto_apply: inbox.auto_apply }
-      : { address: '', handler: agents.length === 1 ? agents[0].id : '', access_member_ids: [], auto_apply: false });
+      : { address: '', handler: NOBODY, access_member_ids: [], auto_apply: false });
     setAddressError(undefined);
     setEditing(inbox);
     setFormOpen(true);
@@ -229,7 +246,7 @@ export function PersonalInboxSection() {
       icon={Inbox}
       title="Your inbox"
       description="Forward your own email here and your agent sorts it with your projects: colleagues, partners, clients. Only you and the people you choose can read it. Replies are never sent from here."
-      action={!formOpen && !loading && !loadError ? (
+      action={relay && !formOpen && !loading && !loadError ? (
         <Button id={connectButtonId} size="sm" className="flex-shrink-0 whitespace-nowrap" onClick={() => openForm(null)} icon={<Plus size={14} aria-hidden="true" />}>
           <span className="sm:hidden">{inboxes.length ? 'Add' : 'Connect'}</span>
           <span className="hidden sm:inline">{inboxes.length ? 'Add an address' : 'Connect your email'}</span>
@@ -253,6 +270,7 @@ export function PersonalInboxSection() {
     <section id="my-inbox" className="glass-card rounded-xl p-4 lg:p-5 scroll-mt-6">
       {heading}
 
+      {!relay && !loadError && <p className="mb-4 text-sm text-zinc-300">{show.receiving ? RELAY_REQUIRED : turnOnLine}</p>}
       {ownersRead && <p className="-mt-2 mb-4 text-[11px] text-zinc-500">{OWNERS_READ_PERSONAL_LINE}</p>}
 
       {formOpen && (
@@ -261,6 +279,7 @@ export function PersonalInboxSection() {
           editing={editing}
           team={team}
           agents={agents}
+          sorting={sorting}
           myId={myId}
           addressError={addressError}
           saving={saving}
@@ -289,8 +308,17 @@ export function PersonalInboxSection() {
                 key={inbox.id}
                 inbox={inbox}
                 team={team}
+                sorting={sorting}
                 toggling={togglingIds.has(inbox.id)}
                 editing={formOpen && editing?.id === inbox.id}
+                repair={!isDemoMode && relay && (
+                  <WorkspaceRelayRepair inbox={inbox} relay={relay} disabled={togglingIds.has(inbox.id) || editing?.id === inbox.id}
+                    onBusy={(busy) => setToggling(inbox.id, busy)}
+                    onSaved={(updated) => {
+                      generation.current++;
+                      setInboxes((list) => list.map((row) => row.id === updated.id ? updated : row));
+                    }} />
+                )}
                 onEdit={() => openForm(inbox)}
                 onToggle={() => requestToggle(inbox)}
                 onRemove={() => setRemoveTarget(inbox)}
@@ -339,6 +367,7 @@ function MyInboxForm({
   form,
   editing,
   team,
+  sorting,
   agents,
   myId,
   addressError,
@@ -350,6 +379,7 @@ function MyInboxForm({
   form: FormState;
   editing: InboxSettings | null;
   team: TeamMember[];
+  sorting: Pick<MyInboxList, 'inbox_sorting' | 'sorting_agents'>;
   agents: TeamMember[];
   myId: string | null;
   addressError: string | undefined;
@@ -359,13 +389,18 @@ function MyInboxForm({
   onCancel: () => void;
 }) {
   const handler = form.handler && form.handler !== NOBODY ? team.find((m) => m.id === form.handler) ?? null : null;
+  const issue = form.handler && form.handler !== NOBODY ? handlerIssue(handler ?? undefined, sorting.sorting_agents) : null;
+  const blocked = !!issue && form.handler !== editing?.handler_member_id;
+  const own = sorting.inbox_sorting?.agent_id;
+  const ownIssue = own && !handler ? handlerIssue(team.find(m => m.id === own), sorting.sorting_agents) : null;
+  const notice = issue ?? ownIssue;
   const handlerOptions = useMemo<SelectOption[]>(() => {
-    const options = [{ value: NOBODY, label: 'Nobody, I read it myself' }, ...agents.map((m) => ({ value: m.id, label: m.name }))];
+    const options: SelectOption[] = [{ value: NOBODY, label: 'Nobody, I read it myself' }, ...agents.map(m => handlerOption(m, sorting.sorting_agents))];
     // A suspended agent this inbox already has stays shown.
     const current = team.find((m) => m.id === form.handler);
-    if (current && !agents.includes(current) && current.role === 'agent') options.push({ value: current.id, label: current.name });
+    if (current && !agents.includes(current) && current.role === 'agent') options.push({ value: current.id, label: current.name, disabled: true });
     return options;
-  }, [agents, team, form.handler]);
+  }, [agents, team, form.handler, sorting.sorting_agents]);
   const accessOptions = useMemo(
     () => [...team]
       .filter((m) => m.id !== myId && m.id !== handler?.id && m.status !== 'suspended')
@@ -381,7 +416,7 @@ function MyInboxForm({
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        onSave();
+        if (!blocked) onSave();
       }}
     >
       <h3 className="text-sm font-medium text-white">{editing ? `Edit ${editing.address}` : 'Connect your email'}</h3>
@@ -406,11 +441,12 @@ function MyInboxForm({
           onChange={(value) => onChange({ ...form, handler: value })}
           options={handlerOptions}
           placeholder="Choose an agent"
-          description={handler ? `${handler.name} files your mail on its project and turns requests into tasks.` : 'Pick an agent to file your mail on its project and turn requests into tasks.'}
+          description={handler && !issue ? `${handler.name} can read and file mail in this inbox.` : 'You can receive mail without automatic sorting.'}
           searchable={handlerOptions.length > 8}
         />
       </div>
 
+      {notice && <HandlerNotice issue={notice} personal={!!ownIssue || (!!own && form.handler === own)} agentId={handler?.id} />}
       <div className="max-w-xl space-y-1.5">
         <MultiSelect
           label="Who else can read it"
@@ -430,7 +466,7 @@ function MyInboxForm({
       )}
 
       <div className="flex gap-2 pt-4 border-t border-white/[0.08]">
-        <Button type="submit" disabled={saving}>
+        <Button type="submit" disabled={saving || blocked}>
           {saving ? 'Saving...' : editing ? 'Save changes' : 'Connect'}
         </Button>
         <Button type="button" variant="secondary" onClick={onCancel}>
@@ -444,7 +480,9 @@ function MyInboxForm({
 function MyInboxCard({
   inbox,
   team,
+  sorting,
   toggling,
+  repair,
   editing,
   onEdit,
   onToggle,
@@ -452,15 +490,21 @@ function MyInboxCard({
 }: {
   inbox: InboxSettings;
   team: TeamMember[];
+  sorting: Pick<MyInboxList, 'inbox_sorting' | 'sorting_agents'>;
   toggling: boolean;
+  repair: React.ReactNode;
   editing: boolean;
   onEdit: () => void;
   onToggle: () => void;
   onRemove: () => void;
 }) {
   const handler = inbox.handler_member_id ? team.find((m) => m.id === inbox.handler_member_id) ?? null : null;
+  const own = sorting.inbox_sorting;
+  const state = own?.inboxes.find(item => item.inbox_id === inbox.id)?.state;
+  const secondary = state === 'configured' && own?.agent_id !== inbox.handler_member_id ? own?.name : null;
+  const issue = inbox.handler_member_id ? handlerIssue(handler ?? undefined, sorting.sorting_agents) : null;
   const others = inbox.access_member_ids
-    .filter((id) => id !== inbox.handler_member_id)
+    .filter((id) => id !== inbox.handler_member_id && (!secondary || id !== own?.agent_id))
     .map((id) => team.find((m) => m.id === id)?.name ?? 'Unknown member')
     .sort((a, b) => a.localeCompare(b));
   const status = inboxStatus(inbox);
@@ -475,11 +519,13 @@ function MyInboxCard({
             <h3 className="min-w-0 truncate text-sm font-medium text-white" title={inbox.address}>{inbox.address}</h3>
             <Badge variant={inbox.enabled ? 'success' : 'default'}>{inbox.enabled ? 'On' : 'Off'}</Badge>
           </div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-zinc-400">
-            <span className="flex-shrink-0">Forward to</span>
-            <span title={inbox.routing_address} className="min-w-0 truncate font-mono">{inbox.routing_address}</span>
-            <CopyValueButton value={inbox.routing_address} label={`Copy ${inbox.routing_address}`} />
-          </div>
+          {forwardingAddress(inbox.routing_address) ? (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-zinc-400">
+              <span className="flex-shrink-0">Forward to</span>
+              <span title={inbox.routing_address} className="min-w-0 truncate font-mono">{inbox.routing_address}</span>
+              <CopyValueButton value={inbox.routing_address} label={`Copy ${inbox.routing_address}`} />
+            </div>
+          ) : null}
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           {toggling && (
@@ -489,6 +535,7 @@ function MyInboxCard({
             <Tooltip content="Remove">
               <button
                 type="button"
+                disabled={toggling}
                 onClick={onRemove}
                 aria-label={`Remove ${inbox.address}`}
                 className="p-1.5 text-zinc-400 hover:text-red-300 hover:bg-red-500/15 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
@@ -525,10 +572,11 @@ function MyInboxCard({
         </div>
       </div>
 
+      {repair}
       <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
         <div className="min-w-0">
-          <dt className="text-zinc-400">Sorted by</dt>
-          <dd className="text-zinc-200 break-words">{inbox.handler_member_id ? handler?.name ?? 'An agent no longer on the team' : 'Nobody, you read it yourself'}</dd>
+          <dt className="text-zinc-400">Mail handlers</dt>
+          <dd className="text-zinc-200 break-words">{[inbox.handler_member_id && (handler?.name ?? 'Former agent'), secondary].filter(Boolean).join(', ') || 'Nobody, you read it yourself'}</dd>
         </div>
         <div className="min-w-0">
           <dt className="text-zinc-400">Who else can read it</dt>
@@ -543,12 +591,16 @@ function MyInboxCard({
       </dl>
 
       {/* While waiting, the checklist below says so; the line would repeat it. */}
-      {!isWaiting(inbox) && (
+      {!isWaiting(inbox) && (!inbox.enabled || forwardingAddress(inbox.routing_address)) && (
         <p className="flex items-center gap-2 text-xs">
           <span aria-hidden="true" className={`h-2 w-2 flex-shrink-0 rounded-full ${STATUS_DOT[status.tone]}`} />
           <span className={status.tone === 'on' ? 'text-emerald-300' : 'text-zinc-400'}>{status.text}</span>
         </p>
       )}
+
+      {inbox.enabled && (issue
+        ? <HandlerNotice issue={issue} personal={inbox.handler_member_id === own?.agent_id} agentId={handler?.id} />
+        : (!handler || handler.id === own?.agent_id) && <SortingNotice state={state} personal own id={inbox.id} />)}
 
       {error && (
         <p className="flex items-start gap-1.5 text-xs text-red-300">
@@ -561,14 +613,14 @@ function MyInboxCard({
         </p>
       )}
 
-      <EmailConnectChecklist
+      {forwardingAddress(inbox.routing_address) && <EmailConnectChecklist
         personal
         routingAddress={inbox.routing_address}
         publicAddress={inbox.address}
         lastReceivedAt={inbox.last_received_at}
         verification={{ code: inbox.verification_code, verifiedAt: inbox.verified_at }}
         offNote={inbox.enabled ? null : 'Off. Mail forwarded here is dropped, not queued. Turn it on to receive again.'}
-      />
+      />}
     </li>
   );
 }

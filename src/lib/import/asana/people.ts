@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { ApiError } from '@/lib/api/errors';
 import { readSecret } from '@/lib/secrets/store';
 import { AsanaClient, AsanaError, AsanaRateLimited } from './client';
-import type { ImportPeople, ImportPerson, ImportPick } from './people-types';
+import { classifySection, taskSection, type AsanaTask } from './rows';
+import type { ImportHeading, ImportPeople, ImportPerson, ImportPick } from './people-types';
 
 /**
  * Import from Asana, who is who. Email matching is automatic; for anyone
@@ -82,6 +83,9 @@ export async function listImportPeople(service: SupabaseClient, input: { workspa
     }
     return entry;
   };
+  const headings = new Map<string, ImportHeading>();
+  const details: Record<string, number> = {};
+  const counted = new Set<string>();
   let complete = true;
   try {
     await Promise.all([...new Set(input.project_ids)].map(async (gid) => {
@@ -96,8 +100,37 @@ export async function listImportPeople(service: SupabaseClient, input: { workspa
           complete = false;
           return;
         }
-        const page: { data: { assignee?: AsanaUser | null }[]; next: string | null } = await asana.page('/tasks', { project: gid, opt_fields: 'assignee.name,assignee.email' }, offset);
+        const page: { data: AsanaTask[]; next: string | null } = await asana.page('/tasks', {
+          project: gid,
+          opt_fields: 'assignee.name,assignee.email,name,completed,start_on,due_at,resource_subtype,memberships.project.name,memberships.section.name',
+        }, offset);
         for (const task of page.data) {
+          const section = taskSection(task, gid);
+          if (section?.name?.trim()) {
+            const key = `${gid}:${section.gid}`;
+            const inferred = classifySection(section.name);
+            const kind = inferred.kind === 'priority' || inferred.kind === 'status' ? inferred.kind : null;
+            const suggestion = inferred.kind === 'priority' ? inferred.priority
+              : inferred.kind === 'status' && inferred.status !== 'done' ? inferred.status : null;
+            const row: ImportHeading = headings.get(key) ?? {
+              project_id: gid, section_id: section.gid, name: section.name, kind, suggestion, tasks: 0, conflicts: [], conflict_count: 0,
+            };
+            row.tasks++;
+            if (inferred.kind === 'status' && inferred.status === 'done' && task.completed !== true) {
+              row.conflict_count++;
+              if (row.conflicts.length < 3) row.conflicts.push(task.name || 'Untitled task');
+            }
+            headings.set(key, row);
+          }
+          if (!counted.has(task.gid)) {
+            counted.add(task.gid);
+            const note = (label: string) => { details[label] = (details[label] ?? 0) + 1; };
+            if (task.start_on) note('Start date');
+            if (task.due_at) note('Due time');
+            if ((task.memberships?.length ?? 0) > 1) note('Other projects');
+            if (task.resource_subtype === 'milestone') note('Milestone');
+            if (task.resource_subtype === 'approval') note('Approval');
+          }
           const entry = meet(task.assignee);
           if (entry) entry.tasks++;
         }
@@ -141,7 +174,8 @@ export async function listImportPeople(service: SupabaseClient, input: { workspa
   }
   const weight = (p: ImportPerson) => p.tasks * 1000 + p.last_import_items * 10 + p.projects;
   people.sort((a, b) => weight(b) - weight(a) || a.name.localeCompare(b.name));
-  return { people, matched, complete, members };
+  const sections = [...headings.values()].sort((a, b) => b.conflict_count - a.conflict_count || a.name.localeCompare(b.name) || a.section_id.localeCompare(b.section_id));
+  return { people, matched, complete, members, sections, details };
 }
 
 /** How many of this workspace's earlier imports are read for the people they met. */

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { API_ENDPOINT_PERMISSIONS } from '@/lib/access-control';
+import { deliverySchema } from '@/lib/schemas/projects';
 import { calendarDate } from '@/lib/schemas/shared';
 import { idempotencyKeyInput, routeTool, type PmTool } from '../core';
 import { atLeastOne, id, limit, page } from './shared';
@@ -25,9 +26,10 @@ export const PROJECTS_TOOLS: PmTool[] = [
     name: 'update_project',
     lead: 'Change a project: name, dates, status, people, billing.',
     progressLabel: 'Updating a project',
-    detail: "Only what you send changes. member_ids replaces the people on it (needs project_members.manage; agents go through set_project_agent). Billing fields (hourly_rate, budget_type, budget_value, billing_address, billing_email, tax_rate, client_time_billing) need billing.manage and the agent's working setup (autonomous_enabled, repo_path, branches, caps) agents.manage: without them those fields are left alone and meta.ignored_fields names each with the permission it needs. A budget change is kept in the project's budget history, as the app does.",
+    detail: "Only what you send changes. Set project_brief, delivery_health, health_note or schedule_calendar. lead_id must already be on the project. member_ids replaces the people on it (needs project_members.manage; agents go through set_project_agent). Billing fields (hourly_rate, budget_type, budget_value, billing_address, billing_email, tax_rate, client_time_billing) need billing.manage and the agent's working setup (autonomous_enabled, repo_path, branches, caps) agents.manage: without them those fields are left alone and meta.ignored_fields names each with the permission it needs. A budget change is kept in the project's budget history, as the app does.",
     input: z.object({
       project_id: id('project_id'),
+      ...deliverySchema.shape,
       name: z.string().min(1).max(200).optional(),
       description: z.string().max(50_000).optional(),
       color: z.string().regex(/^(#[0-9a-fA-F]{6})?$/).optional().describe('#RRGGBB, or empty for none'),

@@ -38,6 +38,8 @@ import {
 
 export interface SearchViewer {
   service: SupabaseClient;
+  /** Signed-in session only. Assigned-only reads rely on task row policies. */
+  session?: SupabaseClient;
   access: AccessContext;
   memberId: string;
   channel: 'app' | 'api';
@@ -73,10 +75,14 @@ async function rows(query: PromiseLike<{ data: unknown; error: unknown }>): Prom
 const text = (value: unknown) => (typeof value === 'string' ? value : value == null ? '' : String(value));
 
 async function searchTasks(viewer: SearchViewer, q: string, hiddenHome: Promise<string | null>): Promise<QuickSearchHit[]> {
-  if (!allows(viewer, 'tasks.read')) return [];
+  // Assigned-only is an app permission. A user's session applies can_read_task_row
+  // before the result cap, including parents and children but never siblings.
+  const db = allows(viewer, 'tasks.read') ? viewer.service
+    : viewer.channel === 'app' && allows(viewer, 'tasks.read_assigned') ? viewer.session : null;
+  if (!db) return [];
   const projects = reachableProjects(viewer);
   if (projects && projects.length === 0) return [];
-  let query = viewer.service.from('tasks')
+  let query = db.from('tasks')
     .select('id, title, updated_at, project_id, parent_task_id, project:projects!inner(name, deleted_at)')
     .is('deleted_at', null)
     .is('project.deleted_at', null)

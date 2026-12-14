@@ -92,6 +92,7 @@ export interface AddressRowProps {
   busy: boolean;
   /** Set when it got a new relay address here: it waits for mail through it from then. */
   relaySince: string | null;
+  relayConfigured: boolean;
   projectOptions: SelectOption[];
   ownerOptions: SelectOption[];
   inboxOptions: SelectOption[];
@@ -110,6 +111,7 @@ export function AddressRow({
   showInbox,
   busy,
   relaySince,
+  relayConfigured,
   projectOptions,
   ownerOptions,
   inboxOptions,
@@ -145,7 +147,13 @@ export function AddressRow({
           {off && <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-zinc-300">Off</span>}
         </p>
 
-        {waiting && hop ? (
+        {!hop && (ownRelay || inbox) ? (
+          <p className="text-xs text-zinc-400">
+            {relayConfigured
+              ? ownRelay ? 'Edit and save this address in the project to get a forwarding address.' : 'Edit and save the team inbox to get a forwarding address.'
+              : 'An Owner must set up a relay domain before mail can be forwarded.'}
+          </p>
+        ) : waiting && hop ? (
           <div className="space-y-0.5 text-xs text-zinc-400">
             <p className="flex min-w-0 items-center gap-1.5">
               <span aria-hidden="true" className="h-2 w-2 flex-shrink-0 rounded-full bg-zinc-400 motion-safe:animate-pulse" />

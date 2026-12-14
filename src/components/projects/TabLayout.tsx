@@ -16,7 +16,9 @@ import { EmptyState } from '@/components/ui/EmptyState';
  */
 
 interface TabToolbarProps {
-  /** Present on every tab that lists things; always first, 256px from sm up, the free width on phones. */
+  /** Put a task layout and its scope before the search, including keyboard order. */
+  layoutFirst?: boolean;
+  /** A search normally takes 256px from sm up and the free width on phones. */
   search?: { value: string; onChange: (value: string) => void; placeholder: string };
   /** The tab's segmented control: views (Board, List) or filters (Unpaid, Images). */
   filters?: ReactNode;
@@ -48,10 +50,22 @@ export const TabViewSwitchProvider = TabViewSwitchContext.Provider;
  * sit at the end of the filters row. From sm up the filters group dissolves
  * (`contents`), so the desktop row is one flat line as before.
  */
-export function TabToolbar({ search, filters, extra, actions, primary }: TabToolbarProps) {
+export function TabToolbar({ layoutFirst = false, search, filters, extra, actions, primary }: TabToolbarProps) {
   const phone = useMedia(PHONE_QUERY);
   const viewSwitch = useContext(TabViewSwitchContext);
   const compact = viewSwitch && !search && !filters;
+  const searchField = search && (
+    <div className={layoutFirst ? 'order-1 min-w-0 flex-1 sm:order-none sm:min-w-32 sm:max-w-64' : 'order-1 flex-1 min-w-0 sm:order-none sm:flex-initial sm:w-64'}>
+      <TextInput
+        type="search"
+        aria-label={search.placeholder}
+        placeholder={phone ? 'Search' : search.placeholder}
+        value={search.value}
+        onChange={search.onChange}
+        leftIcon={Search}
+      />
+    </div>
+  );
   if (!viewSwitch && !search && !filters && !extra && !actions && !primary) return null;
   return (
     <div className="flex flex-wrap items-center gap-2 mb-3 sm:gap-3 sm:mb-5">
@@ -61,25 +75,17 @@ export function TabToolbar({ search, filters, extra, actions, primary }: TabTool
           {viewSwitch}
         </div>
       )}
-      {search && (
-        <div className="order-1 flex-1 min-w-0 sm:order-none sm:flex-initial sm:w-64">
-          <TextInput
-            type="search"
-            aria-label={search.placeholder}
-            placeholder={phone ? 'Search' : search.placeholder}
-            value={search.value}
-            onChange={search.onChange}
-            leftIcon={Search}
-          />
-        </div>
-      )}
+      {!layoutFirst && searchField}
       {(filters || extra) && (
         // empty:hidden: an `extra` that renders nothing must not leave a blank row on phones.
-        <div className={`flex flex-wrap items-center gap-2 min-w-0 empty:hidden sm:contents ${search ? 'order-3 w-full' : compact ? 'order-1' : 'order-1 flex-1'}`}>
-          {filters && <div className="max-w-full overflow-x-auto scrollbar-none">{filters}</div>}
+        <div className={`flex flex-wrap items-center gap-2 min-w-0 empty:hidden sm:contents ${layoutFirst ? 'w-full' : search ? 'order-3 w-full' : compact ? 'order-1' : 'order-1 flex-1'}`}>
+          {filters && <div className={layoutFirst
+            ? 'min-w-0 max-w-full overflow-x-auto scrollbar-none max-sm:[&_.seg-item]:px-2!'
+            : 'max-w-full overflow-x-auto scrollbar-none'}>{filters}</div>}
           {extra}
         </div>
       )}
+      {layoutFirst && searchField}
       {(actions || primary) && (
         <div className="order-2 self-start flex flex-wrap items-center gap-2 ml-auto sm:order-none sm:self-auto">
           {actions}

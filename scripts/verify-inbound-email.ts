@@ -1052,6 +1052,13 @@ async function main() {
       name: 'Support', address: 'Support@Agency.example', routing_local_part: '', routing_domain: '', handler_member_id: ids.builder, enabled: true,
       retention_days: 30, max_attachment_mb: 10, agent_readable_types: ['pdf' as const], summary_interval_minutes: 15, filter_auto_mail: true, access_member_ids: [readerId],
     };
+    await db.query("UPDATE pm.business_settings SET inbound_email_domain = 'relay.example.com'");
+    check('settings: a fresh install needs a relay first', (await inboxSettings.getRelayDomain(manage)).relay_domain === ''
+      && (await inboxSettings.listInboxSettings(manage)).relay_domain === '');
+    check('settings: cannot save an example relay', (await failsWith(() => inboxSettings.setRelayDomain(manage, 'Mail.EXAMPLE.com.'))) === 422);
+    check('settings: cannot create an inbox on the placeholder', (await failsWith(() => inboxSettings.createInbox(manage, baseInput))) === 422);
+    await inboxSettings.setRelayDomain(manage, RELAY);
+    check('settings: cannot explicitly select a placeholder', (await failsWith(() => inboxSettings.createInbox(manage, { ...baseInput, routing_domain: 'relay.example.com' }))) === 422);
     const created = await inboxSettings.createInbox(manage, baseInput);
     check('settings: a new inbox takes its routing address from the address and the relay domain; the handler can read it', created.routing_address === `support@${RELAY}`
       && created.address === 'support@agency.example' && created.access_member_ids.includes(ids.builder) && created.access_member_ids.includes(readerId) && !created.verified_at, created);
@@ -1110,7 +1117,15 @@ async function main() {
     };
 
     // Settings: create, normalize, uniqueness both ways, case-insensitively.
+    await db.query("UPDATE pm.business_settings SET inbound_email_domain = 'relay.example.com'");
+    check('project address: no new placeholder routes', await failsWith(() => inboxSettings.addProjectAddress(manage, globex, {
+      inbox_id: ids.inboxA, routing_local_part: 'sample', public_address: null, enabled: true,
+    })) === 422);
+    await inboxSettings.setRelayDomain(manage, RELAY);
     const address = await inboxSettings.addProjectAddress(manage, globex, { inbox_id: ids.inboxA, routing_local_part: 'GLOBEX', public_address: 'GLOBEX@Agency.example', enabled: true });
+    await db.query("UPDATE pm.endpoints SET routing_domain = 'relay.example.com' WHERE id = $1", [address.id]);
+    const fixed = await inboxSettings.updateProjectAddress(manage, globex, address.id, { routing_local_part: 'globex' });
+    check('project address: saving routing details repairs a placeholder', fixed.routing_address === address.routing_address);
     check('project address: created on the relay domain, lowercased, with its public address', address.routing_address === `globex@${RELAY}`
       && address.public_address === 'globex@agency.example' && address.enabled && address.inbox_id === ids.inboxA, address);
     const fromPublic = await inboxSettings.addProjectAddress(manage, globex, { inbox_id: ids.inboxA, routing_local_part: '', public_address: 'globex.team@agency.example', enabled: false });

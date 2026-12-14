@@ -201,6 +201,15 @@ async function main() {
     check('preferences: chat and needs_you are listed; chat off and unreachable until a chat account is linked; needs_you on by default for email and chat',
       before.status === 200 && before.body.data.chat_enabled === false && before.body.data.chat_available === false
         && before.body.data.email.needs_you === true && before.body.data.chat.needs_you === true && before.body.data.chat.task_comments === false, before.body);
+    const queuePrefs = await call(prefsRoute.PATCH, 'PATCH', '/api/v1/me/notification-preferences', s.keys.pat, {
+      work_queue: ['blocked', 'overdue'], in_app: { task_comments: false },
+    });
+    await call(prefsRoute.PATCH, 'PATCH', '/api/v1/me/notification-preferences', s.keys.pat, { in_app: { task_comments: true } });
+    const reopened = await call(prefsRoute.GET, 'GET', '/api/v1/me/notification-preferences', s.keys.pat);
+    check('preferences: team work filters survive notification changes on another device',
+      queuePrefs.status === 200 && queuePrefs.body.data.in_app.task_comments === false
+      && reopened.body.data.in_app.task_comments && reopened.body.data.work_queue?.length === 2
+      && reopened.body.data.work_queue.includes('overdue') && reopened.body.data.work_queue.includes('blocked'), reopened.body);
     const noChat = await call(prefsRoute.PATCH, 'PATCH', '/api/v1/me/notification-preferences', s.keys.pat, { chat_enabled: true });
     check('preferences: turning chat on with no linked account is 409 chat_not_linked', noChat.status === 409 && noChat.body?.error?.details?.reason === 'chat_not_linked', noChat.body);
     const noMail = await call(prefsRoute.PATCH, 'PATCH', '/api/v1/me/notification-preferences', s.keys.pat, { email_enabled: true });

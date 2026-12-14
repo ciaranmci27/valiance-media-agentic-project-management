@@ -5,6 +5,8 @@ import { GripVertical, LayoutTemplate } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { isModuleEnabled } from '@/lib/access-control';
+import { portalSchedule } from '@/lib/portal-schedule';
+import { portalActions } from './portal-actions';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { GroupLabel, RailCard } from '@/components/projects/TabLayout';
 import { isClientBillable } from '@/lib/time-entry-utils';
@@ -18,7 +20,7 @@ const MAIN_COLUMN = new Set<PortalSectionKey>(['show_progress', 'show_invoices',
  * The client's portal page in outline: its main column and sidebar, each
  * section with its switch and a plain line saying whether the client sees it
  * right now and why. Mirrors the portal's own rules (app/portal/[token]):
- * Progress needs start and due dates, list sections need something in them.
+ * List sections need something in them. The schedule can be unknown.
  */
 export function PortalSectionsCard({ projectId }: { projectId: string }) {
   const {
@@ -26,6 +28,7 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
     getTimeEntriesByProject, getPortalUpdates, getEntityFiles,
   } = useApp();
   const { access } = useAuth();
+  const { publish } = portalActions(access);
   const settings = getPortalSettings(projectId);
   const project = getProject(projectId);
 
@@ -99,9 +102,9 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
     switch (key) {
       case 'show_progress':
         if (project.status === 'completed') return { text: 'Shows the project as complete', showing: true };
-        return project.start_date && project.due_date
-          ? { text: 'A ring from kickoff to the due date', showing: true }
-          : { text: 'Hidden until the project has a start and due date', showing: false };
+        return portalSchedule(project, true).progress.percent !== null
+          ? { text: 'Shows the percentage of the schedule elapsed', showing: true }
+          : { text: 'Schedule elapsed shows as unknown', showing: true };
       case 'show_invoices':
         return sentInvoices > 0
           ? { text: `Showing ${plural(sentInvoices, 'invoice')}`, showing: true }
@@ -113,7 +116,7 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
       case 'show_updates':
         return updates > 0
           ? { text: `Showing ${plural(updates, 'update')}`, showing: true }
-          : { text: 'Hidden until you post an update', showing: false };
+          : { text: 'Hidden until an update is posted', showing: false };
       case 'show_files':
         return sharedFiles > 0
           ? { text: `${plural(sharedFiles, 'shared file')}`, showing: true }
@@ -144,26 +147,26 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
           on ? 'border-white/[0.08] bg-white/[0.03]' : 'border-white/[0.05] bg-transparent'
         } ${draggedKey === key ? 'ring-2 ring-brand-500/30 opacity-70' : ''}`}
       >
-        <span
+        {publish && <span
           onPointerDown={(e) => startDrag(key, e)}
           className="px-1 py-1 cursor-grab active:cursor-grabbing touch-none select-none text-zinc-600 hover:text-zinc-400"
           aria-hidden="true"
         >
           <GripVertical size={14} />
-        </span>
+        </span>}
         <div className="min-w-0 flex-1">
           <p className={`text-sm font-medium ${on ? 'text-zinc-100' : 'text-zinc-500'}`}>{PORTAL_SECTION_LABELS[key]}</p>
           <p className={`text-xs truncate ${!on ? 'text-zinc-600' : showing ? 'text-zinc-500' : 'text-amber-300/80'}`} title={on ? text : 'Off'}>
             {on ? text : 'Off'}
           </p>
         </div>
-        <Toggle
+        {publish && <Toggle
           size="sm"
           checked={on}
           onChange={(next) => upsertPortalSettings(projectId, { [key]: next })}
           aria-label={`Show ${PORTAL_SECTION_LABELS[key]} on the portal`}
           className="flex-shrink-0"
-        />
+        />}
       </li>
     );
   };
@@ -172,7 +175,7 @@ export function PortalSectionsCard({ projectId }: { projectId: string }) {
     <RailCard
       title="Portal page"
       icon={<LayoutTemplate size={16} className="text-zinc-400" aria-hidden="true" />}
-      description="What your client sees and in what order. Drag to reorder within a column."
+      description={publish ? "What your client sees and in what order. Drag to reorder within a column." : "What your client sees and in what order."}
     >
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-5">
         <div>

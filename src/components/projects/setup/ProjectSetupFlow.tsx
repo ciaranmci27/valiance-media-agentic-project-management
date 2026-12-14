@@ -1,5 +1,6 @@
 'use client';
 
+import { UseTemplateButton } from '@/components/templates/UseTemplateButton';
 import { ProjectColorPicker } from '@/components/projects/ProjectColorPicker';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -12,7 +13,7 @@ import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { invalidateTables, useRead } from '@/lib/query-cache';
 import { agentsListRead, agentTemplatesRead } from '@/lib/reads';
 import {
-  cleanSettings, roleLabel, settingsDefaults, settingsSummary, validateSettings, windowOf, INSTRUCTIONS_MAX, PROJECT_SETUP_STEPS,
+  cleanSettings, roleLabel, settingsDefaults, settingsSummary, validateSettings, windowOf, INSTRUCTIONS_MAX, projectSetupSteps,
   type ProjectSetupStep, showMoreLabel,
 } from '@/lib/agents-ui';
 import {
@@ -80,9 +81,6 @@ export function ProjectSetupFlow() {
   const { isDemoMode } = useDemo();
   const brand = useBrand();
   const agentsOn = isModuleEnabled(access, 'agents');
-  const agentsList = useRead(agentsOn ? (isDemoMode ? demoAgentsListRead() : agentsListRead(false)) : null);
-  const templates = useRead(agentsOn ? agentTemplatesRead(isDemoMode) : null);
-
   const rights: ProjectFormRights = {
     manageBilling: hasPermission(access, 'billing.manage'),
     manageMembers: hasPermission(access, 'project_members.manage'),
@@ -96,10 +94,13 @@ export function ProjectSetupFlow() {
   const canGoals = agentsOn && hasPermission(access, 'goals.manage');
   const canAgents = agentsOn && (isOwner || rights.manageMembers);
 
+  const agentsList = useRead(canAgents ? (isDemoMode ? demoAgentsListRead() : agentsListRead(false)) : null);
+  const templates = useRead(canAgents ? agentTemplatesRead(isDemoMode) : null);
+
   const [basics, setBasics] = useState<ProjectBasics>(() => ({ ...emptyProjectBasics(teamMemberId || null), clientId: searchParams.get('client') ?? '' }));
   const [brief, setBrief] = useState<BriefDraft>({ overview: '', rules: '', links: '', goals: [] });
   const [agents, setAgents] = useState<AgentPick[]>([]);
-  const [stepIndex, setStepIndex] = useState(0);
+  const [current, setCurrent] = useState<ProjectSetupStep>('basics');
   const [reached, setReached] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -111,7 +112,6 @@ export function ProjectSetupFlow() {
   const contactsRef = useRef(contacts);
   useEffect(() => { contactsRef.current = contacts; }, [contacts]);
 
-  const step = PROJECT_SETUP_STEPS[stepIndex].key as ProjectSetupStep;
   const colors = [...new Set([...OTHER_COLORS, brand.colors.brand[500]])];
   const people = useMemo(() => team.filter((m) => m.status !== 'suspended' && m.role !== 'agent').sort((a, b) => a.name.localeCompare(b.name)), [team]);
   const templateList = templates.data ?? [];
@@ -121,6 +121,15 @@ export function ProjectSetupFlow() {
       : team.filter((m) => m.role === 'agent' && m.status !== 'suspended').map((m) => ({ id: m.id, name: m.name, avatar: m.avatar || null, role: null as string | null, template: null as string | null }));
     return list.sort((a, b) => a.name.localeCompare(b.name));
   }, [agentsList.data, team]);
+  const steps = projectSetupSteps({
+    brief: canBrief || canGoals,
+    agents: canAgents && (agentOptions.length > 0 || agents.length > 0),
+    people: rights.manageMembers,
+  });
+  const stepIndex = Math.max(0, steps.findIndex(s => s.key === current));
+  const step = steps[stepIndex].key;
+  const lastInput = steps.length - 2;
+  const creating = stepIndex === lastInput;
   const members = setupMembers(basics.memberIds, teamMemberId || null, readsAll);
 
   if (!canCreate) {
@@ -137,14 +146,14 @@ export function ProjectSetupFlow() {
   const go = (index: number) => {
     setErrors({});
     setServerError(null);
-    setStepIndex(index);
+    setCurrent(steps[index].key);
     setReached((r) => Math.max(r, index));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const validateStep = (s: ProjectSetupStep): Record<string, string> => {
     if (s === 'basics') return validateProjectBasics(basics, { creating: true, rights });
-    if (s === 'brief') {
+    if (s === 'brief' && canGoals) {
       const out: Record<string, string> = {};
       brief.goals.forEach((g, i) => { if (!g.title.trim() && g.target) out[`goal:${i}`] = 'Give the goal a title.'; });
       return out;
@@ -165,8 +174,8 @@ export function ProjectSetupFlow() {
   const showServerError = (error: unknown) => {
     const details = error instanceof WorkspaceApiError ? error.details as { agent_id?: string; part?: string; reason?: string } | undefined : undefined;
     const fields = fieldErrorsFrom(error);
-    const agentsStep = PROJECT_SETUP_STEPS.findIndex((s) => s.key === 'agents');
-    const peopleStep = PROJECT_SETUP_STEPS.findIndex((s) => s.key === 'people');
+    const agentsStep = steps.findIndex((s) => s.key === 'agents');
+    const peopleStep = steps.findIndex((s) => s.key === 'people');
     if (details?.agent_id && agentsStep >= 0) {
       go(agentsStep);
       setErrors(Object.fromEntries(Object.entries(fields).map(([key, message]) => [`agent:${details.agent_id}:${key}`, message])));
@@ -180,7 +189,7 @@ export function ProjectSetupFlow() {
   };
 
   const submit = async (only: 'basics' | 'all') => {
-    for (const [i, s] of PROJECT_SETUP_STEPS.entries()) {
+    for (const [i, s] of steps.entries()) {
       if (s.key === 'done' || (only === 'basics' && s.key !== 'basics')) continue;
       const found = validateStep(s.key);
       if (Object.keys(found).length) { go(i); setErrors(found); return; }
@@ -213,7 +222,7 @@ export function ProjectSetupFlow() {
       if (rights.manageContacts && basics.clientId) addProjectContact(result.project.id, basics.clientId, 'Client', null, true);
       invalidateTables(['projects', 'project_agents', 'project_context', 'project_goals']);
       setCreated(result);
-      go(PROJECT_SETUP_STEPS.length - 1);
+      go(steps.length - 1);
     } catch (error) {
       showServerError(error);
     } finally {
@@ -244,7 +253,7 @@ export function ProjectSetupFlow() {
     const found = validateStep(step);
     setErrors(found);
     if (Object.keys(found).length) return;
-    if (step === 'people') return void submit('all');
+    if (creating) return void submit('all');
     go(stepIndex + 1);
   };
 
@@ -254,11 +263,11 @@ export function ProjectSetupFlow() {
   return (
     <FlowShell
       title="Set up a project"
-      subtitle="Basics, a brief agents can read, the agents who work on it, and its people."
+      subtitle="Start with a name. You can add the rest later."
       exitHref="/projects"
       exitLabel={created ? 'Close' : 'Cancel'}
-      stepper={<Stepper steps={PROJECT_SETUP_STEPS} current={stepIndex} reached={created ? stepIndex : Math.min(reached, 3)} onJump={created ? undefined : go} label="Setup steps" />}
-      aside={!created ? (
+      stepper={<Stepper steps={steps} current={stepIndex} reached={created ? stepIndex : Math.min(reached, lastInput)} onJump={created || busy ? undefined : go} label="Setup steps" />}
+      aside={!created && canBrief && steps.some(s => s.key === 'agents') ? (
         <ChatSetupAside
           prompt={'"Set up a project called Website refresh for Acme, due March 1. Put Nova on it as the builder and add our brand rules to the brief."'}
         />
@@ -299,9 +308,9 @@ export function ProjectSetupFlow() {
               </div>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
-              <DateInput label="Start date" value={basics.startDate} onChange={(startDate) => set({ startDate })} />
+              <DateInput label="Start date" value={basics.startDate} maxDate={basics.dueDate || undefined} onChange={(startDate) => set({ startDate })} />
               <div>
-                <DateInput label="Due date" value={basics.dueDate} onChange={(dueDate) => set({ dueDate })} />
+                <DateInput label="Due date" value={basics.dueDate} minDate={basics.startDate || undefined} onChange={(dueDate) => set({ dueDate })} />
                 {errors.dueDate && <p role="alert" className="mt-1.5 text-xs text-input-error">{errors.dueDate}</p>}
               </div>
             </div>
@@ -333,7 +342,8 @@ export function ProjectSetupFlow() {
             busy={busy}
             busyLabel="Creating"
             error={serverError}
-            extra={<Button variant="ghost" onClick={() => void submit('basics')} disabled={busy}>Create now</Button>}
+            nextLabel={creating ? `Create ${projectName}` : undefined}
+            extra={!creating && <Button variant="ghost" onClick={() => void submit('basics')} disabled={busy}>Create now</Button>}
           />
         </StepPanel>
       )}
@@ -342,105 +352,96 @@ export function ProjectSetupFlow() {
         <StepPanel
           key="brief"
           stepKey="brief"
-          title="The brief"
-          description={`What every agent and new teammate should know. The overview and the rules are pinned: agents always see the newest ${PINNED_REACH.perScope} pinned entries, the first ${PINNED_REACH.entry} characters of each, and find the rest by search.`}
+          title={canBrief ? 'The brief' : 'Goals'}
+          description={canBrief ? `What every agent and new teammate should know. The overview and the rules are pinned: agents always see the newest ${PINNED_REACH.perScope} pinned entries, the first ${PINNED_REACH.entry} characters of each, and find the rest by search.` : 'What should this project achieve?'}
         >
-          {!canBrief && !canGoals ? (
-            <p className="rounded-xl bg-white/[0.02] px-4 py-3 text-sm text-zinc-400">{agentsOn ? 'Writing a brief needs the Manage project context permission.' : 'The brief is part of the AI agents module, which is off.'}</p>
-          ) : (
-            <div className="space-y-6">
-              {canBrief && (
-                <div>
-                  <Textarea label="Overview" value={brief.overview} onChange={(overview) => setBrief({ ...brief, overview })} rows={4} placeholder="What this project is, who it is for, what good looks like." />
-                  {brief.overview.trim().length > PINNED_REACH.entry && (
-                    <p className="mt-1.5 text-xs text-amber-300">Agents see the first {PINNED_REACH.entry} characters of a pinned entry. Put what matters most first.</p>
-                  )}
-                </div>
-              )}
-              {canGoals && (
-                <div>
-                  <p className="text-sm font-medium text-input-text-label">Goals</p>
-                  <p className="mt-0.5 text-xs text-zinc-500">What it is working toward. Agents plan against these.</p>
-                  <ul className="mt-3 space-y-2">
-                    {brief.goals.map((goal, i) => (
-                      <li key={i} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_170px_auto] sm:items-start">
-                        <TextInput aria-label={`Goal ${i + 1}`} value={goal.title} onChange={(title) => setBrief({ ...brief, goals: brief.goals.map((g, j) => (j === i ? { ...g, title } : g)) })} placeholder="Launch the new checkout" error={errors[`goal:${i}`]} />
-                        <DateInput value={goal.target} onChange={(target) => setBrief({ ...brief, goals: brief.goals.map((g, j) => (j === i ? { ...g, target } : g)) })} placeholder="Target date" />
-                        <Button variant="ghost" aria-label={`Remove goal ${i + 1}`} onClick={() => setBrief({ ...brief, goals: brief.goals.filter((_, j) => j !== i) })} icon={<X size={14} aria-hidden="true" />}>
-                          <span className="sm:sr-only">Remove</span>
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                  <Button variant="ghost" size="sm" className="mt-2" icon={<Plus size={13} aria-hidden="true" />} onClick={() => setBrief({ ...brief, goals: [...brief.goals, { title: '', target: '' }] })}>Add a goal</Button>
-                </div>
-              )}
-              {canBrief && (
-                <>
-                  <Textarea label="Rules and constraints" description="One per line. They are saved as one pinned list." value={brief.rules} onChange={(rules) => setBrief({ ...brief, rules })} rows={4} placeholder={'Never deploy on Fridays\nEvery change needs a test'} />
-                  <Textarea label="Links" description="One per line. Agents find them by search." value={brief.links} onChange={(links) => setBrief({ ...brief, links })} rows={3} placeholder={'Repository: https://github.com/acme/site\nDesigns: https://figma.com/'} />
-                </>
-              )}
-            </div>
-          )}
-          <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextLabel={brief.overview || brief.rules || brief.links || brief.goals.length ? 'Next' : 'Skip for now'} />
+          <div className="space-y-6">
+            {canBrief && (
+              <div>
+                <Textarea label="Overview" value={brief.overview} onChange={(overview) => setBrief({ ...brief, overview })} rows={4} placeholder="What this project is, who it is for, what good looks like." />
+                {brief.overview.trim().length > PINNED_REACH.entry && (
+                  <p className="mt-1.5 text-xs text-amber-300">Agents see the first {PINNED_REACH.entry} characters of a pinned entry. Put what matters most first.</p>
+                )}
+              </div>
+            )}
+            {canGoals && (
+              <div>
+                <p className="text-sm font-medium text-input-text-label">Goals</p>
+                <p className="mt-0.5 text-xs text-zinc-500">What it is working toward. Agents plan against these.</p>
+                <ul className="mt-3 space-y-2">
+                  {brief.goals.map((goal, i) => (
+                    <li key={i} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_170px_auto] sm:items-start">
+                      <TextInput aria-label={`Goal ${i + 1}`} value={goal.title} onChange={(title) => setBrief({ ...brief, goals: brief.goals.map((g, j) => (j === i ? { ...g, title } : g)) })} placeholder="Launch the new checkout" error={errors[`goal:${i}`]} />
+                      <DateInput value={goal.target} onChange={(target) => setBrief({ ...brief, goals: brief.goals.map((g, j) => (j === i ? { ...g, target } : g)) })} placeholder="Target date" />
+                      <Button variant="ghost" aria-label={`Remove goal ${i + 1}`} onClick={() => setBrief({ ...brief, goals: brief.goals.filter((_, j) => j !== i) })} icon={<X size={14} aria-hidden="true" />}>
+                        <span className="sm:sr-only">Remove</span>
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <Button variant="ghost" size="sm" className="mt-2" icon={<Plus size={13} aria-hidden="true" />} onClick={() => setBrief({ ...brief, goals: [...brief.goals, { title: '', target: '' }] })}>Add a goal</Button>
+              </div>
+            )}
+            {canBrief && (
+              <>
+                <Textarea label="Rules and constraints" description="One per line. They are saved as one pinned list." value={brief.rules} onChange={(rules) => setBrief({ ...brief, rules })} rows={4} placeholder={'Never deploy on Fridays\nEvery change needs a test'} />
+                <Textarea label="Links" description="One per line. Agents find them by search." value={brief.links} onChange={(links) => setBrief({ ...brief, links })} rows={3} placeholder={'Repository: https://github.com/acme/site\nDesigns: https://figma.com/'} />
+              </>
+            )}
+          </div>
+          <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} busy={busy} busyLabel="Creating" error={serverError} nextLabel={creating ? `Create ${projectName}` : brief.overview || brief.rules || brief.links || brief.goals.length ? 'Next' : 'Skip for now'} />
         </StepPanel>
       )}
 
       {step === 'agents' && (
         <StepPanel key="agents" stepKey="agents" title="Agents on this project" description="Who works here. Each follows its template's settings and your instructions for this project.">
-          {!canAgents ? (
-            <p className="rounded-xl bg-white/[0.02] px-4 py-3 text-sm text-zinc-400">{agentsOn ? 'Putting agents on a project needs the Assign project members permission.' : 'Agents are part of the AI agents module, which is off.'}</p>
-          ) : (
-            <AgentsStep
-              picks={agents}
-              setPicks={setAgents}
-              options={agentOptions}
-              templates={templateList.map((t) => ({ key: t.key, label: t.label, schema: t.settings ?? [] }))}
-              errors={errors}
-              canHire={hasPermission(access, 'agents.hire') && hasPermission(access, 'team.manage') && !isDemoMode}
-            />
-          )}
-          <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextLabel={agents.length ? 'Next' : 'Skip for now'} error={serverError} />
+          <AgentsStep
+            picks={agents}
+            setPicks={setAgents}
+            options={agentOptions}
+            templates={templateList.map((t) => ({ key: t.key, label: t.label, schema: t.settings ?? [] }))}
+            errors={errors}
+            canHire={hasPermission(access, 'agents.hire') && hasPermission(access, 'team.manage') && !isDemoMode}
+          />
+          <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} busy={busy} busyLabel="Creating" nextLabel={creating ? `Create ${projectName}` : agents.length ? 'Next' : 'Skip for now'} error={serverError} />
         </StepPanel>
       )}
 
       {step === 'people' && (
-        <StepPanel key="people" stepKey="people" title="People" description="Who on the team can open this project. Agents you added get access on their own.">
-          {rights.manageMembers ? (
-            <div>
-              <MultiSelect
-                label="Team members"
-                value={members.memberIds}
-                onChange={(memberIds) => set({ memberIds: setupMembers(memberIds, teamMemberId || null, readsAll).memberIds })}
-                options={people.map((p) => ({ value: p.id, label: p.id === teamMemberId ? `${p.name} (you)` : p.name }))}
-                searchable
-                selectAll
-                placeholder="Pick people"
-              />
-              {members.locked && <p className="mt-1.5 text-xs text-zinc-500">You stay on it, so you can open it once it is made.</p>}
-              {members.warning && <p role="status" className="mt-1.5 text-xs text-amber-300">{members.warning}</p>}
-              {errors.members && <p role="alert" className="mt-1.5 text-xs text-input-error">{errors.members}</p>}
-            </div>
-          ) : (
-            <p className="rounded-xl bg-white/[0.02] px-4 py-3 text-sm text-zinc-400">You will be on it. Someone who can assign project members can add others later.</p>
-          )}
+        <StepPanel key="people" stepKey="people" title="People" description={canAgents && agents.length ? 'Who on the team can open this project. Agents you added get access on their own.' : 'Who on the team can open this project.'}>
+          <div>
+            <MultiSelect
+              label="Team members"
+              value={members.memberIds}
+              onChange={(memberIds) => set({ memberIds: setupMembers(memberIds, teamMemberId || null, readsAll).memberIds })}
+              options={people.map((p) => ({ value: p.id, label: p.id === teamMemberId ? `${p.name} (you)` : p.name }))}
+              searchable
+              selectAll
+              placeholder="Pick people"
+            />
+            {members.locked && <p className="mt-1.5 text-xs text-zinc-500">You stay on it, so you can open it once it is made.</p>}
+            {members.warning && <p role="status" className="mt-1.5 text-xs text-amber-300">{members.warning}</p>}
+            {errors.members && <p role="alert" className="mt-1.5 text-xs text-input-error">{errors.members}</p>}
+          </div>
           <StepFooter onBack={() => go(stepIndex - 1)} onNext={next} nextLabel={`Create ${projectName}`} busy={busy} busyLabel="Creating" error={serverError} />
         </StepPanel>
       )}
 
       {step === 'done' && created && (
-        <StepPanel key="done" stepKey="done" title={`${created.project.name} is ready`} description="Everything is in place. Agents on it can read its brief now.">
-          <StatStrip
-            label="What was set up"
-            stats={[
-              { label: 'Brief entries', value: created.brief?.length ?? 0 },
-              { label: 'Goals', value: created.goals?.length ?? 0 },
-              { label: 'Agents', value: created.assignments?.length ?? 0 },
-            ]}
-          />
+        <StepPanel key="done" stepKey="done" title={`${created.project.name} is ready`}>
+          {(canBrief || canGoals || steps.some(s => s.key === 'agents')) && (
+            <StatStrip
+              label="What was set up"
+              stats={[
+                ...(canBrief ? [{ label: 'Brief entries', value: created.brief?.length ?? 0 }] : []),
+                ...(canGoals ? [{ label: 'Goals', value: created.goals?.length ?? 0 }] : []),
+                ...(steps.some(s => s.key === 'agents') ? [{ label: 'Agents', value: created.assignments?.length ?? 0 }] : []),
+              ]}
+            />
+          )}
           <div className="mt-8 flex flex-wrap gap-3">
             <Button href={`/projects/${created.project.id}`} icon={<ArrowRight size={15} aria-hidden="true" />}>Open the project</Button>
+            <UseTemplateButton size="md" projectId={created.project.id} label="Add tasks from a template" />
             <Button variant="secondary" icon={<FolderPlus size={15} aria-hidden="true" />} onClick={() => window.location.assign('/projects/new')}>Set up another</Button>
           </div>
         </StepPanel>

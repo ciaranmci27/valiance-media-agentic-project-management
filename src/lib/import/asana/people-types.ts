@@ -27,7 +27,21 @@ export interface ImportPerson {
   pick: ImportPick | null;
 }
 
+export interface ImportHeading {
+  project_id: string;
+  section_id: string;
+  name: string;
+  suggestion: string | null;
+  kind: 'status' | 'priority' | null;
+  tasks: number;
+  conflict_count: number;
+  conflicts: string[];
+}
+
 export interface ImportPeople {
+  /** Named headings found while scanning the selected projects' task lists. */
+  sections: ImportHeading[];
+  details: Record<string, number>;
   /**
    * People with work in the chosen projects whom no teammate's email
    * matches, then everyone picked before (picks are remembered for later

@@ -84,7 +84,7 @@ const day = (value: unknown): string | null => (value == null ? null : String(va
 const normalize = (row: Row): Row => ({
   ...row, start_date: day(row.start_date), end_date: day(row.end_date), next_on: day(row.next_on), done_on: day(row.done_on),
 });
-const normalizeTask = (row: Row): Row => ({ ...row, due_date: day(row.due_date) });
+const normalizeTask = (row: Row): Row => ({ ...row, start_date: day(row.start_date), due_date: day(row.due_date) });
 
 const reaches = (caller: AgentCaller, projectId: string) => accessAllowsProject(caller.access, projectId, callerChannel(caller));
 
@@ -458,11 +458,17 @@ export async function createTemplateSchedule(service: SupabaseClient, caller: Ag
 
 // ── Task repeats ────────────────────────────────────────────────────────
 
+// A pending schedule migration must not interrupt existing repeats.
+async function repeatFields<T extends { error: { code: string } | null }>(load: (extra: string) => PromiseLike<T>): Promise<T> {
+  const result = await load(', start_date, milestone, buffer_days');
+  return result.error?.code === '42703' ? load('') : result;
+}
+
 async function loadTask(service: SupabaseClient, taskId: string): Promise<Row | null> {
   if (!UUID.test(taskId)) return null;
-  const { data, error } = await service.from('tasks')
-    .select('id, project_id, parent_task_id, title, description, status, priority, tags, due_date, initiative_id, project_goal_id, deleted_at, project:projects!inner(id, deleted_at)')
-    .eq('id', taskId).is('deleted_at', null).maybeSingle();
+  const { data, error } = await repeatFields(extra => service.from('tasks')
+    .select(`id, project_id, parent_task_id, title, description, status, priority, tags, due_date${extra}, initiative_id, project_goal_id, deleted_at, project:projects!inner(id, deleted_at)`)
+    .eq('id', taskId).is('deleted_at', null).maybeSingle());
   if (error) throw error;
   const row = data as Row | null;
   if (!row || row.project?.deleted_at) return null;
@@ -508,7 +514,7 @@ export async function getTaskRepeat(service: SupabaseClient, caller: AgentCaller
 /**
  * Sets (or replaces) a task's repeat. Its copies are due on the
  * recurrence's dates counted from the task's due date; a task without one
- * gets the first date on or after today as its due date. Answers the
+ * gets the first date on or after today and its start date. Answers the
  * schedule and, when it set one, the task's new due date.
  */
 export async function setTaskRepeat(service: SupabaseClient, caller: AgentCaller, taskId: string, input: TaskRepeatInput, now = new Date()): Promise<{ repeat: ScheduleView; due_date: string; due_date_set: boolean }> {
@@ -525,7 +531,8 @@ export async function setTaskRepeat(service: SupabaseClient, caller: AgentCaller
   if (task.due_date && !storedDue) {
     throw new ApiError(422, 'VALIDATION_ERROR', `The task's due date ${String(task.due_date)} is not a real date. Change it, then set the repeat.`, { reason: 'invalid_due_date', field: 'due_date' });
   }
-  const due = storedDue ?? nextOnOrAfter(rule, today, today);
+  const earliest = task.start_date && task.start_date > today ? task.start_date : today;
+  const due = storedDue ?? nextOnOrAfter(rule, earliest, earliest);
   if (!inScheduleRange(due)) {
     throw unprocessable(`A repeat counts from the task's due date, ${due}, which is outside 2000 to 2099`, 'due_date', 'invalid_date', 'Give the task a due date from 2000 to 2099 first.');
   }
@@ -794,7 +801,8 @@ async function notifyPaused(service: SupabaseClient, row: Row, reason: string): 
 /** Makes the next copy of a task, due on `dueOn`: same title, description, people, section, tags and priority; subtasks unchecked, their dates shifted alike. */
 async function copyTask(service: SupabaseClient, caller: AgentCaller, source: Row, dueOn: string): Promise<string> {
   const [{ data: subs, error: subsError }, { data: people, error: peopleError }] = await Promise.all([
-    service.from('tasks').select('id, title, description, priority, tags, due_date, sort_order').eq('parent_task_id', source.id).is('deleted_at', null).order('sort_order'),
+    repeatFields(extra => service.from('tasks').select(`id, title, description, priority, tags, due_date${extra}, sort_order`)
+      .eq('parent_task_id', source.id).is('deleted_at', null).order('sort_order')),
     service.from('task_assignees').select('task_id, member_id').eq('task_id', source.id),
   ]);
   if (subsError) throw subsError;
@@ -827,6 +835,10 @@ async function copyTask(service: SupabaseClient, caller: AgentCaller, source: Ro
   const base = (task: Row) => ({
     project_id: source.project_id, title: task.title, description: task.description ?? '', status: 'todo', priority: task.priority, tags: task.tags ?? [],
     created_by: caller.memberId, created_note: note,
+    // Keep the series' calendar-day offsets. Holds, delays and baselines
+    // belong to one occurrence. The database captures fresh baselines.
+    ...(task.start_date ? { start_date: addDays(task.start_date, delta) } : {}),
+    milestone: task.milestone, buffer_days: task.buffer_days,
   });
   const parent = await insertTask(service, {
     ...base(source), due_date: dueOn,

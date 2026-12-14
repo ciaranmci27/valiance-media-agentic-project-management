@@ -177,6 +177,20 @@ tag(5, 'change mail settings', 'POST /inbox/addresses', 'POST /inbox/addresses/i
   'POST /projects/{id}/email-senders');
 
 // ── By what is sent ───────────────────────────────────────────────────────
+// A schedule preview only reads. Applying or undoing a date change goes
+// through the same approvals as other task and schedule changes.
+table[`POST ${P}/projects/{id}/schedule`] = {
+  class: 2,
+  does: 'change task dates in {project}',
+  byBody: body => body?.action === 'preview' ? { class: 1, does: 'preview task dates in {project}' } : null,
+};
+// A private layout affects only the caller. Shared presentation changes are
+// settings writes, including when the caller has not supplied a valid scope.
+table[`PUT ${P}/project-experience`] = {
+  class: 5,
+  does: 'change project defaults',
+  byBody: body => body?.scope === 'personal' ? { class: 2, does: 'save a personal project view' } : null,
+};
 // A chat message: a DM to a member is internal; into a channel, where
 // people outside the company may be, it is outward.
 table[`POST ${P}/chat/messages`] = {

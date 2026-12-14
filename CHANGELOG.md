@@ -9,6 +9,29 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.131 (2026-12-14)
+
+### Added
+
+- Owners can choose how projects open in Settings > Workspace > Project experience. Preview Board, List, Calendar or Timeline, choose whose work appears, and publish to new or inheriting projects. Existing installs keep Overview, Board and remembered people preferences until changed.
+- Project managers can set a shared starting view. Members can save private filters, open shared views and pin a starting view when allowed. Links open once. The project experience API and MCP tools use the same permissions.
+- Group List by section, including empty sections and No section. Add a task with its section, assignees and date, open section details, or use View options to reach Section overview and template approvals. Existing section links still work.
+- Assign a project lead and reviewers, share a brief and internal health note, and find delayed, blocked or unassigned work across projects in My Tasks. Reuse a task template when starting a project.
+- Set a start date, due date or both. Mark milestones, log delays, check dependencies and preview schedule changes against working days, holidays, buffers and fixed commitments. Undo an applied change while the affected schedule is unchanged.
+- Inbox owners can replace an old example address with the configured relay. Inbox and assistant settings now distinguish automatic sorting, access and handler assignment from mail delivery.
+
+### Changed
+
+- Set up receiving before copying a forwarding destination. Google sign-in checks are separate from any forwarding confirmation. New mail alone no longer displays an agent activity spinner.
+- List bulk edits target visible editable rows only. Project search reveals matching subtasks. Calendar and My Tasks use the matching task’s date. Calendar hides backlog and undated subtasks until you narrow the results. Subtask rows put completion, due date and assignees first.
+- Project totals include backlog, overdue dates follow one rule and upcoming work covers seven dates. Check project dates on save. Setup skips steps that are unavailable.
+- Client portals distinguish elapsed time from task progress. Failed update saves keep the draft. A failed attachment can be retried on the same post.
+- New Asana imports keep named sections and explicit completion. Existing imports retain their section rules and ambiguous Done statuses. Review heading conversions before import. Template date previews flag conflicts with steps held in place.
+
+### Database
+
+- `20261214030435_project_experience.sql` stores versioned workspace defaults, project overrides and personal views. It adds project and task scheduling fields, history, dependency checks and schedule change functions. Apply it before using the new project features.
+
 ## 2.0.130 (2026-12-12)
 
 ### Changed

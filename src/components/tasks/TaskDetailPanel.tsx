@@ -7,9 +7,13 @@ import { useRouter } from 'next/navigation';
 import { Task, TASK_TYPES, type AiReadiness, type TaskType } from '@/lib/types';
 import { toast } from '@/components/ui/Toast';
 import { useApp } from '@/lib/store';
+import { useReadinessWarning } from './useReadinessWarning';
+import { TaskSchedule } from './TaskSchedule';
+import { ScheduleChangePanel } from '@/components/projects/ScheduleChangePanel';
+import { TaskReviewer } from './TaskReviewer';
 import { useAuth } from '@/lib/auth-context';
 import { StatusBadge, PriorityBadge } from '@/components/ui/Badge';
-import { Avatar, AvatarGroup } from '@/components/ui/Avatar';
+import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Textarea } from '@/components/ui/inputs/Textarea';
@@ -57,8 +61,9 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { LinkedText } from '@/components/ui/LinkedText';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Popover } from '@/components/ui/Popover';
-import { parseDateOnly, isDateOverdue } from '@/lib/date-utils';
-import { formatCalendarDay } from '@/lib/time-format';
+import { parseDateOnly } from '@/lib/date-utils';
+import { taskIsOverdue } from '@/lib/project-metrics';
+import { SubtaskRow } from './SubtaskRow';
 import { hasPermission, canEditTask, canManageAllTasks, canBeAssignedInProject, isModuleEnabled } from '@/lib/access-control';
 import { linkCountsOf, linkSectionTitle, TaskSourceEmailsSection, useKnownTaskLinkCounts, useTaskSourceEmails } from '@/components/inbox/TaskSourceEmails';
 import { RailCard, RailLayout } from '@/components/projects/TabLayout';
@@ -74,7 +79,7 @@ import { subtaskProgress } from '@/lib/subtasks';
 import { lastActivityAt, timeAgo } from '@/lib/task-times';
 import { useRegion } from '@/lib/region/context';
 import { SubtaskRing } from './SubtaskRing';
-import { AskAiIconButton, useAskAiAction } from '@/components/chat/useAskAi';
+import { useAskAiAction } from '@/components/chat/useAskAi';
 import { useSubtaskMenuActions } from './MakeSubtaskDialog';
 import { useMoveTaskMenuAction } from './MoveTaskDialog';
 import { claimUntil, liveClaim, occurrenceLabel } from '@/lib/claims';
@@ -331,10 +336,8 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
     getProject,
     updateTask,
     reorderTasks,
-    deleteTask,
     getSubtasks,
     addSubtask,
-    taskUnread,
     addCriterion,
     toggleCriterion,
     updateCriterion,
@@ -351,13 +354,12 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
   // Questions on this task still waiting on an answer: the task is waiting on someone.
   const openQuestions = useOpenQuestions();
   const undoTrash = useUndoTrash();
+  const [planningId, setPlanningId] = useState<string | null>(null);
   const [newComment, setNewComment] = useState('');
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const [showPriorityMenu, setShowPriorityMenu] = useState(false);
   const statusMenuRef = useRef<HTMLDivElement>(null);
   const priorityMenuRef = useRef<HTMLDivElement>(null);
-  const [editingSubtaskId, setEditingSubtaskId] = useState<string | null>(null);
-  const [editingSubtaskTitle, setEditingSubtaskTitle] = useState('');
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentText, setEditingCommentText] = useState('');
   const [draggedSubtaskId, setDraggedSubtaskId] = useState<string | null>(null);
@@ -432,20 +434,23 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
     setNewComment('');
   }
 
-  if (!task) return null;
-  const parentTask = task.parent_task_id ? allTasks.find((t) => t.id === task.parent_task_id) : undefined;
-  const canEdit = canEditTask(access, task, teamMemberId, parentTask);
-  const subtasks = getSubtasks(task.id);
+  const parentTask = task?.parent_task_id ? allTasks.find((t) => t.id === task.parent_task_id) : undefined;
+  const canEdit = !!task && canEditTask(access, task, teamMemberId, parentTask);
+  const subtasks = task ? getSubtasks(task.id) : [];
   const openSubtasks = subtasks.filter((s) => s.status !== 'done');
   // A subtask opens where its parent is: in the panel, or as a page.
   const openTask = (target: Task) => {
     if (variant === 'page') router.push(taskPath(target.id));
     else openTaskInPanel(target.id);
   };
-  const setStatus = (status: Task['status']) => {
-    updateTask(task.id, { status });
-    if (status === 'done' && task.status !== 'done' && openSubtasks.length > 0) setFinishSubtasksOf(task.id);
-  };
+  const readiness = useReadinessWarning(task?.id ?? '', allTasks, () => task && canEdit ? [task] : [], ({ status }) => {
+    if (!task || !canEdit) return;
+    void updateTask(task.id, { status }).then(saved => {
+      if (saved && status === 'done' && task.status !== 'done' && openSubtasks.length > 0) setFinishSubtasksOf(task.id);
+    });
+  });
+  if (!task) return null;
+  const setStatus = (status: Task['status']) => readiness.ask({ status });
 
   const isAgentsEnabled = isModuleEnabled(access, 'agents');
   const project = getProject(task.project_id);
@@ -468,11 +473,12 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
   const blockers = (task.blocked_by_ids || [])
     .map((id) => allTasks.find((t) => t.id === id))
     .filter((t): t is Task => !!t);
+  const missingBlocker = blockers.length < (task.blocked_by_ids?.length ?? 0);
   const openBlockers = blockers.filter((b) => b.status !== 'done');
 
   const showCriteria = task.acceptance_criteria.length > 0 || criteriaHasRole(task) || criteriaWanted === task.id;
 
-  const dueOverdue = !!task.due_date && isDateOverdue(task.due_date) && task.status !== 'done';
+  const dueOverdue = taskIsOverdue(task);
   const createdDate = new Date(task.created_at).toLocaleDateString(locale, {
     month: 'short',
     day: 'numeric',
@@ -681,7 +687,14 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
         )}
       </DetailRow>
 
+      <TaskSchedule task={task} canEdit={canEdit} onOpen={openTask} onPlan={() => setPlanningId(task.id)} />
+      {planningId === task.id && canManageAllTasks(access) && (
+        <ScheduleChangePanel target={{ task }} close={() => setPlanningId(null)} />
+      )}
+
       {!task.parent_task_id && <TaskRepeatRow task={task} canEdit={canEdit && hasPermission(access, 'tasks.create')} />}
+
+      <TaskReviewer task={task} />
 
       <DetailRow icon={Tag} label="Tags">
         <TagsField value={task.tags} onChange={(tags) => updateTask(task.id, { tags })} canEdit={canEdit} />
@@ -692,7 +705,7 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
           label="Blocked by"
           multiple
           canEdit={canEdit}
-          display={blockers.length > 0 ? (
+          display={missingBlocker ? 'Check unavailable prerequisites' : blockers.length > 0 ? (
             <span className={openBlockers.length > 0 ? 'text-amber-300' : 'text-zinc-300'}>
               {blockers.length === 1 ? blockers[0].title : `${blockers.length} tasks`}
               {openBlockers.length > 0 ? ` · ${openBlockers.length} open` : ' · all done'}
@@ -805,16 +818,15 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                 .filter((s): s is Task => !!s)
             : subtasks
           ).map((subtask) => {
-            const done = subtask.status === 'done';
-            const people = team.filter((member) => subtask.assignee_ids.includes(member.id));
-            const late = !!subtask.due_date && !done && isDateOverdue(subtask.due_date);
-            const unread = !!taskUnread(subtask) || !!subtasksChangedAtOpen?.ids.has(subtask.id);
             return (
             <li
               key={subtask.id}
-              draggable={canEdit && editingSubtaskId !== subtask.id}
-              onDragStart={() => {
-                if (!canEdit) return;
+              draggable={canEdit}
+              onDragStart={(event) => {
+                if (!canEdit || event.currentTarget.querySelector('input:focus')) {
+                  event.preventDefault();
+                  return;
+                }
                 setDraggedSubtaskId(subtask.id);
                 setDragSubtaskOrder(subtasks.map((s) => s.id));
               }}
@@ -845,103 +857,18 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
                   });
                 }
               }}
-              className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 -mx-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.03] group ${
+              className={`flex items-center -mx-2 rounded-lg hover:bg-white/[0.03] ${
                 draggedSubtaskId === subtask.id ? 'opacity-50' : ''
               }`}
             >
-              <button
-                type="button"
-                onClick={() => updateTask(subtask.id, { status: done ? 'todo' : 'done' })}
-                disabled={!canEdit}
-                aria-label={done ? `Mark "${subtask.title}" not done` : `Mark "${subtask.title}" done`}
-                aria-pressed={done}
-                className={`flex-shrink-0 w-[18px] h-[18px] rounded border-2 flex items-center justify-center transition-colors disabled:cursor-default focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 focus-visible:ring-offset-surface-raised ${
-                  done ? 'bg-emerald-500 border-emerald-500' : 'border-white/[0.16] enabled:hover:border-emerald-400'
-                }`}
-              >
-                {done && <Check size={12} strokeWidth={3} className="text-white" aria-hidden="true" />}
-              </button>
-              {editingSubtaskId === subtask.id ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (editingSubtaskTitle.trim() && editingSubtaskTitle.trim() !== subtask.title) {
-                      updateTask(subtask.id, { title: editingSubtaskTitle.trim() });
-                    }
-                    setEditingSubtaskId(null);
-                  }}
-                  className="min-w-0 flex-1 basis-32"
-                >
-                  <TextInput
-                    value={editingSubtaskTitle}
-                    onChange={setEditingSubtaskTitle}
-                    onBlur={() => {
-                      if (editingSubtaskTitle.trim() && editingSubtaskTitle.trim() !== subtask.title) {
-                        updateTask(subtask.id, { title: editingSubtaskTitle.trim() });
-                      }
-                      setEditingSubtaskId(null);
-                    }}
-                    aria-label="Rename subtask"
-                    autoFocus
-                    size="sm"
-                  />
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => openTask(subtask)}
-                  className={`flex-1 min-w-0 basis-32 text-left text-sm break-words rounded transition-colors hover:text-brand-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
-                    done ? 'text-zinc-500 line-through' : 'text-zinc-200'
-                  }`}
-                >
-                  {subtask.title}
-                  {unread && <span className="sr-only"> (has news since you last looked)</span>}
-                </button>
-              )}
-              {unread && <span className="w-1.5 h-1.5 rounded-full bg-brand-500 flex-shrink-0" aria-hidden="true" />}
-              {subtask.due_date && (
-                <span className={`flex-shrink-0 text-xs tabular-nums ${late ? 'text-red-300' : 'text-zinc-400'}`}>
-                  <span className="sr-only">Due </span>
-                  {formatCalendarDay(subtask.due_date)}
-                  {late && <span className="sr-only"> (overdue)</span>}
-                </span>
-              )}
-              {people.length > 0 && (
-                <span className="flex-shrink-0" aria-label={`Assigned to ${people.map((p) => p.name).join(', ')}`} role="img">
-                  <AvatarGroup users={people} max={2} size="xs" />
-                </span>
-              )}
-              {editingSubtaskId !== subtask.id && (
-                <div className={ROW_ACTIONS}>
-                  <AskAiIconButton task={subtask} className={ROW_ICON_BUTTON} />
-                  {canEdit && <>
-                  <Tooltip content="Rename">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingSubtaskId(subtask.id);
-                        setEditingSubtaskTitle(subtask.title);
-                      }}
-                      aria-label={`Rename "${subtask.title}"`}
-                      className={`${ROW_ICON_BUTTON} hover:text-brand-300`}
-                    >
-                      <Edit size={13} aria-hidden="true" />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content="Move to Trash">
-                    <button
-                      type="button"
-                      onClick={() => void trashSubtask(subtask.id)}
-                      aria-label={`Move "${subtask.title}" to Trash`}
-                      className={`${ROW_ICON_BUTTON} hover:text-red-400`}
-                    >
-                      <X size={14} aria-hidden="true" />
-                    </button>
-                  </Tooltip>
-                  <GripVertical size={14} aria-hidden="true" className="text-zinc-600 flex-shrink-0 cursor-grab active:cursor-grabbing" />
-                  </>}
-                </div>
-              )}
+              <SubtaskRow
+                task={subtask}
+                parent={task}
+                onOpen={openTask}
+                unread={subtasksChangedAtOpen?.ids.has(subtask.id)}
+                className="flex-1"
+              />
+              {canEdit && <GripVertical size={14} aria-hidden="true" className="text-zinc-600 flex-shrink-0 cursor-grab active:cursor-grabbing" />}
             </li>
             );
           })}
@@ -1053,26 +980,6 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
           <InlineAdd label="Add criterion" placeholder="What has to be true when it is done" onAdd={(text) => addCriterion(task.id, text)} />
         )}
       </FoldingSection>
-      )}
-
-      {blockers.length > 0 && (
-        <Section variant={variant} title="Blocked by" icon={Lock} count={`${blockers.length - openBlockers.length}/${blockers.length}`}>
-          {openBlockers.length > 0 && (
-            <p className="text-xs text-amber-400 mb-2">
-              Waiting on {openBlockers.length} {openBlockers.length === 1 ? 'task' : 'tasks'} to finish
-            </p>
-          )}
-          <ul className="space-y-1">
-            {blockers.map((blocker) => (
-              <li key={blocker.id} className="flex items-center justify-between gap-2 -mx-2 px-2 py-1.5 rounded-lg bg-white/[0.03]">
-                <span className={`text-sm truncate ${blocker.status === 'done' ? 'text-zinc-500 line-through' : 'text-zinc-300'}`}>
-                  {blocker.title}
-                </span>
-                <StatusBadge status={blocker.status} tooltip={false} />
-              </li>
-            ))}
-          </ul>
-        </Section>
       )}
 
       {linkCount > 0 && (
@@ -1219,16 +1126,13 @@ export function TaskDetailPanel({ task, onClose, onDelete, variant = 'panel', mo
     </>
   );
 
-  // Subtasks and comments go to Trash at once, with Undo (DESIGN.md Rule 6).
-  const trashSubtask = async (id: string) => {
-    if (await deleteTask(id)) undoTrash('tasks', id, { message: 'Subtask moved to Trash' });
-  };
   const trashComment = async (id: string) => {
     if (await deleteComment(task.id, id)) undoTrash('task_comments', id, { message: 'Comment moved to Trash' });
   };
 
   const dialogs = (
     <>
+      {readiness.dialog}
       <ConfirmDialog
         isOpen={finishSubtasksOf === task.id && openSubtasks.length > 0}
         onClose={() => setFinishSubtasksOf(null)}

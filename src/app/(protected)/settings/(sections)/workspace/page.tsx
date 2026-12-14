@@ -3,6 +3,7 @@
 import { BrandSection } from '@/components/settings/workspace/BrandSection';
 import { FeaturesSection } from '@/components/settings/workspace/FeaturesSection';
 import { RegionSection } from '@/components/settings/workspace/RegionSection';
+import { ProjectExperienceSection } from '@/components/settings/workspace/ProjectExperienceSection';
 import { ProjectsModeSection } from '@/components/settings/workspace/ProjectsModeSection';
 import { SidebarSection } from '@/components/settings/workspace/SidebarSection';
 import { CompanyKnowledge } from '@/components/ai/CompanyKnowledge';
@@ -28,6 +29,11 @@ export default function WorkspaceSettingsPage() {
       {show.projectsMode && (
         <div id="projects-mode" className="scroll-mt-6">
           <ProjectsModeSection />
+        </div>
+      )}
+      {show.projectsMode && (
+        <div id="project-experience" className="scroll-mt-6">
+          <ProjectExperienceSection />
         </div>
       )}
       {show.sidebar && (

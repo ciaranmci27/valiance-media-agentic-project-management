@@ -2,6 +2,8 @@
 
 import { useId, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown } from 'lucide-react';
+import { HandlerNotice } from './HandlerNotice';
+import { handlerIssue, handlerOption, type SortingAgents } from './handler-readiness';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Select, type SelectOption } from '@/components/ui/inputs/Select';
@@ -17,6 +19,7 @@ import {
   type InboxSettings,
   type InboxSettingsInput,
 } from '@/lib/communications/inbox-types';
+import { configuredRelay } from '@/lib/communications/email/relay';
 import type { TeamMember } from '@/lib/types';
 import type { GroupView } from '@/lib/groups';
 import { ownerPickerValue, splitOwnerPicker } from '@/lib/agents-ui';
@@ -122,10 +125,10 @@ export type InboxFormErrors = Partial<
 
 /** A new inbox: an agent handles it when the team has one, with triage plans (the older triage is deprecated). */
 export function emptyInboxForm(team: TeamMember[]): InboxFormState {
-  const agents = team.filter((m) => m.role === 'agent' && m.status !== 'suspended');
+  const agents = team.filter((m) => m.role === 'agent' && !m.delegate_of && m.status !== 'suspended');
   return {
     handler_kind: agents.length > 0 ? 'agent' : 'person',
-    handler_member_id: agents.length === 1 ? agents[0].id : '',
+    handler_member_id: '',
     name: '',
     address: '',
     routing_local_part: '',
@@ -268,6 +271,7 @@ export function InboxForm({
   editing,
   relay,
   team,
+  sortingAgents,
   groups = [],
   projects = [],
   canSetDecisions = false,
@@ -281,6 +285,7 @@ export function InboxForm({
   editing: InboxSettings | null;
   relay: string;
   team: TeamMember[];
+  sortingAgents?: SortingAgents;
   /** Groups that can handle it, take its new work or get its decisions. */
   groups?: Pick<GroupView, 'id' | 'name'>[];
   /** Projects its default project is chosen from. */
@@ -300,20 +305,22 @@ export function InboxForm({
   const { local, domain } = effectiveRouting(form, relay);
   const routingChanged = editing !== null && (local !== editing.routing_local_part || domain !== editing.routing_domain);
 
-  const agents = useMemo(() => team.filter((m) => m.role === 'agent' && m.status !== 'suspended').sort(byName), [team]);
-  const people = useMemo(() => team.filter((m) => m.role !== 'agent' && m.status !== 'suspended').sort(byName), [team]);
+  const agents = useMemo(() => team.filter((m) => m.role === 'agent' && !m.delegate_of && m.status !== 'suspended').sort(byName), [team]);
+  const people = useMemo(() => team.filter((m) => m.role !== 'agent' && m.role !== 'guest' && m.status !== 'suspended').sort(byName), [team]);
   const handler = form.handler_kind === 'none' ? null : team.find((m) => m.id === form.handler_member_id) ?? null;
 
+  const issue = form.handler_kind !== 'none' && form.handler_member_id ? handlerIssue(handler ?? undefined, sortingAgents) : null;
+  const blocked = !!issue && form.handler_member_id !== editing?.handler_member_id;
   const handlerOptions = useMemo<SelectOption[]>(() => {
     const list = form.handler_kind === 'agent' ? agents : people;
-    const options = list.map((m) => ({ value: m.id, label: m.name }));
+    const options: SelectOption[] = list.map(m => handlerOption(m, sortingAgents));
     // A suspended handler an inbox already has stays shown.
     const current = team.find((m) => m.id === form.handler_member_id);
     if (current && !list.includes(current) && (current.role === 'agent') === (form.handler_kind === 'agent')) {
-      options.push({ value: current.id, label: current.name });
+      options.push({ value: current.id, label: current.name, disabled: true });
     }
     return options;
-  }, [form.handler_kind, form.handler_member_id, agents, people, team]);
+  }, [form.handler_kind, form.handler_member_id, agents, people, team, sortingAgents]);
 
   // Everyone who can share the work, grouped: people, agents, then groups.
   const shareOptions = useMemo<SelectOption[]>(() => [
@@ -321,7 +328,11 @@ export function InboxForm({
     ...agents.map((m) => ({ value: m.id, label: `${m.name} (agent)`, group: 'Agents' })),
     ...[...groups].sort((a, b) => a.name.localeCompare(b.name)).map((g) => ({ value: ownerPickerValue([], [g.id])[0], label: `${g.name} (group)`, group: 'Groups' })),
   ], [people, agents, groups]);
-  const extraOptions = useMemo(() => shareOptions.filter((option) => option.value !== (handler?.id ?? '')), [shareOptions, handler]);
+  const extraOptions = useMemo(() => shareOptions.filter(option => option.value !== handler?.id).map(option => {
+    if (option.group !== 'Agents') return option;
+    const problem = handlerIssue(team.find(member => member.id === option.value), sortingAgents);
+    return { ...option, hint: problem ?? undefined, disabled: !!problem && !form.extra_handlers.includes(option.value) };
+  }), [shareOptions, handler, team, sortingAgents, form.extra_handlers]);
   const assigneeOptions = useMemo<SelectOption[]>(() => [
     { value: '', label: 'The workspace Owner' },
     ...shareOptions.map((option) => (option.group === 'Groups' ? { ...option, label: option.label.replace(/ \(group\)$/, ' (its leads)') } : option)),
@@ -349,7 +360,7 @@ export function InboxForm({
     onChange('handler_kind', kind);
     const list = kind === 'agent' ? agents : kind === 'person' ? people : [];
     const keep = list.some((m) => m.id === form.handler_member_id);
-    if (!keep) onChange('handler_member_id', kind === 'agent' && agents.length === 1 ? agents[0].id : '');
+    if (!keep) onChange('handler_member_id', '');
   };
 
   const chooseHandler = (id: string) => {
@@ -373,7 +384,7 @@ export function InboxForm({
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        onSave();
+        if (!blocked) onSave();
       }}
     >
       <h3 className="text-sm font-medium text-white">{editing ? `Edit ${editing.name}` : 'New inbox'}</h3>
@@ -405,10 +416,12 @@ export function InboxForm({
             />
           </div>
         )}
-        <p className="text-xs text-zinc-400" aria-live="polite">
-          {form.handler_kind === 'none' || handler ? handlerSentence(handler) : 'Choose who reads it.'}
-          {form.handler_kind === 'agent' && agents.length === 0 && ' No agents on the team yet.'}
-        </p>
+        {issue ? <HandlerNotice issue={issue} agentId={handler?.role === 'agent' ? handler.id : undefined} /> : (
+          <p className="text-xs text-zinc-400" aria-live="polite">
+            {form.handler_kind === 'none' || handler ? handlerSentence(handler) : 'Choose who reads it.'}
+            {form.handler_kind === 'agent' && agents.length === 0 && ' No agents on the team yet.'}
+          </p>
+        )}
         {form.handler_kind === 'agent' && (
           <div className="max-w-xl">
             <AutoApplyToggle checked={form.auto_apply} triageMode={form.triage_mode} onChange={(checked) => onChange('auto_apply', checked)} />
@@ -463,7 +476,7 @@ export function InboxForm({
         />
         <p className="text-xs text-zinc-400">
           Agents, people or groups who share this mail. Each can always read it, and mail that names any of its agents counts as written to the agent.
-          {handler ? ` ${handler.name} still writes the reply drafts.` : ''}
+          {handler?.role === 'agent' && !issue ? ` ${handler.name} still writes the reply drafts.` : ''}
         </p>
       </div>
 
@@ -540,20 +553,22 @@ export function InboxForm({
                   label="Relay domain"
                   value={form.routing_domain}
                   onChange={(value) => onChange('routing_domain', value)}
-                  placeholder={relay || 'relay.yourdomain.com'}
+                  placeholder={configuredRelay(relay) || 'Receiving subdomain'}
                   description="Empty: the relay domain under Setup"
                   error={errors.routing_domain}
                   autoComplete="off"
                   spellCheck={false}
                 />
               </div>
-              <p className="text-xs text-zinc-400" aria-live="polite">
-                Your mail host forwards its mail to{' '}
-                <span className="font-mono text-zinc-200 break-all">
-                  {local || '<name>'}@{domain || '<domain>'}
-                </span>
-              </p>
-              {routingChanged && (
+              {configuredRelay(domain) ? (
+                <p className="text-xs text-zinc-400" aria-live="polite">
+                  Your mail host forwards its mail to{' '}
+                  <span className="font-mono text-zinc-200 break-all">
+                    {local || '<name>'}@{domain || '<domain>'}
+                  </span>
+                </p>
+              ) : <p className="text-xs text-zinc-400">Set up a relay domain to get the forwarding address.</p>}
+              {routingChanged && configuredRelay(domain) && (
                 <p className="flex items-start gap-1.5 text-xs text-amber-300" role="status">
                   <AlertTriangle size={12} className="flex-shrink-0 mt-0.5" aria-hidden="true" />
                   Changing the relay address clears verification. Point the forwarder at the new one, then send the verification email again.
@@ -631,7 +646,7 @@ export function InboxForm({
       </div>
 
       <div className="flex gap-2 pt-4 border-t border-white/[0.08]">
-        <Button type="submit" disabled={saving}>
+        <Button type="submit" disabled={saving || blocked}>
           {saving ? 'Saving...' : editing ? 'Save changes' : 'Create inbox'}
         </Button>
         <Button type="button" variant="secondary" onClick={onCancel}>

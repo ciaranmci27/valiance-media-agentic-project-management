@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext } from '@/lib/access-control';
 import { insertProject, patchProject } from '@/lib/supabase/queries';
 import { accessAllows, apiKeyAllows, sanitizeProjectForAccess } from './access';
+import { DELIVERY_CREATE_ERROR, deliverySchema, projectDatesSchema } from '@/lib/schemas/projects';
 import { forbidden } from './errors';
 
 /**
@@ -20,7 +21,7 @@ import { forbidden } from './errors';
 
 export const BILLING_FIELDS = ['hourly_rate', 'budget_type', 'budget_value', 'billing_address', 'billing_email', 'tax_rate', 'invoice_pdf_options', 'client_time_billing'] as const;
 export const AGENT_FIELDS = ['autonomous_enabled', 'auto_merge_enabled', 'integration_branch', 'production_branch', 'suggestions_per_cycle', 'suggestion_queue_cap', 'audit_interval_hours', 'sensitive_paths', 'repo_path'] as const;
-export const CORE_FIELDS = ['name', 'description', 'color', 'status', 'start_date', 'due_date', 'hourly_tracking', 'time_tracking_enabled'] as const;
+export const CORE_FIELDS = ['name', 'description', 'color', 'status', 'start_date', 'due_date', 'lead_id', 'project_brief', 'delivery_health', 'health_note', 'schedule_calendar', 'hourly_tracking', 'time_tracking_enabled'] as const;
 const WRITABLE_FIELDS = new Set<string>([...CORE_FIELDS, ...BILLING_FIELDS, ...AGENT_FIELDS]);
 
 export function restrictProjectFields(project: Record<string, unknown>, canBilling: boolean, canAgents: boolean) {
@@ -59,6 +60,9 @@ export async function createProjectFromSession(
 ): Promise<Record<string, unknown> & { id: string }> {
   if (typeof body.name !== 'string' || !body.name.trim()) throw new ProjectCreateError('Project name is required', 400);
 
+  if (Object.keys(deliverySchema.shape).some(field => field in body)) throw new ProjectCreateError(DELIVERY_CREATE_ERROR, 422);
+  const dates = projectDatesSchema.safeParse(body);
+  if (!dates.success) throw new ProjectCreateError(dates.error.issues[0].message, 400);
   const canAssign = accessAllows(access, 'project_members.manage', 'app');
   const requestedMembers = Array.isArray(body.member_ids) ? body.member_ids.filter((id): id is string => typeof id === 'string') : [];
   let memberIds: string[];
@@ -68,6 +72,7 @@ export async function createProjectFromSession(
     throw new ProjectCreateError(error instanceof Error ? error.message : 'Invalid team member assignment', 422);
   }
   const projectData = restrictProjectFields(body, accessAllows(access, 'billing.manage', 'app'), accessAllows(access, 'agents.manage', 'app'));
+  Object.assign(projectData, dates.data);
   delete projectData.member_ids;
   projectData.created_by = memberId;
 

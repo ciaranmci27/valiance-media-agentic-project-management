@@ -1,5 +1,6 @@
 'use client';
 
+import type { sortIssue } from '@/lib/communications/inbox-waiting';
 import { Pill, type PillTone } from '@/components/ui/Pill';
 import { CircleHelp, Flame, FolderCheck, ListChecks, Loader2, PenLine, Plus, Reply, ShieldAlert, ShieldCheck, Undo2, X, type LucideIcon } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
@@ -18,7 +19,7 @@ export const OTHER_PROJECT = 'Another project';
 
 const STATE: Record<ThreadState, { label: string; variant: 'danger' | 'info' | 'warning' | 'success' | 'default'; hint: string; icon?: LucideIcon }> = {
   needs_you: { label: 'Needs you', variant: 'warning', hint: 'A decision only you can make', icon: CircleHelp },
-  new: { label: 'New', variant: 'info', hint: 'Waiting for the agent to read it' },
+  new: { label: 'New', variant: 'info', hint: 'Received and awaiting review' },
   needs_reply: { label: 'Needs reply', variant: 'warning', hint: 'Someone is waiting on your reply', icon: Reply },
   handled: { label: 'Handled', variant: 'success', hint: 'Dealt with' },
   ignored: { label: 'Filtered', variant: 'default', hint: 'Nobody needs to read it: your mail rules, bulk mail, usage alerts, promotions, auto-replies' },
@@ -52,7 +53,7 @@ export interface RowStatus {
  * chose for you to confirm. Nothing for the rest: bold says it waits, and
  * the project shows as plain text.
  */
-export function rowStatus(row: InboxThreadSummary, waits: boolean, agentName: string): RowStatus | null {
+export function rowStatus(row: InboxThreadSummary, waits: boolean, agentName: string, issue?: ReturnType<typeof sortIssue>): RowStatus | null {
   if (row.urgent && waits) return { tone: 'problem', label: 'Urgent', hint: `${agentName} marked this urgent`, icon: Flame };
   if (row.sender_warning) return { tone: 'problem', label: row.sender_warning.label, hint: row.sender_warning.reason, icon: ShieldAlert };
   if (waits) {
@@ -64,6 +65,7 @@ export function rowStatus(row: InboxThreadSummary, waits: boolean, agentName: st
     }
     if (row.needs_you) return { tone: 'waiting', label: 'Needs you', hint: 'A decision only you can make', icon: CircleHelp };
   }
+  if (row.has_new && issue) return { tone: 'neutral', label: issue.label, hint: issue.message, icon: CircleHelp };
   if (row.confirm_project) return { tone: 'info', label: 'Confirm project', hint: `${agentName} chose the project. Open the thread to confirm it or pick another.`, icon: FolderCheck };
   return null;
 }

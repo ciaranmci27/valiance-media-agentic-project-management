@@ -1,4 +1,7 @@
 'use client';
+import { PortalAttachmentError } from '@/lib/portal-update-error';
+import { createPortalSubmission } from './portal-submission';
+import { portalActions } from './portal-actions';
 import { useUndoTrash } from './useUndoTrash';
 import { storedFileHref } from '@/lib/storage/stored-file-url';
 import { useSignedFileUrls } from '@/lib/storage/use-signed-file-urls';
@@ -11,7 +14,7 @@ import {
   Trash2,
   X,
   Paperclip,
-  Image,
+  Image as ImageIcon,
   FileText,
   File,
   Loader2,
@@ -38,8 +41,8 @@ import { BUCKETS } from '@/lib/supabase/schema';
 interface PortalUpdatesPanelProps {
   projectId: string;
   /** The tab's "Add update" button opens the form; the panel closes it. */
-  isAdding: boolean;
-  onAddingChange: (adding: boolean) => void;
+  draft: string | null;
+  onDraftChange: (draft: string | null) => void;
   /** The tab toolbar's search and type filter. */
   query?: string;
   typeFilter?: 'all' | PortalUpdateType;
@@ -80,7 +83,7 @@ function formatFileSize(bytes: number): string {
 }
 
 function getAttachmentIcon(mimeType: string) {
-  if (mimeType.startsWith('image/')) return Image;
+  if (mimeType.startsWith('image/')) return ImageIcon;
   if (mimeType === 'text/html') return Globe;
   if (mimeType === 'application/pdf') return FileText;
   return File;
@@ -142,11 +145,12 @@ function AttachmentChips({
                 />
               ) : (
                 <div className="h-16 w-20 rounded-md border border-white/[0.08] bg-white/[0.06] flex items-center justify-center">
-                  <Image size={16} className="text-zinc-500" />
+                  <ImageIcon aria-hidden="true" size={16} className="text-zinc-500" />
                 </div>
               )}
               {onRemove ? (
                 <button
+                  aria-label={`Remove ${a.name}`}
                   onClick={() => onRemove(a.id)}
                   className="absolute -top-1.5 -right-1.5 p-0.5 bg-surface-raised border border-white/[0.08] rounded-full text-zinc-500 hover:text-red-500 shadow-sm sm:opacity-0 sm:group-hover/att:opacity-100 sm:focus-within:opacity-100 transition-opacity"
                 >
@@ -193,6 +197,7 @@ function AttachmentChips({
                 <span className="text-zinc-500">{formatFileSize(a.file_size)}</span>
                 {onRemove ? (
                   <button
+                    aria-label={`Remove ${a.name}`}
                     onClick={() => onRemove(a.id)}
                     className="p-0.5 text-zinc-500 hover:text-red-500 transition-colors"
                   >
@@ -251,13 +256,14 @@ function PendingFileChips({
             className="inline-flex items-center gap-1.5 px-2 py-1 text-xs bg-white/[0.06] text-zinc-300 rounded-md"
           >
             {isImage ? (
-              <Image size={12} className="text-violet-400" />
+              <ImageIcon aria-hidden="true" size={12} className="text-violet-400" />
             ) : (
               <Icon size={12} className="text-zinc-500" />
             )}
             <span className="max-w-[120px] truncate">{f.name}</span>
             <span className="text-zinc-500">{formatFileSize(f.file_size)}</span>
             <button
+              aria-label={`Remove ${f.name}`}
               onClick={() => onRemove(f.id)}
               className="p-0.5 text-zinc-500 hover:text-red-500 transition-colors"
             >
@@ -271,28 +277,33 @@ function PendingFileChips({
 }
 
 /** The Client portal tab's main column: every update the client sees. */
-export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsAdding, query = '', typeFilter = 'all' }: PortalUpdatesPanelProps) {
+export function PortalUpdatesPanel({ projectId, draft, onDraftChange, query = '', typeFilter = 'all' }: PortalUpdatesPanelProps) {
   const {
     getPortalUpdates,
-    addPortalUpdate,
-    updatePortalUpdate,
+    savePortalUpdate,
     deletePortalUpdate,
     getTeamMember,
     getPortalSettings,
     getPortalUpdateAttachments,
   } = useApp();
-  const { teamMemberId } = useAuth();
+  const { access } = useAuth();
+  const { publish } = portalActions(access);
   const { isDemoMode } = useDemo();
 
   const portalSettings = getPortalSettings(projectId);
   const isPortalEnabled = portalSettings?.enabled ?? false;
   const allUpdates = getPortalUpdates(projectId);
+  const isAdding = publish && draft === 'new';
+  const editingId = publish && !isAdding ? draft : null;
+  const missingEdit = editingId && !allUpdates.some(update => update.id === editingId);
   const needle = query.trim().toLowerCase();
-  const updates = allUpdates.filter((u) =>
+  const updates = allUpdates.filter((u) => u.id === editingId || (
     (typeFilter === 'all' || u.update_type === typeFilter) &&
-    (!needle || u.title.toLowerCase().includes(needle) || (u.content || '').toLowerCase().includes(needle)));
+    (!needle || u.title.toLowerCase().includes(needle) || (u.content || '').toLowerCase().includes(needle))));
 
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [submission] = useState(createPortalSubmission);
+  const uploadedUrls = useRef(new Map<string, string>());
+  const [saveError, setSaveError] = useState('');
   const undoTrash = useUndoTrash();
   const [uploading, setUploading] = useState(false);
 
@@ -304,10 +315,8 @@ export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsA
 
   // Edit-mode attachment state
   const [removedAttachmentIds, setRemovedAttachmentIds] = useState<string[]>([]);
-  const [editPendingFiles, setEditPendingFiles] = useState<PendingFile[]>([]);
 
-  const addFileRef = useRef<HTMLInputElement>(null);
-  const editFileRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const resetForm = () => {
     setTitle('');
@@ -315,131 +324,64 @@ export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsA
     setUpdateType('general');
     setPendingFiles([]);
     setRemovedAttachmentIds([]);
-    setEditPendingFiles([]);
+    uploadedUrls.current.clear();
+    setSaveError('');
+    submission.discard();
+    onDraftChange(null);
   };
 
-  const handleFilePick = (files: FileList | null, target: 'add' | 'edit') => {
-    if (!files) return;
-    const newPending: PendingFile[] = Array.from(files).map((f) => ({
-      id: crypto.randomUUID(),
-      file: f,
-      name: f.name,
-      mime_type: f.type || 'application/octet-stream',
-      file_size: f.size,
+  const handleFilePick = (files: FileList | null) => {
+    if (!files || uploading) return;
+    const picked = Array.from(files).map(file => ({
+      id: crypto.randomUUID(), file, name: file.name,
+      mime_type: file.type || 'application/octet-stream', file_size: file.size,
     }));
-    if (target === 'add') {
-      setPendingFiles((prev) => [...prev, ...newPending]);
-    } else {
-      setEditPendingFiles((prev) => [...prev, ...newPending]);
-    }
+    setPendingFiles(prev => [...prev, ...picked]);
   };
 
-  const uploadFiles = async (
-    files: PendingFile[],
-  ): Promise<{ name: string; file_url: string; file_size: number; mime_type: string }[]> => {
-    if (files.length === 0) return [];
-
-    if (isDemoMode) {
-      return files.map((f) => ({
-        name: f.name,
-        file_url: '#',
-        file_size: f.file_size,
-        mime_type: f.mime_type,
-      }));
-    }
-
-    const supabase = createClient();
-    const results: { name: string; file_url: string; file_size: number; mime_type: string }[] = [];
-
-    for (const f of files) {
-      const path = `updates/${projectId}/${Date.now()}-${f.name}`;
-      const { error: uploadError } = await pmStorage(supabase)
-        .from(BUCKETS.portalFiles)
-        .upload(path, f.file);
-
-      if (uploadError) throw uploadError;
-
-      const { data: urlData } = pmStorage(supabase).from(BUCKETS.portalFiles).getPublicUrl(path);
-
-      results.push({
-        name: f.name,
-        file_url: urlData.publicUrl,
-        file_size: f.file_size,
-        mime_type: f.mime_type,
-      });
-    }
-
-    return results;
+  const handleStartEdit = (update: PortalUpdate) => {
+    onDraftChange(update.id);
+    setTitle(update.title);
+    setContent(update.content);
+    setUpdateType(update.update_type);
   };
 
-  const handleAdd = async () => {
-    if (!title.trim()) return;
-    setUploading(true);
-
+  const handleSave = async () => {
+    if (!publish || !draft || !title.trim() || uploading) return;
     try {
-      const uploaded = await uploadFiles(pendingFiles);
-
-      addPortalUpdate(
-        {
+      await submission.save(async draftId => {
+        setUploading(true);
+        setSaveError('');
+        const files = [];
+        for (const { file, ...metadata } of pendingFiles) {
+          let url = isDemoMode ? '#' : uploadedUrls.current.get(metadata.id);
+          if (!url) {
+            const bucket = pmStorage(createClient()).from(BUCKETS.portalFiles);
+            const path = `updates/${projectId}/${metadata.id}-${metadata.name}`;
+            const { error } = await bucket.upload(path, file, { upsert: true });
+            if (error) throw error;
+            url = bucket.getPublicUrl(path).data.publicUrl;
+            uploadedUrls.current.set(metadata.id, url);
+          }
+          files.push({ ...metadata, file_url: url });
+        }
+        await savePortalUpdate({
+          id: editingId ?? draftId,
           project_id: projectId,
           title: title.trim(),
           content: content.trim(),
           update_type: updateType,
-          author_id: teamMemberId,
-          pinned: false,
-        },
-        uploaded.length > 0 ? uploaded : undefined,
-      );
-      resetForm();
-      setIsAdding(false);
-      toast('success', 'Update posted');
-    } catch {
-      toast('error', 'Failed to upload files');
+        }, !!editingId, files, removedAttachmentIds);
+      }, () => {
+        resetForm();
+        toast('success', editingId ? 'Update saved' : 'Update posted');
+      });
+    } catch (error) {
+      setSaveError(error instanceof PortalAttachmentError
+        ? error.message : 'Could not confirm the update. Your draft is here. Try again.');
     } finally {
       setUploading(false);
     }
-  };
-
-  const handleStartEdit = (update: PortalUpdate) => {
-    setEditingId(update.id);
-    setTitle(update.title);
-    setContent(update.content);
-    setUpdateType(update.update_type);
-    setRemovedAttachmentIds([]);
-    setEditPendingFiles([]);
-  };
-
-  const handleSaveEdit = async () => {
-    if (!editingId || !title.trim()) return;
-    setUploading(true);
-
-    try {
-      const uploaded = await uploadFiles(editPendingFiles);
-
-      updatePortalUpdate(
-        editingId,
-        {
-          title: title.trim(),
-          content: content.trim(),
-          update_type: updateType,
-        },
-        uploaded.length > 0 ? uploaded : undefined,
-        removedAttachmentIds.length > 0 ? removedAttachmentIds : undefined,
-      );
-      resetForm();
-      setEditingId(null);
-      toast('success', 'Update saved');
-    } catch {
-      toast('error', 'Failed to upload files');
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const handleCancelEdit = () => {
-    resetForm();
-    setEditingId(null);
-    setIsAdding(false);
   };
 
   // Acts at once with Undo (DESIGN.md Rule 6).
@@ -447,23 +389,20 @@ export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsA
     if (await deletePortalUpdate(id)) undoTrash('portal_updates', id, { message: 'Update moved to Trash and off the client portal' });
   };
 
-  const renderAttachFileButton = (
-    inputRef: React.RefObject<HTMLInputElement | null>,
-    target: 'add' | 'edit',
-  ) => (
+  const renderAttachFileButton = () => (
     <>
       <FileInput
-        ref={inputRef}
+        ref={fileRef}
         multiple
         className="hidden"
         onChange={(e) => {
-          handleFilePick(e.target.files, target);
-          if (inputRef.current) inputRef.current.value = '';
+          handleFilePick(e.target.files);
+          if (fileRef.current) fileRef.current.value = '';
         }}
       />
       <button
         type="button"
-        onClick={() => inputRef.current?.click()}
+        onClick={() => fileRef.current?.click()}
         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-300 bg-white/[0.06] hover:bg-white/[0.08] rounded-lg transition-colors"
       >
         <Paperclip size={12} aria-hidden="true" />
@@ -481,7 +420,7 @@ export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsA
 
   // One form for posting and editing; edit mode also lists existing attachments.
   const renderForm = (mode: 'add' | 'edit', existing: PortalUpdateAttachment[] = []) => (
-    <div className="glass-card rounded-xl border border-brand-500/30 p-5 space-y-3">
+    <fieldset disabled={uploading} aria-busy={uploading} className="glass-card min-w-0 rounded-xl border border-brand-500/30 p-5 space-y-3">
       <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_160px] gap-2">
         <TextInput
           autoFocus
@@ -491,6 +430,7 @@ export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsA
           placeholder="What happened?"
         />
         <Select
+          disabled={uploading}
           aria-label="Update type"
           value={updateType}
           onChange={(v) => setUpdateType(v as PortalUpdateType)}
@@ -511,37 +451,40 @@ export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsA
         />
       )}
       <PendingFileChips
-        files={mode === 'add' ? pendingFiles : editPendingFiles}
-        onRemove={(id) =>
-          mode === 'add'
-            ? setPendingFiles((f) => f.filter((p) => p.id !== id))
-            : setEditPendingFiles((f) => f.filter((p) => p.id !== id))
-        }
+        files={pendingFiles}
+        onRemove={(id) => setPendingFiles(files => files.filter(file => file.id !== id))}
       />
+      {saveError && <p role="alert" className="text-sm text-red-400">{saveError}</p>}
       <div className="flex items-center gap-2 justify-between">
-        {renderAttachFileButton(mode === 'add' ? addFileRef : editFileRef, mode)}
+        {renderAttachFileButton()}
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={handleCancelEdit}>
+          <Button variant="ghost" size="sm" onClick={resetForm}>
             Cancel
           </Button>
           <Button
             size="sm"
-            onClick={mode === 'add' ? handleAdd : handleSaveEdit}
-            disabled={!title.trim() || uploading}
+            onClick={handleSave}
+            disabled={!title.trim() || uploading || !!missingEdit}
             icon={uploading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : undefined}
           >
-            {mode === 'add' ? 'Post update' : 'Save'}
+            {uploading ? 'Saving' : mode === 'add' ? 'Post update' : 'Save'}
           </Button>
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 
   if (!isPortalEnabled) return null;
 
   return (
     <>
-      {isAdding && !editingId && renderForm('add')}
+      {isAdding && renderForm('add')}
+      {missingEdit && (
+        <>
+          <p role="alert" className="text-sm text-amber-300">This update is no longer available. Copy your changes before closing the draft.</p>
+          {renderForm('edit')}
+        </>
+      )}
 
       {allUpdates.length > 0 && updates.length === 0 ? (
         <div className="glass-card rounded-xl"><NoMatches>No updates match.</NoMatches></div>
@@ -574,7 +517,7 @@ export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsA
                       </div>
                       <div className="flex items-center gap-1 flex-shrink-0">
                         <span className="text-xs text-zinc-500 whitespace-nowrap">{timeAgo(update.created_at)}</span>
-                        <div className="flex items-center sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
+                        {publish && !draft && <div className="flex items-center sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                           <Tooltip content="Edit">
                             <button
                               type="button"
@@ -595,7 +538,7 @@ export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsA
                               <Trash2 size={14} />
                             </button>
                           </Tooltip>
-                        </div>
+                        </div>}
                       </div>
                     </div>
                     {update.content && (
@@ -611,11 +554,11 @@ export function PortalUpdatesPanel({ projectId, isAdding, onAddingChange: setIsA
             })}
           </ul>
         </section>
-      ) : !isAdding ? (
+      ) : !isAdding && !missingEdit ? (
         <EmptyCard
           icon={<MessageSquarePlus />}
           title="No updates posted yet"
-          description="Updates show on the client's portal, newest first. Use Add update to post one."
+          description={publish ? "Updates show on the client's portal, newest first. Use Add update to post one." : "Updates appear here once the team publishes them."}
         />
       ) : null}
 

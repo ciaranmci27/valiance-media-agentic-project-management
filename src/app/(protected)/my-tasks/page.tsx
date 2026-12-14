@@ -1,6 +1,10 @@
 'use client';
 
 import { Suspense, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
+import { WorkQueue } from '@/components/tasks/WorkQueue';
+import { canSeeTeamWork } from '@/lib/work-queue';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { Header } from '@/components/layout/Header';
@@ -21,7 +25,9 @@ import {
   Inbox, ChevronRight, Check, MessageSquareWarning, ClipboardList, BellRing,
 } from 'lucide-react';
 import { Task } from '@/lib/types';
-import { parseDateOnly } from '@/lib/date-utils';
+import { TaskDates } from '@/components/tasks/TaskDates';
+import { myTaskRows } from '@/lib/my-task-rows';
+import { SubtaskRow } from '@/components/tasks/SubtaskRow';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import {
   getReviewProfile, type NeedsYouItem,
@@ -31,9 +37,8 @@ import { ReminderRow } from '@/components/reminders/ReminderRow';
 import { ReminderComposer } from '@/components/reminders/ReminderComposer';
 import { compareReminders, reminderGroup } from '@/lib/reminders';
 import { UnreadLabel, useCardUnread } from '@/components/tasks/TaskUnread';
-import { MyTaskSubtasks, type SubtaskFlag } from '@/components/tasks/MyTaskSubtasks';
+import { MyTaskSubtasks } from '@/components/tasks/MyTaskSubtasks';
 import { AskAiRowMenu } from '@/components/chat/useAskAi';
-import { formatCalendarDay } from '@/lib/time-format';
 import { pendingSuggestionsInReach } from '@/lib/suggestion-reach';
 
 /**
@@ -60,22 +65,12 @@ import { pendingSuggestionsInReach } from '@/lib/suggestion-reach';
  * every row (the old version stamped "AUTO + YOUR MERGE" on all four rows
  * of the band whose title already said it).
  *
- * Subtasks never get rows of their own. Each parent appears once, in the
- * first band it or any of its subtasks belongs to, with its subtasks grouped
- * under it. A subtask in review is one you only wait on: it rolls up into
- * its parent (an "In review" band when the parent is nowhere else) and never
- * counts as a thing to do.
+ * Each task or subtask gets its own place in the first band it qualifies
+ * for. A subtask shows its parent as context and keeps its own date.
  */
 
-/** Why a task is in a band: its icon square, its context line, its action. */
-type Flag = SubtaskFlag & { icon: React.ReactNode };
-
-/** A parent on the page: why it is here itself, and which subtasks put it here. */
-interface Group {
-  root: Task;
-  self?: Flag;
-  subs: Map<string, Flag>;
-}
+type Flag = { icon: React.ReactNode; context: string; onOpen?: () => void };
+type Entry = { task: Task; flag: Flag };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -92,6 +87,16 @@ function RadarPageContent() {
   const { tasks, projects, taskSuggestions, timeEntries, reminders, addReminder, team } = useApp();
   const { teamMemberId, access } = useAuth();
   const cardUnread = useCardUnread();
+  const query = useSearchParams();
+  const teamAllowed = canSeeTeamWork(access);
+  const view = teamAllowed && query.get('view') === 'team' ? 'team' : 'mine';
+  const showView = (next: 'mine' | 'team') => {
+    if (next === view) return;
+    const url = new URL(window.location.href);
+    if (next === 'team') url.searchParams.set('view', next);
+    else url.searchParams.delete('view');
+    window.history.pushState(null, '', url.pathname + url.search);
+  };
 
   // The open task is the URL's ?task=, so the address bar is a link to it.
   const { openTask: setViewingTaskId } = useTaskUrlParam();
@@ -172,11 +177,9 @@ function RadarPageContent() {
         t.assignee_ids.includes(teamMemberId)
         && (t.status === 'todo' || t.status === 'in_review'))
       .sort((a, b) => {
-        if (a.due_date !== b.due_date) {
-          if (!a.due_date) return 1;
-          if (!b.due_date) return -1;
-          return a.due_date < b.due_date ? -1 : 1;
-        }
+        const left = a.due_date || a.start_date || 'z';
+        const right = b.due_date || b.start_date || 'z';
+        if (left !== right) return left.localeCompare(right);
         return PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
       });
   }, [tasks, teamMemberId]);
@@ -197,19 +200,6 @@ function RadarPageContent() {
       <Icon size={15} aria-hidden="true" />
     </span>
   );
-
-  const dueLabel = (task: Task) => {
-    if (!task.due_date) return null;
-    const d = parseDateOnly(task.due_date);
-    const overdue = d < new Date(new Date().setHours(0, 0, 0, 0)) && task.status !== 'done';
-    return (
-      <span className={`text-xs flex items-center gap-1 flex-shrink-0 tabular-nums ${overdue ? 'text-red-400 font-medium' : 'text-zinc-500'}`}>
-        <CalendarClock size={12} aria-hidden="true" />
-        {overdue ? 'Overdue ' : ''}
-        {formatCalendarDay(task.due_date)}
-      </span>
-    );
-  };
 
   const row = (opts: {
     key: string;
@@ -250,7 +240,7 @@ function RadarPageContent() {
           </span>
         </span>
         <span className="col-start-2 col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden @md:flex-shrink-0">
-          {opts.task && dueLabel(opts.task)}
+          {opts.task && <TaskDates task={opts.task} />}
           {opts.task && opts.showPriority && <PriorityBadge priority={opts.task.priority} />}
         </span>
         {opts.showChevron && <ChevronRight size={16} className="col-start-3 row-start-1 text-zinc-600" aria-hidden="true" />}
@@ -293,7 +283,6 @@ function RadarPageContent() {
       return {
         icon: iconSquare(MessageSquareWarning, 'bg-red-500/15 text-red-300'),
         context: `Blocked: ${item.question || 'waiting on your answer'}`,
-        action: true,
       };
     }
     // The reviewer verdict sets expectations: approved means your merge click
@@ -321,7 +310,6 @@ function RadarPageContent() {
     return {
       icon: meta.icon,
       context: meta.context,
-      action: true,
       // Action rows open the briefing modal (what kind of review, why held,
       // straight to the PR); the side panel stays the plain task overview.
       onOpen: item.kind === 'merge' || item.kind === 'review'
@@ -330,71 +318,64 @@ function RadarPageContent() {
     };
   };
 
-  // One row per parent. Bands claim parents in page priority order, so a
-  // parent shows once: in the first band where it, or a subtask of it, belongs.
-  const claimed = new Set<string>();
-  const groupByParent = (entries: { task: Task; flag: Flag }[]): Group[] => {
-    const groups = new Map<string, Group>();
-    for (const { task, flag } of entries) {
-      const root = (task.parent_task_id && taskById.get(task.parent_task_id)) || task;
-      if (claimed.has(root.id)) continue;
-      let group = groups.get(root.id);
-      if (!group) {
-        group = { root, subs: new Map() };
-        groups.set(root.id, group);
-      }
-      if (root.id === task.id) group.self ??= flag;
-      else if (!group.subs.has(task.id)) group.subs.set(task.id, flag);
-    }
-    for (const id of groups.keys()) claimed.add(id);
-    return [...groups.values()];
-  };
+  const { needs, inProgress: started, assigned, visibleIds } = myTaskRows<Entry>(
+    hubTaskIds,
+    needsYou.flatMap(item => {
+      const flag = needsYouFlag(item);
+      return flag && item.task ? [{ task: item.task, flag }] : [];
+    }),
+    inProgress.map(task => ({
+      task,
+      flag: { icon: iconSquare(Activity, 'bg-brand-500/15 text-brand-300'), context: 'Started by you' },
+    })),
+    assignedToYou.map(task => ({
+      task,
+      flag: task.status === 'in_review'
+        ? { icon: iconSquare(Eye, 'bg-white/[0.06] text-zinc-400'), context: 'Waiting on review' }
+        : { icon: iconSquare(ClipboardList, 'bg-white/[0.06] text-zinc-400'), context: 'To do' },
+    })),
+  );
 
-  const needsGroups = groupByParent(needsYou.flatMap(item => {
-    const flag = needsYouFlag(item);
-    return flag && item.task ? [{ task: item.task, flag }] : [];
-  }));
-  const inProgressGroups = groupByParent(inProgress.map(task => ({
-    task,
-    flag: { icon: iconSquare(Activity, 'bg-brand-500/15 text-brand-300'), context: 'Started by you' },
-  })));
-  const assignedGroups = groupByParent(assignedToYou.map(task => ({
-    task,
-    flag: task.status === 'in_review'
-      ? { icon: iconSquare(Eye, 'bg-white/[0.06] text-zinc-400'), context: 'Waiting on review' }
-      : { icon: iconSquare(ClipboardList, 'bg-white/[0.06] text-zinc-400'), context: 'To do' },
-  })));
-
-  const allClear = needsYouCount === 0 && inProgressGroups.length === 0
-    && assignedGroups.length === 0 && pendingSuggestions === 0
+  const allClear = needsYouCount === 0 && started.length === 0
+    && assigned.length === 0 && pendingSuggestions === 0
     && laterReminders.length === 0;
 
-  /**
-   * A parent's row, then its subtasks. When only subtasks put it here, its
-   * context line says how many. Trays start closed; the person opens them.
-   */
-  const groupRow = (group: Group, opts: { summarize: (count: number) => string; showPriority?: boolean; showChevron?: boolean }) => {
-    const { root, self, subs } = group;
-    const lead = self ?? [...subs.values()][0];
-    const open = trayOpen.get(root.id) ?? false;
+  const taskRow = ({ task, flag }: Entry, showPriority: boolean) => {
+    const parent = task.parent_task_id && taskById.get(task.parent_task_id);
+    if (parent) {
+      const project = projectById.get(task.project_id);
+      return (
+        <SubtaskRow
+          key={task.id}
+          task={task}
+          parent={parent}
+          context={[project?.name, parent.title, flag.context].filter(Boolean).join(' · ')}
+          showPriority={showPriority}
+          onOpen={child => setViewingTaskId(child.id)}
+          review={flag.onOpen}
+          className="px-2 py-1"
+        />
+      );
+    }
+    const open = trayOpen.get(task.id) ?? false;
     return (
-      <div key={root.id}>
+      <div key={task.id}>
         {row({
-          key: root.id,
-          icon: lead.icon,
-          title: root.title,
-          projectId: root.project_id,
-          context: self ? self.context : opts.summarize(subs.size),
-          task: root,
-          showPriority: opts.showPriority,
-          showChevron: opts.showChevron,
-          onOpen: self?.onOpen,
+          key: task.id,
+          icon: flag.icon,
+          title: task.title,
+          projectId: task.project_id,
+          context: flag.context,
+          task,
+          showPriority,
+          showChevron: !showPriority,
+          onOpen: flag.onOpen,
         })}
         <MyTaskSubtasks
-          parent={root}
-          flags={subs}
+          parent={task}
+          visibleIds={visibleIds}
           open={open}
-          onToggle={() => setTrayOpen(prev => new Map(prev).set(root.id, !open))}
+          onToggle={() => setTrayOpen(prev => new Map(prev).set(task.id, !open))}
           onOpenTask={setViewingTaskId}
         />
       </div>
@@ -467,7 +448,10 @@ function RadarPageContent() {
     <div className="animate-fadeIn min-h-screen">
       <Header
         title="My Tasks"
-        subtitle={
+        actions={hasPermission(access, 'notifications.manage_own') && access?.role !== 'guest'
+          ? <Link href="/settings/notifications" className="rounded text-sm text-zinc-300 hover:text-white focus-visible:ring-2 focus-visible:ring-brand-500">Notifications</Link>
+          : undefined}
+        subtitle={view === 'team' ? 'Open work across active projects' :
           <span className="hidden sm:inline">
             {needsYouCount > 0
               ? `${needsYouCount} thing${needsYouCount === 1 ? '' : 's'} need${needsYouCount === 1 ? 's' : ''} you`
@@ -478,7 +462,13 @@ function RadarPageContent() {
 
       {/* Full width (DESIGN.md Rule 9): the queue on the left, your reminders
           in a rail beside it from lg, below it on a phone. */}
-      <div className="p-4 lg:p-6">
+      {teamAllowed && <div className="px-4 lg:px-6">
+        <Tabs label="Task views" idPrefix="tasks" active={view} onChange={showView}
+          tabs={[{ key: 'mine', label: 'My work' }, { key: 'team', label: 'Team work' }]} />
+      </div>}
+      <div className="p-4 lg:p-6" role={teamAllowed ? 'tabpanel' : undefined}
+        id={tabPanelId('tasks', view)} aria-labelledby={teamAllowed ? tabId('tasks', view) : undefined}>
+        {view === 'team' ? <WorkQueue key={teamMemberId} onOpen={setViewingTaskId} /> :
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] items-start">
           <div className="min-w-0 space-y-6">
             {allClear && (
@@ -513,10 +503,7 @@ function RadarPageContent() {
                         {hubRows.length > 0 && (
                           <NeedsYouView needs={needsState.agents} items={hubRows} limit={hubRows.length} onOpenTask={setViewingTaskId} />
                         )}
-                        {needsGroups.map(group => groupRow(group, {
-                          summarize: n => `${plural(n, 'subtask')} need${n === 1 ? 's' : ''} you`,
-                          showChevron: true,
-                        }))}
+                        {needs.map(entry => taskRow(entry, false))}
                         {dueReminders.map(reminderRow)}
                       </>
                     )
@@ -530,30 +517,24 @@ function RadarPageContent() {
                     ),
                 })}
 
-                {inProgressGroups.length > 0 &&
+                {started.length > 0 &&
                   band({
                     icon: Activity,
                     title: 'In progress',
                     hint: 'Work you have started.',
-                    count: inProgressGroups.length,
-                    countLabel: `${plural(inProgressGroups.length, 'task')} in progress`,
-                    children: inProgressGroups.map(group => groupRow(group, {
-                      summarize: n => `${plural(n, 'subtask')} started by you`,
-                      showPriority: true,
-                    })),
+                    count: started.length,
+                    countLabel: `${plural(started.length, 'task')} in progress`,
+                    children: started.map(entry => taskRow(entry, true)),
                   })}
 
-                {assignedGroups.length > 0 &&
+                {assigned.length > 0 &&
                   band({
                     icon: ClipboardList,
                     title: 'Assigned to you',
                     hint: 'Everything else in your queue, soonest due first.',
-                    count: assignedGroups.length,
-                    countLabel: `${plural(assignedGroups.length, 'task')} assigned to you`,
-                    children: assignedGroups.map(group => groupRow(group, {
-                      summarize: n => `${plural(n, 'subtask')} for you`,
-                      showPriority: true,
-                    })),
+                    count: assigned.length,
+                    countLabel: `${plural(assigned.length, 'task')} assigned to you`,
+                    children: assigned.map(entry => taskRow(entry, true)),
                   })}
 
                 {pendingSuggestions > 0 &&
@@ -575,7 +556,7 @@ function RadarPageContent() {
             )}
           </div>
           <div className="min-w-0 lg:sticky lg:top-6">{remindersBand}</div>
-        </div>
+        </div>}
       </div>
 
       <MergeReviewModal

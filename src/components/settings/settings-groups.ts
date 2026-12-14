@@ -58,7 +58,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   // (useSettingsAccess), and an old #company-knowledge link moves on to the AI home while it is on (SettingsFrame).
   // AI provider plans moved to AI Agents > Company AI > Analytics, beside the estimate they feed; sign-in methods and
   // the encryption key moved to Security. Old /settings/workspace#<id> links move on (movedSections).
-  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'projects-mode', 'sidebar', 'brand', 'region', 'company-knowledge'] },
+  { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'projects-mode', 'project-experience', 'sidebar', 'brand', 'region', 'company-knowledge'] },
   // Playbooks for repeat work: company-wide ones and every project's own. Anyone who uses or writes templates.
   { key: 'templates', href: '/settings/templates', label: 'Templates', icon: LayoutTemplate, sectionIds: ['templates'] },
   { key: 'notifications', href: '/settings/notifications', label: 'Notifications', icon: Bell, sectionIds: ['notifications'] },

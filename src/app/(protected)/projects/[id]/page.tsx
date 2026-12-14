@@ -16,7 +16,7 @@ import { ProjectOverview } from '@/components/projects/ProjectOverview';
 import { projectTrashedLine } from '@/components/projects/trash-message';
 import { useUndoTrash } from '@/components/projects/useUndoTrash';
 import { ProjectTabs, projectPanelId, projectTabId, type ProjectTab } from '@/components/projects/ProjectTabs';
-import { EmptyCard, SubNav, TabViewSwitchProvider } from '@/components/projects/TabLayout';
+import { Bone, EmptyCard, Skeleton, SubNav, TabViewSwitchProvider } from '@/components/projects/TabLayout';
 import { ProjectTaskViews } from '@/components/projects/ProjectTaskViews';
 import { useBoardScope } from '@/components/projects/useBoardScope';
 import { BOARD_SCOPE_PARAM } from '@/lib/board-default';
@@ -42,7 +42,9 @@ import { HomeProjectPill } from '@/components/projects/HomeProjectPill';
 import { HiddenByHomeOnly } from '@/components/projects/HiddenByHomeOnly';
 import { BriefTab } from '@/components/projects/BriefTab';
 import { useProjectViews } from '@/components/projects/use-project-views';
-import { DEFAULT_PROJECT_VIEW, resolveProjectView, type ProjectView } from '@/lib/project-tabs';
+import { emptyExperience, projectDestination, resolveExperience, workspaceFor } from '@/lib/project-experience';
+import { useProjectExperience } from '@/components/projects/useProjectExperience';
+import { resolveProjectView, type ProjectView } from '@/lib/project-tabs';
 
 export default function ProjectDetailPage() {
   const params = useParams();
@@ -69,9 +71,6 @@ export default function ProjectDetailPage() {
   } = useApp();
   const [turningOnTime, setTurningOnTime] = useState(false);
 
-  // Filters start fresh here, on the viewer's own tasks or everyone's (lib/board-default).
-  useBoardScope(projectId, searchParams.get(BOARD_SCOPE_PARAM));
-
   const [isContactsPanelOpen, setIsContactsPanelOpen] = useState(false);
   const undoTrash = useUndoTrash();
   const trashTask = useTrashTask();
@@ -80,6 +79,20 @@ export default function ProjectDetailPage() {
   const [visitedViews, setVisitedViews] = useState<Set<ProjectView>>(() => new Set());
 
   const project = getProject(projectId);
+  const preferences = useProjectExperience(project ? projectId : null);
+  const experience = preferences.data ?? emptyExperience();
+  const created = project?.created_at ?? '';
+  const start = resolveExperience(experience, created);
+  const savedId = searchParams.get('saved');
+  const saved = experience.personal.settings.views?.find(v => v.id === savedId)
+    ?? experience.project.settings.views?.find(v => v.id === savedId);
+  const requestedLayout = searchParams.get('layout');
+  const linkedLayout = requestedLayout === 'list' || requestedLayout === 'board' || requestedLayout === 'calendar' || requestedLayout === 'timeline' ? requestedLayout : null;
+  const linkAssignee = searchParams.get(BOARD_SCOPE_PARAM);
+  const configured = workspaceFor(experience.workspace, created) || experience.personal.settings.start || experience.project.settings.start;
+  const applied = useBoardScope(projectId, linkAssignee, configured ? start.scope : null, saved,
+    !!project && (!!preferences.data || preferences.failed));
+  const requestedTab = projectDestination(searchParams, start.landing);
   // A missing project may be the home project while Settings hides it
   // (Projects only). The setting names only the home project, so asking
   // tells nothing about any other project.
@@ -120,14 +133,14 @@ export default function ProjectDetailPage() {
     key,
     label: tabLabel(key),
     warm: viewWarm[views[0]],
-    views: views.map((view) => ({ key: view, label: viewLabel(view), warm: viewWarm[view] })),
+    views: (key === 'tasks' ? views.slice(0, 1) : views).map((view) => ({ key: view, label: viewLabel(view), warm: viewWarm[view] })),
     ...(key === 'time' && { live: clockedIn }),
   }));
 
   // The URL's ?tab= names the open view, so it can be linked to and survives
   // a reload; an old name (?tab=portal, ?tab=invoices) opens the view it meant,
   // and an unknown or hidden one falls back (lib/project-tabs).
-  const { tab: activeTab, view: activeView } = resolveProjectView(searchParams.get('tab'), layout, customTabs);
+  const { tab: activeTab, view: activeView } = resolveProjectView(requestedTab, layout, customTabs);
 
   // Native pushState, which Next syncs into useSearchParams: a tab switch is
   // instant and adds a history entry, with no server round trip for the page.
@@ -140,10 +153,18 @@ export default function ProjectDetailPage() {
   // for, so opening another view drops it.
   const openView = (key: ProjectView, inner?: string) => {
     const next = new URLSearchParams(searchParams.toString());
-    if (key === DEFAULT_PROJECT_VIEW) next.delete('tab');
-    else next.set('tab', key);
+    next.set('tab', key);
     if (inner) next.set('view', inner);
     else next.delete('view');
+    pushQuery(next);
+  };
+  const openSaved = (id: string | null) => {
+    const next = new URLSearchParams(searchParams.toString());
+    next.set('tab', 'tasks');
+    next.delete('layout');
+    next.delete(BOARD_SCOPE_PARAM);
+    if (id) next.set('saved', id);
+    else next.delete('saved');
     pushQuery(next);
   };
   // A tab opens on its first view.
@@ -157,7 +178,7 @@ export default function ProjectDetailPage() {
 
   // Recorded during render (React's "adjust state on change" pattern), so a
   // view reached by the back button is remembered too, not only clicked ones.
-  if (!visitedViews.has(activeView)) setVisitedViews(new Set(visitedViews).add(activeView));
+  if (applied && !visitedViews.has(activeView)) setVisitedViews(new Set(visitedViews).add(activeView));
 
   // A task opens over the page (the shell's peek, on every page; the URL's
   // ?task= is a link to it, so old /projects/<id>?task=<id> links still open it).
@@ -171,7 +192,9 @@ export default function ProjectDetailPage() {
     if (!viewSwitchFocus.current) return;
     viewSwitchFocus.current = false;
     const options = document.getElementById(projectPanelId(activeTab))?.querySelectorAll<HTMLElement>(
-      ':is([data-tab-view-switch], [data-page-view-switch]) > [role="tablist"] > [aria-selected="true"]',
+      activeView === 'tasks'
+        ? '[role="tablist"][aria-label="Task view"] > [aria-selected="true"]'
+        : ':is([data-tab-view-switch], [data-page-view-switch]) > [role="tablist"] > [aria-selected="true"]',
     ) ?? [];
     [...options].find((option) => option.checkVisibility())?.focus();
   }, [activeTab, activeView]);
@@ -200,9 +223,19 @@ export default function ProjectDetailPage() {
     );
   }
 
-  // Until that answer is in, say nothing rather than "doesn't exist" first.
-  if (!project && !loading && !projectsMode && !projectsModeState.failed) {
-    return <div className="min-h-screen" aria-busy="true" />;
+  // Do not briefly show an incorrect tab or a missing project while the
+  // workspace mode and the viewer's starting view are still resolving.
+  if (project ? !applied && visitedViews.size === 0 : loading || (!projectsMode && !projectsModeState.failed)) {
+    return (
+      <div className="min-h-screen">
+        {project && <Header title={project.name} />}
+        <Skeleton label="Loading project" className="space-y-5 px-4 py-5 sm:px-6">
+          <Bone className="h-8 w-2/3 max-w-lg" />
+          <Bone className="h-10 w-full" />
+          <Bone className="h-32 w-full" />
+        </Skeleton>
+      </div>
+    );
   }
 
   if (!project) {
@@ -259,7 +292,9 @@ export default function ProjectDetailPage() {
           />
         );
       case 'tasks':
-        return <ProjectTaskViews projectId={projectId} mineNote onOpenTask={setViewingTaskId} onDeleteTask={handleDeleteTask} />;
+        return <ProjectTaskViews projectId={projectId} mineNote active={activeView === 'tasks' && applied}
+          defaults={start} saved={saved} linkedLayout={linkedLayout} onOpenView={openSaved}
+          onSections={() => { viewSwitchFocus.current = true; openView('initiatives'); }} onOpenTask={setViewingTaskId} onDeleteTask={handleDeleteTask} />;
       case 'initiatives':
         return <ProjectSectionsTab projectId={projectId} />;
       case 'time':
@@ -366,6 +401,20 @@ export default function ProjectDetailPage() {
         </div>
       )}
 
+      {searchParams.has('tab') && requestedTab !== activeView && !['communications', 'invoices'].includes(requestedTab) && (
+        <p role="status" className="mb-3 text-sm text-zinc-400">That view is unavailable. Showing {viewLabel(activeView)}.</p>
+      )}
+      {preferences.failed && (
+        <p role="status" className="mb-3 text-sm text-zinc-400">
+          Project preferences could not load. Using the standard view. <Button variant="ghost" size="sm" onClick={preferences.reload}>Retry</Button>
+        </p>
+      )}
+      {activeView === 'tasks' && savedId && !saved && (
+        <p role="status" className="mb-3 text-sm text-zinc-400">
+          This saved view is unavailable. <Button variant="ghost" size="sm" onClick={() => openSaved(null)}>Reset view</Button>
+        </p>
+      )}
+
       {/* A tab's panel renders once one of its views has been opened, hidden while another tab is. */}
       {layout.map(({ key, views }) => (key === activeTab || views.some((view) => visitedViews.has(view))) && (
         <div
@@ -384,7 +433,9 @@ export default function ProjectDetailPage() {
             // On phones the tab already names the current view and its chevron
             // lists the alternatives. Keep the switch when that context is missing.
             const repeatsTab = !sidebarTabs && tabLabel(key) === viewLabel(view);
-            const viewSwitch = views.length > 1 && (
+            // Tasks has its own layout switch and opens Sections from View options.
+            // Sections uses the regular toolbar switch to get back to Tasks.
+            const viewSwitch = view !== 'tasks' && views.length > 1 && (
               <SubNav
                 label={`${tabLabel(key)} views`}
                 items={views.map((v) => ({ key: v, label: viewLabel(v), warm: viewWarm[v] }))}

@@ -58,13 +58,19 @@ export function TaskFilterControl({ tasks, sections }: {
   };
 
   const activeCount =
-    filters.status.length + filters.priority.length + filters.assigneeIds.length + filters.tags.length + initiativeIds.length;
+    filters.status.length + filters.priority.length + filters.assigneeIds.length + filters.tags.length + initiativeIds.length + Number(!!filters.unread);
 
   return (
     <FilterButton
+      focusPanel
       activeCount={activeCount}
-      onClear={() => setFilters({ ...filters, status: [], priority: [], assigneeIds: [], tags: [], initiativeIds: [] })}
+      onClear={() => setFilters({ ...filters, status: [], priority: [], assigneeIds: [], tags: [], initiativeIds: [], unread: false })}
     >
+      <FilterSection label="Activity">
+        <FilterOption selected={!!filters.unread} onToggle={() => setFilters({ ...filters, unread: !filters.unread })}>
+          Unread
+        </FilterOption>
+      </FilterSection>
       <FilterSection label="Assignee">
         {memberOptions.map(member => (
           <FilterOption key={member.id} selected={filters.assigneeIds.includes(member.id)} onToggle={() => toggle('assigneeIds', member.id)}>

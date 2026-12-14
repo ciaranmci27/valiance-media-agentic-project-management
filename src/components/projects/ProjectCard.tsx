@@ -1,5 +1,6 @@
 'use client';
 
+import { projectProgress } from '@/lib/project-metrics';
 import Link from 'next/link';
 import { Calendar, Users, Edit, Trash2 } from 'lucide-react';
 import { Project } from '@/lib/types';
@@ -27,9 +28,7 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
 
   const canReadContacts = hasPermission(access, 'contacts.read') || hasPermission(access, 'contacts.read_all');
 
-  const projectTasks = getTasksByProject(project.id);
-  const completedTasks = projectTasks.filter(t => t.status === 'done').length;
-  const progress = projectTasks.length > 0 ? Math.round((completedTasks / projectTasks.length) * 100) : 0;
+  const { done, total } = projectProgress(getTasksByProject(project.id));
 
   const members = team.filter(m => project.member_ids.includes(m.id));
   const primaryClient = canReadContacts ? getPrimaryClient(project.id) : undefined;
@@ -88,6 +87,7 @@ export function ProjectCard({ project, onEdit, onDelete }: ProjectCardProps) {
       {/* Footer */}
       <div className="mt-auto flex items-center justify-between pt-3 border-t border-white/[0.06]">
         <div className="flex items-center gap-3 lg:gap-4 text-xs text-zinc-400">
+          <span className="tabular-nums">{total ? `${done}/${total} done` : 'No tasks'}</span>
           {project.due_date && (
             <div className="flex items-center gap-1">
               <Calendar size={14} />

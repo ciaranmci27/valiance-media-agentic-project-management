@@ -123,7 +123,7 @@ export default function MyInboxGuide() {
               { title: 'Send yourself a test', detail: 'Setup turns to Receiving on its own when it arrives. About two minutes in all.' },
             ]}
           />
-          <PersonalForwardingTabs forwardTo={inbox?.routing_address} />
+          <PersonalForwardingTabs forwardTo={inbox?.routing_address} relayDomain={read.data?.relay_domain} />
         </div>
       ),
     },

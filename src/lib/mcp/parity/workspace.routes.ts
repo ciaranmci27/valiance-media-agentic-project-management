@@ -6,6 +6,8 @@ import * as agentRestore from '@/app/api/v1/agents/[id]/restore/route';
 import * as workspaceModules from '@/app/api/v1/workspace/modules/route';
 import * as workspaceBrand from '@/app/api/v1/workspace/brand/route';
 import * as workspaceRegion from '@/app/api/v1/workspace/region/route';
+import * as projectSchedule from '@/app/api/v1/projects/[id]/schedule/route';
+import * as projectExperience from '@/app/api/v1/project-experience/route';
 import * as workspaceProjectsMode from '@/app/api/v1/workspace/projects-mode/route';
 import * as workspaceDataRetention from '@/app/api/v1/workspace/data-retention/route';
 import * as workspaceAuditSettings from '@/app/api/v1/workspace/audit-settings/route';
@@ -25,6 +27,8 @@ export const WORKSPACE_ROUTE_MODULES: Record<string, Partial<Record<HttpMethod, 
   '/api/v1/workspace/modules': workspaceModules,
   '/api/v1/workspace/brand': workspaceBrand,
   '/api/v1/workspace/region': workspaceRegion,
+  '/api/v1/projects/{id}/schedule': projectSchedule,
+  '/api/v1/project-experience': projectExperience,
   '/api/v1/workspace/projects-mode': workspaceProjectsMode,
   '/api/v1/workspace/data-retention': workspaceDataRetention,
   '/api/v1/workspace/audit-settings': workspaceAuditSettings,

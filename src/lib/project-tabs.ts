@@ -119,11 +119,11 @@ export interface HomeNavTab {
  * view (the Overview without a ?tab=). Billing never shows: the home project
  * is never billed. A tab's other views stay one click away in its switch.
  */
-export function homeNavTabs(homeId: string, layout: readonly ProjectTabLayoutTab[]): HomeNavTab[] {
+export function homeNavTabs(homeId: string, layout: readonly ProjectTabLayoutTab[], explicitOverview = false): HomeNavTab[] {
   const base = `/projects/${homeId}`;
   return layout
     .filter((tab) => tab.key !== 'billing')
-    .map(({ key, views }) => ({ tab: key, href: views[0] === DEFAULT_PROJECT_VIEW ? base : `${base}?tab=${encodeURIComponent(views[0])}` }));
+    .map(({ key, views }) => ({ tab: key, href: !explicitOverview && views[0] === DEFAULT_PROJECT_VIEW ? base : `${base}?tab=${encodeURIComponent(views[0])}` }));
 }
 
 /**

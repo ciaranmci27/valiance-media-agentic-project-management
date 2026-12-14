@@ -1,7 +1,6 @@
 'use client';
 
 import { useId, type CSSProperties } from 'react';
-import { Check } from 'lucide-react';
 import type { PortalData } from '@/lib/types';
 import { SectionCard, SectionHeader } from './SectionHeader';
 import { formatDay } from './format';
@@ -42,7 +41,7 @@ function ProgressRing({ percent }: { percent: number }) {
       </svg>
       <span
         role="img"
-        aria-label={`${clamped} percent complete`}
+        aria-label={`${clamped} percent of schedule elapsed`}
         className="vm-stat absolute inset-0 flex items-center justify-center text-2xl"
       >
         {clamped}%
@@ -51,27 +50,11 @@ function ProgressRing({ percent }: { percent: number }) {
   );
 }
 
-function MilestoneRow({ label, date, done }: { label: string; date: string | null; done: boolean }) {
+function ScheduleDate({ label, date }: { label: string; date: string | null }) {
   return (
     <li className="vm-row flex items-center gap-3.5 py-3.5 first:pt-0 last:pb-0">
-      {done ? (
-        <span
-          className="vm-tile vm-tile-teal flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-(--vm-teal-200)"
-          aria-hidden="true"
-        >
-          <Check size={13} strokeWidth={2.25} />
-        </span>
-      ) : (
-        <span
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-(--vm-line-strong)"
-          aria-hidden="true"
-        />
-      )}
-      <span className="min-w-0 flex-1 text-sm">
-        {label}
-        <span className="sr-only">{done ? ', done' : ', upcoming'}</span>
-      </span>
-      {date && <span className="vm-mono vm-soft shrink-0 text-sm">{formatDay(date)}</span>}
+      <span className="min-w-0 flex-1 text-sm">{label}</span>
+      <span className="vm-mono vm-soft shrink-0 text-sm">{date ? formatDay(date) : 'Unknown'}</span>
     </li>
   );
 }
@@ -88,14 +71,10 @@ export function ProgressSection({
   const absDays = remaining == null ? 0 : Math.abs(remaining);
   const dayWord = absDays === 1 ? 'day' : 'days';
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const started = project.start_date ? new Date(`${project.start_date}T00:00:00`) <= today : false;
-
   return (
     <SectionCard sectionKey="show_progress">
       <SectionHeader
-        title="Progress"
+        title="Schedule elapsed"
         right={completed ? <span className="vm-chip vm-chip-teal">Completed</span> : undefined}
       />
 
@@ -103,34 +82,26 @@ export function ProgressSection({
           screen instead of leaving a long list stretched across it. */}
       <div className="flex flex-col gap-8 lg:flex-row lg:items-center lg:gap-12">
         <div className="flex items-center gap-6 lg:shrink-0">
-          <ProgressRing percent={progress.percent} />
+          {progress.percent == null
+            ? <span className="vm-stat text-lg">Unknown</span>
+            : <ProgressRing percent={progress.percent} />}
           <div className="min-w-0 flex-1">
-            {completed ? (
-              <>
-                <p className="text-sm font-medium">Complete</p>
-                <p className="vm-faint mt-1 text-xs">Project delivered</p>
-              </>
-            ) : progress.is_overdue ? (
+            {!completed && (progress.is_overdue ? (
               <>
                 <span className="vm-chip vm-chip-error">Overdue</span>
-                <p className="vm-faint mt-2 text-xs">{absDays} {dayWord} past delivery</p>
+                <p className="vm-faint mt-2 text-xs">{absDays} {dayWord} past the due date</p>
               </>
             ) : remaining != null ? (
-              <>
-                <p className="vm-mono text-base text-(--vm-copper-300)">{remaining} {dayWord} left</p>
-                <p className="vm-faint mt-1 text-xs">until delivery</p>
-              </>
-            ) : null}
+              <p className="vm-mono text-base text-(--vm-copper-300)">
+                {remaining === 0 ? 'Due today' : `${remaining} ${dayWord} left`}
+              </p>
+            ) : null)}
           </div>
         </div>
 
         <ul className="lg:ml-auto lg:w-[24rem]">
-          {project.start_date && <MilestoneRow label="Kickoff" date={project.start_date} done={started} />}
-          <MilestoneRow
-            label={completed ? 'Delivered' : 'Delivery'}
-            date={project.due_date}
-            done={completed}
-          />
+          <ScheduleDate label="Start date" date={project.start_date} />
+          <ScheduleDate label="Due date" date={project.due_date} />
         </ul>
       </div>
     </SectionCard>

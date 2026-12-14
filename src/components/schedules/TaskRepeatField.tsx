@@ -106,7 +106,7 @@ function RepeatEditor({ task, repeat, onDone }: { task: Task; repeat: ScheduleVi
   const timeZone = repeat?.timezone ?? profileTimeZone(team.find((m) => m.id === teamMemberId));
   const today = todayIn(timeZone);
   // Copies count from the task's due date; a task without one takes the pattern's first date.
-  const startDate = task.due_date ?? today;
+  const startDate = task.due_date ?? (task.start_date && task.start_date > today ? task.start_date : today);
   const [recurrence, setRecurrence] = useState<Recurrence>(() => repeat?.recurrence ?? defaultRecurrence(startDate));
   const [mode, setMode] = useState<RepeatMode>(repeat?.mode ?? 'schedule');
   const [endDate, setEndDate] = useState(repeat?.end_date ?? '');
@@ -114,8 +114,8 @@ function RepeatEditor({ task, repeat, onDone }: { task: Task; repeat: ScheduleVi
   const [error, setError] = useState<string | null>(null);
 
   const parsed = recurrenceSchema.safeParse(recurrence);
-  const firstDate = !task.due_date && parsed.success ? (() => { try { return upcomingDates(parsed.data, today, today, 1)[0] ?? null; } catch { return null; } })() : null;
-  const endProblem = endDate && endDate < startDate ? 'The end date is before the task is due.' : null;
+  const firstDate = !task.due_date && parsed.success ? (() => { try { return upcomingDates(parsed.data, startDate, startDate, 1)[0] ?? null; } catch { return null; } })() : null;
+  const endProblem = endDate && endDate < (firstDate ?? startDate) ? 'The end date is before the task is due.' : null;
   const unchanged = !!repeat && JSON.stringify(repeat.recurrence) === JSON.stringify(recurrence) && repeat.mode === mode && (repeat.end_date ?? '') === endDate;
 
   const save = async () => {
@@ -158,7 +158,7 @@ function RepeatEditor({ task, repeat, onDone }: { task: Task; repeat: ScheduleVi
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
       <div>
         <p id={`repeat-title-${task.id}`} className="text-sm font-semibold text-white">Repeat this task</p>
-        <p className="mt-0.5 text-xs text-zinc-400">Each copy keeps the title, description, assignees, project, tags and priority. Subtasks come back unchecked.</p>
+        <p className="mt-0.5 text-xs text-zinc-400">Starts and deadlines shift together. Each copy keeps milestones and wait days. Subtasks come back unchecked. Delays and date holds stay with this occurrence.</p>
       </div>
 
       <RecurrencePicker value={recurrence} onChange={setRecurrence} startDate={startDate} timeZone={timeZone} endDate={endDate || null} />

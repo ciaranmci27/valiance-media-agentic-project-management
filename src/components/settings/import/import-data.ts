@@ -2,6 +2,7 @@
 
 import { setReadData, type Read } from '@/lib/query-cache';
 import type { AsanaPreview, ImportJobView, ImportStatus } from '@/lib/import/asana/types';
+import type { SectionMapping } from '@/lib/import/asana/section-mappings';
 import type { ImportPeople, ImportPick } from '@/lib/import/asana/people-types';
 
 /**
@@ -111,8 +112,8 @@ export async function removeAsanaToken(): Promise<ImportStatus> {
   return status;
 }
 
-export async function startAsanaImport(workspaceId: string, projectIds: string[], restoreDeleted = false): Promise<ImportJobView> {
-  const job = await parse<ImportJobView>(await send('/jobs', 'POST', { workspace_id: workspaceId, project_ids: projectIds, ...(restoreDeleted ? { restore_deleted: true } : {}) }));
+export async function startAsanaImport(workspaceId: string, projectIds: string[], restoreDeleted = false, mappings: SectionMapping[] = []): Promise<ImportJobView> {
+  const job = await parse<ImportJobView>(await send('/jobs', 'POST', { workspace_id: workspaceId, project_ids: projectIds, ...(mappings.length ? { section_mappings: mappings } : {}), ...(restoreDeleted ? { restore_deleted: true } : {}) }));
   putJob(job);
   return job;
 }

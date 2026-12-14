@@ -1,9 +1,12 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import type { ScheduleTarget } from './ScheduleChangePanel';
+import { useReadinessWarning } from '@/components/tasks/useReadinessWarning';
 import { GroupLabel } from '@/components/ui/GroupLabel';
-import { useMemo, useRef, useState } from 'react';
-import { ChevronRight, FolderInput, LayoutGrid, LayoutTemplate, Plus, UserRound, X } from 'lucide-react';
-import { useApp } from '@/lib/store';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, FolderInput, LayoutGrid, Plus, UserRound } from 'lucide-react';
+import { defaultFilters, useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -19,25 +22,34 @@ import { toast } from '@/components/ui/Toast';
 import { TaskFilterControl, UNASSIGNED_FILTER_ID, NO_PROJECT_SECTION_FILTER_ID } from '@/components/tasks/TaskFilterControl';
 import { UnreadNotice } from '@/components/tasks/TaskUnread';
 import type { SubtaskMatch } from '@/components/tasks/TaskCard';
-import { parentsMatching, subtaskMatchLabel } from '@/lib/subtasks';
+import { useMedia } from '@/lib/use-media';
+import { compatibility, type SavedView, type WorkspaceDefaults } from '@/lib/project-experience';
+import { ProjectSectionPanel } from '@/components/project-sections/ProjectSectionPanel';
+import { ProjectTaskScope, TaskFilterSummary } from './ProjectTaskScope';
+import { ProjectViewOptions } from './ProjectViewOptions';
+import { useInlineProjectTask } from './InlineProjectTask';
+import { calendarRows, projectRows, revealTaskMatches, saveSelected, selectionFor, visibleInSection } from '@/lib/project-rows';
+import { subtaskMatchLabel } from '@/lib/subtasks';
 import { NewTaskPanel } from '@/components/tasks/NewTaskPanel';
 import { TaskMoveDialog } from '@/components/tasks/MoveTaskDialog';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { TemplatePicker } from '@/components/templates/UseTemplateButton';
-import { UseTemplatePanel } from '@/components/templates/UseTemplatePanel';
 import { ProjectTemplatesPanel } from '@/components/templates/ProjectTemplatesPanel';
 import { BoardView } from '@/components/views/BoardView';
 import { ListView } from '@/components/views/ListView';
 import { CalendarView } from '@/components/views/CalendarView';
 import { ProjectSectionNamesProvider } from '@/components/project-sections/ProjectSectionBits';
-import { EmptyCard, NoMatches, SubNav, TabToolbar, ToolbarButton } from './TabLayout';
+import { Bone, EmptyCard, Skeleton, SubNav, TabToolbar, ToolbarButton } from './TabLayout';
 import { restoreOrder, useUndoTrash } from './useUndoTrash';
+
+const ProjectTimeline = dynamic(() => import('./ProjectTimeline').then(module => module.ProjectTimeline));
+const ScheduleChangePanel = dynamic(() => import('./ScheduleChangePanel').then(module => module.ScheduleChangePanel));
 
 const viewModes: { id: ViewMode; label: string }[] = [
   { id: 'board', label: 'Board' },
   { id: 'list', label: 'List' },
   { id: 'calendar', label: 'Calendar' },
+  { id: 'timeline', label: 'Timeline' },
 ];
 
 const NO_PROJECT_SECTIONS = new Map<string, string>();
@@ -58,8 +70,14 @@ function finishSubtasksMessage(parents: Task[], openCount: number): string {
  * task and the single-task delete confirm belong to the page, which owns
  * the task panel.
  */
-export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionId = null, emptyTitle = 'No tasks yet', emptyDescription, mineNote = false, onOpenTask, onDeleteTask }: {
+export function ProjectTaskViews({ projectId, active = true, defaults = compatibility, saved, linkedLayout, onOpenView, onSections, taskFilter, newTaskProjectSectionId = null, emptyTitle = 'No tasks yet', emptyDescription, mineNote = false, onOpenTask, onDeleteTask }: {
   projectId: string;
+  active?: boolean;
+  defaults?: WorkspaceDefaults;
+  saved?: SavedView;
+  linkedLayout?: ViewMode | null;
+  onOpenView?: (id: string | null) => void;
+  onSections?: () => void;
   /** Say so while only the viewer's own tasks show, with a way to everyone's (the project's Tasks tab). */
   mineNote?: boolean;
   /** Which of the project's tasks these views show; all of them when left out. */
@@ -79,15 +97,25 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
     getProject, getTasksByProject, getSubtasks, taskUnread, team, deleteTask, updateTask, reorderTasks, filters, setFilters, tasks,
   } = useApp();
   const project = getProject(projectId);
+  const [planning, setPlanning] = useState<ScheduleTarget | null>(null);
   const scoped = !!newTaskProjectSectionId;
 
-  const [viewMode, setViewMode] = useState<ViewMode>('board');
+  const visit = JSON.stringify([projectId, saved?.id, linkedLayout]);
+  const [choice, setChoice] = useState<{ visit: string; layout?: ViewMode; group?: WorkspaceDefaults['group'] }>({ visit });
+  if (choice.visit !== visit) setChoice({ visit });
+  const viewMode = choice.layout ?? linkedLayout ?? saved?.start.layout ?? defaults.layout;
+  const setViewMode = (layout: ViewMode) => setChoice({ ...choice, layout });
+  const group = scoped ? 'status' : choice.group ?? saved?.start.group ?? defaults.group;
+  const sectioned = viewMode === 'list' && group === 'section';
+  const [sectionPanel, setSectionPanel] = useState<string | null>(null);
+  const canManageSections = hasPermission(access, 'initiatives.manage');
   // A new task being drafted in the side panel, with a calendar day's date when it came from one.
-  const [newTask, setNewTask] = useState<{ dueDate?: string } | null>(null);
-  const [usingTemplate, setUsingTemplate] = useState<string | null>(null);
+  const [newTask, setNewTask] = useState<{ dueDate?: string; status?: Task['status'] } | null>(null);
   const [managingTemplates, setManagingTemplates] = useState(false);
   const undoTrash = useUndoTrash();
-  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(new Set());
+  const desktop = useMedia('(min-width: 1024px)');
+  const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
   const [showBulkMenu, setShowBulkMenu] = useState(false);
   const bulkMenuRef = useRef<HTMLDivElement>(null);
   // Clearing due dates wipes data with no undo, so it confirms first; it
@@ -127,8 +155,8 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
   // (lib/subtasks, parentsMatching).
   const initiativeIds = scoped ? [] : filters.initiativeIds ?? [];
   const search = filters.search.toLowerCase();
-  const filtering = filters.unread || filters.status.length > 0 || filters.priority.length > 0
-    || filters.assigneeIds.length > 0 || initiativeIds.length > 0 || filters.tags.length > 0 || !!search;
+  const reveal = revealTaskMatches({ ...filters, initiativeIds }, teamMemberId);
+  const filtering = reveal || filters.assigneeIds.length > 0;
   const passes = filtering ? (t: Task, parent: Task) => {
     if (filters.unread && !taskUnread(t)) return false;
     if (filters.status.length > 0 && !filters.status.includes(t.status)) return false;
@@ -146,14 +174,15 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
     if (search && !t.title.toLowerCase().includes(search) && !t.description.toLowerCase().includes(search)) return false;
     return true;
   } : null;
-  const matches = parentsMatching(everyProjectTask, passes);
+  const matches = projectRows(everyProjectTask, passes);
   const projectTasks = matches.parents;
 
   // Exactly the viewer's own tasks, as the Tasks tab opens for most people.
   const showingMine = mineNote && !!teamMemberId
     && filters.assigneeIds.length === 1 && filters.assigneeIds[0] === teamMemberId;
   const nothingMine = showingMine && !everyProjectTask.some((t) => t.assignee_ids.includes(teamMemberId!));
-  const showEveryone = () => setFilters({ ...filters, assigneeIds: [] });
+  const clearFilters = () => setFilters(defaultFilters);
+  const noMatches = allProjectTasks.length > 0 && filtering && projectTasks.length === 0;
 
   // Parents shown only through their subtasks: which ones matched and why,
   // for the card. "2 yours" while the only filter is the viewer's own work.
@@ -165,11 +194,53 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
     subtaskMatches.set(parentId, {
       ids,
       label: subtaskMatchLabel(ids.length, onlyMine),
-      anyOpen: ids.some(id => tasks.find(t => t.id === id)?.status !== 'done'),
+      anyOpen: !!matches.children.get(parentId)?.some(t => t.status !== 'done'),
     });
   }
 
-  if (!project) return null;
+  // Changing the set the user is looking at starts a fresh selection, even
+  // when returning to the previous search. Reconcile before showing any dialog.
+  const scope = JSON.stringify([visit, active, group, defaults.foldDone, projectId, newTaskProjectSectionId, teamMemberId, desktop, viewMode, filters]);
+  const initialRows = () => ({
+    scope, selected: new Set<string>(),
+    collapsed: new Set<string>(reveal ? [] : [
+      ...(!sectioned ? ['backlog'] : []),
+      ...(defaults.foldDone ? [sectioned ? 'completed' : 'done'] : []),
+    ]),
+  });
+  const [list, setList] = useState(initialRows);
+  const editable = (t: Task) => !matches.throughSubtasks.has(t.id) && canEditTask(access, t, teamMemberId);
+  const selectableTaskIds = active && desktop && viewMode === 'list'
+    ? selectionFor(matches, editable, t => sectioned
+      ? visibleInSection(t, projectSectionNames, list.collapsed)
+      : !list.collapsed.has(t.status))
+    : [];
+  const selectedTaskIds = new Set(selectableTaskIds.filter(id => list.selected.has(id)));
+  if (scope !== list.scope || (!busy && selectedTaskIds.size !== list.selected.size)) {
+    setList(scope !== list.scope ? initialRows() : { ...list, selected: selectedTaskIds });
+    setShowBulkMenu(false);
+    setConfirmClearDueDates(false);
+    setBulkMove(false);
+  }
+  const setSelectedTaskIds = (selected: Set<string>) => setList({ ...list, selected });
+  const toggleGroup = (key: string) => {
+    const collapsed = new Set(list.collapsed);
+    if (collapsed.has(key)) collapsed.delete(key);
+    else collapsed.add(key);
+    setList({ ...list, collapsed });
+  };
+
+  // Match what people can see when a project changes underneath a pending write.
+  const liveVisit = useRef(visit);
+  useLayoutEffect(() => {
+    liveVisit.current = active ? visit : '';
+    return () => { liveVisit.current = ''; };
+  }, [active, visit]);
+
+  const { begin, inline } = useInlineProjectTask(projectId, defaults.assignMe, canCreateTasks,
+    sectionList.data ? projectSectionNames : undefined, task => {
+      if (liveVisit.current === visit) onOpenTask(task.id);
+    });
 
   const handleViewTask = (task: Task) => onOpenTask(task.id);
 
@@ -209,42 +280,40 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
   // ahead at once (DESIGN.md Rule 6), then one question offers to finish
   // those subtasks too, as the task panel does.
   const askToFinishSubtasks = (taskIds: string[], newStatus: Task['status']) => {
-    if (newStatus !== 'done') return;
+    if (newStatus !== 'done' || liveVisit.current !== visit) return;
     const moving = taskIds
       .map(id => tasks.find(t => t.id === id))
       .filter((t): t is Task => !!t && t.status !== 'done');
-    const open = moving.flatMap(t => getSubtasks(t.id).filter(s => s.status !== 'done'));
-    if (open.length > 0) setFinishSubtasks({ parents: moving.filter(t => getSubtasks(t.id).some(s => s.status !== 'done')), subtaskIds: open.map(s => s.id) });
+    const open = moving.flatMap(t => getSubtasks(t.id).filter(s => s.status !== 'done' && canEditTask(access, s, teamMemberId, t)));
+    if (open.length > 0) setFinishSubtasks({ parents: moving.filter(t => open.some(s => s.parent_task_id === t.id)), subtaskIds: open.map(s => s.id) });
   };
 
-  const handleStatusChange = (taskId: string, newStatus: Task['status'], targetIndex?: number) => {
-    askToFinishSubtasks([taskId], newStatus);
-    updateTask(taskId, { status: newStatus });
+  const moveStatus = (taskId: string, newStatus: Task['status'], targetIndex?: number) => {
+    const target = columnTasks.find(t => t.id === taskId);
+    if (!target || !editable(target)) return;
+    void updateTask(taskId, { status: newStatus }).then(saved => {
+      if (saved) askToFinishSubtasks([taskId], newStatus);
+    });
 
     // If a drop position was specified, reorder within the target column
-    if (targetIndex !== undefined) {
+    if (canManageTasks && targetIndex !== undefined) {
       reorderColumn(taskId, newStatus, targetIndex);
     }
   };
 
   const handleReorder = (taskId: string, newIndex: number) => {
     const task = columnTasks.find(t => t.id === taskId);
-    if (!task) return;
+    if (!canManageTasks || !task) return;
     reorderColumn(taskId, task.status, newIndex);
   };
 
   const toggleTaskSelection = (taskId: string) => {
-    setSelectedTaskIds(prev => {
-      const next = new Set(prev);
-      if (next.has(taskId)) next.delete(taskId);
-      else next.add(taskId);
-      return next;
-    });
+    if (writing.current || !selectableTaskIds.includes(taskId)) return;
+    if (selectedTaskIds.has(taskId)) selectedTaskIds.delete(taskId);
+    else selectedTaskIds.add(taskId);
+    setSelectedTaskIds(selectedTaskIds);
   };
 
-  const selectableTaskIds = projectTasks
-    .filter(t => canEditTask(access, t, teamMemberId))
-    .map(t => t.id);
   const allSelectableSelected = selectableTaskIds.length > 0
     && selectableTaskIds.every(id => selectedTaskIds.has(id));
 
@@ -255,33 +324,40 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
   // Every write is awaited, so the toast reports what actually saved. Tasks
   // that failed stay selected, ready for a retry on just those.
   const runBulk = async (verb: 'Updated' | 'Deleted', write: (id: string) => Promise<boolean>) => {
-    const ids = [...selectedTaskIds];
+    if (writing.current || !selectedTaskIds.size) return [];
+    writing.current = true;
+    setBusy(true);
     setShowBulkMenu(false);
-    const results = await Promise.all(ids.map(write));
-    const failedIds = ids.filter((_, index) => !results[index]);
-    const saved = ids.length - failedIds.length;
+    const { saved: savedIds, failed: failedIds } = await saveSelected([...selectedTaskIds], write);
+    writing.current = false;
+    setBusy(false);
+    // Optimistic updates can temporarily hide a row. Retry only in the
+    // original selection, never a later visit with the same filters.
+    setList(current => current === list ? { ...list, selected: new Set(failedIds) } : current);
+    const saved = savedIds.length;
     const count = (n: number) => `${n} ${n === 1 ? 'task' : 'tasks'}`;
-    setSelectedTaskIds(new Set(failedIds));
-    if (failedIds.length === 0 && verb === 'Deleted') {
+    if (saved > 0 && verb === 'Deleted') {
       // Undo brings back every task this moved, parents before their subtasks.
-      const moved = restoreOrder(ids.map((id) => ({ id, parentId: tasks.find((t) => t.id === id)?.parent_task_id ?? null })));
-      undoTrash('tasks', moved.map((m) => m.id), { message: `Moved ${count(saved)} to Trash` });
+      const moved = restoreOrder(savedIds.map((id) => ({ id, parentId: tasks.find((t) => t.id === id)?.parent_task_id ?? null })));
+      const outcome = failedIds.length ? `. ${count(failedIds.length)} failed` : '';
+      undoTrash('tasks', moved.map((m) => m.id), { message: `Moved ${count(saved)} to Trash${outcome}` });
     } else if (failedIds.length === 0) {
       toast('success', `${verb} ${count(saved)}`);
     } else if (saved === 0) {
       toast('error', verb === 'Deleted' ? `Couldn't move ${count(failedIds.length)} to Trash` : `Couldn't update ${count(failedIds.length)}`);
     } else {
       const done = verb === 'Deleted' ? `Moved ${count(saved)} to Trash` : `${verb} ${count(saved)}`;
-      toast('error', `${done}. ${count(failedIds.length)} failed and ${failedIds.length === 1 ? 'is' : 'are'} still selected.`);
+      toast('error', `${done}. ${count(failedIds.length)} failed.`);
     }
+    return savedIds;
   };
 
   // Acts at once with Undo (DESIGN.md Rule 6): no confirm before Trash.
   const bulkTrash = () => runBulk('Deleted', id => deleteTask(id, { silent: true }));
 
-  const bulkUpdateStatus = (status: Task['status']) => {
-    askToFinishSubtasks([...selectedTaskIds], status);
-    return runBulk('Updated', id => updateTask(id, { status }, { silent: true }));
+  const changeSelectedStatus = async (status: Task['status']) => {
+    const saved = await runBulk('Updated', id => updateTask(id, { status }, { silent: true }));
+    askToFinishSubtasks(saved, status);
   };
 
   const bulkUpdatePriority = (priority: Task['priority']) =>
@@ -304,6 +380,17 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
     ? tasks.filter(t => selectedTaskIds.has(t.id) && !t.parent_task_id).map(t => ({ id: t.id, title: t.title, project_id: t.project_id }))
     : [];
 
+  const readiness = useReadinessWarning(scope, tasks, id => id
+    ? columnTasks.filter(task => task.id === id && editable(task))
+    : tasks.filter(task => selectedTaskIds.has(task.id)), move => {
+      if (move.id) moveStatus(move.id, move.status, move.position);
+      else void changeSelectedStatus(move.status);
+    });
+  if (!project) return null;
+
+  const handleStatusChange = (id: string, status: Task['status'], position?: number) => readiness.ask({ id, status, position });
+  const bulkUpdateStatus = (status: Task['status']) => readiness.ask({ status });
+
   const clearSelection = () => {
     setSelectedTaskIds(new Set());
     setShowBulkMenu(false);
@@ -313,44 +400,32 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
 
   return (
     <ProjectSectionNamesProvider names={projectSectionNames}>
-      {/* Tasks toolbar: the shared tab toolbar, search first */}
+      {/* Layout and scope stay visible. Infrequent controls live in View options. */}
       <TabToolbar
+        layoutFirst
         search={{
           value: filters.search,
           onChange: v => setFilters({ ...filters, search: v }),
           placeholder: 'Search tasks',
         }}
-        filters={allProjectTasks.length > 0 && (
+        filters={(
           <SubNav
             label="Task view"
             active={viewMode}
             onChange={setViewMode}
-            // Words, not bare icons: they fit beside the template button on a phone.
             items={viewModes.map(mode => ({ key: mode.id, label: mode.label }))}
           />
         )}
         extra={<>
-          {showingMine && !nothingMine && (
-            <Button variant="ghost" size="sm" className="ml-auto shrink-0 !px-1 sm:hidden"
-              aria-label="My tasks, showing only yours. Show everyone" onClick={showEveryone}>
-              My tasks <X size={14} aria-hidden="true" />
-            </Button>
-          )}
-          {/* Selection is a desktop-only gesture: the mobile cards have no
-              checkboxes, so offering Select all there would select rows the
-              user cannot see or unpick individually. */}
-          {selectableTaskIds.length > 0 && viewMode === 'list' && (
-            <button
-              onClick={selectAllTasks}
-              className="hidden lg:inline text-xs text-brand-300 hover:text-brand-300 transition-colors"
-            >
-              {allSelectableSelected ? 'Deselect all' : 'Select all'}
-            </button>
-          )}
+          <ProjectTaskScope member={teamMemberId} ids={filters.assigneeIds}
+            onChange={assigneeIds => setFilters({ ...filters, assigneeIds })} />
           {/* Bulk Actions (desktop-only, like the selection that feeds it) */}
           {selectedTaskIds.size > 0 && (
             <div ref={bulkMenuRef} className="relative hidden lg:block">
               <button
+                disabled={busy}
+                aria-expanded={showBulkMenu}
+                aria-haspopup="menu"
                 onClick={() => setShowBulkMenu(!showBulkMenu)}
                 className="h-9 flex items-center gap-2 px-3 text-sm bg-brand-500/15 text-brand-300 border border-brand-500/30 rounded-lg hover:bg-brand-500/15 transition-colors"
               >
@@ -360,7 +435,10 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
               <Popover
                 anchorRef={bulkMenuRef}
                 open={showBulkMenu}
-                onClose={() => setShowBulkMenu(false)}
+                onClose={() => {
+                  setShowBulkMenu(false);
+                  bulkMenuRef.current?.querySelector('button')?.focus({ preventScroll: true });
+                }}
                 align="start"
                 width={248}
                 className="bg-surface-raised rounded-lg shadow-xl border border-white/[0.08] py-1 max-h-[70vh] overflow-y-auto"
@@ -370,6 +448,7 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
                 <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/[0.06] mb-1">
                   <span className="text-xs font-medium text-zinc-300">{selectedTaskIds.size} selected</span>
                   <button
+                    autoFocus
                     onClick={clearSelection}
                     className="text-xs text-brand-300 hover:text-brand-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 rounded"
                   >
@@ -451,41 +530,54 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
           )}
         </>}
         actions={<>
-          {allProjectTasks.length > 0 && (
+          {onOpenView && onSections && (
+            <ProjectViewOptions projectId={projectId} layout={viewMode} group={group}
+              onGroup={next => setChoice({ ...choice, layout: 'list', group: next })}
+              onOpenView={id => {
+                setChoice({ visit });
+                // Reopening the same link does not change the URL or rerun the page's scope effect.
+                if (saved && saved.id === id) setFilters({ ...defaultFilters, ...saved.filters,
+                  assigneeIds: saved.start.scope === 'mine' && teamMemberId ? [teamMemberId] : saved.filters.assigneeIds });
+                onOpenView(id);
+              }}
+              onTemplates={canCreateTasks && !scoped ? () => setManagingTemplates(true) : undefined}
+              onSections={onSections} onAddSection={() => setSectionPanel('new')} />
+          )}
+          {(allProjectTasks.length > 0 || filtering) && (
             <TaskFilterControl tasks={everyProjectTask} sections={scoped ? undefined : sections} />
           )}
         </>}
         primary={canCreateTasks && (
-          <>
-            {/* Tasks from a template land in no section, so a section's board offers only Add task. */}
-            {!scoped && (
-              <TemplatePicker
-                projectId={projectId}
-                onPick={(template) => setUsingTemplate(template.id)}
-                onManage={() => setManagingTemplates(true)}
-                trigger={({ open, toggle }) => (
-                  <ToolbarButton variant="secondary" icon={<LayoutTemplate />} label="From a template"
-                    onClick={toggle} aria-expanded={open} aria-haspopup="listbox" />
-                )}
-              />
-            )}
-            <ToolbarButton icon={<Plus />} label="Add task" onClick={() => setNewTask({})} />
-          </>
+          <ToolbarButton icon={<Plus />} label="Add task" onClick={() => setNewTask({})} />
         )}
       />
 
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
+        {saved && (
+          <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-400">
+            <span className="truncate">{saved.name}</span>
+            <Button size="sm" className="shrink-0" variant="ghost" onClick={() => onOpenView?.(null)}>Reset view</Button>
+          </div>
+        )}
+        {!noMatches && <TaskFilterSummary filters={{ ...filters, initiativeIds }} member={teamMemberId}
+          team={team} sections={projectSectionNames} onClear={clearFilters} />}
+      </div>
       <UnreadNotice tasks={allProjectTasks} />
-
-      {showingMine && !nothingMine && (
-        <p className="mb-3 hidden flex-wrap items-center gap-x-1 text-xs sm:flex text-zinc-400">
-          <span>Showing your tasks</span>
-          <span aria-hidden="true">·</span>
-          <Button variant="ghost" size="sm" className="!px-1.5 !py-0.5" onClick={showEveryone}>Show everyone</Button>
-        </p>
+      {sectionPanel && canManageSections && (sectionPanel === 'new' || projectSectionNames.has(sectionPanel)) && (
+        <ProjectSectionPanel projectId={projectId}
+          section={sections.find(s => s.id === sectionPanel)}
+          onClose={() => setSectionPanel(null)}
+          onSaved={() => {
+            if (sectionPanel === 'new') setChoice({ visit, layout: 'list', group: 'section' });
+          }} />
       )}
-
       {/* Task Views */}
-      {allProjectTasks.length === 0 ? (
+      {sectioned && sectionList.loading ? (
+        <Skeleton label="Loading sections" className="space-y-3"><Bone className="h-9 w-full" /><Bone className="h-12 w-full" /></Skeleton>
+      ) : sectioned && sectionList.failed ? (
+        <EmptyCard icon={<LayoutGrid />} title="Couldn’t load sections" description="Retry or switch to Board to see tasks."
+          action={<Button size="sm" variant="secondary" onClick={sectionList.reload}>Retry</Button>} />
+      ) : !sectioned && viewMode !== 'calendar' && allProjectTasks.length === 0 ? (
         <EmptyCard
           icon={<LayoutGrid />}
           title={emptyTitle}
@@ -493,45 +585,69 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
             ? emptyDescription?.canCreate ?? 'Use Add task to create the first one.'
             : emptyDescription?.cannot ?? 'Tasks for this project will list here.'}
         />
-      ) : nothingMine ? (
+      ) : noMatches && nothingMine && !reveal ? (
         <EmptyState
           framed
           icon={<UserRound />}
           title="Nothing assigned to you here"
           description="Tasks assigned to you in this project show here."
-          action={<Button variant="secondary" size="sm" onClick={showEveryone}>Show everyone</Button>}
+          action={<Button variant="secondary" size="sm" onClick={clearFilters}>Show everyone</Button>}
         />
-      ) : projectTasks.length === 0 ? (
-        <div className="glass-card rounded-xl"><NoMatches>No tasks match.</NoMatches></div>
+      ) : noMatches ? (
+        <EmptyState framed variant="filtered" title="No matching tasks" onClearFilters={clearFilters} />
       ) : (
         <>
           {viewMode === 'board' && (
             <BoardView
+              onAddTask={canCreateTasks ? status => setNewTask({ status }) : undefined}
+              editable={editable}
+              foldDone={defaults.foldDone} showTags={defaults.showTags} showSection={defaults.showSection}
+              revealMatches={reveal}
               tasks={projectTasks}
               onViewTask={handleViewTask}
               onDeleteTask={onDeleteTask}
               onStatusChange={handleStatusChange}
-              onReorder={handleReorder}
+              onReorder={canManageTasks ? handleReorder : undefined}
               subtaskMatches={subtaskMatches}
             />
           )}
 
           {viewMode === 'list' && (
             <ListView
+              editable={editable}
+              projectId={projectId}
+              sections={sectioned ? projectSectionNames : undefined}
+              finishedSections={new Set(sections.filter(s => s.status === 'done').map(s => s.id))}
+              priorityColumn={defaults.priority} updatedColumn={defaults.updated}
+              onEditSection={canManageSections ? setSectionPanel : undefined}
+              inline={inline}
+              onAdd={canCreateTasks ? begin : undefined}
+              onMoveSection={canManageTasks ? (task, id) => { void updateTask(task.id, { initiative_id: id }); } : undefined}
               tasks={projectTasks}
               onViewTask={handleViewTask}
               onDeleteTask={onDeleteTask}
               selectedIds={selectedTaskIds}
-              onToggleSelect={toggleTaskSelection}
+              selectVisible={selectableTaskIds.length ? { all: allSelectableSelected, toggle: selectAllTasks, busy } : undefined}
+              onToggleSelect={busy ? undefined : toggleTaskSelection}
+              collapsed={list.collapsed}
+              toggleGroup={toggleGroup}
+              matchingChildren={filtering && allProjectTasks.length ? matches.children : undefined}
               onStatusChange={handleStatusChange}
-              onReorder={handleReorder}
+              onReorder={canManageTasks ? handleReorder : undefined}
               subtaskMatches={subtaskMatches}
             />
           )}
 
+          {viewMode === 'timeline' && project && (
+            <ProjectTimeline project={project} tasks={calendarRows(matches.calendar, reveal)} onOpen={handleViewTask}
+              onPlan={(task, dates) => setPlanning({ task, dates })} />
+          )}
+
           {viewMode === 'calendar' && (
             <CalendarView
-              tasks={projectTasks}
+              tasks={calendarRows(matches.calendar, reveal)}
+              filtering={reveal}
+              parents={new Map(projectTasks.map(t => [t.id, t.title]))}
               onViewTask={handleViewTask}
               onAddTask={canCreateTasks ? (date) => setNewTask({ dueDate: date }) : undefined}
             />
@@ -539,11 +655,17 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
         </>
       )}
 
+      {planning && canManageTasks && planning.task.project_id === projectId && (
+        <ScheduleChangePanel target={planning} close={() => setPlanning(null)} />
+      )}
+
       {/* A new task, drafted in the side panel; once made, its own panel takes over. */}
-      {newTask && (
+      {newTask && canCreateTasks && (
         <NewTaskPanel
           projectId={projectId}
           initialDueDate={newTask.dueDate}
+          initialStatus={newTask.status}
+          assignMe={defaults.assignMe}
           initialProjectSectionId={newTaskProjectSectionId}
           onClose={() => setNewTask(null)}
           onCreated={(task) => {
@@ -553,25 +675,25 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
         />
       )}
 
-      {/* Tasks from a template, previewed and filled in the same side panel. */}
-      {usingTemplate && (
-        <UseTemplatePanel
-          templateId={usingTemplate}
-          projectId={projectId}
-          onClose={() => setUsingTemplate(null)}
-        />
-      )}
-      {/* The project's own templates, from "Manage templates" at the picker's foot. */}
-      {managingTemplates && <ProjectTemplatesPanel projectId={projectId} onClose={() => setManagingTemplates(false)} />}
+      {/* Add task offers templates. View options also opens their project library. */}
+      {managingTemplates && canCreateTasks && <ProjectTemplatesPanel projectId={projectId} onClose={() => setManagingTemplates(false)} />}
 
 
+      {readiness.dialog}
       {/* Finishing a parent leaves its subtasks as they are; this offers to
           finish them too. Cancel keeps the move and the subtasks open. */}
       <ConfirmDialog
         isOpen={!!finishSubtasks}
         onClose={() => setFinishSubtasks(null)}
         onConfirm={() => {
-          finishSubtasks?.subtaskIds.forEach(id => updateTask(id, { status: 'done' }));
+          if (finishSubtasks) {
+            const ids = new Set(finishSubtasks.subtaskIds);
+            const actionable = tasks.filter(t => ids.has(t.id) && t.status !== 'done'
+              && tasks.some(p => p.id === t.parent_task_id && p.status === 'done'
+                && finishSubtasks.parents.some(saved => saved.id === p.id)
+                && canEditTask(access, t, teamMemberId, p)));
+            void saveSelected(actionable.map(t => t.id), id => updateTask(id, { status: 'done' }));
+          }
           setFinishSubtasks(null);
         }}
         title={finishSubtasks && finishSubtasks.parents.length > 1 ? 'Finish their subtasks too?' : 'Finish its subtasks too?'}
@@ -590,7 +712,7 @@ export function ProjectTaskViews({ projectId, taskFilter, newTaskProjectSectionI
           bulkSetDueDate(null);
         }}
         title="Clear due dates?"
-        message={`This will remove the due date from ${selectedTaskIds.size} selected ${selectedTaskIds.size === 1 ? 'task' : 'tasks'}.`}
+        message={`Remove due dates from ${selectedTaskIds.size} selected? ${projectTasks.filter(t => selectedTaskIds.has(t.id)).map(t => t.title).join(', ')}`}
         confirmLabel="Clear due dates"
         variant="default"
       />

@@ -1,7 +1,7 @@
 'use client';
 
 import { workspaceApi } from '@/lib/agent-workspace';
-import { peekRead, setReadData } from '@/lib/query-cache';
+import { invalidateTables, peekRead, setReadData } from '@/lib/query-cache';
 import { myAssistantRead } from '@/lib/reads';
 import type { MyAssistantView, UpdateMyAssistant } from '@/lib/assistant';
 
@@ -17,6 +17,7 @@ export async function saveMyAssistant(isDemo: boolean, patch: UpdateMyAssistant,
   try {
     const view = await workspaceApi<MyAssistantView>('/api/workspace/assistant', { method: 'PATCH', body: patch });
     setReadData(read, () => view);
+    if (patch.switches || patch.paused !== undefined) invalidateTables(['assistant_preferences']);
     return view;
   } catch (error) {
     if (before) setReadData(read, () => before);

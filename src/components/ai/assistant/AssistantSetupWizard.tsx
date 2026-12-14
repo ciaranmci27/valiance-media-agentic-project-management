@@ -22,6 +22,8 @@ import { ASSISTANT_SWITCHES, SWITCH_WORDS, type AssistantSwitch, type MyAssistan
 import {
   ASSISTANT_VS_COMPANY, EMPTY_SETUP, applySetupChange, assistantExamples, type SetupChange, type SetupProgress, type SetupStep,
 } from '@/lib/assistant-setup';
+import { InboxSorting } from './InboxSorting';
+import { sortingFor } from './inbox-status';
 import { askWithText } from './assistant-setup-client';
 
 type Assistant = NonNullable<MyAssistantView['assistant']>;
@@ -46,14 +48,19 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
   const { access, teamMemberId } = useAuth();
   const isOwner = access?.role === 'owner';
   const steps = progress.steps;
-  const [index, setIndex] = useState(() => Math.max(0, steps.findIndex((step) => step.key === progress.next)));
+  const [index, setIndex] = useState(() => {
+    // Inbox recovery links open the switches without completing any earlier step.
+    const hash = typeof window === 'undefined' ? '' : window.location.hash;
+    const initial = hash === '#sort-inbox' || hash === '#draft-replies' ? 'may_do' : progress.next;
+    return Math.max(0, steps.findIndex((step) => step.key === initial));
+  });
   const [reached, setReached] = useState(index);
   const [name, setName] = useState(assistant.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const current = steps[Math.min(index, steps.length - 1)];
   const switches = assistant.preferences.switches;
-  const examples = useMemo(() => assistantExamples(switches), [switches]);
+  const examples = useMemo(() => assistantExamples({ ...switches, sort_inbox: sortingFor(assistant).ready }), [assistant, switches]);
   const personal = view.connections.filter((connection) => connection.enabled);
   const AiIcon = ICONS.ai;
 
@@ -84,13 +91,16 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
   };
 
   const flip = async (key: AssistantSwitch, value: boolean) => {
-    if (isDemo) return;
+    if (isDemo || busy) return;
+    setBusy(true);
     try {
       await saveMyAssistant(false, { switches: { [key]: value } }, (before) => (before.assistant
         ? { ...before, assistant: { ...before.assistant, preferences: { ...before.assistant.preferences, switches: { ...before.assistant.preferences.switches, [key]: value } } } }
         : before));
     } catch (failure) {
       toast('error', failure instanceof Error ? failure.message : 'Could not save. Try again.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -105,6 +115,9 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
       afterTitle={<Pill tone="info">Setup {progress.handled} of {progress.total}</Pill>}
     >
       <div className="space-y-6">
+        {current.key !== 'may_do' && (
+          <InboxSorting assistant={assistant} isDemo={isDemo} busy={busy} onSaving={setBusy} className="hidden target:block" />
+        )}
         <Stepper steps={steps} current={index} reached={reached} onJump={go} label={`Setting up ${assistant.name}`} />
 
         {current.key === 'meet' && (
@@ -127,15 +140,19 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
             description="Pick what it does for you. Each switch saves at once, and you can change them any time in its settings.">
             <ul className="max-w-2xl divide-y divide-white/[0.06]">
               {ASSISTANT_SWITCHES.map((key) => {
-                const noInbox = key === 'sort_inbox' && !assistant.has_personal_inbox;
+                if (key === 'sort_inbox') return (
+                  <li key={key} className="pb-3">
+                    <InboxSorting assistant={assistant} isDemo={isDemo} busy={busy} onSaving={setBusy} />
+                  </li>
+                );
                 return (
-                  <li key={key} className="py-3 first:pt-0">
+                  <li key={key} id={key === 'draft_replies' ? 'draft-replies' : undefined} className="scroll-mt-24 py-3 first:pt-0">
                     <Toggle
                       checked={switches[key]}
                       onChange={(value) => void flip(key, value)}
-                      disabled={isDemo || noInbox}
+                      disabled={isDemo || busy}
                       label={SWITCH_WORDS[key].label}
-                      description={noInbox ? `${SWITCH_WORDS[key].help} Connect your inbox to turn this on: one step back, or later in Settings > Email.` : SWITCH_WORDS[key].help}
+                      description={SWITCH_WORDS[key].help}
                     />
                   </li>
                 );
@@ -151,7 +168,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
               <>
                 <p className="flex items-center gap-2 text-sm text-zinc-200">
                   <Inbox size={16} className="text-emerald-400" aria-hidden="true" />
-                  Your inbox is connected.
+                  Your inbox is connected. {switches.sort_inbox ? 'Check sorting in the next step.' : 'Sorting is off. You can turn it on in the next step.'}
                 </p>
                 <StepFooter onBack={back} onNext={() => void finishStep('inbox', 'done')} busy={busy} error={error} />
               </>

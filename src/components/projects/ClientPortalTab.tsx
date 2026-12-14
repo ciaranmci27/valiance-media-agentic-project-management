@@ -1,5 +1,6 @@
 'use client';
 
+import { portalActions } from './portal-actions';
 import { useState } from 'react';
 import { ExternalLink, Globe, Plus } from 'lucide-react';
 import { useApp } from '@/lib/store';
@@ -35,14 +36,19 @@ interface ClientPortalTabProps {
  * any failed PIN attempts beside the sessions. While
  * the portal is off the tab is one explanation and the switch to turn it on.
  */
-export function ClientPortalTab({ projectId, view, onViewChange }: ClientPortalTabProps) {
+export function ClientPortalTab(props: ClientPortalTabProps) {
+  return <ProjectPortal key={props.projectId} {...props} />;
+}
+
+function ProjectPortal({ projectId, view, onViewChange }: ClientPortalTabProps) {
   const { getPortalSettings, getPortalUpdates, getProject, upsertPortalSettings } = useApp();
   const { access } = useAuth();
+  const { publish } = portalActions(access);
   const brand = useBrand();
   const settings = getPortalSettings(projectId);
   const project = getProject(projectId);
   const updates = getPortalUpdates(projectId);
-  const [addingUpdate, setAddingUpdate] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const filters = usePortalAnalyticsFilters();
   const active: PortalView = VIEWS.find((v) => v.key === view)?.key ?? 'portal';
@@ -53,19 +59,19 @@ export function ClientPortalTab({ projectId, view, onViewChange }: ClientPortalT
       <EmptyCard
         icon={<Globe />}
         title="The client portal is off"
-        description={`Turn it on to give this client a private page with the project's ${[
+        description={publish ? `Turn it on to give this client a private page with the project's ${[
           'progress', 'updates',
           ...(isModuleEnabled(access, 'billing') ? ['invoices'] : []),
           ...(isModuleEnabled(access, 'time') ? ['hours'] : []),
-        ].join(', ')} and files.`}
-        action={
+        ].join(', ')} and files.` : 'A team member with portal management access can turn it on.'}
+        action={publish && (
           <Button
             icon={<Globe size={16} aria-hidden="true" />}
             onClick={() => upsertPortalSettings(projectId, portalEnablePatch(project?.color, !!settings?.welcome_message, brand.colors.brand[500]))}
           >
             Turn on client portal
           </Button>
-        }
+        )}
       />
     );
   }
@@ -85,6 +91,15 @@ export function ClientPortalTab({ projectId, view, onViewChange }: ClientPortalT
     />
   );
 
+  const content = (
+    <>
+      {updatesOn && (
+        <PortalUpdatesPanel projectId={projectId} draft={publish ? draft : null} onDraftChange={setDraft} query={query} />
+      )}
+      <PortalSectionsCard projectId={projectId} />
+    </>
+  );
+
   return (
     <>
       <TabToolbar
@@ -99,19 +114,18 @@ export function ClientPortalTab({ projectId, view, onViewChange }: ClientPortalT
           />
         )}
         actions={openPortal}
-        primary={active === 'portal' && updatesOn && (
-          <ToolbarButton icon={<Plus />} label="Add update" onClick={() => setAddingUpdate(true)} />
+        primary={publish && !draft && active === 'portal' && updatesOn && (
+          <ToolbarButton icon={<Plus />} label="Add update" onClick={() => setDraft('new')} />
         )}
       />
 
       {kept.has('portal') && (
         <div hidden={active !== 'portal'}>
-          <RailLayout rail={<PortalSettingsPanel key={projectId} projectId={projectId} />}>
-            {updatesOn && (
-              <PortalUpdatesPanel projectId={projectId} isAdding={addingUpdate} onAddingChange={setAddingUpdate} query={query} />
-            )}
-            <PortalSectionsCard projectId={projectId} />
-          </RailLayout>
+          {publish ? (
+            <RailLayout rail={<PortalSettingsPanel projectId={projectId} />}>{content}</RailLayout>
+          ) : (
+            <div className="space-y-6">{content}</div>
+          )}
         </div>
       )}
 

@@ -13,6 +13,7 @@ import { AddressRow, addressLayout } from '@/components/settings/email/AddressRo
 import { AddressReview } from '@/components/settings/email/AddressReview';
 import { YourDomains } from '@/components/settings/email/YourDomains';
 import { EMAIL_PATTERN, NONE, domainOfAddress, errorMessage, focusAfterPaint, nextHop } from '@/components/settings/email/your-addresses';
+import { configuredRelay, forwardingAddress } from '@/lib/communications/email/relay';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -269,7 +270,7 @@ export function YourAddressesSection() {
   const saveProject = async (row: YourAddress, projectId: string | null) => {
     const updated = await patchRow(row, { project_id: projectId }, (saved) => {
       if (!saved.project_id) return `Mail to ${saved.address} is no longer filed on a project`;
-      const fresh = saved.routing_address && saved.routing_address !== row.routing_address;
+      const fresh = forwardingAddress(saved.routing_address) && saved.routing_address !== row.routing_address;
       return fresh
         ? `Mail to ${saved.address} goes to ${projectName(saved.project_id)}. Point its forwarder at ${saved.routing_address}.`
         : `Mail to ${saved.address} now goes to ${projectName(saved.project_id)}`;
@@ -508,7 +509,7 @@ export function YourAddressesSection() {
     if (target.kind === 'remove') {
       const domain = domainOfAddress(row.address);
       const domainIsYours = data?.domains.some((d) => d.domain === domain) ?? false;
-      if (row.routing_address) {
+      if (forwardingAddress(row.routing_address)) {
         return {
           title: `Remove ${row.address}?`,
           message: `Mail forwarded to ${row.routing_address} will be dropped once it is gone, so point its forwarder somewhere else first. Mail already filed keeps its project. To pause it instead, turn it off.`,
@@ -530,7 +531,7 @@ export function YourAddressesSection() {
       const current = inboxById.get(row.inbox_id);
       return {
         title: `Deliver to ${inbox?.name ?? 'another inbox'}?`,
-        message: `Point the forwarder for ${row.address} at ${inbox?.routing_address ?? 'its relay address'} at your mail host. Until you do, its mail keeps reaching ${current?.name ?? 'the inbox it reaches now'}.`,
+        message: `Point the forwarder for ${row.address} at ${forwardingAddress(inbox?.routing_address) ?? 'its relay address after setup'} at your mail host. Until you do, its mail keeps reaching ${current?.name ?? 'the inbox it reaches now'}.`,
         label: 'Change inbox',
         danger: false,
       };
@@ -743,6 +744,7 @@ export function YourAddressesSection() {
                   showInbox={showInbox}
                   busy={!!pending[row.id]}
                   relaySince={relaySince[row.id] ?? null}
+                  relayConfigured={!!configuredRelay(data?.relay_domain ?? '')}
                   projectOptions={projectOptions}
                   ownerOptions={ownerOptionsFor(row.owner_member_id)}
                   inboxOptions={inboxOptions}

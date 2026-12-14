@@ -1,9 +1,11 @@
 'use client';
 
+import { ProjectDelivery, ProjectRisks } from './ProjectDelivery';
+import { projectProgress } from '@/lib/project-metrics';
 import { useMemo, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
-  Bell, CircleDot, Clock, Copy, Eye, Globe, Info, Mail, Receipt, Users,
+  Bell, CircleDot, Clock, Copy, Globe, Info, Mail, Receipt, Users,
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
@@ -113,7 +115,6 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
     .filter(r => r.project_id === projectId && r.task_id === null && r.status === 'open'
       && ['upcoming', 'no_date'].includes(reminderGroup(r)))
     .sort(compareReminders);
-  const inReview = tasks.filter(t => t.status === 'in_review');
 
   const invoices = can.invoices ? getInvoicesByProject(projectId) : [];
   const taxRate = project?.tax_rate;
@@ -136,11 +137,10 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
   const emails = emailsRead.data;
   const emailThreads = emails?.threads ?? [];
   const emailsLoading = emailsRead.loading;
-  const needsYouCount = dueReminders.length + inReview.length + (emails?.total ?? 0) + unpaid.length;
+  const needsYouCount = dueReminders.length + (emails?.total ?? 0) + unpaid.length;
 
   // ── Details ──
-  const doneCount = tasks.filter(t => t.status === 'done').length;
-  const progressPercent = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : 0;
+  const { done: doneCount, total, pct: progressPercent } = projectProgress(tasks);
 
   // ── In progress ──
   const inProgress = tasks
@@ -203,15 +203,16 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
       <div className="lg:col-span-2 space-y-6 min-w-0">
+        <ProjectRisks key={projectId} projectId={projectId} today={today} onOpenTask={onOpenTask} />
         <RailCard
           icon={<Bell size={16} className="text-zinc-400" aria-hidden="true" />}
-          title="Needs you"
+          title="Follow-ups"
           action={needsYouCount > 0 ? (
             <span className="text-xs tabular-nums text-zinc-400">{needsYouCount}</span>
           ) : undefined}
         >
           {needsYouCount === 0 && emailsLoading ? (
-            <Skeleton label="Loading what needs you" className="space-y-3">
+            <Skeleton label="Loading follow-ups" className="space-y-3">
               <Bone className="h-2.5 w-24" />
               {[0, 1].map(i => (
                 <div key={i} className="flex items-center gap-3">
@@ -223,7 +224,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
           ) : needsYouCount === 0 ? (
             // With reminders listed under Later, "nothing is waiting" would contradict them.
             <p className="text-sm text-zinc-500">
-              {laterReminders.length > 0 ? 'Nothing due now.' : 'Nothing is waiting on you here.'}
+              {laterReminders.length > 0 ? 'Nothing due now.' : 'No follow-ups due.'}
             </p>
           ) : (
             <div className="space-y-4">
@@ -258,17 +259,6 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                       </CardLink>
                     </div>
                   )}
-                </div>
-              )}
-
-              {inReview.length > 0 && (
-                <div>
-                  <GroupLabel>Waiting for review</GroupLabel>
-                  {inReview.map(task => (
-                    <button key={task.id} type="button" onClick={() => onOpenTask(task.id)} className={ROW_CLASS}>
-                      <RowBody icon={<Eye size={15} />} title={task.title} end={<PriorityBadge priority={task.priority} tooltip={false} />} />
-                    </button>
-                  ))}
                 </div>
               )}
 
@@ -316,7 +306,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
         <RailCard
           icon={<CircleDot size={16} className="text-zinc-400" aria-hidden="true" />}
           title="In progress"
-          action={<CardLink onClick={() => onOpenTab('tasks')}>Board</CardLink>}
+          action={<CardLink onClick={() => onOpenTab('tasks')}>Tasks</CardLink>}
         >
           {inProgress.length === 0 ? (
             <p className="text-sm text-zinc-500">Nothing is in progress right now.</p>
@@ -367,6 +357,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
       </div>
 
       <div className="space-y-6 min-w-0">
+        {project && <ProjectDelivery key={projectId} project={project} canEdit={can.manageProject} />}
         <RailCard
           icon={<Info size={16} className="text-zinc-400" aria-hidden="true" />}
           title="Details"
@@ -399,6 +390,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                         ariaLabel={field === 'start_date' ? 'Start date' : 'Due date'}
                         size="sm"
                         clearable
+                        maxDate={field === 'start_date' ? project?.due_date || undefined : undefined}
                         minDate={field === 'due_date' ? project?.start_date || undefined : undefined}
                         inputClassName={INLINE_DATE_CLASS}
                       />
@@ -410,7 +402,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                   </dd>
                 </div>
               ))}
-              {tasks.length > 0 && (
+              {total > 0 && (
                 <>
                   <dt className="text-xs text-zinc-500">Progress</dt>
                   <dd className="flex items-center gap-2 min-w-0">
@@ -427,7 +419,7 @@ export function ProjectOverview({ projectId, onOpenTask, onOpenTab, onOpenContac
                         style={{ width: `${progressPercent}%`, backgroundColor: project?.color || '#A1A1AA' }}
                       />
                     </span>
-                    <span className="text-xs text-zinc-400 tabular-nums">{doneCount}/{tasks.length} done</span>
+                    <span className="text-xs text-zinc-400 tabular-nums">{doneCount}/{total} done</span>
                   </dd>
                 </>
               )}

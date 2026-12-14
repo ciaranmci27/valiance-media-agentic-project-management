@@ -13,6 +13,7 @@ import {
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { useAuth } from '@/lib/auth-context';
+import { portalActions } from './portal-actions';
 import { isModuleEnabled } from '@/lib/access-control';
 import { moneyAffix } from '@/lib/format';
 import { useRegion } from '@/lib/region/context';
@@ -49,12 +50,13 @@ export function SendClientEmailButtons({ projectId, onSent }: { projectId: strin
   // so they go with both modules (the server refuses them too); without
   // Client invoicing a summary has no balance to share.
   const actions = SEND_ACTIONS
-    .filter(() => isModuleEnabled(access, 'portal') && isModuleEnabled(access, 'contacts'))
     .map((action) => action.type === 'project_summary' && !isModuleEnabled(access, 'billing')
       ? { ...action, hint: 'Share a status update' }
       : action);
   const hasPrimaryEmail = !!getPrimaryClient(projectId)?.contact?.email;
   const [manualType, setManualType] = useState<ClientCommType | null>(null);
+
+  if (!portalActions(access).send) return null;
 
   // Kept clickable without a primary email so the reason is said, not hidden.
   const open = (type: ClientCommType) => {

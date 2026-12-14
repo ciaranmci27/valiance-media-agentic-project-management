@@ -361,25 +361,39 @@ async function main() {
     await s.q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [task, s.nina]);
     await s.q(`INSERT INTO pm.tasks (project_id, title, status, priority, due_date, parent_task_id, sort_order) VALUES
       ($1, 'Pull numbers', 'done', 'medium', '2026-12-06', $2, 0), ($1, 'Write it up', 'todo', 'medium', NULL, $2, 1)`, [s.projectId, task]);
+    await s.q("UPDATE pm.tasks SET start_date='2026-12-03', milestone=true, fixed_date=true, buffer_days=2, delay_note='Printer delayed' WHERE id=$1", [task]);
+    await s.q("UPDATE pm.tasks SET start_date='2026-12-05', buffer_days=1, milestone=true, delay_note='Waiting' WHERE parent_task_id=$1", [task]);
     const set = await api.setTaskRepeat(service, owner, task, { recurrence: { freq: 'weekly', interval: 1, weekdays: [1] }, mode: 'schedule' }, at('2026-12-01T15:00:00Z'));
     check('repeat: the next copy is due a week later, made when this one falls due', set.repeat.next_on === '2026-12-14' && set.repeat.next_run_at === '2026-12-07T05:00:00.000Z'
       && set.due_date_set === false && set.repeat.recurrence_label === 'Every Monday', set);
     await api.runDueSchedules(service, at('2026-12-07T05:10:00Z'));
     const copy = await one<Loose>(`SELECT t.id, t.title, t.description, t.status, t.priority, t.tags, t.due_date::text, t.initiative_id,
+      t.start_date::text, t.milestone, t.buffer_days, t.fixed_date, t.delay_note, t.delayed_since, t.baseline_start::text, t.baseline_due,
       array(SELECT member_id::text FROM pm.task_assignees WHERE task_id = t.id) AS assignees
       FROM pm.tasks t WHERE t.project_id = $1 AND t.title = 'Weekly report' AND t.id <> $2 AND t.parent_task_id IS NULL`, [s.projectId, task]);
-    const copySubs = copy ? await s.q<Loose>('SELECT title, status, due_date::text FROM pm.tasks WHERE parent_task_id = $1 ORDER BY sort_order', [copy.id]) : [];
+    const copySubs = copy ? await s.q<Loose>('SELECT title, status, due_date::text, start_date::text, buffer_days, milestone, delay_note, baseline_start::text, baseline_due FROM pm.tasks WHERE parent_task_id = $1 ORDER BY sort_order', [copy.id]) : [];
     check('repeat: the copy keeps title, description, priority, tags, assignees and initiative, due a week on', !!copy && copy.status === 'todo' && copy.priority === 'high'
       && copy.description === 'Numbers for the week' && copy.tags.join() === 'ops' && copy.due_date === '2026-12-14' && copy.initiative_id === initiative
       && copy.assignees.join() === s.nina, copy);
     check('repeat: subtasks are copied unchecked, their due dates shifted alike', copySubs.length === 2 && copySubs.every((t) => t.status === 'todo')
       && copySubs[0].due_date === '2026-12-13' && copySubs[1].due_date === null, copySubs);
+    check('repeat: preserves the range and handoff but starts a new commitment without delay or date hold',
+      copy?.start_date === '2026-12-10' && copy.milestone && copy.buffer_days === 2 && !copy.fixed_date
+      && copy.delay_note === null && copy.delayed_since === null && copy.baseline_start === copy.start_date && copy.baseline_due === copy.due_date, copy);
+    check('repeat: start-only and ranged children keep their own dates and get new baselines',
+      copySubs.length === 2 && copySubs.every(t => t.start_date === '2026-12-12' && t.buffer_days === 1 && t.milestone
+        && t.delay_note === null && t.baseline_start === t.start_date && t.baseline_due === t.due_date), copySubs);
     const following = await one<Loose>("SELECT task_id, next_on::text, next_run_at FROM pm.schedules WHERE kind = 'task' AND id = $1", [set.repeat.id]);
     check('repeat: the series follows its newest copy', following.task_id === copy?.id && following.next_on === '2026-12-21'
       && new Date(following.next_run_at).toISOString() === '2026-12-14T05:00:00.000Z', following);
     await api.runDueSchedules(service, at('2026-12-29T12:00:00Z'));
     const series = await s.q<Loose>("SELECT due_date::text FROM pm.tasks WHERE project_id = $1 AND title = 'Weekly report' AND parent_task_id IS NULL ORDER BY due_date", [s.projectId]);
     check('repeat: after downtime one copy, for the next date after the latest missed one', series.map((r) => r.due_date).join() === '2026-12-07,2026-12-14,2027-01-04', series);
+
+    const startOnly = (await one<{ id: string }>("INSERT INTO pm.tasks (project_id,title,start_date) VALUES ($1,'Future work','2027-01-08') RETURNING id", [s.projectId])).id;
+    const future = await api.setTaskRepeat(service, owner, startOnly, { recurrence: { freq: 'weekly', interval: 1, weekdays: [1] }, mode: 'after_done' }, at('2026-12-01T15:00:00Z'));
+    check('repeat: a future start pushes the first scheduled deadline to the next matching day', future.due_date === '2027-01-11', future);
+    await api.clearTaskRepeat(service, owner, startOnly);
 
     // After done.
     const chore = (await one<{ id: string }>("INSERT INTO pm.tasks (project_id, title, status, priority, created_by) VALUES ($1, 'Water plants', 'todo', 'low', $2) RETURNING id", [s.projectId, s.owner])).id;

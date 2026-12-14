@@ -1,10 +1,4 @@
-/**
- * Whose tasks a project's Tasks tab opens on. Everyone, Owners included,
- * opens on their own tasks. A person's own choice for the project (Mine or
- * Everyone) wins, then their last choice on any project, so picking Everyone
- * once makes it their default; a link that names the filter (?assignee=me,
- * ?assignee=all or member ids) wins over all of them.
- */
+/** Project scope keys and link parsing for the legacy and configured views. */
 export type BoardScope = 'mine' | 'everyone';
 
 export const BOARD_SCOPE_PARAM = 'assignee';
@@ -48,4 +42,19 @@ export function scopeOfFilter(assigneeIds: string[], memberId: string | null): B
   if (assigneeIds.length === 0) return 'everyone';
   if (memberId && assigneeIds.length === 1 && assigneeIds[0] === memberId) return 'mine';
   return null;
+}
+
+/** Compatibility until this project receives a workspace default, override or pin. */
+export function legacyScope(member: string, project: string, read: (key: string) => unknown): BoardScope | null {
+  const own = read(boardScopeKey(member, project));
+  if (isBoardScope(own)) return own;
+  const last = read(boardLastChoiceKey(member));
+  return isBoardScope(last) ? last : null;
+}
+
+export function rememberScope(member: string, project: string, ids: string[], write: (key: string, value: BoardScope) => void) {
+  const scope = scopeOfFilter(ids, member);
+  if (!scope) return;
+  write(boardScopeKey(member, project), scope);
+  write(boardLastChoiceKey(member), scope);
 }

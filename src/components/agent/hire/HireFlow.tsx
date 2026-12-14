@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { InboxPowersNote } from '@/components/agent/InboxPowersNote';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -19,7 +20,7 @@ import { invalidateTables, loadRead, useRead, type ReadState } from '@/lib/query
 import { aiServerRead, agentContextRead, agentKeyLifetimeRead, agentNewScopesRead, agentRolesRead, agentTemplatesRead, allGroupsRead, assistantSettingsReadFor } from '@/lib/reads';
 import {
   applyTemplate, emptyHireDraft, firstInvalidHireStep, hireLimitsRequest, hireRefusal, hireRequestFrom, hireTemplates, keyExpiryLine, limitsLine, listOf, normalizeRole,
-  ownerPickerValue, projectFromLink, readsInbox, roleLabel, roleSuggestions, freeAgentName, sameNameMember, scopeLabel, scopesBeyondRole, setDraftProjects,
+  ownerPickerValue, projectFromLink, roleLabel, roleSuggestions, freeAgentName, sameNameMember, scopeLabel, scopesBeyondRole, setDraftProjects,
   settingsSummary, showMoreLabel, splitOwnerPicker, validateHireStep, windowOf, worksOutsideProjects, HIRE_OWNERS_MAX,
   type HireDraft, type HireRefusal, type HireStep,
 } from '@/lib/agents-ui';
@@ -85,7 +86,6 @@ const TEMPLATE_ICONS: Record<string, typeof Bot> = {
 
 const PROJECTS_PAGE = 10;
 const AGENTS_HREF = '/ai?tab=company';
-const INBOXES_HREF = '/settings/email/handler';
 const WEBHOOKS_HREF = '/settings/developers#webhooks';
 type CompanyStep = (typeof COMPANY_HIRE_STEPS)[number]['key'];
 const STEP_INDEX = Object.fromEntries(COMPANY_HIRE_STEPS.map((s, i) => [s.key, i])) as Record<CompanyStep, number>;
@@ -335,7 +335,6 @@ export function HireFlow() {
 
   const name = draft.name.trim() || 'your agent';
   const outside = worksOutsideProjects(template);
-  const inbox = readsInbox(template?.scopes ?? draft.scopes);
   const draftLimits = limitsLine(hireLimitsRequest(draft.limits));
   const setLimit = (key: 'budget_usd' | 'write_rate_per_minute' | 'send_rate_per_minute', value: number | '') =>
     setDraft({ ...draft, limits: { ...draft.limits, [key]: value } });
@@ -568,7 +567,7 @@ export function HireFlow() {
                 {draft.createKey ? `${draft.scopes.length} ${draft.scopes.length === 1 ? 'power' : 'powers'} on. ${draft.runtimeHosted ? 'Your AI server gets the key, unless you choose to connect it yourself on the last step.' : 'The key is shown once, after hiring.'}` : 'You can make its key on the next steps, or later from its profile.'}
               </p>
               {draft.createKey && <div className="mt-3">{scopePicker}</div>}
-              {inbox && <InboxNote className="mt-3" />}
+              <InboxPowersNote scopes={draft.scopes} className="mt-3" />
             </section>
             <section aria-labelledby="powers-limits">
               <h3 id="powers-limits" className="text-sm font-semibold text-white">Its limits</h3>
@@ -662,7 +661,7 @@ export function HireFlow() {
             </p>
             {!aiServerConnected && <Button variant="secondary" size="sm" href="/ai?tab=setup#ai-server">Set up AI server</Button>}
           </div>
-          {inbox && <InboxNote className="mt-4" />}
+          <InboxPowersNote scopes={draft.scopes} className="mt-4" saved />
           <StepFooter onNext={() => go(STEP_INDEX.done)} nextLabel="Next" />
         </StepPanel>
       )}
@@ -691,7 +690,7 @@ export function HireFlow() {
             {template?.webhook_events?.length ? (
               <WebhookField agentId={hired.agent.id} events={template.webhook_events} mayAdd={mayAddWebhook} isDemo={isDemoMode} />
             ) : null}
-            {inbox && <InboxNote />}
+            <InboxPowersNote scopes={draft.scopes} saved />
           </div>
           <StepFooter onNext={() => { setSecretSaved(true); go(STEP_INDEX.done); }} nextLabel={secret ? 'I saved the key' : 'Next'} />
         </StepPanel>
@@ -708,7 +707,7 @@ export function HireFlow() {
               </p>
             </div>
           </div>
-          {inbox && <InboxNote className="mt-4" />}
+          <InboxPowersNote scopes={draft.scopes} className="mt-4" saved />
           <div className="mt-8 flex flex-wrap gap-3">
             {draft.projectIds[0]
               ? <Button href={`/projects/${draft.projectIds[0]}?tab=tasks`} icon={<ArrowRight size={15} aria-hidden="true" />}>Give it a first task</Button>
@@ -746,16 +745,6 @@ function demoHire(draft: HireDraft): HireResponse {
 
 function demoKey(scopes: string[], name: string, days: number | '' = ''): NewKey {
   return { id: `demo-key-${randomHex(4)}`, name: `${name.trim()} key`, prefix: 'pk_demo_', scopes, secret: `pk_demo_${randomHex(20)}`, expires_at: days === '' ? null : new Date(Date.now() + days * 86_400_000).toISOString() };
-}
-
-function InboxNote({ className = '' }: { className?: string }) {
-  return (
-    <p className={`rounded-xl bg-white/[0.04] px-4 py-3 text-sm text-zinc-300 ${className}`}>
-      It reads only the shared inboxes it is given. After hiring, grant it one in{' '}
-      <Link href={INBOXES_HREF} className="font-medium text-brand-300 underline-offset-2 hover:underline">Settings &gt; Email &gt; Shared inboxes</Link>
-      , or its queue stays empty.
-    </p>
-  );
 }
 
 /** Connect with no key yet: pick its powers right here, then make it. */

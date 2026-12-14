@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { routeTool, type PmTool } from '../core';
 import { LOGO_KINDS } from '@/lib/brand/types';
-import { NOTIFICATION_CATEGORIES } from '@/lib/api/notification-preferences';
+import { NOTIFICATION_CATEGORIES, workQueueChoices } from '@/lib/api/notification-preferences';
 import { DELIVERY_KEYS } from '@/lib/notification-defaults';
 import { EXCLUDED_IPS_MAX, EXCLUDED_IP_LABEL_MAX } from '@/lib/analytics-exclusions';
 import { atLeastOne, id } from './shared';
@@ -33,12 +33,12 @@ export const SETTINGS_TOOLS: PmTool[] = [
     name: 'update_notification_preferences',
     lead: 'Turn your own notifications on or off.',
     progressLabel: 'Updating notification preferences',
-    detail: `Send only what changes: in_app maps a category (${NOTIFICATION_CATEGORIES.slice(0, 4).join(', ')} ...) to true or false; email and chat map needs_you or a category. email_enabled and chat_enabled are the switches (409 email_not_set_up while the workspace sends no email, 409 chat_not_linked until you link a chat account). Answers as get_notification_preferences. Only your own.`,
+    detail: `work_queue saves the Team work filters ([] clears). Send only what changes: in_app maps a category (${NOTIFICATION_CATEGORIES.slice(0, 4).join(', ')} ...) to true or false; email and chat map needs_you or a category. email_enabled and chat_enabled are the switches (409 email_not_set_up while the workspace sends no email, 409 chat_not_linked until you link a chat account). Answers as get_notification_preferences. Only your own.`,
     input: z.object({
-      in_app: choices.optional(), email_enabled: z.boolean().optional(), email: deliveryChoices.optional(),
+      work_queue: workQueueChoices.optional(), in_app: choices.optional(), email_enabled: z.boolean().optional(), email: deliveryChoices.optional(),
       chat_enabled: z.boolean().optional(), chat: deliveryChoices.optional(),
     }).strict()
-      .refine(atLeastOne(['in_app', 'email_enabled', 'email', 'chat_enabled', 'chat']), 'Send in_app, email_enabled, email, chat_enabled or chat'),
+      .refine(atLeastOne(['work_queue', 'in_app', 'email_enabled', 'email', 'chat_enabled', 'chat']), 'Send work_queue, in_app, email_enabled, email, chat_enabled or chat'),
     permission: 'notifications.manage_own',
     method: 'PATCH',
     path: '/api/v1/me/notification-preferences',

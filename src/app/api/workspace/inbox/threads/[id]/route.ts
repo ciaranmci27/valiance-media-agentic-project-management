@@ -10,6 +10,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   return inboxRoute(async (ctx) => {
     const detail = await threadDetail(ctx, id);
     const [replyDraft, writer] = await Promise.all([latestDraft(ctx, detail.id), draftWriter(ctx.service, ctx.access, detail.inbox.id)]);
-    return { ...detail, reply_draft: replyDraft, reply_drafter: writer.writer };
+    const own = detail.inbox.owner?.id === ctx.memberId;
+    return { ...detail, reply_draft: replyDraft, reply_drafter: writer.writer,
+      draft_replies_off: own && writer.switchOff ? true : undefined };
   });
 }

@@ -5,6 +5,12 @@ export const CONTACT_ROLES = ['Client', 'Primary Contact', 'Technical Contact', 
 export type ContactRole = typeof CONTACT_ROLES[number];
 
 export interface Project {
+  project_brief?: string;
+  lead_id?: string | null;
+  delivery_health?: 'on_track' | 'at_risk' | 'off_track' | null;
+  health_note?: string;
+  health_updated_at?: string | null;
+  schedule_calendar?: import('./project-scheduling').ScheduleCalendar | null;
   id: string;
   name: string;
   description: string;
@@ -244,6 +250,15 @@ export const AI_READINESS = ['ai_ready', 'needs_spec', 'human_only'] as const;
 export type AiReadiness = typeof AI_READINESS[number];
 
 export interface Task {
+  reviewer_id?: string | null;
+  baseline_start?: string | null;
+  baseline_due?: string | null;
+  delay_note?: string | null;
+  delayed_since?: string | null;
+  start_date?: string | null;
+  milestone?: boolean;
+  fixed_date?: boolean;
+  buffer_days?: number;
   id: string;
   project_id: string;
   title: string;
@@ -516,7 +531,7 @@ export interface FilterState {
   initiativeIds?: string[];
 }
 
-export type ViewMode = 'list' | 'board' | 'calendar';
+export type ViewMode = 'list' | 'board' | 'calendar' | 'timeline';
 
 /**
  * One thing a person on the team did, from the team activity log. Database
@@ -1552,7 +1567,7 @@ export interface PortalData {
     description: string;
     start_date: string | null;
     due_date: string | null;
-    status: string;
+    status: string | null;
   };
   settings: {
     welcome_message: string;
@@ -1567,7 +1582,7 @@ export interface PortalData {
     section_order: PortalSectionKey[];
   };
   progress: {
-    percent: number;
+    percent: number | null;
     days_remaining: number | null;
     is_overdue: boolean;
   };

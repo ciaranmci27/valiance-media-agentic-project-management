@@ -16,6 +16,9 @@ import {
   type ModuleId,
   type PresetId,
 } from '@/lib/modules/registry';
+import { useProjectExperience } from '@/components/projects/useProjectExperience';
+import { ProjectLayoutChoices, layoutChoices, type LayoutChoice } from '@/components/settings/workspace/ProjectLayoutChoices';
+import { ProjectLayoutPreview } from '@/components/settings/workspace/ProjectLayoutPreview';
 import { ModuleRow } from '@/components/settings/workspace/ModuleRow';
 import { OutcomeLine } from '@/components/settings/workspace/OutcomeLine';
 import { PresetCard } from '@/components/settings/workspace/PresetCard';
@@ -39,7 +42,11 @@ import { StepFrame, type WizardStepProps } from '../StepFrame';
  * nobody chose; otherwise they fold into one line with Change.
  */
 export function UsageStep({ onNext, onSkip, onBack }: WizardStepProps) {
-  const { enabled, save, saving } = useModuleSwitch();
+  const { enabled, save, saving, isOwner } = useModuleSwitch();
+  const experience = useProjectExperience(isOwner ? undefined : null);
+  const [layout, setLayout] = useState<LayoutChoice>('current');
+  const canChooseLayout = experience.data?.ready && experience.data.workspace.revision === 0;
+  const [submitting, setSubmitting] = useState(false);
   const router = useRouter();
   const [selection, setSelection] = useState<ModuleId[] | null>(null);
   const [note, setNote] = useState<{ id: ModuleId; text: string } | null>(null);
@@ -100,25 +107,31 @@ export function UsageStep({ onNext, onSkip, onBack }: WizardStepProps) {
       }
       router.refresh();
     }
-    if (!changed) {
-      onNext();
-      return;
+    if (changed) {
+      const result = await save(chosen);
+      if (!result.ok) {
+        setError(`Feature settings were not saved. ${result.message}`);
+        return;
+      }
+      // The preset also sets how the sidebar shows projects: an agency's many
+      // client projects open from the Projects page with the active ones listed
+      // in their own section; a team's or a solo business's few fold under
+      // Projects as a menu. A custom mix keeps what is set. Best effort: Settings >
+      // Workspace > Sidebar can change it.
+      const preset = presetFor(chosen);
+      if (preset) {
+        const agency = preset === 'agency';
+        const style = await saveSidebarProjects(agency ? 'list' : 'menu', agency);
+        if (style.ok) router.refresh();
+      }
     }
-    const result = await save(chosen);
-    if (!result.ok) {
-      setError(`Not saved, so nothing changed. ${result.message}`);
-      return;
-    }
-    // The preset also sets how the sidebar shows projects: an agency's many
-    // client projects open from the Projects page with the active ones listed
-    // in their own section; a team's or a solo business's few fold under
-    // Projects as a menu. A custom mix keeps what is set. Best effort: Settings >
-    // Workspace > Sidebar can change it.
-    const preset = presetFor(chosen);
-    if (preset) {
-      const agency = preset === 'agency';
-      const style = await saveSidebarProjects(agency ? 'list' : 'menu', agency);
-      if (style.ok) router.refresh();
+    // This optional decision never changes modules or sidebar preferences.
+    if (canChooseLayout && layout !== 'current') {
+      const published = await experience.save({ scope: 'workspace', revision: 0, apply: 'all', defaults: layoutChoices[layout].defaults });
+      if (!published) {
+        setError('Could not publish the project layout. Try again or choose Keep current behavior.');
+        return;
+      }
     }
     onNext();
   };
@@ -127,10 +140,10 @@ export function UsageStep({ onNext, onSkip, onBack }: WizardStepProps) {
     <StepFrame
       title="How will you use it?"
       description="Pick the closest fit, then switch parts on or off. Anything off is hidden for everyone and can be turned on later in Settings > Features."
-      onSubmit={() => { void submit(); }}
+      onSubmit={() => { setSubmitting(true); void submit().finally(() => setSubmitting(false)); }}
       onBack={onBack}
       onSkip={onSkip}
-      busy={saving || savingRegion}
+      busy={submitting || saving || savingRegion}
       error={error}
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -139,6 +152,14 @@ export function UsageStep({ onNext, onSkip, onBack }: WizardStepProps) {
         ))}
       </div>
       {!current && <p className="mt-2 text-[11px] text-zinc-400">Custom mix</p>}
+
+      {canChooseLayout && (
+        <div className="mt-8 space-y-3">
+          <ProjectLayoutChoices setup value={layoutChoices[layout].defaults} onChange={setLayout} disabled={submitting} />
+          <p className="text-xs text-zinc-400">Applies to all projects that follow workspace defaults. Change it later in Settings &gt; Workspace &gt; Project experience.</p>
+          {layout !== 'current' && <ProjectLayoutPreview defaults={layoutChoices[layout].defaults} />}
+        </div>
+      )}
 
       <div className="mt-10">
         <h2 className="text-xs font-medium text-zinc-400">Fine-tune</h2>

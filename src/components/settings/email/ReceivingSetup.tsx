@@ -13,11 +13,12 @@ import { TextInput } from '@/components/ui/inputs/TextInput';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { AppKeyPointer, SecretField, SecretList } from '@/components/settings/SecretField';
 import { secretStatus, secretsRead } from '@/components/settings/secrets-data';
-import { CopyAddress } from '@/components/settings/email/ForwardingGuide';
+import { CopyAddress, RelayPreviewNotice } from '@/components/settings/email/ForwardingGuide';
 import { HOSTNAME_PATTERN } from '@/components/settings/email/InboxForm';
 import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-groups';
 import { receivingNext } from '@/components/settings/email/email-links';
 import { CopyValueButton } from '@/components/settings/EmailConnectChecklist';
+import { EXAMPLE_RELAY_ERROR, isExampleDomain } from '@/lib/communications/email/relay';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -53,7 +54,7 @@ export function ReceivingSetup() {
   const { show } = useSettingsAccess();
   const isOwner = access?.role === 'owner';
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
-  const secrets = useRead(isOwner ? secretsRead : null);
+  const secrets = useRead(isOwner && !isDemoMode ? secretsRead : null);
 
   const [relay, setRelay] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -123,6 +124,7 @@ export function ReceivingSetup() {
   const saveDomain = async () => {
     if (busy) return;
     const domain = draft.trim().toLowerCase().replace(/\.$/, '');
+    if (isExampleDomain(domain)) { setDraftError(EXAMPLE_RELAY_ERROR); return; }
     if (!HOSTNAME_PATTERN.test(domain)) {
       setDraftError(kind === 'resend' ? 'Paste the address Resend gave you, such as abc123.resend.app' : 'Enter a domain such as inbox.yourcompany.com');
       return;
@@ -153,6 +155,7 @@ export function ReceivingSetup() {
     </>
   );
 
+  if (isDemoMode) return <RelayPreviewNotice />;
   if (loadFailed) {
     return <section className="glass-card rounded-xl p-4 lg:p-5">{header}<EmptyState variant="error" compact title="Couldn't load receiving" description="Check your connection and try again." onRetry={() => void load()} /></section>;
   }
@@ -188,7 +191,7 @@ export function ReceivingSetup() {
       <Stepper steps={STEPS} current={stepIndex} reached={relay ? STEPS.length - 1 : reached} onJump={goTo} />
       <div className="mt-8">
         {step === 'domain' && (
-          <StepPanel stepKey="domain" title="Where should mail arrive?" description="Each inbox gets a private address on this domain, and people forward their mail to it. Resend receives the mail and hands it to the app.">
+          <StepPanel stepKey="domain" title="Set up your relay domain" description="Choose the domain that receives forwarded mail for your workspace. After setup, each inbox shows its own forwarding address and instructions.">
             <ChoiceGroup label="The app's mail address" className="grid max-w-3xl gap-3 sm:grid-cols-2">
               <ChoiceCard id="relay-resend" selected={kind === 'resend'} focusable={kind === 'resend'} onSelect={() => { setKind('resend'); setDraftError(undefined); if (!isResendDomain(draft)) setDraft(''); }}
                 icon={<AtSign size={18} />} title="Quick start: a free Resend address" description="Your Resend account's ready-made address, like acme.resend.app. No DNS to add." meta="Recommended. About 2 minutes" />
@@ -199,7 +202,7 @@ export function ReceivingSetup() {
               <TextInput label={kind === 'resend' ? 'Your Resend address' : 'Subdomain'} value={draft}
                 onChange={(value) => { setDraft(value); setDraftError(undefined); }}
                 onKeyDown={(e) => { if (e.key === 'Enter') void saveDomain(); }}
-                placeholder={kind === 'resend' ? 'abc123.resend.app' : 'inbox.yourcompany.com'} error={draftError} autoComplete="off" spellCheck={false}
+                placeholder={kind === 'resend' ? 'Paste your Resend address' : 'Enter your receiving subdomain'} error={draftError} autoComplete="off" spellCheck={false}
                 description={kind === 'resend' ? 'In Resend: Emails, Receiving, then the menu beside it, Receiving address.' : 'Use a subdomain that has no email yet, so its mail goes only here.'} />
             </div>
             <StepFooter onNext={() => void saveDomain()} nextLabel="Save and continue" busy={busy} error={serverError}

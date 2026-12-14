@@ -21,7 +21,8 @@ import { Button } from '@/components/ui/Button';
 import { DateInput } from '@/components/ui/inputs/DateInput';
 import { Select, type SelectOption } from '@/components/ui/inputs/Select';
 import { TextInput } from '@/components/ui/inputs/TextInput';
-import { Toggle } from '@/components/ui/inputs/Toggle';
+import { SubNav } from '@/components/ui/Tabs';
+import { demoProjectSections } from '@/lib/demo-data';
 import { StepFooter, Stepper, type FlowStep } from '@/components/ui/Stepper';
 import { toast } from '@/components/ui/Toast';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
@@ -42,8 +43,9 @@ const stepOfPath = (path: string): StepKey => (path.startsWith('roles') ? 'roles
  * section it creates (on by default, its name and owner editable). Create
  * makes it all at once; with a section, its page opens.
  */
-export function UseTemplatePanel({ templateId, projectId: presetProject, onClose, onDone }: {
+export function UseTemplatePanel({ templateId, projectId: presetProject, currentSectionId, onClose, onDone }: {
   templateId: string;
+  currentSectionId?: string | null;
   /** The project it was opened from (a project page, the New task panel). */
   projectId?: string | null;
   onClose: () => void;
@@ -67,11 +69,12 @@ export function UseTemplatePanel({ templateId, projectId: presetProject, onClose
       </TaskPanelShell>
     );
   }
-  return <RunFlow template={template.data} presetProject={presetProject ?? null} header={header(`${template.data.name}, ${templateSizeLabel(template.data)}`)} onClose={onClose} onDone={onDone} />;
+  return <RunFlow currentSectionId={currentSectionId} template={template.data} presetProject={presetProject ?? null} header={header(`${template.data.name}, ${templateSizeLabel(template.data)}`)} onClose={onClose} onDone={onDone} />;
 }
 
-function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
+function RunFlow({ template: t, currentSectionId, presetProject, header, onClose, onDone }: {
   template: TaskTemplateView;
+  currentSectionId?: string | null;
   presetProject: string | null;
   header: React.ReactNode;
   onClose: () => void;
@@ -122,7 +125,9 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
     });
   }, [projectId, runs.data, roles, team]);
 
-  const [createProjectSection, setCreateProjectSection] = useState(true);
+  const [destination, setDestination] = useState<'current' | 'new' | 'none'>(currentSectionId ? 'current' : 'new');
+  const createProjectSection = destination === 'new';
+  const existingId = destination === 'current' ? currentSectionId : null;
   const [projectSectionName, setProjectSectionName] = useState<string | null>(null);
   const [owner, setOwner] = useState('');
   const [showErrors, setShowErrors] = useState(false);
@@ -161,9 +166,10 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
       key_dates: Object.fromEntries(Object.entries(dates).filter(([, value]) => value)),
       ...(Object.keys(roleInput).length ? { roles: roleInput } : {}),
       values,
+      ...(existingId ? { initiative_id: existingId } : {}),
       ...(createProjectSection ? { create_initiative: true, ...(name || Object.keys(ownerInput).length ? { initiative: { ...(name ? { name } : {}), ...ownerInput } } : {}) } : {}),
     };
-  }, [roles, roleMap, teamMemberId, owner, projectSectionName, lockedTo, projectId, dates, values, createProjectSection]);
+  }, [roles, roleMap, teamMemberId, owner, projectSectionName, lockedTo, projectId, dates, values, createProjectSection, existingId]);
 
   // Each step's own check before Next.
   const dateProblems: Record<string, string> = {};
@@ -182,6 +188,7 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
   // The preview: the server's dry run (the demo works it out here), fresh on every change.
   const [preview, setPreview] = useState<{ key: string; data: TemplateRunPreview } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   const inputKey = JSON.stringify(input);
   useEffect(() => {
     if (current !== 'preview') return;
@@ -190,7 +197,7 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
     const timer = window.setTimeout(async () => {
       try {
         const data = isDemoMode
-          ? localRunPreview(t, input, { runnerId: teamMemberId ?? null, today, projectName: project?.name ?? t.project_name, nameOf: (id) => nameOf(id) })
+          ? localRunPreview(t, input, { sections: demoProjectSections, runnerId: teamMemberId ?? null, today, projectName: project?.name ?? t.project_name, nameOf: (id) => nameOf(id) })
           : await workspaceApi<TemplateRunPreview>(`/api/workspace/task-templates/${encodeURIComponent(t.id)}/preview`, { method: 'POST', body: input });
         if (!cancelled) setPreview({ key: inputKey, data });
       } catch (error) {
@@ -199,9 +206,14 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
     }, preview ? 300 : 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch on the input itself (inputKey), not each render's copies
-  }, [current, inputKey, isDemoMode]);
-  const fresh = preview?.key === inputKey ? preview.data : null;
+  }, [current, inputKey, isDemoMode, retry]);
+  const fresh = !previewError && preview?.key === inputKey ? preview.data : null;
   const shownPreview = preview?.data ?? null;
+  const taskDates = fresh?.tasks.flatMap(task => [task, ...task.subtasks]
+    .flatMap(item => [item.start_date, item.due_date]))
+    .filter((date): date is string => !!date).sort() ?? [];
+  const firstDate = taskDates[0];
+  const lastDate = taskDates[taskDates.length - 1];
 
   const go = (index: number) => {
     setShowErrors(false);
@@ -365,10 +377,10 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
               </p>
             </div>
 
-            {previewError && !shownPreview && (
+            {previewError && (
               <div role="alert" className="flex flex-col items-start gap-2 rounded-lg bg-red-500/[0.1] px-3 py-2.5 text-sm text-red-300">
                 {previewError}
-                <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={() => setPreview(null)}>Try again</Button>
+                <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={() => { setPreview(null); setRetry((n) => n + 1); }}>Try again</Button>
               </div>
             )}
             {!shownPreview && !previewError && <p role="status" className="py-6 text-center text-sm text-zinc-400">Working out dates</p>}
@@ -398,14 +410,17 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
 
                 {/* The section the run makes. */}
                 <div className="rounded-lg bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
-                  <Toggle
-                    checked={createProjectSection}
-                    onChange={setCreateProjectSection}
-                    label={`Creates a ${PROJECT_SECTION_LABEL.lower}`}
-                    description={createProjectSection
-                      ? `Its tasks go in one ${PROJECT_SECTION_LABEL.lower} with its own board and log${shownPreview.initiative?.target_date ? `, targeting ${shortDate(shownPreview.initiative.target_date)} (${dateLabel(shownPreview.main_key_date)})` : ''}.`
-                      : 'The tasks go straight into the project.'}
-                  />
+                  <SubNav<'current' | 'new' | 'none'> label="Where to add tasks" active={destination} onChange={setDestination}
+                    items={[
+                      ...(currentSectionId ? [{ key: 'current' as const, label: 'This section' }] : []),
+                      { key: 'new', label: 'New section' }, { key: 'none', label: 'No section' },
+                    ]} />
+                  <p className="mt-2 text-xs text-zinc-400">
+                    {createProjectSection
+                      ? `${shownPreview.initiative?.target_date ? `Target ${shortDate(shownPreview.initiative.target_date)} (${dateLabel(shownPreview.main_key_date)}). ` : ''}Use Change dates later to move deadlines. Task start dates stay in place.`
+                      : existingId ? `Add to ${shownPreview.existing_initiative?.name ?? 'this section'}. Its dates stay unchanged. Move deadlines later in the template’s Recent runs.`
+                      : 'Add directly to the project. Move deadlines later in the template’s Recent runs.'}
+                  </p>
                   {createProjectSection && (
                     <div className="mt-3 grid gap-2 sm:grid-cols-2">
                       <TextInput size="sm" label="Name" value={projectSectionName ?? shownPreview.initiative?.name ?? ''} onChange={setProjectSectionName} maxLength={120} />
@@ -436,6 +451,11 @@ function RunFlow({ template: t, presetProject, header, onClose, onDone }: {
                 <DateWarnings items={shownPreview.date_warnings ?? []} />
                 <PastDueNotes items={shownPreview.past_due ?? []} />
 
+                {firstDate && lastDate && (
+                  <p className="text-xs text-zinc-400">
+                    Task dates · {shortDate(firstDate)}{firstDate !== lastDate && ` to ${shortDate(lastDate)}`}
+                  </p>
+                )}
                 <RunPreviewList tasks={shownPreview.tasks} roles={shownPreview.roles} pastDue={shownPreview.past_due ?? []} dimmed={!fresh} />
                 {createProjectSection && (
                   <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">

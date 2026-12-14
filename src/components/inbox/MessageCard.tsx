@@ -1,5 +1,7 @@
 'use client';
 
+import { showWaitingCard, waitingForSort } from '@/lib/communications/inbox-waiting';
+import type { InboxSortingState } from '@/lib/communications/inbox-types';
 import { useContext, useMemo, useState } from 'react';
 import { ChevronDown, Download, ExternalLink, FileText, Filter, Forward, Image as ImageIcon, Paperclip, Reply, Tag } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
@@ -54,12 +56,13 @@ function EmailText({ text }: { text: string }) {
   );
 }
 
-export function MessageCard({ message, agentName, focused, viewUrl, onRule, onSenderCheck, checking, decision, inMeetingCard, onDownload, onPreview, draft, reply }: {
+export function MessageCard({ message, sortingState, agentName, focused, viewUrl, onRule, onSenderCheck, checking, decision, inMeetingCard, onDownload, onPreview, draft, reply }: {
   /** "This is really them" or "Report as fake", for people who may act on the thread. */
   onSenderCheck?: (verdict: 'real' | 'fake' | 'undo') => void;
   /** Its sender check is saving. */
   checking?: boolean;
   message: InboxMessage;
+  sortingState?: InboxSortingState;
   agentName: string;
   focused: boolean;
   /** Where a stored attachment opens in the browser; null in demo mode. */
@@ -238,7 +241,7 @@ export function MessageCard({ message, agentName, focused, viewUrl, onRule, onSe
         <p className="mx-4 mb-3 text-[11px] text-zinc-400">Replaced by a newer alert from the same sender, so it no longer waits on anyone.</p>
       )}
     </article>
-    {!inMeetingCard && (message.triage || message.status === 'new' || draft) && (
+    {!inMeetingCard && (message.triage || (message.status === 'new' && showWaitingCard(sortingState)) || draft) && (
       <AgentCard
         cardKey={message.id}
         scope={[message.id]}
@@ -253,8 +256,8 @@ export function MessageCard({ message, agentName, focused, viewUrl, onRule, onSe
         handled={!!message.reviewed_at}
         answer={message.answer ?? null}
         activity={[
-          message.status === 'new' ? (replanning ? 'Planning it again' : !message.triage ? 'Reading this email' : message.answer ? 'Acting on your answer' : null) : null,
-          draft?.writing ? 'Writing a reply draft' : null,
+          message.status === 'new' ? waitingForSort(sortingState) : null,
+          draft?.writing ? 'Reply draft requested' : null,
         ].filter(Boolean).join(' · ') || null}
         decision={decision}
         draft={draft}

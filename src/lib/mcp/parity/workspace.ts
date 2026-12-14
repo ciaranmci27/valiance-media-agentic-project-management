@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { experienceWriteSchema } from '@/lib/project-experience';
 import { routeTool, type PmTool } from '../core';
 import { MODULE_IDS } from '@/lib/modules/registry';
 import { DATA_RETENTION_KEYS } from '@/lib/data-retention';
-import { id } from './shared';
+import { id, page, limit } from './shared';
+import { scheduleAction } from '@/lib/project-plan';
 
 const days = (min: number) => z.number().int().min(min).max(3650).nullable();
 const PEOPLE_OWNER = "An Owner's own key or connected AI tool, carrying team.manage: anyone else is refused (403 owner_only), and so is every agent key (403 people_only).";
@@ -152,6 +154,51 @@ export const WORKSPACE_TOOLS: PmTool[] = [
         sidebarSearch: args.sidebar_search,
       },
     }),
+  }),
+  routeTool({
+    name: 'get_task_schedule_history',
+    lead: 'Read date changes and delay notes for a task.',
+    progressLabel: 'Reading schedule history',
+    detail: 'Only events from the current project, newest first. Each has recorded_at, kind (dates, delay or resolved), note, previous_start, previous_due, start_date and due_date. Requires tasks.read on that project.',
+    input: z.object({ project_id: id('Project ID'), task_id: id('Task ID'), page, limit: limit(25) }).strict(),
+    permission: 'tasks.read',
+    method: 'GET',
+    path: '/api/v1/projects/{id}/schedule',
+    request: ({ project_id, ...query }) => ({ params: { id: project_id }, query }),
+  }),
+  routeTool({
+    name: 'plan_project_schedule',
+    lead: 'Preview, apply or undo a project schedule change.',
+    progressLabel: 'Checking project dates',
+    detail: 'Requires tasks.manage_all. Start with plan.action preview, change { id, start_date, due_date }, original { start_date, due_date } and reason (up to 1000 characters). Dates use YYYY-MM-DD or null. Check policy, moves, conflicts and allowed. Warn only moves the edited task. To apply, repeat the same plan with action apply and the returned version. Save the returned batch. To undo use plan { action: "undo", batch } as the original caller before further edits. A 409 requires a fresh preview.',
+    input: z.object({ project_id: id('Project ID'), plan: scheduleAction }).strict(),
+    permission: 'tasks.manage_all',
+    method: 'POST',
+    path: '/api/v1/projects/{id}/schedule',
+    idempotent: true,
+    request: ({ project_id, plan }) => ({ params: { id: project_id }, body: plan }),
+  }),
+  routeTool({
+    name: 'get_project_experience',
+    lead: 'Read project defaults and saved views.',
+    progressLabel: 'Reading project views',
+    detail: 'With projectId, returns the applicable workspace policy, shared settings and your private settings. Omit projectId as an Owner to inspect workspace history and visible project overrides. Read the revision of the scope you intend to replace.',
+    input: z.object({ projectId: id('Project ID').optional() }).strict(),
+    permission: 'projects.read',
+    method: 'GET',
+    path: '/api/v1/project-experience',
+    request: args => ({ query: args }),
+  }),
+  routeTool({
+    name: 'set_project_experience',
+    lead: 'Save project defaults, personal pins or named views.',
+    progressLabel: 'Saving project views',
+    detail: 'Read get_project_experience first. Supply its revision for the scope. Choose workspace with defaults and apply all or new (Owner with settings.manage only), project with projectId and settings (projects.manage), or personal with projectId and settings (projects.read or a broader project grant). A stale revision returns 409.',
+    input: z.object({ change: experienceWriteSchema }).strict(),
+    permission: ['projects.read', 'projects.manage', 'settings.manage'],
+    method: 'PUT',
+    path: '/api/v1/project-experience',
+    request: ({ change }) => ({ body: change }),
   }),
   routeTool({
     name: 'get_projects_mode',

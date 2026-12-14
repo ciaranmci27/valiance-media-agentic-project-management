@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, UserPlus, Users, X } from 'lucide-react';
+import { handlerIssue, type SortingAgents } from './handler-readiness';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -34,7 +35,8 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-export function InboxMembers({ inboxId, onChange }: {
+export function InboxMembers({ inboxId, sortingAgents, onChange }: {
+  sortingAgents?: SortingAgents;
   inboxId: string;
   /** After any change: the list as saved. */
   onChange?: (members: InboxMember[]) => void;
@@ -99,8 +101,16 @@ export function InboxMembers({ inboxId, onChange }: {
   ];
   const meIn = !!myId && inIt.has(`person:${myId}`);
 
+  const picked = pick.startsWith('person:') ? team.find(member => member.id === pick.slice(7)) : undefined;
+  const issueFor = (id: string) => handlerIssue(team.find(member => member.id === id), sortingAgents);
+  const issue = picked?.role === 'agent' && pickRole === 'handler' ? issueFor(picked.id) : null;
+  const rolesFor = (member: InboxMember) => {
+    const reason = member.is_agent ? issueFor(member.id) : null;
+    return reason ? ROLE_OPTIONS.map(option => option.value === 'handler'
+      ? { ...option, detail: reason, disabled: true } : option) : ROLE_OPTIONS;
+  };
   const add = async () => {
-    if (!pick) return;
+    if (!pick || issue) return;
     const [kind, id] = pick.split(':');
     const ok = await run(() => client.setMember(inboxId, kind === 'group' ? { group_id: id, role: pickRole } : { member_id: id, role: pickRole }));
     if (ok) { setPick(''); setPickRole('member'); }
@@ -142,10 +152,13 @@ export function InboxMembers({ inboxId, onChange }: {
                   {member.is_primary && <Pill tone="info">Main handler</Pill>}
                   {member.added_by_update && <Pill tone="waiting">Added so they kept access</Pill>}
                 </p>
+                {member.is_agent && member.role === 'handler' && issueFor(member.id) && (
+                  <p className="mt-1 text-xs text-amber-300">{issueFor(member.id)}</p>
+                )}
               </div>
               <div className="ml-auto flex items-center gap-1">
                 <div className="w-32">
-                  <Select size="sm" ariaLabel={`Role of ${member.name}`} value={member.role} options={ROLE_OPTIONS} disabled={busy}
+                  <Select size="sm" ariaLabel={`Role of ${member.name}`} value={member.role} options={rolesFor(member)} disabled={busy}
                     onChange={(value) => {
                       if (value === member.role) return;
                       void run(() => client.setMember(inboxId, member.kind === 'group' ? { group_id: member.id, role: value as InboxMemberRole } : { member_id: member.id, role: value as InboxMemberRole }),
@@ -169,12 +182,13 @@ export function InboxMembers({ inboxId, onChange }: {
         <div className="w-32">
           <Select size="sm" label="As" value={pickRole} onChange={(value) => setPickRole(value as InboxMemberRole)} options={ROLE_OPTIONS} disabled={busy} />
         </div>
-        <Button size="sm" variant="secondary" icon={<Plus size={14} aria-hidden="true" />} onClick={() => void add()} disabled={busy || !pick}>Add</Button>
+        <Button size="sm" variant="secondary" icon={<Plus size={14} aria-hidden="true" />} onClick={() => void add()} disabled={busy || !pick || !!issue}>Add</Button>
         {isOwner && myId && !meIn && (
           <Button size="sm" variant="ghost" icon={<UserPlus size={14} aria-hidden="true" />} disabled={busy}
             onClick={() => void run(() => client.addMe(inboxId, myId), 'You are in it now')}>Add me</Button>
         )}
       </div>
+      {issue && <p role="status" className="text-sm text-amber-300">{issue} Choose another handler or add this agent as a reader.</p>}
     </div>
   );
 }

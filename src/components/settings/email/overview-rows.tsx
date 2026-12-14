@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
+import { useDemo } from '@/lib/demo-context';
 import { Pill } from '@/components/ui/Pill';
 import { MAIL_STATE_PILL, mailState, type InboxHealthFields } from '@/lib/email-home';
 
@@ -18,7 +19,8 @@ export const inboxHref = (inboxId: string) => `/inbox?inbox=${encodeURIComponent
 
 /** An inbox's state on its row: Receiving, Waiting for the first email, Needs a fix or Off. */
 export function StatePill({ inbox }: { inbox: InboxHealthFields }) {
-  const pill = MAIL_STATE_PILL[mailState(inbox)];
+  const { isDemoMode } = useDemo();
+  const pill = MAIL_STATE_PILL[mailState(inbox, isDemoMode)];
   return <Pill tone={pill.tone} dot>{pill.label}</Pill>;
 }
 

@@ -295,10 +295,10 @@ export const EMAIL_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'update_my_inbox',
-    lead: 'Change one of your own inboxes; send every field.',
+    lead: 'Change your inbox settings or repair its relay.',
     progressLabel: 'Updating my inbox',
-    detail: `address, handler_member_id, enabled and access_member_ids, all of them; auto_apply (Apply automatically, I can undo) is optional and stays when left out. ${PERSON_ONLY}`,
-    input: z.object({ inbox_id: inboxId, ...myInboxSchema.shape }).strict(),
+    detail: `Send use_workspace_relay alone as true to replace a placeholder relay. A real route stays unchanged. For settings send address, handler_member_id, enabled and access_member_ids together. auto_apply (Apply automatically, I can undo) is optional and stays when left out. ${PERSON_ONLY}`,
+    input: z.object({ inbox_id: inboxId, ...myInboxSchema.partial().shape }).strict(),
     permission: 'inbound_email.personal',
     module: 'inbox',
     peopleOnly: true,

@@ -1,3 +1,4 @@
+import { portalSchedule } from '@/lib/portal-schedule';
 import { createClient } from '@supabase/supabase-js';
 import { withInvoiceTaskContext } from '@/lib/api/invoice-task-lines';
 import { NextRequest, NextResponse } from 'next/server';
@@ -56,27 +57,6 @@ function getPortalSegments(te: TimeEntry): { start: string; end: string }[] {
   if (closed.length > 0) return closed;
   if (te.end_time) return [{ start: te.start_time, end: te.end_time }];
   return [];
-}
-
-function computeTimelineProgress(
-  startDate: string | null,
-  dueDate: string | null,
-  status: string,
-): { percent: number; days_remaining: number | null; is_overdue: boolean } | null {
-  if (status === 'completed') return { percent: 100, days_remaining: 0, is_overdue: false };
-  if (!startDate || !dueDate) return null;
-  const now = new Date();
-  now.setHours(0, 0, 0, 0);
-  const start = new Date(startDate);
-  start.setHours(0, 0, 0, 0);
-  const due = new Date(dueDate);
-  due.setHours(0, 0, 0, 0);
-  const total = due.getTime() - start.getTime();
-  const elapsed = now.getTime() - start.getTime();
-  if (total <= 0) return { percent: 100, days_remaining: 0, is_overdue: false };
-  const percent = Math.min(100, Math.max(0, Math.round((elapsed / total) * 100)));
-  const daysRemaining = Math.ceil((due.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-  return { percent, days_remaining: daysRemaining, is_overdue: daysRemaining < 0 };
 }
 
 function getServiceClient() {
@@ -177,7 +157,7 @@ export async function GET(
     : 0;
 
   // Compute timeline-based progress
-  const timelineProgress = computeTimelineProgress(project.start_date, project.due_date, project.status);
+  const { dates, progress } = portalSchedule(project, settings.show_progress);
 
   // Fetch external entity files for this project
   let files: PortalData['files'] = [];
@@ -452,9 +432,7 @@ export async function GET(
       name: project.name,
       color: project.color,
       description: project.description,
-      start_date: project.start_date,
-      due_date: project.due_date,
-      status: project.status,
+      ...dates,
     },
     settings: {
       welcome_message: settings.welcome_message,
@@ -468,7 +446,7 @@ export async function GET(
       show_invoices: showInvoices,
       section_order: (settings.section_order as PortalSectionKey[] | null) ?? [...DEFAULT_SECTION_ORDER],
     },
-    progress: timelineProgress ?? { percent: 0, days_remaining: null, is_overdue: false },
+    progress,
     files,
     hours,
     updates,
@@ -531,7 +509,7 @@ function handleDemoMode(token: string, request: NextRequest, brand: Brand, regio
   }
 
   // Compute timeline-based progress from demo project dates
-  const demoProgress = computeTimelineProgress(project.start_date, project.due_date, project.status);
+  const { dates, progress } = portalSchedule(project, settings.show_progress);
 
   // Build files from external entity files for this project
   const files: PortalData['files'] = settings.show_files
@@ -638,9 +616,7 @@ function handleDemoMode(token: string, request: NextRequest, brand: Brand, regio
       name: project.name,
       color: project.color,
       description: project.description,
-      start_date: project.start_date,
-      due_date: project.due_date,
-      status: project.status,
+      ...dates,
     },
     settings: {
       welcome_message: settings.welcome_message,
@@ -654,7 +630,7 @@ function handleDemoMode(token: string, request: NextRequest, brand: Brand, regio
       show_invoices: settings.show_invoices ?? false,
       section_order: settings.section_order ?? [...DEFAULT_SECTION_ORDER],
     },
-    progress: demoProgress ?? { percent: 0, days_remaining: null, is_overdue: false },
+    progress,
     files,
     hours,
     updates,

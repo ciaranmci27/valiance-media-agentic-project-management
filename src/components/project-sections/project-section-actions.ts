@@ -1,3 +1,4 @@
+import { clientUuid } from '@/lib/client-uuid';
 import { workspaceApi } from '@/lib/agent-workspace';
 import { invalidateTables } from '@/lib/query-cache';
 import { PROJECT_SECTION_TABLES } from '@/lib/reads';
@@ -37,7 +38,7 @@ export async function createProjectSection(projectId: string, input: CreateProje
   if (demo.isDemo) {
     const now = new Date().toISOString();
     const row: ProjectSection = {
-      id: crypto.randomUUID(),
+      id: clientUuid(),
       project_id: projectId,
       name: input.name.trim(),
       description: input.description ?? '',
@@ -106,7 +107,7 @@ export async function addProjectSectionEntry(
   if (demo.isDemo) {
     const now = new Date().toISOString();
     const row: ProjectSectionEntry = {
-      id: crypto.randomUUID(),
+      id: clientUuid(),
       initiative_id: sectionId,
       project_id: projectId,
       kind: input.kind,

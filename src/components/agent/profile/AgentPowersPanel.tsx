@@ -8,6 +8,7 @@ import { invalidateTables } from '@/lib/query-cache';
 import { workspaceApi } from '@/lib/agent-workspace';
 import type { AgentPowersView } from '@/lib/api/agent-powers';
 import type { GrantLimits } from '@/lib/permission-grid';
+import { InboxPowersNote } from '@/components/agent/InboxPowersNote';
 import { PermissionGrid } from '@/components/access/PermissionGrid';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { PanelHeader } from '@/components/ui/PanelHeader';
@@ -93,6 +94,7 @@ export function AgentPowersPanel({ agentId, agentName, powers, onClose }: {
           </p>
         )}
         {error && <p role="alert" className="rounded-lg bg-red-500/[0.12] px-3.5 py-2.5 text-sm text-red-300">{error}</p>}
+        <InboxPowersNote scopes={value} />
         <PermissionGrid
           value={value}
           onChange={(next) => { setValue(next); if (error) setError(null); }}

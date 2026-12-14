@@ -231,6 +231,8 @@ function Review({ draft, given, header, onClose }: {
                   </p>
                 </div>
               </div>
+            ) : preview.existing_initiative ? (
+              <p className="text-xs text-zinc-400">Add tasks to {preview.existing_initiative.name}. Its dates stay unchanged.</p>
             ) : (
               <p className="text-xs text-zinc-400">The tasks go straight into {preview.project?.name ?? 'the project'}, with no {PROJECT_SECTION_LABEL.lower}.</p>
             )}

@@ -131,7 +131,7 @@ export default function SharedInboxesGuide() {
             { title: 'Name it and give its address', detail: <>The address people already write to, like <Mono>{`support@${host}`}</Mono>.</> },
             { title: 'Add who reads it', detail: 'People or whole groups. You can change this later.' },
             { title: 'Choose who sorts it', detail: 'An agent, or a teammate.' },
-            { title: 'Turn on forwarding', detail: 'Copy the inbox’s forwarding address into your Google Group or Microsoft 365, as shown above.' },
+            { title: 'Turn on forwarding', detail: 'Follow the steps above for your team’s mailbox or Google Group.' },
             { title: 'Send a test', detail: 'The inbox turns to Receiving on its own when it arrives.' },
           ]}
         />

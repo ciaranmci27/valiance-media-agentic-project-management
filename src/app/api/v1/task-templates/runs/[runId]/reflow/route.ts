@@ -5,7 +5,7 @@ import { reflowTemplateRun } from '@/lib/api/template-reflow';
 import { reflowTemplateRunSchema, type ReflowTemplateRunInput } from '@/lib/task-templates';
 
 /**
- * Changes a live run's key dates (a run that made a section). Due dates
+ * Changes the key dates of a run with linked tasks. Due dates
  * recompute from key date plus offset only; a task moves only while it is not
  * done, not in Trash and still due on its planned date (include_task_ids
  * moves a hand-changed one anyway); the section's target date follows the

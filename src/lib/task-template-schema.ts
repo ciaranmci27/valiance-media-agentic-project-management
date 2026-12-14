@@ -12,7 +12,7 @@ export const TEMPLATE_ERROR_CODES: Record<TemplateIssueCode, string> = {
   unknown_property: 'A property the schema does not have. Remove it.',
   invalid_value: 'A value of the wrong type or form.',
   out_of_range: 'A list or text too long or too short.',
-  offset_out_of_range: `due_in_days is more than 3650 days from its key date.`,
+  offset_out_of_range: `A start or due offset is more than 3650 days from its key date.`,
   duplicate_key: 'Two fields, key dates, roles or tasks share a key.',
   unknown_anchor: 'A task counts from a key date the template does not declare.',
   unknown_role: 'A task (or the run, or the section owner) names a role the template does not declare.',
@@ -78,6 +78,7 @@ export function templateSchemaDocument() {
     ...templateJsonSchemas(),
     rules: [
       'Every task and subtask has a key; the server gives t1, t2, t1.1 ... to any without one. Set your own keys for tasks others depend on.',
+      'start_in_days counts from the same anchor as due_in_days. Either can be omitted. When both are present, start must be on or before due. milestone is a boolean and buffer_days is a whole number from 0 to 365.',
       'due_in_days counts from the task\'s anchor (a key date key; default the first key date). Negative is before it; null is no due date.',
       'depends_on lists keys of other top-level tasks; subtasks never depend. No loops.',
       'A task with a role is assigned to the member the run maps the role to (else its default member, else the task\'s own assignee).',

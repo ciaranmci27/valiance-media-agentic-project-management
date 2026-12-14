@@ -1,5 +1,7 @@
 'use client';
 
+import { wouldBlockItself } from '@/lib/project-scheduling';
+import { clientUuid } from '@/lib/client-uuid';
 import React, { createContext, useContext, useState, useEffect, useMemo, useRef, ReactNode, type SetStateAction } from 'react';
 import { sendJson } from '@/lib/send-json';
 import { AiReadiness, Project, Task, TeamMember, FilterState, ViewMode, AcceptanceCriterion, Comment, Contact, ContactEmail, ContactEmailDraft, ProjectContact, Lead, LeadInteraction, LeadProposal, LeadField, LeadContact, TeamActivity, PortalSettings, PortalUpdate, PortalUpdateAttachment, EntityFile, EntityFileType, ApiKey, NotificationCategory, ProjectGoal, TaskSuggestion, AgentActivity, TimeEntry, ProjectCredentialListItem, CredentialPayload, CredentialCategory, ProjectInvoice, InvoicePaymentMethod, BusinessSettings, EmployeeEarningsData, Reminder, TaskUpdate, TrashItem, DEFAULT_SECTION_ORDER } from './types';
@@ -119,6 +121,7 @@ import { homeOnlyProject, homeOnlyScope, type ProjectsModeView } from '@/lib/hom
 import { payrollRead } from '@/lib/finance/payroll-read';
 import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
 import { findStalePausedEntries, isStalePause } from '@/lib/time-entry-utils';
+import { PortalAttachmentError } from './portal-update-error';
 import { hasPermission, canOpenInbox, canReadTasks, isModuleEnabled } from '@/lib/access-control';
 import { loadRetainerFinanceInputs } from '@/lib/finance/use-retainer-finance';
 import { rollbackScope } from '@/lib/optimistic';
@@ -131,7 +134,7 @@ import { PM_SCHEMA } from '@/lib/supabase/schema';
 import { parsePaymentRuleError } from '@/lib/invoice-payments';
 import { restoreFromTrash, TRASH_TABLES, TrashError, type TrashTable } from '@/lib/supabase/trash';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { keyDatesOf, mainKeyDate, planRun, RUNNER, type PlannedTask, type RunTaskTemplateInput, type TaskTemplateRunResult } from '@/lib/task-templates';
+import { assignTemplateKeys, keyDatesOf, mainKeyDate, planRun, plannedDateIssues, RUNNER, type PlannedTask, type RunTaskTemplateInput, type TaskTemplateRunResult } from '@/lib/task-templates';
 import { toLocalDateString } from '@/lib/date-utils';
 import { agentRefusalWords } from '@/lib/agent-refusal';
 import { profileTimeZone } from '@/lib/time-zone';
@@ -471,8 +474,12 @@ interface AppContextType {
   updatePortalSlug: (projectId: string, newSlug: string) => Promise<void>;
 
   // Portal Update CRUD
-  addPortalUpdate: (update: Omit<PortalUpdate, 'id' | 'created_at' | 'updated_at'>, attachments?: { name: string; file_url: string; file_size: number; mime_type: string }[]) => void;
-  updatePortalUpdate: (id: string, updates: Partial<Pick<PortalUpdate, 'title' | 'content' | 'update_type' | 'pinned'>>, newAttachments?: { name: string; file_url: string; file_size: number; mime_type: string }[], removedAttachmentIds?: string[]) => void;
+  savePortalUpdate: (
+    update: Pick<PortalUpdate, 'id' | 'project_id' | 'title' | 'content' | 'update_type'>,
+    editing: boolean,
+    files: Pick<PortalUpdateAttachment, 'id' | 'name' | 'file_url' | 'file_size' | 'mime_type'>[],
+    removedIds: string[],
+  ) => Promise<void>;
   deletePortalUpdate: (id: string) => Promise<boolean>;
   getPortalUpdates: (projectId: string) => PortalUpdate[];
 
@@ -1513,7 +1520,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Project CRUD
   const addProject = async (project: Omit<Project, 'id' | 'created_at' | 'updated_at'>) => {
     const memberIds = project.member_ids || [];
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const optimistic: Project = {
       ...project,
@@ -1692,7 +1699,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Task CRUD
   const addTask = async (task: Omit<Task, 'id' | 'created_at' | 'updated_at'>): Promise<Task | null> => {
     const assigneeIds = task.assignee_ids || [];
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     // A subtask is in its parent's section (the database sets it the same way).
     const parentProjectSection = task.parent_task_id ? tasks.find(t => t.id === task.parent_task_id)?.initiative_id ?? null : undefined;
@@ -1748,6 +1755,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const updateTask = async (id: string, updates: Partial<Task>, options?: TaskWriteOptions): Promise<boolean> => {
     const prev = tasks;
     const existingTask = tasks.find(t => t.id === id);
+    if (updates.blocked_by_ids && wouldBlockItself(id, updates.blocked_by_ids, tasks)) {
+      if (!options?.silent) toast('error', 'That would create a dependency loop. Choose a different task.');
+      return false;
+    }
+    const start = updates.start_date === undefined ? existingTask?.start_date : updates.start_date;
+    const due = updates.due_date === undefined ? existingTask?.due_date : updates.due_date;
+    if (start && due && start > due && ('start_date' in updates || 'due_date' in updates)) {
+      if (!options?.silent) toast('error', 'The due date is before the start date.');
+      return false;
+    }
     // Reorder-only updates are cosmetic; keep updated_at meaningful
     const reorderOnly = Object.keys(updates).every(k => k === 'sort_order');
     // Mirror the DB trigger: stamp completed_at when a task enters 'done',
@@ -1760,6 +1777,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (task.id !== id) return task;
       const now = new Date().toISOString();
       const next = { ...task, ...updates, updated_at: reorderOnly ? task.updated_at : now };
+      if (updates.assignee_ids && task.reviewer_id && !updates.assignee_ids.includes(task.reviewer_id)) next.reviewer_id = null;
+      if ('delay_note' in updates) next.delayed_since = updates.delay_note ? task.delayed_since ?? now : null;
+      if ('start_date' in updates || 'due_date' in updates) {
+        next.baseline_start = task.baseline_start ?? task.start_date ?? next.start_date;
+        next.baseline_due = task.baseline_due ?? task.due_date ?? next.due_date;
+      }
       if (updates.status) {
         if (updates.status === 'done' && task.status !== 'done') next.completed_at = now;
         else if (updates.status !== 'done') next.completed_at = null;
@@ -1999,9 +2022,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const member = asked === undefined ? role.default_member_id ?? null : asked === RUNNER ? teamMemberId ?? null : asked;
       if (member) roleMembers[role.key] = member;
     }
-    const plan = planRun(template.items, {
+    const plan = planRun(assignTemplateKeys(template.items), {
       keyDates, defaultAnchor: keyDateList[0].key, values: input.values ?? {}, runnerId: teamMemberId ?? null, roleMembers,
     });
+    const problems = plannedDateIssues(plan);
+    if (problems.length) throw new Error(problems[0].message);
+    if (input.initiative_id && (input.create_initiative || !demoProjectSections.some(section =>
+      section.id === input.initiative_id && section.project_id === projectId && section.status !== 'done'))) {
+      throw new Error('Choose one open section in this project.');
+    }
     const now = new Date().toISOString();
     // The section the run makes, when asked: named from the run, targeting the main key date.
     let initiative: TaskTemplateRunResult<Task>['initiative'] = null;
@@ -2011,7 +2040,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const target = keyDates[mainKeyDate(keyDateList).key] ?? null;
       const owner = asks.owner_role ? roleMembers[asks.owner_role] ?? null : asks.owner_group_id ? null : asks.owner_member_id ?? teamMemberId ?? null;
       const row = {
-        id: crypto.randomUUID(), project_id: projectId,
+        id: clientUuid(), project_id: projectId,
         name: (asks.name ?? (shown.length ? `${template.name}: ${shown.join(', ')}` : template.name)).slice(0, 120),
         description: template.description, owner_member_id: owner, owner_group_id: asks.owner_group_id ?? null,
         status: 'active' as const, health: null, start_date: Object.values(keyDates).sort()[0] ?? null, target_date: target,
@@ -2025,7 +2054,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       invalidateTables(['initiatives']);
     }
     const make = (task: Omit<PlannedTask, 'subtasks'>, parentId: string | null, order: number): Task => ({
-      id: crypto.randomUUID(),
+      id: clientUuid(),
       project_id: projectId,
       ...(parentId ? { parent_task_id: parentId, sort_order: order } : {}),
       title: task.title,
@@ -2033,20 +2062,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
       status: 'todo',
       priority: task.priority,
       due_date: task.due_date,
+      start_date: task.start_date ?? null,
+      buffer_days: task.buffer_days ?? 0,
+      milestone: task.milestone ?? false,
       tags: task.tags,
       assignee_ids: task.assignee_id ? [task.assignee_id] : [],
       comments: [],
       acceptance_criteria: [],
       blocked_by_ids: [],
-      initiative_id: initiative?.id ?? null,
+      initiative_id: initiative?.id ?? input.initiative_id ?? null,
       created_by: teamMemberId,
       created_at: now,
       updated_at: now,
     } as Task);
     const made: Task[] = [];
     const links: { task_id: string; item_key: string; planned_due_date: string | null }[] = [];
-    for (const task of plan) {
-      const parent = make(task, null, 0);
+    const parents = plan.map(task => make(task, null, 0));
+    const parentIds = new Map(plan.map((task, i) => [task.key, parents[i].id]));
+    for (const [index, task] of plan.entries()) {
+      const parent = parents[index];
+      parent.blocked_by_ids = (task.depends_on ?? []).flatMap(key => parentIds.get(key) ?? []);
       const kids = task.subtasks.map((subtask, i) => make(subtask, parent.id, i));
       made.push(parent, ...kids);
       links.push({ task_id: parent.id, item_key: task.key as string, planned_due_date: task.due_date },
@@ -2054,26 +2089,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     setTasks(prev => [...made, ...prev]);
     const project = projects.find(p => p.id === projectId);
-    const runId = crypto.randomUUID();
-    if (initiative) {
-      demoProjectSectionTemplateRuns.push({
-        initiative_id: initiative.id,
-        project_id: projectId,
-        tasks: links,
-        run: {
-          run_id: runId, template_id: template.id, template_name: template.name, run_by_name: actorName(), created_at: now,
-          key_dates: keyDateList.filter(k => keyDates[k.key]).map(k => ({
-            key: k.key, label: k.label, date: keyDates[k.key], main: k.key === mainKeyDate(keyDateList).key,
-          })),
-        },
-      });
-    }
+    const runId = clientUuid();
+    const runName = initiative?.name ?? [template.name, ...Object.values(input.values ?? {}).filter(Boolean)].join(' · ').slice(0, 120);
+    const scheduleDates = keyDateList.filter(k => keyDates[k.key]).map(k => ({
+      key: k.key, label: k.label, date: keyDates[k.key], main: k.key === mainKeyDate(keyDateList).key,
+    }));
+    demoProjectSectionTemplateRuns.push({
+      initiative_id: initiative?.id ?? null,
+      project_id: projectId,
+      run_name: runName,
+      values: input.values ?? {},
+      role_members: roleMembers,
+      tasks: links,
+      run: {
+        run_id: runId, template_id: template.id, template_name: template.name, run_by_name: actorName(), created_at: now,
+        key_dates: scheduleDates,
+      },
+    });
+    invalidateTables(['task_template_runs']);
     return {
       run: {
         id: runId, template_id: template.id, template_version: template.version, template_name: template.name,
         project_id: projectId, project_name: project?.name ?? null, run_by: teamMemberId ?? null, run_by_name: actorName(),
         via: 'app', schedule_id: null, start_date: startDate, values: input.values ?? {}, task_ids: made.map(t => t.id), created_at: now,
-        key_dates: keyDates, role_members: roleMembers, initiative_id: initiative?.id ?? null,
+        key_dates: keyDates, role_members: roleMembers, initiative_id: initiative?.id ?? null, run_name: runName, schedule_dates: scheduleDates,
       },
       tasks: made,
       notes: [],
@@ -2115,7 +2154,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Acceptance criteria
   const addCriterion = async (taskId: string, criterion: string) => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const optimistic: AcceptanceCriterion = { id: optimisticId, task_id: taskId, criterion, satisfied: false, sort_order: 999 };
 
     setTasks(prev => prev.map(t =>
@@ -2216,7 +2255,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Comments
   const addComment = async (taskId: string, text: string, userId: string): Promise<boolean> => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const optimistic: Comment = { id: optimisticId, task_id: taskId, user_id: userId, text, created_at: new Date().toISOString() };
 
     setTasks(prev => prev.map(t =>
@@ -2306,7 +2345,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Team CRUD
   const addTeamMember = async (member: Omit<TeamMember, 'id'>) => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const optimistic: TeamMember = { ...member, id: optimisticId };
 
     setTeam(prev => [...prev, optimistic]);
@@ -2401,7 +2440,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Contact CRUD
   const addContact = async (contact: Omit<Contact, 'id' | 'created_at' | 'updated_at'>): Promise<Contact | undefined> => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const optimistic: Contact = {
       ...contact,
@@ -2484,7 +2523,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setContactEmails(prev => [
         ...prev.filter(row => row.contact_id !== contactId),
         ...cleaned.map(draft => ({
-          id: draft.id ?? crypto.randomUUID(),
+          id: draft.id ?? clientUuid(),
           contact_id: contactId,
           email: draft.email,
           label: draft.label,
@@ -2528,7 +2567,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     customRole: string | null,
     isPrimaryClient: boolean
   ) => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const contact = contacts.find(c => c.id === contactId);
     const optimistic: ProjectContact = {
@@ -2627,7 +2666,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const addLead = async (lead: Omit<Lead, 'id' | 'created_at' | 'updated_at'>) => {
     const memberIds = lead.member_ids || [];
 
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const optimistic: Lead = {
       ...lead,
@@ -2761,15 +2800,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const lead = leads.find(l => l.id === leadId);
     if (!lead) return null;
 
-    const optimisticProjectId = crypto.randomUUID();
-    const optimisticPcId = crypto.randomUUID();
+    const optimisticProjectId = clientUuid();
+    const optimisticPcId = clientUuid();
     const now = new Date().toISOString();
 
     // If lead has no contact, we'll create one
     let optimisticContactId = lead.contact_id;
     let optimisticContact: Contact | undefined;
     if (!optimisticContactId) {
-      optimisticContactId = crypto.randomUUID();
+      optimisticContactId = clientUuid();
       optimisticContact = {
         id: optimisticContactId,
         name: lead.name,
@@ -2870,7 +2909,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Lead Interaction CRUD
   const addLeadInteraction = async (interaction: Omit<LeadInteraction, 'id' | 'created_at' | 'updated_at'>) => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const optimistic: LeadInteraction = {
       ...interaction,
@@ -2951,7 +2990,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Lead Proposal CRUD
   const addLeadProposal = async (proposal: Omit<LeadProposal, 'id' | 'created_at' | 'updated_at'>) => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const optimistic: LeadProposal = {
       ...proposal,
@@ -3053,7 +3092,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     } else {
       // Create new
-      const optimisticId = crypto.randomUUID();
+      const optimisticId = clientUuid();
       const optimistic: LeadField = {
         id: optimisticId,
         lead_id: leadId,
@@ -3110,7 +3149,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     customRole: string | null,
     isPrimaryClient: boolean
   ) => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const contact = contacts.find(c => c.id === contactId);
     const optimistic: LeadContact = {
@@ -3274,7 +3313,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         toast('error', 'Failed to update portal settings');
       }
     } else {
-      const optimisticId = crypto.randomUUID();
+      const optimisticId = clientUuid();
       const project = projects.find(p => p.id === projectId);
       const token = generatePortalSlug(project?.name || projectId);
       const optimistic: PortalSettings = {
@@ -3343,136 +3382,42 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
 
   // Portal Update CRUD
-  const addPortalUpdate = async (
-    update: Omit<PortalUpdate, 'id' | 'created_at' | 'updated_at'>,
-    attachments?: { name: string; file_url: string; file_size: number; mime_type: string }[]
-  ) => {
-    const optimisticId = crypto.randomUUID();
+  const savePortalUpdate: AppContextType['savePortalUpdate'] = async (update, editing, files, removedIds) => {
+    if (!hasPermission(access, 'portal.manage')) throw new Error('Portal management access required');
+    const { id, project_id, ...fields } = update;
     const now = new Date().toISOString();
-    const optimistic: PortalUpdate = {
-      ...update,
-      id: optimisticId,
-      created_at: now,
-      updated_at: now,
-    };
-
-    setPortalUpdates(prev => [optimistic, ...prev]);
-
-    // Optimistic attachments
-    const optimisticAttachments: PortalUpdateAttachment[] = (attachments || []).map(a => ({
-      id: crypto.randomUUID(),
-      update_id: optimisticId,
-      name: a.name,
-      file_url: a.file_url,
-      file_size: a.file_size,
-      mime_type: a.mime_type,
-      uploaded_by: teamMemberId,
-      created_at: now,
-      updated_at: now,
-    }));
-    if (optimisticAttachments.length > 0) {
-      setPortalUpdateAttachments(prev => [...prev, ...optimisticAttachments]);
-    }
-
-    if (skipSupabase) return;
+    const existing = portalUpdates.find(row => row.id === id && row.project_id === project_id);
+    const post = { ...fields, project_id, author_id: teamMemberId, pinned: false };
+    const saved: PortalUpdate = skipSupabase
+      ? { ...post, id, created_at: now, ...existing, ...fields, updated_at: now }
+      : editing
+        ? await patchPortalUpdateQuery(supabase, id, fields)
+        : await insertPortalUpdateQuery(supabase, post, id);
+    // Each write commits separately. Keep confirmed changes visible even if a later step fails.
+    setPortalUpdates(rows => rows.some(row => row.id === id)
+      ? rows.map(row => row.id === id ? saved : row)
+      : [saved, ...rows]);
 
     try {
-      const created = await insertPortalUpdateQuery(supabase, update);
-      setPortalUpdates(prev => prev.map(u => u.id === optimisticId ? created : u));
-
-      // Insert real attachments with the real update ID
-      if (attachments && attachments.length > 0) {
-        const realAttachments = await insertPortalUpdateAttachmentsQuery(supabase, attachments.map(a => ({
-          update_id: created.id,
-          name: a.name,
-          file_url: a.file_url,
-          file_size: a.file_size,
-          mime_type: a.mime_type,
-          uploaded_by: teamMemberId,
-        })));
-        setPortalUpdateAttachments(prev => [
-          ...prev.filter(a => a.update_id !== optimisticId),
-          ...realAttachments,
-        ]);
+      for (const attachmentId of removedIds) {
+        if (!skipSupabase) await removePortalUpdateAttachmentQuery(supabase, attachmentId);
+        setPortalUpdateAttachments(rows => rows.filter(row => row.id !== attachmentId));
       }
-
-      notify(allMemberIds(), `New portal update: "${update.title}"`, `${actorName()} posted a portal update.`, `/projects/${update.project_id}`, 'project', update.project_id, 'portal_updates');
-    } catch (err) {
-      setPortalUpdates(prev => prev.filter(u => u.id !== optimisticId));
-      setPortalUpdateAttachments(prev => prev.filter(a => a.update_id !== optimisticId));
-      toast('error', 'Failed to add update');
-    }
-  };
-
-  const updatePortalUpdate = async (
-    id: string,
-    updates: Partial<Pick<PortalUpdate, 'title' | 'content' | 'update_type' | 'pinned'>>,
-    newAttachments?: { name: string; file_url: string; file_size: number; mime_type: string }[],
-    removedAttachmentIds?: string[]
-  ) => {
-    const prev = portalUpdates;
-    const prevAttachments = portalUpdateAttachments;
-    const existing = portalUpdates.find(u => u.id === id);
-    setPortalUpdates(u => u.map(upd => upd.id === id ? { ...upd, ...updates } : upd));
-
-    // Optimistic: remove deleted attachments
-    if (removedAttachmentIds && removedAttachmentIds.length > 0) {
-      setPortalUpdateAttachments(a => a.filter(att => !removedAttachmentIds.includes(att.id)));
+      if (files.length) {
+        const attachments = files.map(file => ({ ...file, update_id: id, uploaded_by: teamMemberId }));
+        const created = skipSupabase
+          ? attachments.map(file => ({ ...file, created_at: now, updated_at: now }))
+          : await insertPortalUpdateAttachmentsQuery(supabase, attachments, files.map(file => file.id));
+        const ids = new Set(created.map(file => file.id));
+        setPortalUpdateAttachments(rows => [...rows.filter(row => !ids.has(row.id)), ...created]);
+      }
+    } catch (cause) {
+      throw new PortalAttachmentError('The update is live, but some file changes are unconfirmed. Retry to finish.', { cause });
     }
 
-    // Optimistic: add new attachments
-    const now = new Date().toISOString();
-    const optimisticNew: PortalUpdateAttachment[] = (newAttachments || []).map(a => ({
-      id: crypto.randomUUID(),
-      update_id: id,
-      name: a.name,
-      file_url: a.file_url,
-      file_size: a.file_size,
-      mime_type: a.mime_type,
-      uploaded_by: teamMemberId,
-      created_at: now,
-      updated_at: now,
-    }));
-    if (optimisticNew.length > 0) {
-      setPortalUpdateAttachments(a => [...a, ...optimisticNew]);
-    }
-
-    if (skipSupabase) return;
-
-    try {
-      await patchPortalUpdateQuery(supabase, id, updates);
-
-      // Remove attachments
-      if (removedAttachmentIds) {
-        for (const attId of removedAttachmentIds) {
-          await removePortalUpdateAttachmentQuery(supabase, attId);
-        }
-      }
-
-      // Insert new attachments
-      if (newAttachments && newAttachments.length > 0) {
-        const created = await insertPortalUpdateAttachmentsQuery(supabase, newAttachments.map(a => ({
-          update_id: id,
-          name: a.name,
-          file_url: a.file_url,
-          file_size: a.file_size,
-          mime_type: a.mime_type,
-          uploaded_by: teamMemberId,
-        })));
-        const optimisticIds = optimisticNew.map(o => o.id);
-        setPortalUpdateAttachments(a => [
-          ...a.filter(att => !optimisticIds.includes(att.id)),
-          ...created,
-        ]);
-      }
-
-      if (existing) {
-        notify(allMemberIds(), 'Portal update edited', `${actorName()} edited a portal update.`, `/projects/${existing.project_id}`, 'project', existing.project_id, 'portal_updates');
-      }
-    } catch (err) {
-      setPortalUpdates(rollbackScope(prev, upd => upd.id === id));
-      setPortalUpdateAttachments(rollbackScope(prevAttachments, att => att.update_id === id));
-      toast('error', 'Failed to update');
+    if (!skipSupabase) {
+      notify(allMemberIds(), editing ? 'Portal update edited' : `New portal update: "${update.title}"`,
+        `${actorName()} ${editing ? 'edited' : 'posted'} a portal update.`, `/projects/${project_id}`, 'project', project_id, 'portal_updates');
     }
   };
 
@@ -3534,7 +3479,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     projectId: string,
     data: { label: string; category: string; fields: Record<string, string> },
   ): Promise<ProjectCredentialListItem | undefined> => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const optimistic: ProjectCredentialListItem = {
       id: optimisticId,
@@ -3643,7 +3588,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Entity File CRUD
   const addEntityFile = async (file: Omit<EntityFile, 'id' | 'created_at' | 'updated_at'>): Promise<boolean> => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const optimistic: EntityFile = {
       ...file,
@@ -3756,7 +3701,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Time Entry CRUD
   const addTimeEntry = async (entry: Omit<TimeEntry, 'id' | 'created_at' | 'updated_at'>) => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const optimistic: TimeEntry = {
       ...entry,
@@ -4144,7 +4089,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Project Goal CRUD
   const addGoalAction = async (goal: { project_id: string; title: string; description?: string; target_date?: string | null; status?: string }): Promise<ProjectGoal | undefined> => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     const optimistic: ProjectGoal = {
       id: optimisticId,
@@ -4341,7 +4286,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       toast('error', 'Bundles cannot cross projects');
       return false;
     }
-    const key = members.find(m => m.bundle_key)?.bundle_key ?? crypto.randomUUID();
+    const key = members.find(m => m.bundle_key)?.bundle_key ?? clientUuid();
     setTaskSuggestions(s => s.map(sug => ids.includes(sug.id) ? { ...sug, bundle_key: key } : sug));
     if (skipSupabase) return true;
     try {
@@ -4611,7 +4556,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // database, and the reminders slice refetches on that change.
   const addReminderAction = async (fields: ReminderFields): Promise<Reminder | undefined> => {
     if (!teamMemberId) return undefined;
-    const id = crypto.randomUUID();
+    const id = clientUuid();
     const now = new Date().toISOString();
     const task = fields.task_id ? tasks.find(t => t.id === fields.task_id) : undefined;
     const optimistic: Reminder = {
@@ -4855,7 +4800,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Invoice CRUD
   const addInvoice = async (invoice: Omit<ProjectInvoice, 'id' | 'created_at' | 'updated_at'>): Promise<ProjectInvoice | undefined> => {
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = clientUuid();
     const now = new Date().toISOString();
     // A new invoice shows Work by task by default, as the database makes it.
     const optimistic: ProjectInvoice = { show_task_lines: true, ...invoice, id: optimisticId, created_at: now, updated_at: now };
@@ -4942,7 +4887,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setProjectInvoices(invoices => invoices.map(i => i.id === invoiceId ? {
         ...i,
         payments: [...(i.payments ?? []), {
-          id: crypto.randomUUID(), invoice_id: invoiceId, ...payment, external_id: null,
+          id: clientUuid(), invoice_id: invoiceId, ...payment, external_id: null,
           recorded_via: 'app', api_key_id: null, created_by: teamMemberId ?? null, created_at: now, updated_at: now,
         }],
       } : i));
@@ -5091,8 +5036,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       removeLeadContact: removeLeadContactAction,
       upsertPortalSettings: upsertPortalSettingsAction,
       updatePortalSlug: updatePortalSlugAction,
-      addPortalUpdate,
-      updatePortalUpdate,
+      savePortalUpdate,
       deletePortalUpdate,
       getPortalUpdates,
       portalUpdateAttachments,

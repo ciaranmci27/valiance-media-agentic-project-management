@@ -4,11 +4,16 @@ import { useState, useMemo } from 'react';
 import { Task } from '@/lib/types';
 import { ChevronLeft, ChevronRight, ChevronDown, AlertCircle, Plus } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
-import { parseDateOnly } from '@/lib/date-utils';
+import { formatCalendarDay } from '@/lib/time-format';
+import { calendarMonth, otherMonthMatches } from '@/lib/project-rows';
+import { parseDateOnly, toLocalDateString } from '@/lib/date-utils';
+import { useApp } from '@/lib/store';
 import { useRegion } from '@/lib/region/context';
 
 interface CalendarViewProps {
   tasks: Task[];
+  parents?: Map<string, string>;
+  filtering?: boolean;
   onViewTask?: (task: Task) => void;
   /** Clicking a day's empty space creates a task due that day. */
   onAddTask?: (date: string) => void;
@@ -32,14 +37,21 @@ const STATUS_STYLE: Record<string, { bg: string; text: string }> = {
   todo: { bg: 'bg-white/[0.03]', text: 'text-zinc-300' },
 };
 
-export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: CalendarViewProps) {
-  // Backlog is not committed work, so it has no place on a schedule.
-  const tasks = useMemo(() => allTasks.filter(t => t.status !== 'backlog'), [allTasks]);
-  const [currentDate, setCurrentDate] = useState(new Date());
+export function CalendarView({ tasks, parents, filtering = false, onViewTask, onAddTask }: CalendarViewProps) {
+  const { team } = useApp();
+  const owners = useMemo(() => new Map(team.map(m => [m.id, m.name])), [team]);
+  const assigned = (task: Task) => task.assignee_ids.map(id => owners.get(id)).filter(Boolean).join(', ') || (task.assignee_ids.length ? 'Assigned' : 'Unassigned');
+  const label = (task: Task) => {
+    const parent = task.parent_task_id && parents?.get(task.parent_task_id);
+    return parent ? `${task.title} · ${parent}` : task.title;
+  };
+  const [currentDate, setCurrentDate] = useState(() => parseDateOnly(toLocalDateString()));
   const [expandedDay, setExpandedDay] = useState<number | null>(null);
   // Folded by default: with an agent proposing work faster than it gets
   // scheduled, this section can outnumber the calendar itself and drown it.
-  const [showUnscheduled, setShowUnscheduled] = useState(false);
+  const [tray, setTray] = useState({ filtering, open: filtering });
+  if (tray.filtering !== filtering) setTray({ filtering, open: filtering });
+  const showUnscheduled = tray.open;
   const { locale, weekStart } = useRegion();
 
   const year = currentDate.getFullYear();
@@ -63,63 +75,30 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
   };
 
   const goToToday = () => {
-    setCurrentDate(new Date());
+    setCurrentDate(parseDateOnly(toLocalDateString()));
     setExpandedDay(null);
   };
 
   const monthName = currentDate.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
 
-  // Normalize due_date to YYYY-MM-DD for robust matching. Date-only strings
-  // must be parsed as local time or the calendar shifts a day west of UTC.
-  const normalizeDate = (dateStr: string | null): string | null => {
-    if (!dateStr) return null;
-    const d = parseDateOnly(dateStr);
-    if (isNaN(d.getTime())) return null;
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  };
+  const { days: tasksByDay, count: scheduledCount } = useMemo(
+    () => calendarMonth(tasks, year, month), [tasks, year, month],
+  );
 
-  // Pre-compute a map of day → tasks for the current month
-  const tasksByDay = useMemo(() => {
-    const map: Record<number, Task[]> = {};
-    for (const task of tasks) {
-      const norm = normalizeDate(task.due_date);
-      if (!norm) continue;
-      const [y, m, d] = norm.split('-').map(Number);
-      if (y === year && m === month + 1) {
-        if (!map[d]) map[d] = [];
-        map[d].push(task);
-      }
-    }
-    // Sort each day's tasks: overdue first, then by priority
-    const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3 };
-    for (const d of Object.keys(map)) {
-      map[Number(d)].sort((a, b) => {
-        const pa = priorityOrder[a.priority as keyof typeof priorityOrder] ?? 2;
-        const pb = priorityOrder[b.priority as keyof typeof priorityOrder] ?? 2;
-        return pa - pb;
-      });
-    }
-    return map;
-  }, [tasks, year, month]);
-
-  // Tasks without a due date. Done is excluded on purpose: a finished task
-  // has nothing left to schedule, and done rows were two thirds of the pile.
+  // A search must still reveal an undated completed match. Without filters
+  // the tray only holds work that is waiting to be scheduled.
   const unscheduledTasks = useMemo(() => {
     const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3 };
     return tasks
-      .filter(t => !t.due_date && t.status !== 'done')
+      .filter(t => !t.start_date && !t.due_date && (filtering || t.status !== 'done'))
       .sort((a, b) =>
         (priorityOrder[a.priority as keyof typeof priorityOrder] ?? 2) -
         (priorityOrder[b.priority as keyof typeof priorityOrder] ?? 2));
-  }, [tasks]);
+  }, [tasks, filtering]);
 
-  // Count scheduled tasks this month
-  const scheduledCount = useMemo(
-    () => Object.values(tasksByDay).reduce((sum, arr) => sum + arr.length, 0),
-    [tasksByDay],
-  );
-
-  const today = new Date();
+  const { count: elsewhere, nearest: otherDate } = filtering
+    ? otherMonthMatches(tasks, year, month) : { count: 0, nearest: null };
+  const today = parseDateOnly(toLocalDateString());
   const todayYear = today.getFullYear();
   const todayMonth = today.getMonth();
   const todayDate = today.getDate();
@@ -134,17 +113,6 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
   const isCurrentMonth = todayYear === year && todayMonth === month;
   const isWeekend = (dayOfWeek: number) => dayOfWeek === 0 || dayOfWeek === 6;
 
-  const hasOverdueTasks = (day: number, dayTasks: Task[]) => {
-    if (!isPast(day)) return false;
-    return dayTasks.some(t => t.status !== 'done');
-  };
-
-  const isDueToday = (day: number) => isToday(day);
-  const isDueTomorrow = (day: number) => {
-    const tomorrow = new Date(todayYear, todayMonth, todayDate + 1);
-    return year === tomorrow.getFullYear() && month === tomorrow.getMonth() && day === tomorrow.getDate();
-  };
-
   const MAX_VISIBLE = 3;
 
   // Build day cells. Adjacent-month cells show their muted day numbers so
@@ -154,7 +122,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
   const prevMonthLastDay = new Date(year, month, 0).getDate();
   for (let i = 0; i < startingDay; i++) {
     days.push(
-      <div key={`empty-${i}`} className="min-h-[5rem] lg:min-h-[7rem] p-1 lg:p-1.5 bg-white/[0.02] border-b border-r border-white/[0.06]">
+      <div key={`empty-${i}`} className="min-h-12 sm:min-h-[5rem] lg:min-h-[7rem] p-1 lg:p-1.5 bg-white/[0.02] border-b border-r border-white/[0.06]">
         <span className="inline-flex items-center justify-center w-6 h-6 text-xs text-zinc-600">
           {prevMonthLastDay - startingDay + 1 + i}
         </span>
@@ -167,9 +135,9 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
     const dayOfWeek = (firstWeekday + day - 1) % 7;
     const todayHighlight = isToday(day);
     const past = isPast(day);
-    const overdue = hasOverdueTasks(day, dayTasks);
-    const dueToday = isDueToday(day) && dayTasks.some(t => t.status !== 'done');
-    const dueTomorrow = isDueTomorrow(day) && dayTasks.some(t => t.status !== 'done');
+    const deadline = dayTasks.some(({ task, kind }) => kind !== 'Start' && task.status !== 'done');
+    const overdue = past && deadline;
+    const dueToday = todayHighlight && deadline;
     const isExpanded = expandedDay === day;
     const visibleTasks = isExpanded ? dayTasks : dayTasks.slice(0, MAX_VISIBLE);
     const hiddenCount = dayTasks.length - MAX_VISIBLE;
@@ -180,7 +148,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
         key={day}
         onClick={onAddTask ? () => onAddTask(dayIso) : undefined}
         title={onAddTask ? 'Add a task due this day' : undefined}
-        className={`group min-h-[5rem] lg:min-h-[7rem] p-1 lg:p-1.5 border-b border-r border-white/[0.06] transition-colors relative overflow-hidden ${
+        className={`group min-h-12 sm:min-h-[5rem] lg:min-h-[7rem] p-1 lg:p-1.5 border-b border-r border-white/[0.06] transition-colors relative overflow-hidden ${
           onAddTask ? 'cursor-pointer hover:bg-white/[0.05]' : ''
         } ${
           todayHighlight ? 'bg-brand-500/15' :
@@ -190,7 +158,8 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
       >
         {/* Day number */}
         <div className="flex flex-wrap items-center justify-between mb-0.5 lg:mb-1">
-          <div className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-semibold ${
+          <button type="button" disabled={!onAddTask} aria-label={onAddTask ? `Add task due ${dayIso}` : dayIso}
+            className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-semibold ${
             todayHighlight
               ? 'bg-brand-600 text-white'
               : past
@@ -198,24 +167,19 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
                 : 'text-zinc-300'
           }`}>
             {day}
-          </div>
+          </button>
           {overdue && (
             <Tooltip content="Has tasks past their due date">
               <AlertCircle size={12} className="text-red-500 flex-shrink-0" />
             </Tooltip>
           )}
           {dueToday && !overdue && (
-            <span className="text-[11px] font-semibold text-amber-400 bg-amber-500/15 sm:px-1 rounded">
+            <span className="hidden sm:inline text-[11px] font-semibold text-amber-400 bg-amber-500/15 sm:px-1 rounded">
               Due today
             </span>
           )}
-          {dueTomorrow && !overdue && !dueToday && dayTasks.length > 0 && (
-            <span className={`text-[11px] font-medium text-zinc-400`}>
-              {dayTasks.length}
-            </span>
-          )}
-          {dayTasks.length > 0 && !overdue && !dueToday && !dueTomorrow && (
-            <Tooltip content={`${dayTasks.length} task${dayTasks.length === 1 ? '' : 's'} due this day`}>
+          {dayTasks.length > 0 && !overdue && !dueToday && (
+            <Tooltip content={`${dayTasks.length} task${dayTasks.length === 1 ? '' : 's'} scheduled this day`}>
               <span className={`text-[11px] font-medium cursor-default ${past ? 'text-zinc-500' : 'text-zinc-400'}`}>
                 {dayTasks.length}
               </span>
@@ -232,20 +196,22 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
         )}
 
         {/* Task items */}
-        <div className="space-y-0.5">
-          {visibleTasks.map((task) => {
+        {dayTasks.length > 0 && <span className="block sm:hidden h-1 w-1 rounded-full bg-brand-500 mx-auto" aria-hidden="true" />}
+        <div className="hidden sm:block space-y-0.5">
+          {visibleTasks.map(({ task, kind }) => {
             const style = STATUS_STYLE[task.status] || STATUS_STYLE.todo;
             const isDone = task.status === 'done';
-            const taskOverdue = past && !isDone;
-            const taskDueToday = dueToday && !isDone;
+            const taskOverdue = kind !== 'Start' && past && !isDone;
+            const taskDueToday = kind !== 'Start' && dueToday && !isDone;
 
             return (
               // The Tooltip trigger is inline-flex and sizes to content; without
               // w-full on it the pill has no width bound, truncate never
               // engages, and titles crept across cell borders.
-              <Tooltip key={task.id} content={`${task.title} - ${task.priority} priority`} position="bottom" className="w-full">
+              <Tooltip key={task.id} content={`${kind} ${formatCalendarDay(dayIso)} · ${label(task)} · ${assigned(task)} · ${task.priority} priority`} position="bottom" className="w-full">
                 <button
                   type="button"
+                  aria-label={`${label(task)}, ${assigned(task)}, ${kind} ${dayIso}`}
                   onClick={(e) => { e.stopPropagation(); onViewTask?.(task); }}
                   className={`w-full min-w-0 flex items-center gap-0.5 sm:gap-1 text-[11px] px-0.5 sm:px-1.5 py-0.5 rounded text-left cursor-pointer hover:shadow-sm transition-shadow focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-brand-500 ${
                     taskOverdue
@@ -256,7 +222,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
                   } ${isDone ? 'line-through opacity-60' : ''}`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${PRIORITY_DOT[task.priority] || PRIORITY_DOT.medium}`} aria-hidden="true" />
-                  <span className="truncate">{task.title}</span>
+                  <span className="truncate">{kind} · {label(task)}</span>
                 </button>
               </Tooltip>
             );
@@ -287,7 +253,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
   const remainingCells = totalCells % 7 === 0 ? 0 : 7 - (totalCells % 7);
   for (let i = 0; i < remainingCells; i++) {
     days.push(
-      <div key={`trail-${i}`} className="min-h-[5rem] lg:min-h-[7rem] p-1 lg:p-1.5 bg-white/[0.02] border-b border-r border-white/[0.06]">
+      <div key={`trail-${i}`} className="min-h-12 sm:min-h-[5rem] lg:min-h-[7rem] p-1 lg:p-1.5 bg-white/[0.02] border-b border-r border-white/[0.06]">
         <span className="inline-flex items-center justify-center w-6 h-6 text-xs text-zinc-600">{i + 1}</span>
       </div>,
     );
@@ -317,12 +283,14 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
               </button>
             )}
             <button
+              aria-label="Previous month"
               onClick={prevMonth}
               className="p-2 rounded-lg text-zinc-400 hover:bg-white/[0.06] transition-colors"
             >
               <ChevronLeft size={20} />
             </button>
             <button
+              aria-label="Next month"
               onClick={nextMonth}
               className="p-2 rounded-lg text-zinc-400 hover:bg-white/[0.06] transition-colors"
             >
@@ -331,6 +299,14 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
           </div>
         </div>
 
+        {filtering && otherDate && (
+          <button type="button" className="px-4 py-2 text-sm text-brand-300 hover:underline" onClick={() => {
+            setCurrentDate(parseDateOnly(otherDate));
+            setExpandedDay(null);
+          }}>
+            {elsewhere} scheduled in other months. Go to {formatCalendarDay(otherDate)}
+          </button>
+        )}
         {/* Day headers */}
         <div className="grid grid-cols-7 border-b border-white/[0.08]">
           {WEEKDAYS.map((_, i) => (i + weekStart) % 7).map((dow) => (
@@ -351,8 +327,21 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
           {days}
         </div>
 
+        <div className="sm:hidden divide-y divide-white/[0.06]">
+          {Object.entries(tasksByDay).map(([day, items]) => items.map(({ task, kind }) => (
+            <button key={`${day}-${task.id}`} type="button" onClick={() => onViewTask?.(task)}
+              className="flex w-full gap-3 px-3 py-2 text-left text-sm hover:bg-white/[0.04]">
+              <span className={kind !== 'Start' && isPast(Number(day)) && task.status !== 'done' ? 'text-red-400' : 'text-zinc-400'}>{day}</span>
+              <span className="min-w-0 break-words">
+                <span className={task.status === 'done' ? 'line-through text-zinc-400' : 'text-white'}>{kind} · {label(task)}</span>
+                <span className="block text-xs text-zinc-400">{assigned(task)}</span>
+              </span>
+            </button>
+          )))}
+        </div>
+
         {/* Legend */}
-        <div className="flex items-center gap-4 px-3 lg:px-4 py-2 border-t border-white/[0.06] bg-white/[0.03] flex-wrap">
+        <div className="hidden sm:flex items-center gap-4 px-3 lg:px-4 py-2 border-t border-white/[0.06] bg-white/[0.03] flex-wrap">
           <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
             <span className="w-2 h-2 rounded-full bg-red-500" /> Urgent
           </div>
@@ -382,7 +371,7 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
         <div className="glass-card rounded-xl overflow-hidden">
           <button
             type="button"
-            onClick={() => setShowUnscheduled(v => !v)}
+            onClick={() => setTray({ filtering, open: !showUnscheduled })}
             aria-expanded={showUnscheduled}
             className="w-full flex items-center gap-2 px-3 lg:px-4 py-2.5 text-left hover:bg-white/[0.04] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
           >
@@ -392,23 +381,26 @@ export function CalendarView({ tasks: allTasks, onViewTask, onAddTask }: Calenda
               aria-hidden="true"
             />
             <h4 className="text-sm font-semibold text-zinc-300">
-              No due date ({unscheduledTasks.length})
+              No dates ({unscheduledTasks.length})
             </h4>
-            <span className="text-xs text-zinc-500 ml-1 hidden sm:inline">open tasks without a scheduled day</span>
+
           </button>
           {showUnscheduled && (
           <div className="p-2 lg:p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 border-t border-white/[0.08]">
             {unscheduledTasks.map((task) => {
               const style = STATUS_STYLE[task.status] || STATUS_STYLE.todo;
               return (
-                <div
+                <button type="button"
                   key={task.id}
                   onClick={() => onViewTask?.(task)}
                   className={`flex items-center gap-2 text-xs px-2.5 py-2 rounded-lg cursor-pointer hover:shadow-sm transition-shadow ${style.bg} ${style.text}`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${PRIORITY_DOT[task.priority] || PRIORITY_DOT.medium}`} />
-                  <span className="truncate">{task.title}</span>
-                </div>
+                  <span className="min-w-0 text-left">
+                    <span className={`block truncate ${task.status === 'done' ? 'line-through' : ''}`}>{label(task)}</span>
+                    <span className="block truncate text-zinc-400">{assigned(task)}</span>
+                  </span>
+                </button>
               );
             })}
           </div>

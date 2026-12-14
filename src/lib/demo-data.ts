@@ -2266,7 +2266,7 @@ export function demoTaskTemplateRuns(templateId: string): TaskTemplateRunView[] 
   const project = template.project_id ?? P_CREST;
   const projectName = demoProjects.find(p => p.id === project)?.name ?? null;
   const people = [TM1, TM2, TM3];
-  return Array.from({ length: Math.min(template.run_count, 3) }, (_, i) => ({
+  const previous: TaskTemplateRunView[] = Array.from({ length: Math.min(template.run_count, 3) }, (_, i) => ({
     id: templateId.slice(0, 32) + String(i).padStart(4, '0'),
     template_id: templateId,
     template_version: template.version,
@@ -2286,6 +2286,20 @@ export function demoTaskTemplateRuns(templateId: string): TaskTemplateRunView[] 
     initiative_id: templateId === DEMO_TEMPLATE_PRINT && i === 0 ? DEMO_PROJECT_SECTION_PRINT
       : templateId === DEMO_TEMPLATE_LAUNCH && i === 0 ? DEMO_PROJECT_SECTION_LAUNCH : null,
   }));
+  const linked = demoProjectSectionTemplateRuns.filter(entry => entry.run.template_id === templateId);
+  const rows = linked.map(({ run, tasks, project_id, initiative_id, run_name, values, role_members }): TaskTemplateRunView => {
+    const dates = Object.fromEntries(run.key_dates.map(k => [k.key, k.date]));
+    return {
+      id: run.run_id, template_id: templateId, template_version: template.version, template_name: run.template_name,
+      run_name: run_name ?? demoProjectSections.find(section => section.id === initiative_id)?.name ?? run.template_name,
+      project_id, project_name: demoProjects.find(p => p.id === project_id)?.name ?? null, run_by_name: run.run_by_name,
+      run_by: null, via: 'app', schedule_id: null, start_date: dates.start ?? run.key_dates[0]?.date ?? '',
+      created_at: run.created_at, values: values ?? {}, task_ids: tasks.map(task => task.task_id),
+      key_dates: dates, schedule_dates: run.key_dates, initiative_id, role_members: role_members ?? previous[0]?.role_members,
+    };
+  });
+  return [...rows, ...previous.filter(row => !linked.some(entry => entry.run.run_id === row.id))]
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 // ---------------------------------------------------------------------------
@@ -2367,11 +2381,17 @@ export const demoTemplateDrafts: TemplateDraftView[] = [
 ];
 
 /**
- * The template runs that made demo sections, by section (Print
- * collateral came from the print run template); a demo run that makes an
- * section adds to it.
+ * Demo runs own only the sections they create. All runs retain their own links.
  */
-export const demoProjectSectionTemplateRuns: { initiative_id: string; project_id: string; run: ProjectSectionTemplateRun; tasks: RunTaskLink[] }[] = [
+export const demoProjectSectionTemplateRuns: {
+  initiative_id: string | null;
+  project_id: string;
+  run: ProjectSectionTemplateRun;
+  tasks: RunTaskLink[];
+  run_name?: string;
+  values?: Record<string, string>;
+  role_members?: Record<string, string>;
+}[] = [
   {
     initiative_id: DEMO_PROJECT_SECTION_LAUNCH,
     project_id: 'c3c3c3c3-0003-4000-8000-000000000003',
@@ -2505,6 +2525,25 @@ export function demoProjectSectionDetail(initiativeId: string): ProjectSectionDe
 // ---------------------------------------------------------------------------
 const DEMO_ZONE = 'America/Phoenix';
 const scheduleToday = dateInZone(Date.now(), DEMO_ZONE);
+// A small connected plan stays near today as the sample workspace ages.
+const sampleDates = [
+  { number: '0003', start: -5, end: -1 },
+  { number: '0004', start: 1, end: 4 },
+  { number: '0005', start: -2, end: 2 },
+  { number: '0006', start: 3, end: 6, after: '0005' },
+  { number: '0007', start: null, end: 10, after: '0006', milestone: true },
+];
+const sampleTaskId = (n: string) => `e5e5e5e5-${n}-4000-8000-00000000${n}`;
+for (const item of sampleDates) {
+  const task = demoTasks.find(t => t.id === sampleTaskId(item.number));
+  if (!task) continue;
+  task.start_date = item.start === null ? null : addDays(scheduleToday, item.start);
+  task.due_date = addDays(scheduleToday, item.end);
+  task.baseline_start = task.start_date;
+  task.baseline_due = item.number === '0005' ? scheduleToday : task.due_date;
+  task.blocked_by_ids = item.after ? [sampleTaskId(item.after)] : [];
+  task.milestone = !!item.milestone;
+}
 const PAYROLL_RULE: Recurrence = { freq: 'monthly', interval: 1, month_day: 1 };
 const PAYROLL_START = `${addDays(scheduleToday, -100).slice(0, 8)}01`;
 const payrollLast = lastOnOrBefore(PAYROLL_RULE, PAYROLL_START, addDays(scheduleToday, -1));

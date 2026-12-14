@@ -178,9 +178,10 @@ export const EMAIL_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'PUT', path: '/api/v1/me/inboxes/:id', group: GROUP, scopes: MINE,
-    description: `Changes one of your own inboxes; send every field. ${OFF} MCP: update_my_inbox.`,
+    description: `Send use_workspace_relay alone as true to replace a placeholder relay on your own inbox. A working address stays unchanged. For other changes send the full form. ${OFF} MCP: update_my_inbox.`,
     params: [{ name: 'id', type: 'uuid', required: true, description: 'Your inbox' }],
-    body: myInboxForm,
+    body: [...myInboxForm.map((field) => ({ ...field, required: false })),
+      { name: 'use_workspace_relay', type: 'boolean', required: false, description: 'Send true alone for a relay repair' }],
   },
   {
     method: 'DELETE', path: '/api/v1/me/inboxes/:id', group: GROUP, scopes: MINE,

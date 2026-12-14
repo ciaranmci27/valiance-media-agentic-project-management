@@ -13,7 +13,7 @@ import { DateInput } from '@/components/ui/inputs/DateInput';
 import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import { PanelHeader } from '@/components/ui/PanelHeader';
-import { shortDate } from './RunPreviewList';
+import { DateWarnings, shortDate } from './RunPreviewList';
 import { reasonOf, reflowRun } from './template-run-actions';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -30,10 +30,11 @@ const SECTION = 'space-y-3 border-t border-white/[0.06] px-5 py-5 first:border-t
  * line. Someone else changing the dates first reads "Dates changed since you
  * opened this" with Refresh.
  */
-export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, onRefresh }: {
+export function ChangeDatesPanel({ run, projectSectionName, runDetail, sectionId, onClose, onRefresh }: {
   run: ProjectSectionTemplateRun;
   projectSectionName: string;
-  sectionId: string;
+  runDetail?: string;
+  sectionId: string | null;
   onClose: () => void;
   /** Reads the section (and its run) again. */
   onRefresh: () => void;
@@ -61,7 +62,7 @@ export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, 
   const { requestClose, dialog } = useDiscardGuard(dirty, onClose, 'The new dates are not applied. Discarding them cannot be undone.');
 
   // The dry run: the server's (the demo works it out here), fresh on every change.
-  const requestKey = JSON.stringify({ changed, include: [...include].sort() });
+  const requestKey = JSON.stringify({ base, changed, include: [...include].sort() });
   const [preview, setPreview] = useState<{ key: string; data: ReflowResult } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -82,17 +83,17 @@ export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, 
     return () => { cancelled = true; window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch on the request itself (requestKey)
   }, [requestKey, stale, retry, isDemoMode]);
-  const fresh = hasChange && preview?.key === requestKey ? preview.data : null;
+  const fresh = hasChange && !previewError && preview?.key === requestKey ? preview.data : null;
   const shown = hasChange ? preview?.data ?? null : null;
 
   const [busy, setBusy] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const apply = async () => {
-    if (!fresh || busy) return;
+    if (!fresh || busy || stale || fresh.date_warnings.length) return;
     setBusy(true);
     setApplyError(null);
     try {
-      const result = await reflowRun({ runId: run.run_id, sectionId, keyDates: changed, includeTaskIds: [...include], dryRun: false }, { isDemo: isDemoMode, tasks, today });
+      const result = await reflowRun({ runId: run.run_id, sectionId, keyDates: changed, includeTaskIds: [...include], dryRun: false, previewToken: fresh.preview_token }, { isDemo: isDemoMode, tasks, today });
       // The demo has no server: its tasks take their new dates here (live sync does it otherwise).
       if (isDemoMode) await Promise.all(result.moved.map((task) => updateTask(task.task_id, { due_date: task.to })));
       setApplied(result);
@@ -123,7 +124,7 @@ export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, 
   const applyLabel = moves ? `Move ${plural(moves, 'task')}` : 'Save new dates';
 
   const header = (
-    <PanelHeader id="change-dates-title" title="Change dates" detail={`${projectSectionName}, from the template ${run.template_name}`} onClose={requestClose} />
+    <PanelHeader id="change-dates-title" title="Change dates" detail={runDetail ? `${projectSectionName} · ${runDetail}` : `${projectSectionName}, from the template ${run.template_name}`} onClose={requestClose} />
   );
 
   const footer = (
@@ -135,7 +136,7 @@ export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, 
         ) : (
           <>
             <Button variant="ghost" size="sm" onClick={requestClose} disabled={busy}>Cancel</Button>
-            <Button size="sm" onClick={() => void apply()} disabled={!fresh || busy || stale}>
+            <Button size="sm" onClick={() => void apply()} disabled={!fresh || busy || stale || !!fresh.date_warnings.length}>
               {busy ? 'Moving tasks' : applyLabel}
             </Button>
           </>
@@ -167,16 +168,16 @@ export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, 
       <section aria-labelledby="change-dates-keys" className={SECTION}>
         <div>
           <h3 id="change-dates-keys" className="text-sm font-semibold text-white">Key dates</h3>
-          <p className="mt-0.5 text-xs text-zinc-400">Tasks still on their planned dates move with them. Tasks changed by hand keep theirs unless you tick them.</p>
+          <p className="mt-0.5 text-xs text-zinc-400">Tasks still on their planned dates move with them. Tasks changed by hand keep theirs unless you tick them. Task starts stay in place.{!sectionId && ' Section dates stay unchanged.'}</p>
         </div>
         {run.key_dates.map((keyDate) => (
           <DateInput
             key={keyDate.key}
             label={keyDate.label}
-            description={keyDate.main && run.key_dates.length > 1 ? `The main date: the ${PROJECT_SECTION_LABEL.lower} targets it.` : undefined}
+            description={sectionId && keyDate.main && run.key_dates.length > 1 ? `The ${PROJECT_SECTION_LABEL.lower} targets this date.` : undefined}
             value={dates[keyDate.key] ?? ''}
             onChange={(value) => setDates((d) => ({ ...d, [keyDate.key]: value || base[keyDate.key] }))}
-            disabled={stale}
+            disabled={stale || busy}
           />
         ))}
       </section>
@@ -185,7 +186,7 @@ export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, 
         <h3 id="change-dates-what" className="text-sm font-semibold text-white">What changes</h3>
         {!hasChange ? (
           <p className="rounded-lg bg-white/[0.03] px-3 py-3 text-sm text-zinc-400">Pick a new date to see which tasks move.</p>
-        ) : previewError && !shown ? (
+        ) : previewError ? (
           <div role="alert" className="flex flex-col items-start gap-2 rounded-lg bg-red-500/[0.1] px-3 py-2.5 text-sm text-red-300">
             {previewError}
             <Button variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden="true" />} onClick={() => { setPreview(null); setRetry((n) => n + 1); }}>Try again</Button>
@@ -194,6 +195,7 @@ export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, 
           <p role="status" className="py-6 text-center text-sm text-zinc-400">Working out dates</p>
         ) : (
           <div className={`space-y-4 transition-opacity ${fresh ? '' : 'opacity-60'}`}>
+            <DateWarnings items={shown.date_warnings ?? []} reflow />
             {shown.warnings.length > 0 && (
               <ul className="space-y-1 rounded-lg bg-amber-500/[0.1] px-3 py-2.5 text-xs text-amber-300">
                 {shown.warnings.map((warning) => (
@@ -238,7 +240,7 @@ export function ChangeDatesPanel({ run, projectSectionName, sectionId, onClose, 
             {shown.kept.length > 0 && (
               <div>
                 <p className="text-xs font-medium text-zinc-300">Keeps its date ({shown.kept.length})</p>
-                <p className="mb-1.5 mt-0.5 text-[11px] text-zinc-400">Changed by hand since the run. Tick one to move it too.</p>
+                <p className="mb-1.5 mt-0.5 text-[11px] text-zinc-400">Tick a task changed by hand to move it too. Locked tasks keep their dates.</p>
                 <ul className="space-y-1">
                   {shown.kept.map((task) => (
                     <KeptRow key={task.task_id} task={task} checked={include.has(task.task_id)} onChange={(on) => toggle(task.task_id, on)} />
@@ -279,26 +281,30 @@ function MoveRow({ task }: { task: ReflowTask }) {
 
 function KeptRow({ task, checked, onChange }: { task: ReflowKept; checked: boolean; onChange: (on: boolean) => void }) {
   const locked = !task.can_include;
-  const description = locked
+  const description = task.reason === 'fixed_date'
+    ? 'This deadline is fixed. Change it on the task first.'
+    : locked
     ? `You can't edit this task, so it stays ${task.from ? `on ${shortDate(task.from)}` : 'undated'}.`
     : `Moved by hand to ${task.from ? shortDate(task.from) : 'no date'} (planned ${task.planned ? shortDate(task.planned) : 'undated'}). Tick to move it to ${task.to ? shortDate(task.to) : 'no date'}.`;
   return (
     <li className={`rounded-lg bg-white/[0.03] px-3 py-2 ${task.parent_task_id ? 'ml-4' : ''}`}>
-      <Checkbox size="sm" checked={checked} disabled={locked} onChange={onChange} label={<span className="text-sm text-zinc-100 break-words">{task.title}</span>} description={description} />
+      <Checkbox size="sm" checked={checked && !locked} disabled={locked} onChange={onChange} label={<span className="text-sm text-zinc-100 break-words">{task.title}</span>} description={description} />
     </li>
   );
 }
 
 function SummaryLine({ result }: { result: ReflowResult }) {
   const done = result.ignored.filter((t) => t.reason === 'done').length;
+  const outside = result.ignored.filter((t) => t.reason === 'moved_project').length;
   const trashed = result.ignored.filter((t) => t.reason === 'trashed').length;
   const parts = [
     result.unchanged ? `${plural(result.unchanged, 'task')} ${result.unchanged === 1 ? 'keeps' : 'keep'} the same date` : null,
     done ? `${done} done` : null,
     trashed ? `${trashed} in Trash` : null,
+    outside ? `${outside} moved to another project` : null,
   ].filter(Boolean);
   if (!parts.length) return null;
-  return <p className="text-[11px] text-zinc-400">{parts.join(', ')}{done || trashed ? ' (left as they are)' : ''}.</p>;
+  return <p className="text-[11px] text-zinc-400">{parts.join(', ')}{done || trashed || outside ? ' (left as they are)' : ''}.</p>;
 }
 
 /** One plain line for what an applied change did. */

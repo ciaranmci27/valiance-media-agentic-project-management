@@ -85,6 +85,7 @@ interface Proposal {
   roles: Record<string, string | null>;
   values: Record<string, string>;
   create_initiative: boolean;
+  initiative_id?: string;
   initiative: RunTaskTemplateInput['initiative'] | null;
   extra_steps: TemplateTask[];
   removed_steps: string[];
@@ -111,6 +112,7 @@ export interface TemplateDraftView {
   roles: Record<string, string | null>;
   values: Record<string, string>;
   create_initiative: boolean;
+  initiative_id?: string;
   initiative: RunTaskTemplateInput['initiative'] | null;
   extra_steps: TemplateTask[];
   removed_steps: string[];
@@ -171,6 +173,7 @@ function proposalOf(row: Row): Proposal {
     roles: objectOf<string | null>(raw.roles),
     values: objectOf(raw.values),
     create_initiative: raw.create_initiative === true,
+    ...(typeof raw.initiative_id === 'string' ? { initiative_id: raw.initiative_id } : {}),
     initiative: (raw.initiative as Proposal['initiative']) ?? null,
     extra_steps: Array.isArray(raw.extra_steps) ? raw.extra_steps as TemplateTask[] : [],
     removed_steps: Array.isArray(raw.removed_steps) ? raw.removed_steps as string[] : [],
@@ -210,6 +213,7 @@ const runInputOf = (row: Row): RunTaskTemplateInput => {
     values: proposal.values,
     key_dates: proposal.key_dates,
     roles: proposal.roles,
+    ...(proposal.initiative_id ? { initiative_id: proposal.initiative_id } : {}),
     ...(proposal.create_initiative ? { create_initiative: true } : {}),
     ...(proposal.create_initiative && proposal.initiative ? { initiative: proposal.initiative } : {}),
   };
@@ -437,7 +441,7 @@ export async function draftTemplateRun(service: SupabaseClient, caller: AgentCal
   const source: DraftSource = { snapshot: base, extra, removed };
   const runInput: RunTaskTemplateInput = {
     project_id: input.project_id, start_date: input.start_date, values: input.values, key_dates: input.key_dates, roles: input.roles,
-    create_initiative: input.create_initiative, initiative: input.initiative,
+    create_initiative: input.create_initiative, initiative_id: input.initiative_id, initiative: input.initiative,
   };
   const prepared = await prepareRun(service, caller, templateId, runInput, { draft: source, proposing: true });
   const errors = [...prepared.errors, ...stepIssues(base, combined, keptCount)];
@@ -459,6 +463,7 @@ export async function draftTemplateRun(service: SupabaseClient, caller: AgentCal
     key_dates: base.key_dates.filter((keyDate) => prepared.keyDates[keyDate.key]).map((keyDate) => `${keyDate.label} ${prepared.keyDates[keyDate.key]}`).join(', '),
     ...(extra.length ? { added: extra.map((task) => task.title).join('; ') } : {}),
     ...(removed.length ? { removed: removed.join(', ') } : {}),
+    ...(prepared.existingSection ? { initiative: prepared.existingSection.name } : {}),
     ...(prepared.initiative ? { initiative: prepared.initiative.name } : {}),
     draft_id: draftId,
   };
@@ -484,6 +489,7 @@ export async function draftTemplateRun(service: SupabaseClient, caller: AgentCal
     key_dates: prepared.keyDates,
     roles: input.roles ?? {},
     values: prepared.values,
+    ...(prepared.existingSection ? { initiative_id: prepared.existingSection.id } : {}),
     create_initiative: input.create_initiative === true,
     initiative: input.create_initiative === true ? input.initiative ?? null : null,
     extra_steps: extra,

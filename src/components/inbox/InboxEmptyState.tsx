@@ -36,6 +36,7 @@ export function InboxEmptyState() {
   const memberships = loaded(membershipsRead);
 
   const state = emailHomeState({
+    demo: isDemoMode,
     // The Inbox shows no sending or mail rules: only what decides the two rows.
     viewer: { myInbox: show.myInbox, sharedYoureIn: show.sharedYoureIn, manageInboxes: show.emailInboxes, receiving: show.receiving, mailRules: false, smtp: false },
     relayDomain: pickRelayDomain(show, { relay: loaded(relayRead), teamInboxes: team, myInboxes: mine }),
@@ -68,13 +69,13 @@ export function InboxEmptyState() {
             <EmptyState variant="error" compact title="Couldn't load your email setup" description="Check your connection and try again." onRetry={retry} />
           ) : (state.yourInbox !== 'hidden' || state.team !== 'hidden') && (
             <>
-              {/* Receiving could not be checked: whoever sets it up sees one Fix line, as on Settings > Email. */}
-              {state.problems.some((problem) => problem.key === 'receiving' && problem.kind === 'unknown') && (
+              {/* Put the workspace prerequisite before either inbox. */}
+              {state.problems.some((problem) => problem.key === 'receiving') && (
                 <div className="mb-3">
                   <RowList label="Email for your company">
                     <ActionRow icon={<MailWarning />} title="Email for your company" state={<Pill tone={MAIL_STATE_PILL.problem.tone} dot>{MAIL_STATE_PILL.problem.label}</Pill>}
-                      meta="We couldn't check that the app can receive mail."
-                      actions={<Button size="sm" href={EMAIL_PAGES.receiving}>Fix</Button>} />
+                      meta={state.receivingSetUp === false ? 'Set up a relay domain first to get your forwarding address.' : "We couldn't check that the app can receive mail."}
+                      actions={<Button size="sm" href={EMAIL_PAGES.receiving}>{state.receivingSetUp === false ? 'Set up relay domain' : 'Fix'}</Button>} />
                   </RowList>
                 </div>
               )}

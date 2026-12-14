@@ -15,6 +15,6 @@ export async function GET(request: Request) {
   if (auth.error) return auth.error;
   const { service, access, memberId } = auth.data;
   const q = new URL(request.url).searchParams.get('q');
-  const data = await searchWorkspace({ service, access, memberId, channel: 'app' }, q);
+  const data = await searchWorkspace({ service, access, memberId, session: auth.data.client, channel: 'app' }, q);
   return NextResponse.json({ data });
 }

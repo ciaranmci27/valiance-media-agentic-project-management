@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { accessAllows, requireSessionAccess, sanitizeProjectForAccess } from '@/lib/api/access';
+import { ApiError } from '@/lib/api/errors';
 import { patchProject } from '@/lib/supabase/queries';
 import { createProjectFromSession, ProjectCreateError, restrictProjectFields, validateMemberIds } from '@/lib/api/project-create';
 import { moveToTrash, TRASH_ERROR_STATUS, TrashError } from '@/lib/supabase/trash';
@@ -92,6 +93,7 @@ export async function PATCH(request: Request) {
     const project = await patchProject(service, body.id, updates, memberIds);
     return NextResponse.json({ data: sanitizeProjectForAccess(project as unknown as Record<string, unknown>, access) });
   } catch (error) {
+    if (error instanceof ApiError) return errorResponse(error.message, error.statusCode);
     const home = homeProjectError(error);
     if (home !== error) return errorResponse((home as Error).message, 409);
     return errorResponse(error instanceof Error ? error.message : 'Failed to update project', 500);

@@ -8,7 +8,7 @@ import type { TemplateDateWarning, TemplatePastDue } from '@/lib/task-templates'
 import type { TemplateRunPreview } from '@/lib/template-ui';
 import { PRIORITY_OPTIONS } from '@/components/tasks/TaskFields';
 
-export const shortDate = (value: string) => parseDateOnly(value).toLocaleDateString(appLocale(), { weekday: 'short', month: 'short', day: 'numeric' });
+export const shortDate = (value: string) => parseDateOnly(value).toLocaleDateString(appLocale(), { month: 'short', day: 'numeric', year: 'numeric' });
 
 type PreviewTask = TemplateRunPreview['tasks'][number] & { change?: 'added' | null };
 type PreviewSubtask = TemplateRunPreview['tasks'][number]['subtasks'][number];
@@ -77,8 +77,11 @@ function PlannedRow({ task, roles, small = false, past = false }: { task: Previe
       <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-zinc-400">
         <span className={`inline-flex items-center gap-1 ${past ? 'text-amber-300' : ''}`}>
           <CalendarDays size={11} aria-hidden="true" />
+          {task.start_date && `Starts ${shortDate(task.start_date)} · `}
           {task.due_date ? `Due ${shortDate(task.due_date)}${past ? ', before today' : ''}` : 'No due date'}
         </span>
+        {task.milestone && <span>Milestone</span>}
+        {!!task.buffer_days && <span>{task.buffer_days} {task.buffer_days === 1 ? 'day' : 'days'} of buffer</span>}
         <span className={task.assignee_name ? 'text-zinc-300' : undefined}>
           {task.assignee_name ?? 'Unassigned'}{role ? ` (${role.label})` : ''}
         </span>
@@ -97,10 +100,10 @@ function PlannedRow({ task, roles, small = false, past = false }: { task: Previe
  * before what it waits on), said plainly before anyone creates it: the same
  * amber note as past due dates, one line each.
  */
-export function DateWarnings({ items }: { items: readonly TemplateDateWarning[] }) {
+export function DateWarnings({ items, reflow = false }: { items: readonly TemplateDateWarning[]; reflow?: boolean }) {
   if (!items.length) return null;
   const order = items.some((item) => item.code === 'key_dates_out_of_order');
-  const late = items.filter((item) => item.code === 'due_before_dependency').length;
+  const late = new Set(items.filter((item) => item.code === 'due_before_dependency').map(item => item.keys[0])).size;
   const title = order && late ? 'These dates do not add up'
     : order ? 'Key dates are out of order'
       : late === 1 ? '1 task is due before what it waits on' : `${late} tasks are due before what they wait on`;
@@ -113,7 +116,7 @@ export function DateWarnings({ items }: { items: readonly TemplateDateWarning[] 
       <ul className="mt-1 space-y-0.5 pl-[19px]">
         {items.map((item) => <li key={`${item.code}:${item.keys.join('>')}`} className="break-words">{item.message}.</li>)}
       </ul>
-      <p className="mt-1 pl-[19px]">You can still create it; change the dates if this is not what you meant.</p>
+      <p className="mt-1 pl-[19px]">{reflow ? 'Resolve the conflicts before applying. Fixed dates can only change on the task.' : 'You can still create it. Change the dates if needed.'}</p>
     </div>
   );
 }

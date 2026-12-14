@@ -127,6 +127,9 @@ export function subtaskRuleError(error: unknown): unknown {
   const { code, message } = (error ?? {}) as { code?: string; message?: string };
   if (!message) return error;
   if (code === 'P0002') return notFound('Task');
+  if (code === '22023' && (message === 'The due date is before the start date.' || message === 'Choose a person assigned to this task.')) {
+    return badRequest(message);
+  }
   if (code === '23514' || code === '55000') return badRequest(message);
   if (code === '42501') return forbidden(message);
   return error;

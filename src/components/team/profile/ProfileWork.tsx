@@ -1,3 +1,4 @@
+import { taskIsOverdue } from '@/lib/project-metrics';
 import Link from 'next/link';
 import { CheckCircle2, FolderKanban, ListTodo } from 'lucide-react';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
@@ -89,7 +90,7 @@ export function ProfileWork({
         ) : (
           <ul className="divide-y divide-white/[0.05] border-t border-white/[0.06]">
             {work.tasks.map((task) => {
-              const overdue = !!task.due_date && task.due_date < today;
+              const overdue = taskIsOverdue(task, today);
               return (
                 <li key={task.id}>
                   <Link

@@ -1,3 +1,4 @@
+import { forwardingAddress } from '@/lib/communications/email/relay';
 import type { YourAddress, YourAddressInbox } from '@/lib/communications/inbox-types';
 
 /** Small helpers shared by Settings > Email > Your addresses and its parts. */
@@ -21,7 +22,7 @@ export const domainOfAddress = (address: string) => address.slice(address.lastIn
  * with none, the relay address of the inbox it delivers to.
  */
 export function nextHop(row: YourAddress, inbox: YourAddressInbox | undefined): string | null {
-  return row.routing_address ?? inbox?.routing_address ?? null;
+  return forwardingAddress(row.routing_address ?? inbox?.routing_address);
 }
 
 /**

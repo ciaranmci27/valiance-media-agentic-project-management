@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EMAIL_GUIDES } from '@/components/settings/email/email-links';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Bot, ChevronDown, Inbox, ShieldCheck, UserRound, UserX } from 'lucide-react';
+import { Bot, ChevronDown, Inbox, Mail, ShieldCheck, UserRound, UserX } from 'lucide-react';
 import { EmailJourney } from '@/components/guides/EmailJourney';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -16,16 +16,19 @@ import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
 import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-groups';
-import { CopyAddress, ForwardingGuide, ReceivingNotReady, ReceivingStatus, receivingState } from '@/components/settings/email/ForwardingGuide';
+import { CopyAddress, ForwardingGuide, ReceivingNotReady, ReceivingStatus, RelayPreviewNotice, receivingState } from '@/components/settings/email/ForwardingGuide';
 import { InboxMembers } from '@/components/settings/email/InboxMembers';
 import {
   TRIAGE_MODE_OPTIONS, emptyInboxForm, inboxInput, inboxRequest, validateInboxForm,
   type InboxFormErrors, type InboxFormState,
 } from '@/components/settings/email/InboxForm';
+import { configuredRelay, forwardingAddress } from '@/lib/communications/email/relay';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
+import { HandlerNotice } from './HandlerNotice';
+import { handlerIssue, handlerOption, type SortingAgents } from './handler-readiness';
 import { AGENT_READABLE_TYPES, type AgentReadableType, type InboxSettings } from '@/lib/communications/inbox-types';
 
 /**
@@ -86,6 +89,7 @@ export function NewSharedInboxWizard() {
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [sortingAgents, setSortingAgents] = useState<SortingAgents>();
   const [handler, setHandler] = useState<Handler | null>(null);
   const [handlerId, setHandlerId] = useState('');
   /** The link named an inbox that is not there: the wizard started over. */
@@ -103,6 +107,7 @@ export function NewSharedInboxWizard() {
   const load = useCallback(async (quiet = false) => {
     try {
       const list = await client.list();
+      setSortingAgents(list.sorting_agents);
       setRelay(list.relay_domain);
       setLoadFailed(false);
       if (inboxParam) {
@@ -127,6 +132,7 @@ export function NewSharedInboxWizard() {
       if (!found) return;
       setForm((current) => ({
         ...current, name: found.name, address: found.address, routing_local_part: found.routing_local_part,
+        routing_domain: configuredRelay(found.routing_domain),
         retention_days: found.retention_days, max_attachment_mb: found.max_attachment_mb, summary_interval_minutes: found.summary_interval_minutes,
         agent_readable_types: [...found.agent_readable_types], filter_auto_mail: found.filter_auto_mail, triage_mode: found.triage_mode,
       }));
@@ -139,21 +145,23 @@ export function NewSharedInboxWizard() {
   }, [inboxParam, step, router]);
 
   // Live: while waiting on the forward step, look again every few seconds.
+  const destination = forwardingAddress(inbox?.routing_address);
+  const needsRelay = !!inbox && !destination && !isDemoMode;
   const waiting = !!inbox && receivingState(inbox) !== 'receiving';
   useEffect(() => {
-    if (step !== 'forward' || !waiting) return;
+    if (step !== 'forward' || !waiting || !destination) return;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void load(true);
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [step, waiting, load]);
+  }, [step, waiting, destination, load]);
 
   // The handler step starts from the inbox's main handler.
   useEffect(() => {
     if (!inbox || handler !== null) return;
     const current = inbox.handler_member_id ? team.find((m) => m.id === inbox.handler_member_id) : null;
-    setHandler(!current ? 'none' : current.role === 'agent' ? 'agent' : 'person');
-    setHandlerId(current?.id ?? '');
+    setHandler(!inbox.handler_member_id ? 'none' : current?.role === 'agent' ? 'agent' : 'person');
+    setHandlerId(inbox.handler_member_id ?? '');
   }, [inbox, team, handler]);
 
   const update = <K extends keyof InboxFormState>(field: K, value: InboxFormState[K]) => {
@@ -181,6 +189,7 @@ export function NewSharedInboxWizard() {
         // Only this step's fields: members, handlers and defaults stay as they are.
         const saved = await client.update(inbox.id, {
           ...inboxInput(inbox),
+          ...(needsRelay ? { routing_domain: '' } : {}),
           name: request.name, address: request.address, routing_local_part: request.routing_local_part,
           retention_days: request.retention_days, max_attachment_mb: request.max_attachment_mb, summary_interval_minutes: request.summary_interval_minutes,
           agent_readable_types: request.agent_readable_types, triage_mode: request.triage_mode, filter_auto_mail: request.filter_auto_mail,
@@ -201,6 +210,8 @@ export function NewSharedInboxWizard() {
     }
   };
 
+  const selected = handlerId ? team.find(member => member.id === handlerId) : undefined;
+  const issue = handlerId ? handlerIssue(selected, sortingAgents) : null;
   const saveHandler = async () => {
     if (busy || !inbox) return;
     if (handler !== 'none' && !handlerId) {
@@ -213,7 +224,17 @@ export function NewSharedInboxWizard() {
     setServerError(null);
     try {
       // Read the members as they are now (the list above saves on its own).
-      const fresh = (await client.list()).inboxes.find((item) => item.id === inbox.id) ?? inbox;
+      const list = await client.list();
+      setSortingAgents(list.sorting_agents);
+      const fresh = list.inboxes.find(item => item.id === inbox.id);
+      if (!fresh) throw new Error('This inbox is no longer available.');
+      if (fresh.handler_member_id !== inbox.handler_member_id) {
+        setInbox(fresh);
+        setHandler(null);
+        throw new Error('The handler changed. Check the new selection before saving.');
+      }
+      const problem = chosen ? handlerIssue(selected, list.sorting_agents) : null;
+      if (problem) throw new Error('Choose another handler or Nobody yet.');
       const saved = await client.update(inbox.id, { ...inboxInput(fresh), handler_member_id: chosen });
       setInbox(saved);
       announceInboxChange();
@@ -226,6 +247,7 @@ export function NewSharedInboxWizard() {
   };
 
   const agents = team.filter((m) => m.role === 'agent' && m.status !== 'suspended' && !m.delegate_of);
+  const agentOptions = agents.map(member => handlerOption(member, sortingAgents));
   const people = team.filter((m) => m.role !== 'agent' && m.role !== 'guest' && m.status !== 'suspended');
   const local = form.routing_local_part.trim().toLowerCase() || form.address.split('@')[0]?.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') || 'name';
 
@@ -235,7 +257,7 @@ export function NewSharedInboxWizard() {
   if (relay === null || (inboxParam && !inbox && step !== 'details')) {
     return <section className="glass-card rounded-xl p-4 lg:p-5"><div aria-busy="true" aria-label="Loading" className="h-64 rounded-lg bg-white/[0.03] motion-safe:animate-pulse" /></section>;
   }
-  if (!relay) {
+  if (!isDemoMode && !destination && !configuredRelay(relay)) {
     return (
       <section className="glass-card rounded-xl p-4 lg:p-5">
         <ReceivingNotReady canSetUp={show.receiving} next={EMAIL_PAGES.newShared} />
@@ -243,8 +265,19 @@ export function NewSharedInboxWizard() {
     );
   }
 
+  if (needsRelay && step !== 'details') {
+    return (
+      <section className="glass-card rounded-xl p-4 lg:p-5">
+        <EmptyState icon={<Mail />} title="Finish connecting this team inbox"
+          description={`This inbox was created before setup. Save its details again to get a forwarding address on ${relay}.`}
+          action={<Button size="sm" onClick={() => go('details')}>Review details</Button>} />
+      </section>
+    );
+  }
+
   return (
     <section className="glass-card rounded-xl p-4 lg:p-5" aria-label="New team inbox">
+      {isDemoMode && <RelayPreviewNotice />}
       <Stepper steps={STEPS} current={stepIndex} reached={inbox ? STEPS.length - 1 : stepIndex} onJump={(index) => { if (inbox || index <= stepIndex) go(STEPS[index].key); }} label="New team inbox" />
       <div className="mt-8">
         {step === 'how' && (
@@ -269,7 +302,7 @@ export function NewSharedInboxWizard() {
         )}
 
         {step === 'details' && (
-          <StepPanel stepKey="details" title="Name it and give its address" description="The address people already write to, like support@ or billing@. Mail sent there is forwarded here in the next step.">
+          <StepPanel stepKey="details" title="Name it and give its address" description={isDemoMode ? 'Use a sample team address to try the setup. No mail will be forwarded.' : 'Use the address people already write to. After you choose who reads it, you’ll get instructions for forwarding mail.'}>
             {stale && (
               <p role="status" className="mb-4 max-w-3xl rounded-lg bg-white/[0.04] px-3.5 py-2.5 text-sm text-zinc-300 ring-1 ring-inset ring-white/[0.06]">
                 That inbox isn&apos;t there any more. Start a new one here.
@@ -290,7 +323,7 @@ export function NewSharedInboxWizard() {
               {advanced && (
                 <div className="mt-4 space-y-4 rounded-xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06]">
                   <TextInput label="Relay name" value={form.routing_local_part} onChange={(value) => update('routing_local_part', value)}
-                    placeholder={local} suffix={`@${relay}`} error={errors.routing_local_part} autoComplete="off" spellCheck={false}
+                    placeholder={local} suffix={isDemoMode ? undefined : `@${configuredRelay(inbox?.routing_domain ?? '') || relay}`} error={errors.routing_local_part} autoComplete="off" spellCheck={false}
                     description="The private address mail is forwarded to. Left empty, it uses the first part of the address." />
                   <div className="grid gap-4 sm:grid-cols-3">
                     <NumberInput label="Keep mail for" value={form.retention_days} onChange={(value) => update('retention_days', value)} min={1} max={3650} suffix="days" error={errors.retention_days} />
@@ -319,20 +352,20 @@ export function NewSharedInboxWizard() {
         )}
 
         {step === 'forward' && inbox && (
-          <StepPanel stepKey="forward" title={`Forward ${inbox.address} here`} description="Copy this address, then forward your mail to it where that mailbox lives. Nothing about how people write to you changes.">
+          <StepPanel stepKey="forward" title={isDemoMode ? 'Preview forwarding instructions' : `Forward ${inbox.address} here`} description={isDemoMode ? 'Choose your mail provider to see the steps. Leave your real mailbox unchanged.' : 'Copy this address, then forward your mail to it where that mailbox lives.'}>
             <div className="max-w-3xl space-y-6">
-              <CopyAddress label="Forward to" value={inbox.routing_address} />
+              {destination && <CopyAddress label="Forward to" value={destination} />}
               <ForwardingGuide publicAddress={inbox.address} relayAddress={inbox.routing_address} inboxId={inbox.id} receiving={receivingState(inbox) === 'receiving'} />
-              <ReceivingStatus inbox={inbox} testAddress={inbox.address} />
+              {destination && <ReceivingStatus inbox={inbox} testAddress={inbox.address} />}
             </div>
-            <StepFooter onBack={() => go('answers')} onNext={() => go('done')} nextLabel={waiting ? 'Do this later' : 'Next'} />
+            <StepFooter onBack={() => go('answers')} onNext={() => go('done')} nextLabel={waiting && !isDemoMode ? 'Do this later' : 'Next'} />
           </StepPanel>
         )}
 
         {step === 'readers' && inbox && (
           <StepPanel stepKey="readers" title="Who reads it" description="Everyone you add here sees its mail in their Inbox, like a group. Add people or whole groups; you can change it any time.">
             <div className="max-w-3xl">
-              <InboxMembers inboxId={inbox.id} />
+              <InboxMembers sortingAgents={sortingAgents} inboxId={inbox.id} />
             </div>
             <StepFooter onBack={() => go('details')} onNext={() => go('answers')} />
           </StepPanel>
@@ -343,7 +376,7 @@ export function NewSharedInboxWizard() {
             <div className="max-w-3xl">
               <div>
                 <ChoiceGroup label="Who sorts new mail" className="grid gap-3 sm:grid-cols-3">
-                  <ChoiceCard id="handler-agent" selected={handler === 'agent'} focusable={handler === 'agent' || handler === null} onSelect={() => { setHandler('agent'); setHandlerId(agents.length === 1 ? agents[0].id : ''); }}
+                  <ChoiceCard id="handler-agent" selected={handler === 'agent'} focusable={handler === 'agent' || handler === null} onSelect={() => { setHandler('agent'); setHandlerId(''); }}
                     icon={<Bot size={18} />} title="An agent" description="An AI agent sorts it as mail arrives." disabled={agents.length === 0} meta={agents.length === 0 ? 'No agents on the team yet' : undefined} />
                   <ChoiceCard id="handler-person" selected={handler === 'person'} focusable={handler === 'person'} onSelect={() => { setHandler('person'); setHandlerId(''); }}
                     icon={<UserRound size={18} />} title="A teammate" description="One person sorts it by hand." />
@@ -352,9 +385,10 @@ export function NewSharedInboxWizard() {
                 </ChoiceGroup>
                 {handler === 'agent' && agents.length > 0 && (
                   <div className="mt-4 max-w-sm">
-                    <Select label="Agent" value={handlerId} onChange={setHandlerId} placeholder="Choose an agent" options={agents.map((m) => ({ value: m.id, label: m.name }))} />
+                    <Select label="Agent" value={handlerId} onChange={setHandlerId} placeholder="Choose an agent" options={agentOptions} />
                   </div>
                 )}
+                {issue && <div className="mt-3"><HandlerNotice issue={issue} agentId={selected?.role === 'agent' ? selected.id : undefined} /></div>}
                 {handler === 'person' && (
                   <div className="mt-4 max-w-sm">
                     <Select label="Teammate" visibleLabel="Teammate" searchable value={handlerId} onChange={setHandlerId} placeholder="Choose a teammate"
@@ -368,12 +402,12 @@ export function NewSharedInboxWizard() {
         )}
 
         {step === 'done' && inbox && (
-          <StepPanel stepKey="done" title={`${inbox.name} is ready`} description={waiting ? 'One thing left: forward mail to it. It turns to Receiving on its own.' : 'Mail sent to it arrives in the Inbox for everyone who reads it.'}>
+          <StepPanel stepKey="done" title={isDemoMode ? 'Preview complete' : `${inbox.name} is ready`} description={isDemoMode ? 'No forwarding rule was created. You can review the steps again at any time.' : waiting ? 'One thing left: forward mail to it. It turns to Receiving on its own.' : 'Mail sent to it arrives in the Inbox for everyone who reads it.'}>
             <div className="max-w-3xl space-y-6">
-              <ReceivingStatus inbox={inbox} testAddress={inbox.address} />
+              {destination && <ReceivingStatus inbox={inbox} testAddress={inbox.address} />}
               <div className="flex flex-wrap gap-2">
                 {waiting
-                  ? <Button onClick={() => go('forward')}>Finish forwarding</Button>
+                  ? <Button onClick={() => go('forward')}>{isDemoMode ? 'Review forwarding' : 'Finish forwarding'}</Button>
                   : <Button href="/inbox" icon={<Inbox size={15} aria-hidden="true" />}>Open the Inbox</Button>}
                 <Button variant="secondary" href={EMAIL_PAGES.overview}>Back to Email</Button>
               </div>

@@ -8,6 +8,9 @@
  *
  *   npm run -s test:guides
  */
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { PersonalForwardingTabs, SharedForwardingTabs } from '@/components/guides/email/ForwardingTabs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccessContext, PermissionKey, TeamRole } from '@/lib/access-control';
@@ -199,14 +202,30 @@ for (const file of AI_GUIDE_FILES) {
   check(`${file}: no install names`, !hit, hit?.[0]);
 }
 // The email guides' words: team inboxes are sorted, never answered (nothing is sent from the app),
-// and Gmail's confirmation code is pasted by the person (the app never confirms it).
+// and Google account verification is separate from confirming a forwarding address.
 for (const file of ['src/components/guides/email/SharedInboxesGuide.tsx', 'src/components/guides/email/ForwardingTabs.tsx', 'src/components/guides/EmailJourney.tsx']) {
   const source = readFileSync(join(root, file), 'utf8');
   const hit = source.match(/shared inbox|\banswers?\b(?! to &ldquo;)/i);
   check(`${file}: says team inbox and sorts, not shared inbox or answers`, !hit, hit?.[0]);
 }
 const tabs = readFileSync(join(root, 'src/components/guides/email/ForwardingTabs.tsx'), 'utf8');
-check('Gmail and Work Gmail both have the confirmation code step', (tabs.match(/paste it into Gmail&apos;s Verify box/g) ?? []).length === 2);
+for (const [name, guide] of [
+  ['personal', createElement(PersonalForwardingTabs, { forwardTo: 'relay@example.com' })],
+  ['team', createElement(SharedForwardingTabs, { example: 'team@example.com' })],
+] as const) {
+  const text = renderToStaticMarkup(guide).replace(/<[^>]+>/g, ' ');
+  check(name + ' guide puts relay setup first and never suggests a sample destination',
+    text.includes('relay domain') && !text.includes('relay@example.com') && text.indexOf('relay domain') < text.indexOf('Add a forwarding address'));
+  check(name + ' Gmail distinguishes identity verification from an optional address check',
+    text.includes('Google asks') && text.includes('If Gmail asks') && text.includes('confirmation link'));
+  check(name + ' Gmail explains when to use the forwarding code and how to finish',
+    text.includes('Verify') && text.includes('forwarding code') && text.includes('Save Changes'));
+}
+const configuredGuide = renderToStaticMarkup(createElement(PersonalForwardingTabs, { forwardTo: 'me@inbox.acme.test' }));
+check('a configured personal guide shows the actual destination', configuredGuide.includes('me@inbox.acme.test'));
+check('the guide skips setup for a configured address', !configuredGuide.includes('relay domain'));
+const wizard = readFileSync(join(root, 'src/components/settings/email/ForwardingGuide.tsx'), 'utf8');
+check('setup never requires waiting for a Gmail code', !/Type in the confirmation code|Waiting for Gmail|Gmail sends a confirmation code/.test(wizard));
 check('no step says the app confirms Gmail for you', !/confirms it for you/i.test(tabs));
 check('iCloud steps name Settings, then Forwarding (not General)', /open Settings, then Forwarding/.test(tabs) && !/General/.test(tabs));
 // The links in the pages' headers: a secondary "Guide" button with the guide icon, like its neighbours,

@@ -1,3 +1,4 @@
+import { WORK_FILTERS, type WorkFilter } from '@/lib/work-queue';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { NotificationCategory, NotificationPreferences } from '@/lib/types';
@@ -26,19 +27,23 @@ void everyCategoryListed;
 const inAppChoices = z.partialRecord(z.enum(NOTIFICATION_CATEGORIES), z.boolean());
 const deliveryChoices = z.partialRecord(z.enum(DELIVERY_KEYS), z.boolean());
 
+export const workQueueChoices = z.array(z.enum(WORK_FILTERS)).max(WORK_FILTERS.length);
 export const notificationPreferencesPatchSchema = z.object({
+  work_queue: workQueueChoices.optional(),
   in_app: inAppChoices.optional(),
   email_enabled: z.boolean().optional(),
   email: deliveryChoices.optional(),
   chat_enabled: z.boolean().optional(),
   chat: deliveryChoices.optional(),
 }).strict().refine(
-  (body) => [body.in_app, body.email_enabled, body.email, body.chat_enabled, body.chat].some((value) => value !== undefined),
-  'Send in_app, email_enabled, email, chat_enabled or chat',
+  (body) => [body.work_queue, body.in_app, body.email_enabled, body.email, body.chat_enabled, body.chat].some((value) => value !== undefined),
+  'Send work_queue, in_app, email_enabled, email, chat_enabled or chat',
 );
 export type NotificationPreferencesPatch = z.infer<typeof notificationPreferencesPatchSchema>;
 
 export interface NotificationPreferencesView {
+  /** Only named filters, never the search text, assignee or project. */
+  work_queue?: WorkFilter[];
   /** Each category, on or off in the app. */
   in_app: Record<NotificationCategory, boolean>;
   email_enabled: boolean;
@@ -54,7 +59,7 @@ export interface NotificationPreferencesView {
 }
 
 interface PrefsRow {
-  notification_prefs: NotificationPreferences | null;
+  notification_prefs: (NotificationPreferences & Partial<Record<`work_queue.${WorkFilter}`, boolean>>) | null;
   email_notifications_enabled: boolean | null;
   email_notification_prefs: Partial<Record<DeliveryKey, boolean>> | null;
   chat_notifications_enabled?: boolean | null;
@@ -105,6 +110,7 @@ function choicesOf(stored: Partial<Record<DeliveryKey, boolean>> | null | undefi
 function present(row: PrefsRow, available: { email: boolean; chat: boolean }): NotificationPreferencesView {
   const inApp = row.notification_prefs ?? {};
   return {
+    work_queue: WORK_FILTERS.filter(key => inApp[`work_queue.${key}`] === true),
     in_app: Object.fromEntries(NOTIFICATION_CATEGORIES.map((key) => [key, inApp[key] !== false])) as Record<NotificationCategory, boolean>,
     email_enabled: row.email_notifications_enabled === true,
     email: choicesOf(row.email_notification_prefs, EMAIL_ON_BY_DEFAULT),
@@ -131,12 +137,18 @@ export async function updateNotificationPreferences(db: SupabaseClient, memberId
     throw new ApiError(409, 'CONFLICT', 'Link a chat account first (Your AI > Chat accounts), on an app the workspace has connected, so notifications have somewhere to go.', { reason: 'chat_not_linked' });
   }
   const changes: Partial<PrefsRow> = {};
-  if (patch.in_app) {
-    const next: NotificationPreferences = { ...(row.notification_prefs ?? {}) };
+  if (patch.in_app || patch.work_queue) {
+    const next: NonNullable<PrefsRow['notification_prefs']> = { ...(row.notification_prefs ?? {}) };
     // As the toggle stores it: off is false, on removes the entry (absent means on).
-    for (const [key, on] of Object.entries(patch.in_app) as [NotificationCategory, boolean][]) {
+    for (const [key, on] of Object.entries(patch.in_app ?? {}) as [NotificationCategory, boolean][]) {
       if (on) delete next[key];
       else next[key] = false;
+    }
+    if (patch.work_queue) {
+      for (const key of WORK_FILTERS) {
+        if (patch.work_queue.includes(key)) next[`work_queue.${key}`] = true;
+        else delete next[`work_queue.${key}`];
+      }
     }
     changes.notification_prefs = next;
   }
@@ -144,9 +156,12 @@ export async function updateNotificationPreferences(db: SupabaseClient, memberId
   if (patch.email_enabled !== undefined) changes.email_notifications_enabled = patch.email_enabled;
   if (patch.chat) changes.chat_notification_prefs = { ...(row.chat_notification_prefs ?? {}), ...patch.chat };
   if (patch.chat_enabled !== undefined) changes.chat_notifications_enabled = patch.chat_enabled;
-  const { data, error } = await db.from('team_members').update(changes).eq('id', memberId)
-    .select(row.chatReady ? COLUMNS : BASE_COLUMNS).maybeSingle();
+  let write = db.from('team_members').update(changes).eq('id', memberId);
+  // Avoid overwriting a simultaneous change on the Notifications or Team work page.
+  if (changes.notification_prefs) write = write.eq('notification_prefs', JSON.stringify(row.notification_prefs));
+  const { data, error } = await write.select(row.chatReady ? COLUMNS : BASE_COLUMNS).maybeSingle();
   if (error) throw error;
+  if (!data && changes.notification_prefs) throw new ApiError(409, 'CONFLICT', 'Your preferences changed. Refresh and try again.');
   if (!data) throw notFound('Team member');
   return { before: present(row, { email, chat }), after: present(data as unknown as PrefsRow, { email, chat }) };
 }

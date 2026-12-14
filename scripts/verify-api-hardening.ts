@@ -32,7 +32,7 @@ function check(label: string, ok: boolean, detail?: unknown) {
 }
 
 const OWNER_SCOPES = [
-  'tasks.read', 'tasks.create', 'tasks.manage_all', 'tasks.manage_assigned', 'projects.read', 'projects.read_all', 'questions.ask',
+  'tasks.read', 'tasks.create', 'tasks.manage_all', 'tasks.manage_assigned', 'projects.read', 'projects.read_all', 'projects.manage', 'questions.ask',
   'templates.manage', 'initiatives.read', 'initiatives.manage', 'team.read', 'team.manage', 'reminders.manage_own', 'notifications.manage_own', 'audit.read',
 ];
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
@@ -184,6 +184,21 @@ async function main() {
     check('projects: start_date and due_date take an ISO date-time and store the date', project.success && project.data.start_date === '2026-11-01' && project.data.due_date === '2026-12-31', project);
     const projectClear = schemas.updateProjectSchema.safeParse({ due_date: '' });
     check('projects: due_date "" clears it', projectClear.success && projectClear.data.due_date === null, projectClear);
+    const reversed = { start_date: '2026-12-02', due_date: '2026-12-01' };
+    check('project creation rejects reversed dates', !schemas.createProjectSchema.safeParse({ name: 'P', ...reversed }).success);
+    check('project edit rejects reversed dates', !schemas.updateProjectSchema.safeParse(reversed).success);
+    const projectRoute = await route('projects/[id]');
+    const edit = (dates: Loose) => call(projectRoute.PATCH, 'PATCH', `/api/v1/projects/${s.project}`, { id: s.project }, s.keys.owner, dates);
+    const sameDay = await edit({ start_date: '2026-12-01', due_date: '2026-12-01' });
+    check('project can start and finish on the same day', sameDay.status === 200, sameDay.body);
+    const lateStart = await edit({ start_date: '2026-12-02' });
+    const earlyDue = await edit({ due_date: '2026-11-30' });
+    check('changing either date alone cannot reverse the range', lateStart.status === 400 && earlyDue.status === 400, [lateStart, earlyDue]);
+    const dates = await s.q('SELECT start_date::text, due_date::text FROM pm.projects WHERE id = $1', [s.project]);
+    check('refused edits leave both dates intact', dates[0].start_date === '2026-12-01' && dates[0].due_date === '2026-12-01', dates);
+    const clear = await edit({ due_date: null });
+    const later = await edit({ start_date: '2026-12-02' });
+    check('clearing the due date removes its bound', clear.status === 200 && later.status === 200, [clear, later]);
     const goal = schemas.createGoalSchema.safeParse({ title: 'G', target_date: '2027-01-15T12:00:00-08:00' });
     check('goals: target_date takes an ISO date-time', goal.success && goal.data.target_date === '2027-01-15', goal);
     const invoiceFields = schemas.updateInvoiceSchema.safeParse({ date: '2026-11-12T10:00:00Z', due_date: '2026-12-12', paid_date: '' });

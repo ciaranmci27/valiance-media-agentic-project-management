@@ -109,6 +109,14 @@ function installSession(supabaseUrl: string) {
 // ── Pure ─────────────────────────────────────────────────────────────────
 
 function pureChecks() {
+  const timed = { name: 'Production', items: [{ title: 'Publish', start_in_days: -1, due_in_days: 0, buffer_days: 2, milestone: true }] };
+  check('dated items parse and use the same anchor', templateDocumentSchema.safeParse(timed).success &&
+    planRun(timed.items as TemplateTask[], { startDate: '2028-03-01', values: {}, runnerId: null })[0].start_date === '2028-02-29');
+  check('reversed offsets name the offending start', templateIssues({ ...timed, items: [{ ...timed.items[0], start_in_days: 1 }] })
+    .some(issue => issue.path === 'items[0].start_in_days'));
+  for (const extra of [{ start_in_days: -3651 }, { start_in_days: 0.5 }, { buffer_days: -1 }, { buffer_days: 366 }]) {
+    check('invalid schedule offsets fail', !templateDocumentSchema.safeParse({ ...timed, items: [{ ...timed.items[0], ...extra }] }).success);
+  }
   const keyed = assignTemplateKeys([
     { title: 'A', subtasks: [{ title: 'A1' }, { key: 't1.2', title: 'A2' }] },
     { key: 't3', title: 'B' },
@@ -558,6 +566,30 @@ async function main() {
     check('webhook: template.run keeps every 2.0.34 field and adds key_dates and initiative_id', mvpKeys.every((k) => runKeys.includes(k))
       && runKeys.length === mvpKeys.length + 2 && event.payload.data.run.initiative_id === initiative?.id && event.payload.data.run.key_dates.kickoff === '2026-12-01'
       && event.payload.data.project_id === s.launches, runKeys);
+
+    const timed = await session(listRoute.POST, 'POST', '/api/workspace/task-templates', {}, {
+      name: 'Launch milestone', items: [{ title: 'Release', start_in_days: -1, due_in_days: 0, milestone: true, buffer_days: 2,
+        subtasks: [{ title: 'Prepare', start_in_days: -2 }] }],
+    });
+    const timedId = timed.body?.data?.id;
+    check('timed template created', timed.status === 201, timed.body);
+    if (timedId) {
+      const request = { project_id: s.launches, initiative_id: initiative.id, start_date: '2028-03-01' };
+      const previewTime = (body: Loose) => session(previewRoute.POST, 'POST', `/api/workspace/task-templates/${timedId}/preview`, { id: timedId }, body);
+      for (const patch of [{ project_id: s.payroll }, { create_initiative: true }, { start_date: '1900-01-01' }]) {
+        const bad = await previewTime({ ...request, ...patch });
+        check('wrong project, conflicting destination or date overflow rejected', bad.body?.data?.ok === false || bad.status === 422, bad.body);
+      }
+      const before = await initiatives();
+      const shown = await previewTime(request);
+      const result = await session(runRoute.POST, 'POST', `/api/workspace/task-templates/${timedId}/run`, { id: timedId }, request);
+      const madeRows = await s.q<Loose>('SELECT start_date::text AS start, milestone, buffer_days, initiative_id FROM pm.tasks WHERE id = ANY($1::uuid[]) ORDER BY start_date', [result.body?.data?.run?.task_ids ?? []]);
+      check('section and dated tasks: exact preview and saved dates without taking over the section',
+        shown.body.data?.tasks[0]?.start_date === '2028-02-29' && shown.body.data?.tasks[0]?.subtasks[0]?.start_date === '2028-02-28'
+        && shown.body.data?.existing_initiative?.id === initiative.id && result.status === 201 && await initiatives() === before
+        && result.body.data.initiative === null && madeRows.length === 2 && madeRows.every(t => t.initiative_id === initiative.id)
+        && madeRows[0].start === '2028-02-28' && madeRows[1].start === '2028-02-29' && madeRows[1].milestone && madeRows[1].buffer_days === 2, madeRows);
+    }
 
     // ── Refusals: key dates, roles, assign rights ──────────────────────
     const noLaunch = await session(previewRoute.POST, 'POST', `/api/workspace/task-templates/${launchId}/preview`, { id: launchId }, { ...runInput, key_dates: { kickoff: '2026-12-01' } });

@@ -9,6 +9,8 @@
  *
  *   npm run -s test:email-home
  */
+import { updateMyInboxSchema } from '@/lib/communications/schemas';
+import { receivingSetupRow } from '@/components/settings/email/MailSetupCard';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { ASSISTANT_SETUP_RETURN, receivingHref, receivingNext } from '@/components/settings/email/email-links';
 import { aiHomeHref } from '@/lib/ai-home';
@@ -52,6 +54,25 @@ check('mail after the error clears it', mailState(inbox('a', { last_received_at:
 // ── Every state in the spec (email-simple-spec.md), for Settings > Email and the Inbox alike ──
 const MANAGER_NOT_OWNER = ADMIN;
 const problemInbox = (id: string) => inbox(id, { last_received_at: '2026-12-01T08:00:00Z', last_error: 'Bounced', last_error_at: '2026-12-01T09:00:00Z' });
+for (const domain of ['relay.example.com', 'EXAMPLE.com.', ' mail.relay.example.net ', 'example.org']) {
+  const placeholder = { ...receiving('old'), routing_address: 'me@' + domain };
+  check(domain + ' needs a fix even with old mail', state(OWNER, { myInboxes: [placeholder] }).myInbox === 'problem');
+  const owner = state(OWNER, { relayDomain: domain });
+  check(domain + ' prompts the Owner to set up receiving first', owner.receivingSetUp === false && owner.health === 'top' && owner.problems[0]?.key === 'receiving');
+  check(domain + ' blocks forwarding for a teammate', state(MEMBER, { relayDomain: domain }).actions === 'blocked');
+}
+check('a preview inbox can illustrate forwarding on a sample domain', state(MEMBER, {
+  demo: true, myInboxes: [inbox('sample', { routing_address: 'me@relay.example.com' })],
+}).myInbox === 'waiting');
+check('a repair needs only the explicit instruction', updateMyInboxSchema.safeParse({ use_workspace_relay: true }).success
+  && !updateMyInboxSchema.safeParse({ use_workspace_relay: false }).success
+  && !updateMyInboxSchema.safeParse({ use_workspace_relay: true, enabled: false }).success);
+check('similar company names still work', state(MEMBER, { relayDomain: 'mail.our-example.com' }).receivingSetUp === true);
+
+const preview = state({ ...OWNER, receiving: false, smtp: false }, { demo: true, relayDomain: 'relay.example.com' });
+check('a demo owner can try both wizards without a real relay or a self-referral',
+  preview.actions === 'ready' && preview.receivingSetUp === false && preview.team === 'manage');
+
 const OFF: Partial<EmailHomeInput> = { relayDomain: '' };
 /** The Inbox page reads no sending or mail rules: the same person, without those. */
 const onInboxPage = (viewer: EmailHomeViewer): EmailHomeViewer => ({ ...viewer, mailRules: false, smtp: false });
@@ -59,7 +80,7 @@ const onInboxPage = (viewer: EmailHomeViewer): EmailHomeViewer => ({ ...viewer, 
 type Row = { name: string; viewer: EmailHomeViewer; input: Partial<EmailHomeInput>; want: Partial<Record<'loading' | 'failed' | 'actions' | 'yourInbox' | 'myInbox' | 'team' | 'teamCount' | 'health', unknown>> };
 const ROWS: Row[] = [
   // Receiving off: the Owner gets the same buttons (each wizard starts by turning email on); everyone else the calm line.
-  { name: 'off, Owner, nothing yet', viewer: OWNER, input: OFF, want: { failed: false, actions: 'ready', yourInbox: 'connect', team: 'manage', teamCount: 0, health: 'bottom' } },
+  { name: 'off, Owner, nothing yet', viewer: OWNER, input: OFF, want: { failed: false, actions: 'ready', yourInbox: 'connect', team: 'manage', teamCount: 0, health: 'top' } },
   { name: 'off, Admin, nothing yet', viewer: ADMIN, input: OFF, want: { failed: false, actions: 'blocked', yourInbox: 'connect', team: 'manage', teamCount: 0, health: 'hidden' } },
   { name: 'off, Member, nothing yet', viewer: MEMBER, input: OFF, want: { failed: false, actions: 'blocked', yourInbox: 'connect', team: 'read', teamCount: 0, health: 'hidden' } },
   // On, nothing yet.
@@ -143,8 +164,34 @@ check("Gmail's confirmation code is read from its subject",
   gmailConfirmationCode('(#601234567) Gmail Forwarding Confirmation - Receive Mail from sam@gmail.com') === '601234567', gmailConfirmationCode('(#601234567) Gmail Forwarding Confirmation - Receive Mail from sam@gmail.com'));
 check('any other subject has no code', gmailConfirmationCode('Invoice #123456789') === null);
 
-console.log(`email home: ${passed} passed, ${failures.length} failed`);
-if (failures.length) {
-  for (const failure of failures) console.error(`  FAIL ${failure}`);
-  process.exit(1);
+// A private HTTP preview has getRandomValues but no randomUUID.
+async function checkDemoSetup() {
+  const { inboxSettingsClient } = await import('../src/lib/communications/inbox-client');
+  const loaded = await inboxSettingsClient(true).relayDomain();
+  check('Receiving starts without a domain in the preview', loaded.relay_domain === '');
+  const row = receivingSetupRow('relay.example.com');
+  check('the setup card offers setup instead of a sample relay', row.broken && row.fix === 'Set up relay domain'
+    && row.href === EMAIL_PAGES.receiving && !row.summary && !String(row.meta).includes('relay.example.com'));
+  const { demoInboxSettings } = await import('../src/lib/communications/inbox-demo');
+  const original = Object.getOwnPropertyDescriptor(crypto, 'randomUUID');
+  Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true });
+  try {
+    const inbox = await demoInboxSettings.createMine({
+      address: 'sample@example.com', handler_member_id: null, access_member_ids: [], enabled: true,
+    });
+    check('the preview can reach forwarding without randomUUID',
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(inbox.id)
+      && !!inbox.routing_address?.startsWith('sample@'));
+  } finally {
+    if (original) Object.defineProperty(crypto, 'randomUUID', original);
+    else Reflect.deleteProperty(crypto, 'randomUUID');
+  }
 }
+
+checkDemoSetup().then(() => {
+  console.log(`email home: ${passed} passed, ${failures.length} failed`);
+  if (failures.length) {
+    for (const failure of failures) console.error(`  FAIL ${failure}`);
+    process.exit(1);
+  }
+}).catch(error => { console.error(error); process.exitCode = 1; });

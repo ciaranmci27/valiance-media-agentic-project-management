@@ -558,7 +558,7 @@ function useProjectDetailsForm(project: Project, formRef: RefObject<HTMLFormElem
     title: 'Schedule',
     body: (
       <>
-        <DateInput label="Start date" value={fields.startDate} onChange={(startDate) => set({ startDate })} clearable />
+        <DateInput label="Start date" value={fields.startDate} maxDate={fields.dueDate || undefined} onChange={(startDate) => set({ startDate })} clearable />
         <div>
           <DateInput
             label="Due date"

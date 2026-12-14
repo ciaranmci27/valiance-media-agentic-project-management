@@ -24,6 +24,8 @@ import {
   BROKEN_WORDS, fixerWords, HOLD_WORDS, HOST_DOWN_WORDS, PERSON_STATE_WORDS, type BrokenReason, type HoldReason, type MyAssistantView,
 } from '@/lib/assistant';
 import { EMPTY_SETUP, assistantDoesLines, assistantExamples, setupProgress } from '@/lib/assistant-setup';
+import { InboxSorting } from './InboxSorting';
+import { sortingFor } from './inbox-status';
 import { AssistantMemoryCard } from './AssistantMemoryCard';
 import { AssistantSetupWizard } from './AssistantSetupWizard';
 
@@ -61,11 +63,11 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
   // Your AI budget this month (you with your assistants): shown from 80%.
   const budget = useRead(myAiBudgetRead(isDemoMode)).data?.budget ?? null;
   const label = view.label || 'Assistant';
-  const switches = assistant.preferences.switches;
+  const switches = { ...assistant.preferences.switches, sort_inbox: sortingFor(assistant).ready };
   const enabledChats = useMemo(() => view.connections.filter((connection) => connection.enabled), [view.connections]);
   const progress = setupProgress(assistant.setup ?? EMPTY_SETUP, {
     hasInbox: assistant.has_personal_inbox,
-    inboxAvailable: isModuleEnabled(access, 'inbox'),
+    inboxAvailable: isModuleEnabled(access, 'inbox') && hasPermission(access, 'inbound_email.personal'),
     chatLinked: enabledChats.some((connection) => !!linkedFor(connection, identities ?? [])),
   });
   const channels: HowToUseMeChannel[] = enabledChats.map((connection) => ({
@@ -106,7 +108,10 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
     <div className="space-y-6">
       {needs}
       {updates}
-      <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} />
+      <div id={assistant.has_personal_inbox ? 'sort-inbox' : undefined} tabIndex={-1} className="scroll-mt-24 space-y-3">
+        <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} />
+        {assistant.has_personal_inbox && <InboxSorting assistant={assistant} isDemo={isDemoMode} anchored />}
+      </div>
       <HowToUseMe
         agent={{ id: assistant.id, name: assistant.name }}
         does={does}
@@ -142,6 +147,19 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
  * on hold, and someone who manages AI budgets can Extend it right there.
  */
 function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly = false }: { assistant: Assistant; isOwner: boolean; budget: AiBudgetUsage | null; manageBudgets: boolean; problemsOnly?: boolean }) {
+  const { isDemoMode } = useDemo();
+  const [resuming, setResuming] = useState(false);
+  const resume = async () => {
+    setResuming(true);
+    try {
+      await saveMyAssistant(false, { paused: false });
+    } catch (error) {
+      toast('error', error instanceof Error ? error.message : 'Could not resume. Try again.');
+    } finally {
+      setResuming(false);
+    }
+  };
+  const fixer = !isOwner && assistant.fixer === 'settings' ? 'Ask an owner to check its connection.' : fixerWords(assistant.fixer);
   const broken = assistant.state === 'broken';
   const budgetPill = budget ? myBudgetPill(budget) : null;
   return (
@@ -154,6 +172,12 @@ function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly =
         <span>{PERSON_STATE_WORDS[assistant.state]}</span>
         {budgetPill && <Pill tone={budgetPill.tone} dot>{budgetPill.label}</Pill>}
       </p>}
+      {assistant.state === 'paused' && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-zinc-300">You paused {assistant.name}. Resume to let it pick up waiting chat messages.</p>
+          <Button disabled={isDemoMode || resuming} size="sm" onClick={() => void resume()}>Resume assistant</Button>
+        </div>
+      )}
       {budget && budgetPill && (
         <p role="status" className="flex flex-wrap items-center gap-2 text-sm text-zinc-400">
           {problemsOnly && <Pill tone={budgetPill.tone} dot>{budgetPill.label}</Pill>}
@@ -166,9 +190,9 @@ function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly =
         <div role="status" className="flex flex-wrap items-start gap-3 rounded-xl bg-white/[0.04] px-4 py-3">
           <PauseCircle size={16} className="mt-0.5 flex-shrink-0 text-zinc-400" aria-hidden="true" />
           <p className="min-w-0 flex-1 text-sm text-zinc-300">
-            {assistant.name} can&apos;t start yet. {assistant.fixer === 'admin' ? 'Your admin has been told.' : 'Its connection needs fixing in AI > Setup.'} You can still finish setting it up.
+            {assistant.name} can&apos;t start yet. {fixer} You can still finish setting it up.
           </p>
-          {assistant.fixer === 'settings' && isOwner && <Button size="sm" variant="secondary" href={aiHomeHref('setup', {}, 'assistant-service')}>Fix it</Button>}
+          {assistant.fixer === 'settings' && isOwner && <Button size="sm" variant="secondary" href={aiHomeHref('setup', {}, 'assistant-service')}>Check connection</Button>}
         </div>
       )}
       {broken && assistant.reason && !problemsOnly && (
@@ -176,17 +200,19 @@ function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly =
           <AlertTriangle size={16} className="mt-0.5 flex-shrink-0 text-amber-300" aria-hidden="true" />
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className="text-sm font-medium text-amber-300">{assistant.name} is not working.</p>
-            <p className="text-sm text-zinc-200">{BROKEN_WORDS[assistant.reason as BrokenReason]} {fixerWords(assistant.fixer)}</p>
+            <p className="text-sm text-zinc-200">{BROKEN_WORDS[assistant.reason as BrokenReason]} {fixer}</p>
           </div>
-          {assistant.fixer === 'settings' && isOwner && <Button size="sm" variant="secondary" href={aiHomeHref('setup', {}, 'assistant-service')}>Fix it</Button>}
+          {assistant.fixer === 'settings' && isOwner && <Button size="sm" variant="secondary" href={aiHomeHref('setup', {}, 'assistant-service')}>Check connection</Button>}
         </div>
       )}
       {assistant.state === 'on_hold' && assistant.reason && (
         <div role="status" className="flex flex-wrap items-start gap-3 rounded-xl bg-white/[0.04] px-4 py-3">
           <PauseCircle size={16} className="mt-0.5 flex-shrink-0 text-zinc-400" aria-hidden="true" />
           <p className="min-w-0 flex-1 text-sm text-zinc-300">
-            {assistant.host_down ? `${HOST_DOWN_WORDS} ${fixerWords(assistant.fixer)}` : HOLD_WORDS[assistant.reason as HoldReason].person}
+            {HOLD_WORDS[assistant.reason as HoldReason].person}
+            {assistant.host_down && ` ${HOST_DOWN_WORDS} ${fixer}`}
           </p>
+          {assistant.host_down && isOwner && <Button size="sm" variant="secondary" href={aiHomeHref('setup', {}, 'assistant-service')}>Check connection</Button>}
           {assistant.reason === 'budget_used_up' && manageBudgets && budget?.state === 'used_up' && (
             <ExtendBudget undo="toast" target={{
               subjectId: budget.subject.id,

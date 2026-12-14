@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { useRouter } from 'next/navigation';
 import { Mail } from 'lucide-react';
 import { Card, CardRow } from '@/components/ui/Card';
@@ -9,7 +9,9 @@ import { EMAIL_PAGES, settingsHrefForSection, useSettingsAccess } from '@/compon
 import { YourInboxCard } from '@/components/settings/email/YourInboxCard';
 import { TeamInboxesCard } from '@/components/settings/email/TeamInboxesCard';
 import { MailSetupCard, type SmtpState } from '@/components/settings/email/MailSetupCard';
-import { emailHomeState, pickRelayDomain } from '@/lib/email-home';
+import { RelayPreviewNotice } from '@/components/settings/email/ForwardingGuide';
+import { UnmatchedMailNotice } from './UnmatchedMailNotice';
+import { emailHomeState, pickRelayDomain, mailState, type InboxHealthFields } from '@/lib/email-home';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { inboxClient, inboxSettingsClient } from '@/lib/communications/inbox-client';
@@ -36,6 +38,36 @@ async function readSmtp(): Promise<SmtpState> {
   if (!response.ok) throw new Error('Could not load sending');
   const data = await response.json();
   return { accounts: data.accounts ?? [], encryptionConfigured: !!data.encryptionConfigured };
+}
+
+// Poll only the list waiting for mail. A repair or newer read wins over an in-flight check.
+function useWaitingInboxes<T extends { inboxes: InboxHealthFields[] }>(
+  enabled: boolean, current: Read<T>, read: () => Promise<T>, set: Dispatch<SetStateAction<Read<T>>>,
+) {
+  useEffect(() => {
+    if (!enabled || !current?.inboxes.some((item) => mailState(item) === 'waiting')) return;
+    let cancelled = false;
+    let pending = false;
+    const refresh = async () => {
+      if (document.visibilityState !== 'visible' || pending) return;
+      pending = true;
+      try {
+        const next = await read();
+        if (!cancelled) set((previous) => previous === current ? next : previous);
+      } catch {
+        // Keep the last successful read and try again on the next check.
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = setInterval(refresh, 20_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [enabled, current, read, set]);
 }
 
 export function EmailOverview() {
@@ -91,6 +123,10 @@ export function EmailOverview() {
     return () => { cancelled = true; };
   }, [show.myInbox, show.sharedYoureIn, show.emailInboxes, show.mailRules, show.receiving, show.smtp, isDemoMode, settings, inbox, attempt]);
 
+  useWaitingInboxes(!isDemoMode && show.myInbox, mine, settings.myInboxes, setMine);
+  useWaitingInboxes(!isDemoMode && show.emailInboxes, inboxes, settings.list, setInboxes);
+  useWaitingInboxes(!isDemoMode && show.sharedYoureIn && !show.emailInboxes, memberships, settings.memberships, setMemberships);
+
   const retry = () => {
     setMine(undefined); setMemberships(undefined); setInboxes(undefined); setAddresses(undefined);
     setRules(undefined); setRelay(undefined); setSmtp(undefined);
@@ -98,6 +134,7 @@ export function EmailOverview() {
   };
 
   const state = emailHomeState({
+    demo: isDemoMode,
     viewer: {
       myInbox: show.myInbox, sharedYoureIn: show.sharedYoureIn, manageInboxes: show.emailInboxes,
       receiving: show.receiving, mailRules: show.mailRules, smtp: show.smtp,
@@ -126,6 +163,8 @@ export function EmailOverview() {
         <p role="alert" className="rounded-lg bg-amber-500/[0.14] px-4 py-3 text-sm leading-relaxed text-amber-300">{setupError}</p>
       )}
 
+      {isDemoMode && <RelayPreviewNotice />}
+      {!isDemoMode && isOwner && show.receiving && <UnmatchedMailNotice personal={inboxes?.personal} />}
       {state.health === 'top' && health}
 
       {state.failed ? (
@@ -135,7 +174,9 @@ export function EmailOverview() {
       ) : (yourInbox || team) && (
         <CardRow className={yourInbox && team ? 'lg:grid-cols-2' : ''}>
           {yourInbox && (
-            <YourInboxCard state={state} mine={mine} />
+            <YourInboxCard state={state} mine={mine} onSaved={(updated) => setMine((previous) => previous && ({
+              ...previous, inboxes: previous.inboxes.map((row) => row.id === updated.id ? updated : row),
+            }))} />
           )}
           {team && (
             <TeamInboxesCard

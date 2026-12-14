@@ -1,7 +1,10 @@
+import { assertDeliveryPerson } from '@/lib/api/delivery-people';
+import { deliverySchema } from '@/lib/schemas/projects';
 import { SupabaseClient } from '@supabase/supabase-js';
 import type { AiReadiness, Project, Task, TeamMember, AcceptanceCriterion, Comment, TeamActivity, Contact, ContactEmail, ProjectContact, Lead, LeadInteraction, LeadProposal, LeadField, LeadContact, PortalSettings, PortalUpdate, PortalUpdateAttachment, EntityFile, ApiKey, ProjectGoal, TaskSuggestion, AgentActivity, FleetAgentActivity, ApiAuditEntry, TimeEntry, ProjectCredential, ProjectCredentialListItem, ProjectInvoice, InvoicePayment, InvoicePaymentMethod, BusinessSettings, InvoiceTimeEntryAllocation, WebhookEndpoint, WebhookDelivery, ProjectRetainer, ProjectRetainerAmount, ProjectRetainerShare, ProjectRetainerPeriod, RetainerDuePeriod, InvoiceLineShare, ProjectBillingPlan, ProjectBillingRun, BillingForecastItem, Reminder, TaskUpdate, TrashItem } from '@/lib/types';
 import { fetchAllRows } from '@/lib/supabase/fetch-all';
-import { notFound } from '@/lib/api/errors';
+import { PROJECT_DATE_ERROR, projectDatesSchema } from '@/lib/schemas/projects';
+import { badRequest, notFound } from '@/lib/api/errors';
 import { isAgentRefusal } from '@/lib/agent-refusal';
 import { DEFAULT_ITEM_COLOR } from '@/lib/brand';
 import { generatePortalSlug } from '@/lib/portal-slug';
@@ -113,11 +116,32 @@ export async function patchProject(
   // Remove fields that aren't DB columns
   delete dbUpdates.project_members;
 
+  const delivery = deliverySchema.safeParse(dbUpdates);
+  if (!delivery.success) throw badRequest(delivery.error.issues[0].message);
+  if (delivery.data.lead_id) await assertDeliveryPerson(supabase, 'lead', id, delivery.data.lead_id, memberIds);
+  Object.assign(dbUpdates, delivery.data);
+  const dates = projectDatesSchema.safeParse(dbUpdates);
+  if (!dates.success) throw badRequest(dates.error.issues[0].message);
+  Object.assign(dbUpdates, dates.data);
+  const { start_date, due_date } = dates.data;
+  // A partial edit must still fit the opposite date when the row locks.
+  // Only normalized YYYY-MM-DD values enter the PostgREST filter.
+  const bound = start_date && due_date === undefined ? `due_date.is.null,due_date.gte.${start_date}`
+    : due_date && start_date === undefined ? `start_date.is.null,start_date.lte.${due_date}`
+    : null;
   const projectQuery = Object.keys(dbUpdates).length > 0
-    ? supabase.from('projects').update(dbUpdates).eq('id', id).is('deleted_at', null).select().single()
-    : supabase.from('projects').select('*').eq('id', id).is('deleted_at', null).single();
-  const { data, error } = await projectQuery;
+    ? supabase.from('projects').update(dbUpdates).eq('id', id).is('deleted_at', null).select()
+    : supabase.from('projects').select('*').eq('id', id).is('deleted_at', null);
+  if (bound) projectQuery.or(bound);
+  const { data, error } = await projectQuery.single();
 
+  if (bound && error?.code === 'PGRST116') {
+    // An empty conditional update can also mean the project disappeared.
+    const live = await supabase.from('projects').select('id').eq('id', id).is('deleted_at', null).maybeSingle();
+    if (live.error) throw live.error;
+    if (!live.data) throw notFound('Project');
+    throw badRequest(PROJECT_DATE_ERROR);
+  }
   if (error) throw error;
 
   if (memberIds !== undefined) {
@@ -228,6 +252,10 @@ export async function insertTask(
     status: task.status,
     priority: task.priority,
     due_date: task.due_date,
+    start_date: task.start_date,
+    milestone: task.milestone,
+    fixed_date: task.fixed_date,
+    buffer_days: task.buffer_days,
     tags: task.tags,
     created_by: task.created_by,
   };
@@ -1344,11 +1372,13 @@ export async function fetchPortalUpdates(supabase: SupabaseClient, projectId: st
 
 export async function insertPortalUpdate(
   supabase: SupabaseClient,
-  update: Omit<PortalUpdate, 'id' | 'created_at' | 'updated_at'>
+  update: Omit<PortalUpdate, 'id' | 'created_at' | 'updated_at'>,
+  draftId?: string,
 ) {
   const { data, error } = await supabase
     .from('portal_updates')
     .insert({
+      ...(draftId && { id: draftId }),
       project_id: update.project_id,
       title: update.title,
       content: update.content,
@@ -1359,6 +1389,16 @@ export async function insertPortalUpdate(
     .select()
     .single();
 
+  // A retry after a lost response or failed attachment write must reuse the same post.
+  if (draftId && error?.code === '23505') {
+    const { title, content, update_type } = update;
+    const retry = await supabase.from('portal_updates')
+      .update({ title, content, update_type })
+      .eq('id', draftId).eq('project_id', update.project_id).is('deleted_at', null)
+      .select().single();
+    if (retry.error) throw retry.error;
+    return retry.data as PortalUpdate;
+  }
   if (error) throw error;
   return data as PortalUpdate;
 }
@@ -1401,22 +1441,36 @@ export async function fetchAllPortalUpdateAttachments(supabase: SupabaseClient) 
 
 export async function insertPortalUpdateAttachments(
   supabase: SupabaseClient,
-  attachments: Omit<PortalUpdateAttachment, 'id' | 'created_at' | 'updated_at'>[]
+  attachments: Omit<PortalUpdateAttachment, 'id' | 'created_at' | 'updated_at'>[],
+  draftIds?: string[],
 ) {
-  const { data, error } = await supabase
-    .from('portal_update_attachments')
-    .insert(attachments.map(a => ({
-      update_id: a.update_id,
-      name: a.name,
-      file_url: a.file_url,
-      file_size: a.file_size,
-      mime_type: a.mime_type,
-      uploaded_by: a.uploaded_by || null,
-    })))
-    .select();
-
+  const rows = attachments.map((a, i) => ({
+    ...(draftIds && { id: draftIds[i] }),
+    update_id: a.update_id,
+    name: a.name,
+    file_url: a.file_url,
+    file_size: a.file_size,
+    mime_type: a.mime_type,
+    uploaded_by: a.uploaded_by || null,
+  }));
+  // Insert only. A retry after a lost acknowledgement must never update or
+  // resurrect an existing attachment, even when more files have been added.
+  const { data, error } = draftIds
+    ? await supabase.from('portal_update_attachments').upsert(rows, { ignoreDuplicates: true }).select().is('deleted_at', null)
+    : await supabase.from('portal_update_attachments').insert(rows).select();
   if (error) throw error;
-  return (data || []) as PortalUpdateAttachment[];
+  if (draftIds && data?.length !== rows.length) {
+    const confirmed = await supabase.from('portal_update_attachments').select('*')
+      .in('id', draftIds).is('deleted_at', null);
+    if (confirmed.error) throw confirmed.error;
+    const live = new Map(confirmed.data.map(file => [file.id, file]));
+    if (rows.every(row => {
+      const saved = live.get(row.id);
+      return saved?.update_id === row.update_id && saved.file_url === row.file_url;
+    })) return confirmed.data as PortalUpdateAttachment[];
+  }
+  if (data?.length !== rows.length) throw new Error('Could not confirm all attachments');
+  return data as PortalUpdateAttachment[];
 }
 
 export async function removePortalUpdateAttachment(supabase: SupabaseClient, id: string, actor?: string | null) {

@@ -76,7 +76,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     rightIcon: RightIcon,
     prefix,
     suffix,
-    clearable = false,
+    clearable = type === 'search' && value !== undefined && !!onChange,
     name,
     id,
     autoComplete,
@@ -108,8 +108,9 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     internalRef.current?.focus();
   };
 
+  const showClear = clearable && !!value && !disabled && !readOnly;
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape' && clearable && value) {
+    if (e.key === 'Escape' && showClear) {
       e.preventDefault();
       handleClear();
     }
@@ -123,7 +124,8 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
 
   const iconSizeClasses = size === 'sm' ? 'h-3.5 w-3.5' : size === 'lg' ? 'h-5 w-5' : 'h-4 w-4';
 
-  const showClear = clearable && value && !disabled && !readOnly;
+  // Keep search semantics and the mobile keyboard, with one themed clear control.
+  const hideNativeClear = type === 'search' && clearable ? '[&::-webkit-search-cancel-button]:hidden' : '';
 
   // Flex-based wrapper: border, ring, bg all live on the wrapper
   const wrapperPx = size === 'sm' ? 'px-2.5' : size === 'lg' ? 'px-3.5' : 'px-3';
@@ -177,7 +179,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
           aria-describedby={
             [nativeProps['aria-describedby'], describedBy].filter(Boolean).join(' ') || undefined
           }
-          className={`flex-1 min-w-0 ${sizeClasses} bg-transparent outline-none text-input-text placeholder:text-input-text-placeholder`}
+          className={`flex-1 min-w-0 ${sizeClasses} ${hideNativeClear} bg-transparent outline-none text-input-text placeholder:text-input-text-placeholder`}
         />
         {suffix != null && (
           <span
@@ -191,7 +193,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
             type="button"
             onClick={handleClear}
             tabIndex={-1}
-            aria-label="Clear input"
+            aria-label={type === 'search' ? 'Clear search' : 'Clear input'}
             className="p-1 -m-0.5 rounded-input-sm hover:bg-input-bg-hover text-input-text-placeholder hover:text-input-text transition-colors duration-150 flex-shrink-0"
           >
             <X className={iconSizeClasses} />

@@ -21,6 +21,7 @@ import { createRequire } from 'node:module';
 import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
+import { demoQuickSearch } from '../src/lib/demo-quick-search';
 import { startFakePostgrest } from './fake-postgrest';
 import {
   flattenQuickSearch, isQuickSearchShortcut, matchRank, normalizeQuickSearch, quickSearchPattern, quickSearchTerm, rankQuickSearch, stepQuickSearch,
@@ -42,6 +43,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const LOGINS = {
   owner: { id: id(901), email: 'olivia@agency.example' },
   maya: { id: id(902), email: 'maya@agency.example' },
+  lee: { id: id(904), email: 'lee@agency.example' },
   nora: { id: id(903), email: 'nora@agency.example' },
 };
 let signedIn = LOGINS.owner;
@@ -54,6 +56,7 @@ function authStandIn() {
       response.end(JSON.stringify({ id: signedIn.id, aud: 'authenticated', role: 'authenticated', email: signedIn.email, user_metadata: {}, app_metadata: {}, created_at: '2026-12-04T00:00:00Z' }));
       return true;
     }
+    if (request.headers.apikey === 'fake-anon-key') request.headers['x-test-user'] = signedIn.id;
     return false;
   };
 }
@@ -81,6 +84,16 @@ function installSession(supabaseUrl: string) {
 // ── Pure ─────────────────────────────────────────────────────────────────
 
 function pureChecks() {
+  const demoTask = { title: 'Brief', project_id: 'project', parent_task_id: null, assignee_ids: [], updated_at: '' };
+  const demo = demoQuickSearch('brief', {
+    member_id: 'lee', role: 'member', status: 'active', app_permissions: ['projects.read', 'tasks.read_assigned'],
+    api_permissions: [], project_ids: ['project'],
+  }, [{ id: 'project', name: 'Work', status: 'active' }], [
+    { ...demoTask, id: 'parent' },
+    { ...demoTask, id: 'child', parent_task_id: 'parent', assignee_ids: ['lee'] },
+    { ...demoTask, id: 'sibling', parent_task_id: 'parent' },
+  ]);
+  check('demo: finding a parent through a child does not expose siblings', demo.tasks.map(t => t.id).join() === 'parent,child');
   check('pure: exact beats prefix beats a word beats anywhere', matchRank('Launch', 'launch') === 0 && matchRank('Launch plan', 'launch') === 1
     && matchRank('Site launch', 'launch') === 2 && matchRank('Relaunched', 'launch') === 3);
   const rows = [
@@ -114,6 +127,9 @@ async function seed(db: PGlite) {
     return (await db.query<T>(sql, params)).rows;
   };
   const one = async (sql: string, params: unknown[] = []) => (await q<{ id: string }>(sql, params))[0].id;
+  // Fake PostgREST loads * for embeds before choosing the columns. In
+  // production the session reads only the granted name and deleted_at.
+  await q('GRANT SELECT ON pm.projects TO authenticated');
   await q('ALTER TABLE auth.users DISABLE TRIGGER on_auth_user_created');
   await q('UPDATE pm.workspace_modules SET enabled = true');
   const member = async (name: string, role: string, login?: { id: string; email: string }) => {
@@ -127,6 +143,7 @@ async function seed(db: PGlite) {
   const owner = await member('Olivia', 'owner', LOGINS.owner);
   const maya = await member('Maya', 'member', LOGINS.maya);
   const nora = await member('Nora', 'member', LOGINS.nora);
+  const lee = await member('Lee', 'member', LOGINS.lee);
   const set = async (memberId: string, key: string, effect: 'allow' | 'deny') => {
     for (const channel of ['app', 'api']) {
       await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, $2, $3, $4)
@@ -140,10 +157,13 @@ async function seed(db: PGlite) {
   for (const key of ['tasks.read', 'projects.read', 'contacts.read']) await set(nora, key, 'allow');
   for (const key of ['projects.read_all', 'contacts.read_all']) await set(nora, key, 'deny');
 
+  for (const key of ['tasks.read_assigned', 'projects.read']) await set(lee, key, 'allow');
+  for (const key of ['tasks.read', 'projects.read_all']) await set(lee, key, 'deny');
+
   const mine = await one("INSERT INTO pm.projects (name, status) VALUES ('Launch site', 'active') RETURNING id");
   const other = await one("INSERT INTO pm.projects (name, status) VALUES ('Launch books', 'active') RETURNING id");
   const trashedProject = await one("INSERT INTO pm.projects (name, status, deleted_at) VALUES ('Launch old', 'active', now()) RETURNING id");
-  for (const m of [maya, nora]) await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [mine, m]);
+  for (const m of [maya, nora, lee]) await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [mine, m]);
   await q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [other, owner]);
 
   const task = (title: string, projectId: string, extra = '') => one(`INSERT INTO pm.tasks (title, project_id${extra ? ', deleted_at' : ''}) VALUES ($1, $2${extra ? ', now()' : ''}) RETURNING id`, [title, projectId]);
@@ -152,6 +172,16 @@ async function seed(db: PGlite) {
   const trashedTask = await task('Launch trashed', mine, 'trash');
   const inTrashedProject = await task('Launch archive', trashedProject);
 
+  const parent = await task('Brief parent', mine);
+  const child = await task('Brief child', mine);
+  const sibling = await task('Brief sibling', mine);
+  const created = await task('Brief created', mine);
+  const outside = await task('Brief outside', other);
+  await q('UPDATE pm.tasks SET parent_task_id = $1 WHERE id IN ($2, $3)', [parent, child, sibling]);
+  await q('UPDATE pm.tasks SET created_by = $1 WHERE id IN ($2, $3)', [lee, created, outside]);
+  await q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [child, lee]);
+  // Visible matches must survive the candidate cap even with newer hidden rows.
+  await q("INSERT INTO pm.tasks (title, project_id, updated_at) SELECT 'Brief private', $1, now() + interval '1 day' FROM generate_series(1,30)", [mine]);
   const contact = (name: string, company: string) => one('INSERT INTO pm.contacts (name, email, company) VALUES ($1, $2, $3) RETURNING id', [name, `${name.toLowerCase().replace(/ /g, '.')}@client.example`, company]);
   const myContact = await contact('Lana Launch', 'Site Co');
   const otherContact = await contact('Leo Launch', 'Books Co');
@@ -193,12 +223,13 @@ async function seed(db: PGlite) {
   const ALL = ['tasks.read', 'projects.read', 'projects.read_all', 'team.read', 'contacts.read', 'contacts.read_all', 'inbound_email.read'];
   const keys = {
     owner: await key(owner, ALL),
+    lee: await key(lee, ['projects.read', 'tasks.read_assigned']),
     maya: await key(maya, ['tasks.read', 'projects.read', 'team.read', 'inbound_email.read']),
     ownerTasksOnly: await key(owner, ['tasks.read']),
     relay: await key(relay, ['tasks.read', 'projects.read', 'inbound_email.read', 'agents.act_for']),
     assistant: await key(assistant, ['tasks.read', 'projects.read', 'inbound_email.read']),
   };
-  return { owner, maya, nora, relay, assistant, mine, other, trashedProject, myTask, otherTask, trashedTask, inTrashedProject, myContact, otherContact, sharedThread, financeThread, personalThread, actFor, keys };
+  return { parent, child, created, lee, owner, maya, nora, relay, assistant, mine, other, trashedProject, myTask, otherTask, trashedTask, inTrashedProject, myContact, otherContact, sharedThread, financeThread, personalThread, actFor, keys };
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────
@@ -207,7 +238,7 @@ async function main() {
   pureChecks();
   const db = await createFullSchemaDatabase();
   const s = await seed(db);
-  const server = await startFakePostgrest(db, { handle: authStandIn() });
+  const server = await startFakePostgrest(db, { handle: authStandIn(), userHeader: 'x-test-user' });
   Object.assign(process.env, {
     NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key', NEXT_PUBLIC_APP_URL: APP,
   });
@@ -228,6 +259,13 @@ async function main() {
       const response = await (v1Route.GET as Loose)(new NextRequest(`${APP}/api/v1/search?q=${encodeURIComponent(query)}`, { headers: { 'x-api-key': apiKey, ...(actFor ? { 'x-act-for': actFor } : {}) } }), { params: Promise.resolve({}) });
       return { status: response.status, body: await response.json().catch(() => null) };
     };
+
+    const limited = await session(LOGINS.lee, 'brief');
+    check('session: assigned-only sees own child, its parent and created task only, before limiting',
+      ids(limited.body, 'tasks').sort().join() === [s.parent, s.child, s.created].sort().join(), limited.body);
+    const limitedKey = await v1(s.keys.lee, 'brief');
+    check('v1: app-only assigned access does not grant key task search',
+      limitedKey.status === 200 && ids(limitedKey.body, 'tasks').length === 0, limitedKey.body);
 
     // ── Session: Member ─────────────────────────────────────────────────
     const maya = await session(LOGINS.maya, 'launch');
@@ -294,6 +332,8 @@ async function main() {
     const tool = PM_TOOLS.find((t) => t.name === 'search_workspace');
     check('mcp: search_workspace exists and is read only', !!tool && !tool.write);
     if (tool) {
+      const limited = outcomeResult(await tool.run(tool.input.parse({ q: 'brief' }) as Record<string, unknown>, routeCaller({ key: s.keys.lee, origin: APP }), { memberId: s.lee }), tool.write) as Loose;
+      check('mcp: no task results without tasks.read', JSON.stringify(limited).includes('"tasks":[]'), limited);
       const result = outcomeResult(await tool.run(tool.input.parse({ q: 'launch' }) as Record<string, unknown>, routeCaller({ key: s.keys.maya, origin: APP }), { memberId: s.maya }), tool.write) as Loose;
       const textOut = JSON.stringify(result);
       check('mcp: answers what the route answers for a Member key', textOut.includes(s.myTask) && !textOut.includes(s.otherTask) && !textOut.includes(s.financeThread), result);

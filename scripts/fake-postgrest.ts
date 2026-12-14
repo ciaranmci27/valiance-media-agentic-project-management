@@ -57,6 +57,8 @@ function filter(column: string, expression: string, params: unknown[]): string {
   };
   switch (op) {
     case "eq":
+      // Let the column parse object values. JSONB equality ignores whitespace and key order.
+      if (value.startsWith("{") && value.endsWith("}")) return `${col} = ${bind(value)}`;
       return `${col}::text = ${bind(value)}`;
     case "neq":
       return `${col}::text <> ${bind(value)}`;
@@ -457,6 +459,11 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
         const where: string[] = [];
         for (const [key, value] of url.searchParams) {
           if (key === "select" || key === "columns") continue;
+          if (key === "or") {
+            const parts = splitSelect(value.replace(/^\(|\)$/g, ""));
+            where.push("(" + parts.map(part => orPart(part, params, new Map())).join(" OR ") + ")");
+            continue;
+          }
           where.push(filter(key, value, params));
         }
         const sql = `UPDATE ${schema}.${table} SET ${keys.map((key, i) => `${ident(key)} = $${i + 1}`).join(", ")}${

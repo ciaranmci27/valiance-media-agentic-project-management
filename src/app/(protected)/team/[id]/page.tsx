@@ -1,5 +1,6 @@
 'use client';
 
+import { taskIsOverdue } from '@/lib/project-metrics';
 import Link from 'next/link';
 import { useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -47,7 +48,7 @@ function demoProfile(member: TeamMember | undefined, tasks: Task[], projects: Pr
     projects: theirProjects.map(({ id, name, color, status }) => ({ id, name, color, status })),
     work: {
       open: open.length,
-      overdue: open.filter((task) => !!task.due_date && task.due_date < today).length,
+      overdue: open.filter((task) => taskIsOverdue(task, today)).length,
       done_last_30: tasks.filter((task) => task.assignee_ids.includes(member.id) && task.status === 'done'
         && !!task.completed_at && Date.parse(task.completed_at) >= since).length,
       tasks: [...open]

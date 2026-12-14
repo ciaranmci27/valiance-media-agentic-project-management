@@ -12,6 +12,7 @@ import { InvoicesSection } from '@/components/portal/InvoicesSection';
 import { PinGate } from '@/components/portal/PinGate';
 import { PortalShell } from '@/components/portal/PortalShell';
 import { PortalEmpty, PortalError, PortalLoading } from '@/components/portal/PortalStates';
+import { visitorProgress } from '@/lib/portal-schedule';
 import { ProgressSection } from '@/components/portal/ProgressSection';
 import { UpdatesSection } from '@/components/portal/UpdatesSection';
 import { downloadFile, type PreviewFile } from '@/components/portal/format';
@@ -36,11 +37,10 @@ export default function PortalPage() {
 /** Which sections have something to show. A section stays hidden when its
  *  setting is off or, for lists, when there is nothing in it yet. */
 function sectionVisibility(data: PortalData): Record<PortalSectionKey, boolean> {
-  const { settings, project, hours, invoices } = data;
+  const { settings, hours, invoices } = data;
   const updates = data.updates || [];
   return {
-    show_progress: settings.show_progress
-      && (project.status === 'completed' || Boolean(project.start_date && project.due_date)),
+    show_progress: settings.show_progress,
     show_updates: settings.show_updates && updates.length > 0,
     show_hours: settings.show_hours && hours.entries.length > 0,
     show_files: settings.show_files,
@@ -157,7 +157,7 @@ function PortalPageInner() {
   const renderSection = (key: PortalSectionKey) => {
     switch (key) {
       case 'show_progress':
-        return <ProgressSection key={key} project={data.project} progress={data.progress} />;
+        return <ProgressSection key={key} project={data.project} progress={visitorProgress(data.project)} />;
       case 'show_updates':
         return (
           <UpdatesSection

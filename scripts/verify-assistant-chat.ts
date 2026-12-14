@@ -603,11 +603,34 @@ async function main() {
     await s.q("INSERT INTO pm.inboxes (id, name, address) VALUES ($1, 'Billing', 'billing@relay.example.com')", [sharedInbox]);
     // An admin once granted the agent a shared inbox: a personal agent still never reaches it.
     await s.q('INSERT INTO pm.inbox_access (inbox_id, member_id) VALUES ($1, $2)', [sharedInbox, s.anaAgent]);
+    const sorting = async () => (await session(assistantRoute.GET, 'GET', '/api/workspace/assistant', {})).body?.data?.assistant?.inbox_sorting?.inboxes[0]?.state;
+    check('sort my inbox: a working assistant with sorting off is not processing mail', await sorting() === 'off');
+    const { inboxSortingReport } = await import('../src/lib/communications/inbox-sorting-status');
+    const ownContext = { service, memberId: s.ana, access: (await resolveMemberAccess(service, s.ana))! };
+    const ownRow = { id: anaInbox, owner_member_id: s.ana, handler_member_id: s.anaAgent };
+    const sharedRow = { id: sharedInbox, owner_member_id: null, handler_member_id: s.anaAgent };
+    const report = await inboxSortingReport(ownContext, [ownRow, sharedRow], 'summary');
+    check('sort my inbox: primary alone never overrides off or grants a personal agent shared work',
+      report.states?.get(anaInbox) === 'off' && report.states.get(sharedInbox) !== 'configured', [...(report.states ?? [])]);
+    const disabled = await inboxSortingReport({ ...ownContext, access: { ...ownContext.access, modules: ['inbox'] } }, [ownRow], 'summary');
+    check('sort my inbox: disabled agents do not leave a sorting prompt', !disabled.states);
     const sortOn = await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: true } });
     const handlerRows = await s.q<Loose>('SELECT inbox_id, is_primary FROM pm.inbox_handlers WHERE handler_member_id = $1', [s.anaAgent]);
     check('sort my inbox: on makes it a handler of her own inbox, never the primary', sortOn.body?.data?.assistant?.has_personal_inbox === true
       && handlerRows.length === 1 && handlerRows[0].inbox_id === anaInbox && handlerRows[0].is_primary === false, handlerRows);
     check('sort my inbox: and gives it access to that inbox', await count('SELECT count(*)::int AS n FROM pm.inbox_access WHERE inbox_id = $1 AND member_id = $2', [anaInbox, s.anaAgent]) === 1);
+    check('sort my inbox: enabled, scoped and linked is configured', await sorting() === 'configured');
+    const backup = await inboxSortingReport(ownContext, [{ ...ownRow, handler_member_id: s.jeff }], 'summary');
+    check('sort my inbox: an eligible secondary agent covers an unavailable primary', backup.states?.get(anaInbox) === 'configured', [...(backup.states ?? [])]);
+    const otherView = await inboxSortingReport({ service, memberId: s.ben, access: (await resolveMemberAccess(service, s.ben))! }, [ownRow], 'summary');
+    check('sort my inbox: readers see no private assistant preference or details', otherView.states?.get(anaInbox) === 'unknown' && !otherView.inbox_sorting && !otherView.sorting_agents);
+    await s.q('DELETE FROM pm.inbox_access WHERE inbox_id = $1 AND member_id = $2', [anaInbox, s.anaAgent]);
+    check('sort my inbox: missing access is reported without restoring it', await sorting() === 'missing_access');
+    await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: true } });
+    await s.q('DELETE FROM pm.inbox_handlers WHERE inbox_id = $1 AND handler_member_id = $2', [anaInbox, s.anaAgent]);
+    check('sort my inbox: missing handler is distinct from a missing grant', await sorting() === 'missing_handler');
+    await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: true } });
+    check('sort my inbox: an explicit on request restores missing links', await sorting() === 'configured');
     const agentAccess = await resolveMemberAccess(service, s.anaAgent);
     const reach = await memberInboxIds(service, s.anaAgent, agentAccess!);
     check('sort my inbox: it reaches her own inbox only, not the shared one it was once granted', JSON.stringify(reach) === JSON.stringify([anaInbox]), reach);
@@ -688,6 +711,9 @@ async function main() {
     await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { create_tasks: true, remind_me: true, draft_replies: false } });
     const draftId = randomUUID();
     await s.q("INSERT INTO pm.reply_drafts (id, thread_id, message_id, requested_by) VALUES ($1, $2, $3, $4)", [draftId, conversation, mail, s.ana]);
+    const disabledDraft = await session(threadRoute.GET, 'GET', `/api/workspace/inbox/threads/${conversation}`, { id: conversation });
+    check('drafts: the owner sees the disabled switch before requesting work', disabledDraft.body?.data?.reply_drafter === null
+      && disabledDraft.body?.data?.draft_replies_off === true, disabledDraft.status);
     const draftOff = await v1(v1Draft.PUT, 'PUT', `/api/v1/inbox/reply-drafts/${draftId}`, { id: draftId }, s.keys.anaAgent.secret, { body: 'Yes, booked for Friday.' });
     check('drafts: draft replies off refuses its draft', draftOff.status === 403 && reason(draftOff) === 'assistant_switch_off' && draftOff.body.error.details.switch === 'draft_replies'
       && (await s.q<Loose>('SELECT status FROM pm.reply_drafts WHERE id = $1', [draftId]))[0].status === 'requested', draftOff.body);
@@ -707,6 +733,18 @@ async function main() {
     await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: false } });
     const unshared = await session(askDraftRoute.POST, 'POST', `/api/workspace/inbox/threads/${conversation}/draft`, { id: conversation }, {});
     check('drafts: with Sort my inbox off, it says how to let her assistant in', unshared.status === 409 && /Sort my inbox/.test(JSON.stringify(unshared.body)), unshared.body);
+    await s.q('UPDATE pm.inboxes SET handler_member_id = $1 WHERE id = $2', [s.anaAgent, anaInbox]);
+    // Assigning the primary itself grants access, independently of automatic sorting.
+    const independent = await session(threadRoute.GET, 'GET', `/api/workspace/inbox/threads/${conversation}`, { id: conversation });
+    check('drafts: an explicitly shared primary may draft while sorting is off', independent.body?.data?.reply_drafter?.id === s.anaAgent
+      && independent.body?.data?.inbox?.sorting_state === 'off', independent.body?.data?.inbox);
+    await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: true } });
+    await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: false } });
+    const cannotDraft = await session(askDraftRoute.POST, 'POST', `/api/workspace/inbox/threads/${conversation}/draft`, { id: conversation }, {});
+    const noWriter = await session(threadRoute.GET, 'GET', `/api/workspace/inbox/threads/${conversation}`, { id: conversation });
+    check('drafts: a primary assistant without access is not offered or queued', cannotDraft.status === 409
+      && /inbox access/.test(JSON.stringify(cannotDraft.body)) && noWriter.body?.data?.reply_drafter === null, cannotDraft.body);
+    await s.q('UPDATE pm.inboxes SET handler_member_id = NULL WHERE id = $1', [anaInbox]);
     await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: true } });
     await s.q('UPDATE pm.business_settings SET assistants_enabled = false');
     const assistantsOff = await session(askDraftRoute.POST, 'POST', `/api/workspace/inbox/threads/${conversation}/draft`, { id: conversation }, {});

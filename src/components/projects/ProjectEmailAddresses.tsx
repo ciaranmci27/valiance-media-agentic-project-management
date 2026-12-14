@@ -1,5 +1,6 @@
 'use client';
 
+import { configuredRelay, forwardingAddress, RELAY_REQUIRED } from '@/lib/communications/email/relay';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, AtSign, Loader2, Pencil, Plus, Settings, Trash2 } from 'lucide-react';
@@ -45,7 +46,7 @@ const ICON_BUTTON =
 const WAITING_POLL_MS = 20_000;
 
 /** What clients see, falling back to the routing address. */
-const shownAddress = (row: ProjectEmailAddress) => row.public_address ?? row.routing_address;
+const shownAddress = (row: ProjectEmailAddress) => row.public_address ?? forwardingAddress(row.routing_address) ?? row.routing_local_part;
 
 /**
  * The project's own email addresses (the Sent to group of How mail finds this
@@ -166,7 +167,8 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
 
   const local = form?.local.trim().toLowerCase() ?? '';
   const publicAddress = form?.publicAddress.trim().toLowerCase() ?? '';
-  const domain = form?.editing?.routing_domain ?? data?.relay_domain ?? '';
+  const relay = configuredRelay(data?.relay_domain ?? '');
+  const domain = configuredRelay(form?.editing?.routing_domain ?? '') || relay;
   // Left empty, the routing local part comes from the public address (the server does the same).
   const effectiveLocal = local || publicAddress.split('@')[0].replace(/[^a-z0-9._-]/g, '').replace(/^[._-]+|[._-]+$/g, '');
   const routingChanged = !!form?.editing && effectiveLocal !== form.editing.routing_local_part;
@@ -254,6 +256,7 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
         </p>
       </div>
 
+      {data && !relay && <p className="text-xs text-zinc-300">{isDemoMode ? 'Preview only. Set up a relay domain in your workspace to get a forwarding address.' : RELAY_REQUIRED}</p>}
       {loadError ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2">
           <p className="text-xs text-red-400">{loadError}</p>
@@ -307,13 +310,18 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-xs text-zinc-400 flex-shrink-0">Forward it to</span>
-                  <code className="min-w-0 truncate px-1.5 py-0.5 bg-white/[0.06] rounded text-xs font-mono text-zinc-300">
-                    {row.routing_address}
-                  </code>
-                  <CopyValueButton value={row.routing_address} label={`Copy ${row.routing_address}`} />
-                </div>
+                {!forwardingAddress(row.routing_address) && relay && canManage && (
+                  <p className="text-xs text-zinc-300">Edit and save this address to use the relay domain {relay}.</p>
+                )}
+                {forwardingAddress(row.routing_address) && (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs text-zinc-400 flex-shrink-0">Forward it to</span>
+                    <code className="min-w-0 truncate px-1.5 py-0.5 bg-white/[0.06] rounded text-xs font-mono text-zinc-300">
+                      {row.routing_address}
+                    </code>
+                    <CopyValueButton value={row.routing_address} label={`Copy ${row.routing_address}`} />
+                  </div>
+                )}
 
                 <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-zinc-400">
                   <span>Whose: <span className="text-zinc-300">{whose(row.owner_member_id)}</span></span>
@@ -334,7 +342,7 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
             );
           })}
         </ul>
-      ) : !loading && data && inboxes.length > 0 ? (
+      ) : !loading && data && relay && inboxes.length > 0 ? (
         <p className="text-xs text-zinc-400">None yet. Add one to give this client its own address.</p>
       ) : null}
 
@@ -353,7 +361,7 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
         </div>
       )}
 
-      {canManage && data && !loadError && inboxes.length > 0 && (
+      {canManage && data && (relay || isDemoMode || form?.editing) && !loadError && inboxes.length > 0 && (
         form ? (
           <form onSubmit={handleSave} noValidate aria-labelledby={formHeadingId} className="space-y-3 rounded-lg border border-white/[0.08] bg-white/[0.03] p-3">
             <h5 id={formHeadingId} className="text-sm font-medium text-white">
@@ -375,7 +383,7 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
               value={form.local}
               onChange={(value) => change('local', value)}
               placeholder={publicAddress ? effectiveLocal || 'acme' : 'acme'}
-              suffix={`@${domain}`}
+              suffix={domain ? `@${domain}` : undefined}
               autoComplete="off"
               spellCheck={false}
               maxLength={64}
@@ -398,7 +406,7 @@ export function ProjectEmailAddresses({ isOpen, projectId }: ProjectEmailAddress
                 <span className="font-mono break-all text-zinc-300">{effectiveLocal}@{domain}</span> at your mail host.
               </p>
             )}
-            {routingChanged && form.editing && (
+            {routingChanged && form.editing && forwardingAddress(form.editing.routing_address) && (
               <div role="note" className="flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-500/[0.08] p-2.5 text-xs text-amber-300">
                 <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" aria-hidden="true" />
                 <span className="min-w-0">

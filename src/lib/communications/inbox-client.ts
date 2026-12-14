@@ -1,5 +1,6 @@
 'use client';
 
+import { configuredRelay } from './email/relay';
 import { demoInbox, demoInboxSettings } from './inbox-demo';
 import type {
   AgentWorkUndo, ClientEmailDomain, InboxPlanItem, ClientSenderAddress, ClientSenderAddressList, InboxReplyDraft, MeetingAddAllResult, MeetingDismissResult, MeetingDismissUndo, InboxSettings, InboxSettingsInput, InboxSettingsList, InboxTab, InboxThreadDetail, InboxThreadList,
@@ -389,8 +390,9 @@ export function inboxSettingsClient(isDemo: boolean) {
     update(inboxId: string, input: InboxSettingsInput): Promise<InboxSettings> {
       return isDemo ? demoInboxSettings.update(inboxId, input) : put(`/api/workspace/email-inboxes/${inboxId}`, input);
     },
-    relayDomain(): Promise<{ relay_domain: string }> {
-      return isDemo ? demoInboxSettings.list().then((list) => ({ relay_domain: list.relay_domain })) : call('/api/workspace/email-inboxes/relay-domain');
+    async relayDomain(): Promise<{ relay_domain: string }> {
+      const result = isDemo ? await demoInboxSettings.list() : await call<{ relay_domain: string }>('/api/workspace/email-inboxes/relay-domain');
+      return { relay_domain: configuredRelay(result.relay_domain) };
     },
     setRelayDomain(domain: string): Promise<{ relay_domain: string }> {
       return isDemo ? demoInboxSettings.setRelay(domain) : put('/api/workspace/email-inboxes/relay-domain', { domain });
@@ -435,6 +437,10 @@ export function inboxSettingsClient(isDemo: boolean) {
     },
     createMine(input: MyInboxInput): Promise<InboxSettings> {
       return isDemo ? demoInboxSettings.createMine(input) : post('/api/workspace/my-inbox', input);
+    },
+    async useWorkspaceRelay(inboxId: string): Promise<InboxSettings> {
+      if (isDemo) throw new Error('Relay changes are unavailable in the preview.');
+      return put(`/api/workspace/my-inbox/${inboxId}`, { use_workspace_relay: true });
     },
     updateMine(inboxId: string, input: MyInboxInput): Promise<InboxSettings> {
       return isDemo ? demoInboxSettings.updateMine(inboxId, input) : put(`/api/workspace/my-inbox/${inboxId}`, input);

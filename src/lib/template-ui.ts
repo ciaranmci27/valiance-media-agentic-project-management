@@ -4,7 +4,7 @@ import type { RunRole, TemplateRunPreview } from '@/lib/api/task-templates';
 import type { TemplateDraftDetail, TemplateDraftPreview, TemplateDraftView } from '@/lib/api/template-drafts';
 import type { ReflowKept, ReflowResult, ReflowTask, ReflowWarning } from '@/lib/api/template-reflow';
 import {
-  assignTemplateKeys, issuesFromZod, keyDatesOf, keyFromLabel, mainKeyDate, missingValues, pastDueOf, planRun, RUNNER, runDateWarnings, taskCount,
+  assignTemplateKeys, issuesFromZod, keyDatesOf, keyFromLabel, mainKeyDate, missingValues, pastDueOf, planRun, plannedDateIssues, reflowDateWarnings, RUNNER, runDateWarnings, taskCount,
   templateDocumentSchema, templateIssues, type PlannedTask, type RunTaskTemplateInput, type TaskTemplateSummary, type TaskTemplateView,
   type TemplateKeyDate, type TemplateTask,
 } from '@/lib/task-templates';
@@ -116,9 +116,15 @@ export function localRunPreview(template: TaskTemplateView, input: RunTaskTempla
   runnerId: string | null;
   today: string;
   projectName: string | null;
+  sections?: readonly { id: string; name: string; project_id: string; status: string }[];
   nameOf: (memberId: string) => string | null;
 }): TemplateRunPreview {
   const errors: ScreenIssue[] = [];
+  const existing = input.initiative_id && context.sections?.find(section => section.id === input.initiative_id &&
+    section.project_id === (template.project_id ?? input.project_id) && section.status !== 'done');
+  if (input.initiative_id && (!existing || input.create_initiative)) {
+    errors.push({ path: 'initiative_id', code: 'invalid_value', message: 'Choose one open section in this project.' });
+  }
   const keyDateList = keyDatesOf(template.key_dates);
   const keyDates: Record<string, string> = {};
   for (const keyDate of keyDateList) {
@@ -145,8 +151,11 @@ export function localRunPreview(template: TaskTemplateView, input: RunTaskTempla
     return { key: role.key, label: role.label, member_id: memberId, member_name: memberId ? context.nameOf(memberId) : null, source };
   });
   const plan = planRun(template.items, { keyDates, defaultAnchor: keyDateList[0].key, values: display, runnerId: context.runnerId, roleMembers });
+  errors.push(...plannedDateIssues(plan));
   const view = (task: Omit<PlannedTask, 'subtasks'>) => ({
     key: task.key ?? null, title: task.title, description: task.description, priority: task.priority, tags: task.tags,
+    start_date: task.start_date ?? null, start_in_days: task.start_in_days ?? null,
+    milestone: task.milestone ?? false, buffer_days: task.buffer_days ?? 0,
     due_date: task.due_date, anchor: task.anchor ?? null, due_in_days: task.due_in_days ?? null, role: task.role ?? null,
     assignee_id: task.assignee_id, assignee_name: task.assignee_id ? context.nameOf(task.assignee_id) : null,
   });
@@ -177,6 +186,7 @@ export function localRunPreview(template: TaskTemplateView, input: RunTaskTempla
     values: display,
     tasks,
     dependencies: tasks.flatMap((task) => task.depends_on.map((waitsOn) => ({ task: task.key as string, waits_on: waitsOn }))),
+    existing_initiative: existing ? { id: existing.id, name: existing.name } : null,
     initiative,
     task_count: taskCount(template.items),
     notes: [],
@@ -212,13 +222,14 @@ export function localReflow(args: {
   from: Readonly<Record<string, string>>;
   input: { key_dates: Record<string, string>; include_task_ids?: string[]; dry_run?: boolean };
   links: readonly RunTaskLink[];
-  tasks: readonly Pick<Task, 'id' | 'title' | 'status' | 'due_date' | 'parent_task_id'>[];
+  tasks: readonly Pick<Task, 'id' | 'project_id' | 'title' | 'status' | 'start_date' | 'fixed_date' | 'due_date' | 'parent_task_id'>[];
   today: string;
 }): ReflowResult {
   const list = keyDatesOf(args.keyDates);
   const to = { ...args.from, ...args.input.key_dates };
   const mainKey = mainKeyDate(list).key;
   const plan = planRun(assignTemplateKeys([...args.items]), { keyDates: to, defaultAnchor: list[0].key, values: {}, runnerId: null, roleMembers: {} });
+  if (plannedDateIssues(plan).length) throw new Error('The resulting schedule falls outside the supported calendar.');
   const planned = new Map<string, string | null>();
   for (const task of plan) {
     planned.set(task.key as string, task.due_date);
@@ -228,14 +239,19 @@ export function localReflow(args: {
   const byId = new Map(args.tasks.map((task) => [task.id, task]));
   const result: ReflowResult = {
     dry_run: args.input.dry_run === true, run_id: args.runId, template_id: args.templateId, project_id: args.projectId,
-    initiative_id: args.initiative?.id ?? '', key_dates: { from: { ...args.from }, to }, main_key_date: mainKey,
-    moved: [], kept: [], ignored: [], unchanged: 0, initiative: null, warnings: [],
+    initiative_id: args.initiative?.id ?? null, key_dates: { from: { ...args.from }, to }, main_key_date: mainKey,
+    moved: [], kept: [], ignored: [], unchanged: 0, initiative: null, warnings: [], date_warnings: [],
   };
+  const active = new Map<string, { title: string; due_date: string | null }>();
   for (const link of args.links) {
     if (!planned.has(link.item_key)) continue;
     const task = byId.get(link.task_id);
     if (!task) {
       result.ignored.push({ task_id: link.task_id, item_key: link.item_key, title: '', reason: 'trashed' });
+      continue;
+    }
+    if (task.project_id !== args.projectId) {
+      result.ignored.push({ reason: 'moved_project' });
       continue;
     }
     if (task.status === 'done') {
@@ -244,6 +260,7 @@ export function localReflow(args: {
     }
     const plannedDate = dayPart(link.planned_due_date);
     const current = dayPart(task.due_date);
+    active.set(link.item_key, { title: task.title, due_date: current });
     const next = planned.get(link.item_key) ?? null;
     const untouched = current === plannedDate;
     const opted = include.has(task.id);
@@ -252,7 +269,10 @@ export function localReflow(args: {
       continue;
     }
     const entry = { task_id: task.id, item_key: link.item_key, title: task.title, parent_task_id: task.parent_task_id ?? null, from: current, to: next };
-    if (untouched || opted) {
+    if (task.fixed_date) {
+      result.kept.push({ ...entry, reason: 'fixed_date', planned: plannedDate, can_include: false });
+    } else if (untouched || opted) {
+      if (task.start_date && next && next < task.start_date) throw new Error(`"${task.title}" would be due before it starts.`);
       result.moved.push(entry);
       if (next && next < args.today) {
         result.warnings.push({ code: 'date_in_past', task_id: task.id, date: next, message: `"${task.title}" would be due ${next}, before today.` });
@@ -267,6 +287,7 @@ export function localReflow(args: {
       result.warnings.unshift({ code: 'date_in_past', key_date: key, date: value, message: `${label} is ${value}, before today.` });
     }
   }
+  result.date_warnings = reflowDateWarnings(plan, active, result.moved, list, to);
   if (args.initiative) {
     const oldMain = args.from[mainKey] ?? null;
     const newMain = to[mainKey] ?? null;
@@ -299,7 +320,7 @@ function draftedItems(items: readonly TemplateTask[], removed: readonly string[]
 export function localDraftPreview(draft: TemplateDraftView, template: TaskTemplateView, context: Parameters<typeof localRunPreview>[2]): TemplateDraftPreview {
   const preview = localRunPreview({ ...template, items: draftedItems(template.items, draft.removed_steps, draft.extra_steps) }, {
     project_id: draft.project_id, key_dates: draft.key_dates, roles: draft.roles, values: draft.values,
-    create_initiative: draft.create_initiative, ...(draft.initiative ? { initiative: draft.initiative } : {}),
+    initiative_id: draft.initiative_id, create_initiative: draft.create_initiative, ...(draft.initiative ? { initiative: draft.initiative } : {}),
   }, context);
   const added = new Set(draft.extra_steps.map((task) => task.key as string));
   const removed = new Set(draft.removed_steps);

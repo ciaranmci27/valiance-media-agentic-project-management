@@ -9,6 +9,8 @@ import { Tooltip } from '@/components/ui/Tooltip';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { CopyValueButton, relativeTime } from '@/components/settings/EmailConnectChecklist';
 import { EMAIL_PAGES } from '@/components/settings/settings-groups';
+import { HandlerNotice } from './HandlerNotice';
+import { handlerIssue, type SortingAgents } from './handler-readiness';
 import { TRIAGE_MODE_OPTIONS, handlerSentence } from '@/components/settings/email/InboxForm';
 import { currentError, inboxStatus, STATUS_DOT } from '@/components/settings/email/inbox-status';
 import { AUTO_APPLY_WORDS, type InboxSettings } from '@/lib/communications/inbox-types';
@@ -30,6 +32,7 @@ export const inboxRowId = (inboxId: string) => `inbox-${inboxId}`;
 export function InboxCard({
   inbox,
   team,
+  sortingAgents,
   groups = [],
   projects = [],
   highlighted = false,
@@ -42,6 +45,7 @@ export function InboxCard({
 }: {
   inbox: InboxSettings;
   team: TeamMember[];
+  sortingAgents?: SortingAgents;
   groups?: { id: string; name: string }[];
   projects?: { id: string; name: string }[];
   /** A link opened it: marked until the page is left. */
@@ -59,8 +63,7 @@ export function InboxCard({
 }) {
   const memberName = (id: string) => team.find((m) => m.id === id)?.name ?? 'Unknown member';
   const handler = inbox.handler_member_id ? team.find((m) => m.id === inbox.handler_member_id) ?? null : null;
-  // A handler no longer on the team still reads as handled.
-  const sentence = handlerSentence(handler ?? (inbox.handler_member_id ? { name: 'Its handler', role: 'member' } : null));
+  const issue = inbox.handler_member_id ? handlerIssue(handler ?? undefined, sortingAgents) : null;
   const handlerLabel = inbox.handler_member_id
     ? `${handler?.name ?? 'Unknown member'}${handler?.role === 'agent' ? ' (agent)' : ''}`
     : 'Nobody';
@@ -132,7 +135,9 @@ export function InboxCard({
         </div>
       </div>
 
-      <p className="text-sm text-zinc-300">{sentence}</p>
+      {inbox.enabled && (issue
+        ? <HandlerNotice issue={issue} agentId={handler?.role === 'agent' ? handler.id : undefined} />
+        : <p className="text-sm text-zinc-300">{handlerSentence(handler)}</p>)}
 
       <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
         <div className="min-w-0">

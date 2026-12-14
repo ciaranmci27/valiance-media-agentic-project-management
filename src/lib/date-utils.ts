@@ -60,9 +60,7 @@ export function parseDateOnly(value: string): Date {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
-/** Day-level check: true when the date-only value is before today (local). */
+/** Day-level check: true when the date-only value is before today in the profile zone. */
 export function isDateOverdue(value: string): boolean {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return parseDateOnly(value).getTime() < today.getTime();
+  return !!value && value.slice(0, 10) < toLocalDateString();
 }

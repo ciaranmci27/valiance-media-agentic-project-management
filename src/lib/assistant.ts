@@ -368,6 +368,7 @@ export interface MyAssistantView {
     preferences: AssistantPreferences;
     /** Whether the person has a personal inbox for "Sort my inbox" to handle. */
     has_personal_inbox: boolean;
+    inbox_sorting?: import('./communications/inbox-types').PersonalInboxSorting;
     /** How far they are through setting it up (lib/assistant-setup.ts); empty before the update that stores it. */
     setup?: AssistantSetupStored;
   };

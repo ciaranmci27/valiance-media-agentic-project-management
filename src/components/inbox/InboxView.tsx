@@ -7,7 +7,7 @@ import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { useAuth } from '@/lib/auth-context';
-import { hasPermission } from '@/lib/access-control';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { TextInput } from '@/components/ui/inputs/TextInput';
@@ -26,6 +26,7 @@ import { CODE_PIN_MINUTES, isInboxFilter, isInboxTab, waitsOnYou } from '@/lib/c
 import { rowWaiting } from '@/lib/communications/inbox-optimistic';
 import { changeRows, changeThread, undoRows } from '@/lib/communications/inbox-actions';
 import { CopyValueButton } from '@/components/settings/EmailConnectChecklist';
+import { sortIssue } from '@/lib/communications/inbox-waiting';
 import { RowStatusPill, formatMeetingTime, rowStatus } from './inbox-badges';
 import { ThreadView } from './ThreadView';
 import type { InboxLatestCode, InboxThreadList } from '@/lib/communications/inbox-types';
@@ -83,7 +84,7 @@ const STATE_FILTERS: { key: InboxFilter; label: string }[] = [
 ];
 /** What an empty view holds, said in its empty state. */
 const VIEW_EMPTY: Partial<Record<InboxTab, { title: string; description: string }>> = {
-  all: { title: 'Nothing in your Inbox', description: 'Email that needs reading lands here, sorted by your agents.' },
+  all: { title: 'Nothing in your Inbox', description: 'New mail from your connected inboxes appears here.' },
   fyi: { title: 'Nothing in FYI', description: 'Conversations that need nothing from you land here.' },
   updates: { title: 'No updates', description: 'Automatic mail nobody needs to act on lands here.' },
   codes: { title: 'No codes', description: 'One-time sign-in and verification codes land here. No agent reads them.' },
@@ -447,6 +448,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     scrollRef.current.scrollTop = savedScroll.current;
   }, [selectedId]);
 
+  const issueFor = useCallback((row: InboxThreadSummary) => isModuleEnabled(access, 'agents') ? sortIssue(inboxes.find(inbox => inbox.id === row.inbox_id)?.sorting_state) : null, [access, inboxes]);
   const agentOf = useCallback((row: InboxThreadSummary) => inboxes.find((inbox) => inbox.id === row.inbox_id)?.handler?.name ?? 'the agent', [inboxes]);
 
   /** The thread to open after one is handled: the next that waits on you after it, else the next row, else none. */
@@ -501,6 +503,10 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
   const sendBack = useCallback(async (rows: InboxThreadSummary[]) => {
     const acting = rows.filter((row) => row.can_triage !== false && !row.has_new);
     if (acting.length === 0) return;
+    if (acting.some(issueFor)) {
+      toast('info', 'Nothing sent back. Open the affected thread to check its sorting settings first.');
+      return;
+    }
     const agents = [...new Set(acting.map(agentOf))];
     const to = agents.length === 1 ? agents[0] : 'their agents';
     try {
@@ -515,7 +521,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
     } catch (err) {
       toast('error', err instanceof Error && err.message ? err.message : 'Could not send it back');
     }
-  }, [client, isDemoMode, agentOf]);
+  }, [client, isDemoMode, agentOf, issueFor]);
 
   /** A filtered thread back to the Inbox: the agent reads its newest filtered email in full, and its sender always from now on. */
   const moveToInbox = useCallback(async (row: InboxThreadSummary) => {
@@ -524,11 +530,11 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
       const filtered = [...detail.messages].reverse().find((message) => message.status === 'ignored');
       if (!filtered) return;
       await changeThread(isDemoMode, detail, { kind: 'send_back', messageId: filtered.id }, () => client.moveToInbox(row.id, filtered.id));
-      toast('success', `Moved to the Inbox. ${agentOf(row)} will read it in full.`);
+      toast('success', 'Moved to the Inbox.');
     } catch (err) {
       toast('error', err instanceof Error && err.message ? err.message : 'Could not move it to the Inbox');
     }
-  }, [client, isDemoMode, agentOf]);
+  }, [client, isDemoMode]);
 
   /** Mail from this sender goes straight to Filtered from now on; Undo switches the rule off. */
   const alwaysFilter = useCallback(async (row: InboxThreadSummary) => {
@@ -559,12 +565,12 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
       ...(row.state !== 'handled' || waits(row) ? [{ label: 'Mark handled', icon: <Check size={14} aria-hidden="true" />, onClick: () => void markHandled([row]) }] : []),
       ...(row.place === 'ignored' && !row.meeting
         ? [{ label: 'Move to Inbox', icon: <InboxIcon size={14} aria-hidden="true" />, onClick: () => void moveToInbox(row) }]
-        : !row.has_new ? [{ label: `Send back to ${agent}`, icon: <ICONS.sendBack size={14} aria-hidden="true" />, onClick: () => void sendBack([row]) }] : []),
+        : !row.has_new && !issueFor(row) ? [{ label: `Send back to ${agent}`, icon: <ICONS.sendBack size={14} aria-hidden="true" />, onClick: () => void sendBack([row]) }] : []),
       ...(canManageRules && !isDemoMode && !row.meeting && row.sender?.address && row.place !== 'ignored'
         ? [{ label: 'Always filter this sender', icon: <Filter size={14} aria-hidden="true" />, onClick: () => void alwaysFilter(row), divider: true }]
         : []),
     ];
-  }, [agentOf, waits, markHandled, moveToInbox, sendBack, canManageRules, isDemoMode, alwaysFilter]);
+  }, [agentOf, issueFor, waits, markHandled, moveToInbox, sendBack, canManageRules, isDemoMode, alwaysFilter]);
 
   // ── Keyboard: J/K or the arrows move, Enter opens, E marks handled, X selects, Escape clears ──
 
@@ -796,7 +802,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
                 const active = thread.id === selectedId;
                 const waiting = waits(thread);
                 const agent = agentOf(thread);
-                const status = rowStatus(thread, waiting, agent);
+                const status = rowStatus(thread, waiting, agent, issueFor(thread));
                 const checked = select.isSelected(thread.id);
                 const actions = rowActions(thread);
                 const place = searching && thread.place ? PLACE_LABEL[thread.place] : null;

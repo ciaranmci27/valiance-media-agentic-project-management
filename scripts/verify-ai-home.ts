@@ -8,6 +8,11 @@
  *
  *   npm run -s test:ai-home
  */
+import { personalSorting, sharedSorting } from '@/components/ai/assistant/inbox-status';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { SampleTasks } from '@/components/settings/workspace/ProjectLayoutPreview';
+import { compatibility, presets, type WorkspaceDefaults } from '@/lib/project-experience';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { computeNeedsYou } from '@/lib/autonomy';
@@ -30,6 +35,31 @@ const failures: string[] = [];
 function check(label: string, ok: boolean, detail?: unknown) {
   if (ok) passed++;
   else failures.push(detail === undefined ? label : `${label}: ${JSON.stringify(detail)}`);
+}
+
+// Connection, consent, agent availability and handler access are separate.
+{
+  const base = { connected: true, enabled: true, state: 'working', inboxes: ['configured'] } as const;
+  check('sorting configured', personalSorting(base).ready);
+  check('off stays off', /off/i.test(personalSorting({ ...base, enabled: false }).message));
+  check('no inbox prompts connection', personalSorting({ ...base, connected: false }).action === 'connect');
+  for (const state of ['paused', 'getting_ready', 'broken', 'on_hold'] as const) {
+    check(`sorting waits while ${state}`, !personalSorting({ ...base, state }).ready);
+  }
+  for (const state of ['missing_access', 'missing_handler'] as const) {
+    check(`one inbox needs repair for ${state}`, personalSorting({ ...base, inboxes: ['configured', state] }).action === 'repair');
+    check(`never offer repair while off for ${state}`, personalSorting({ ...base, enabled: false, inboxes: [state] }).action === null);
+  }
+  for (const state of ['unknown', 'unavailable', 'off', 'no_assistant', 'no_handler'] as const) {
+    check(`sorting unconfirmed for ${state}`, !personalSorting({ ...base, inboxes: [state] }).ready);
+  }
+  check('missing report is not proof of access', !personalSorting({ ...base, inboxes: [] }).ready);
+  check('no shared inbox guidance for unrelated powers', sharedSorting(['tasks.read']) === null);
+  check('read alone cannot sort', sharedSorting(['inbound_email.read'])?.includes('Triage inbox email') === true);
+  check('triage alone cannot read', sharedSorting(['inbound_email.triage'])?.includes('View inbox') === true);
+  const scopes = ['inbound_email.read', 'inbound_email.triage'];
+  check('no single key carries both powers', sharedSorting(scopes, scopes.map((scope) => ({ scopes: [scope] })))?.includes('same key') === true);
+  check('handler still needed with powers', sharedSorting(scopes, [{ scopes }])?.includes('handler') === true);
 }
 
 const ME = '00000000-0000-4000-8000-000000000001';
@@ -136,7 +166,17 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
 {
   const ids = (key: string) => SETTINGS_GROUPS.find((g) => g.key === key)?.sectionIds ?? [];
   check('Settings > Workspace keeps the workspace-wide sections only',
-    ids('workspace').join() === 'features,projects-mode,sidebar,brand,region,company-knowledge', ids('workspace'));
+    ids('workspace').join() === 'features,projects-mode,project-experience,sidebar,brand,region,company-knowledge', ids('workspace'));
+  const preview = (defaults: WorkspaceDefaults, viewer = 'member', phone = false) =>
+    renderToStaticMarkup(createElement(SampleTasks, { defaults, viewer, phone }));
+  check('Project experience shows unassigned work on the team Board', preview(presets.board).includes('Unassigned'));
+  check('Mine and assigned-only previews do not expose other work', !preview(compatibility).includes('Choose cover')
+    && !preview(presets.board, 'restricted', true).includes('Unassigned'));
+  check('Preview offers the empty case on a phone', preview(presets.list, 'empty', true).includes('No matching tasks'));
+  check('List follows column visibility', preview(presets.list).includes('5 min ago') && !preview({ ...presets.list, updated: false }).includes('5 min ago'));
+  check('Board follows tag and section visibility', !preview({ ...presets.board, showTags: false, showSection: false }).includes('Editorial')
+    && preview(presets.board).includes('Content'));
+  check('Calendar shows dated and undated work', preview(presets.calendar).includes('May 6') && preview(presets.calendar).includes('No date'));
   check('Settings > Security opens with sign-in methods and ends with encryption',
     ids('security')[0] === 'sign-in-methods' && ids('security').at(-1) === 'encryption', ids('security'));
   check('old #sign-in-methods and #encryption links find Security',

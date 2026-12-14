@@ -74,7 +74,7 @@ export function TeamInboxesCard({ state, inboxes, memberships, members, isOwner,
   const theirs = sortProblemsFirst(memberships?.inboxes ?? []);
 
   const footLines: ({ href: string; label: string; value: string } | false | null | undefined)[] = [
-    personal && { href: EMAIL_PAGES.personal, label: "Teammates' own inboxes", value: personal.length === 0 ? 'none connected' : `${personal.length} connected` },
+    personal && { href: EMAIL_PAGES.personal, label: "Teammates' own inboxes", value: plural(personal.length, 'inbox', 'inboxes') },
     addresses && { href: EMAIL_PAGES.addresses, label: 'Addresses and projects', value: plural(addresses.addresses.length, 'address', 'addresses') },
   ];
   const foot = footLines.filter((line): line is { href: string; label: string; value: string } => !!line);

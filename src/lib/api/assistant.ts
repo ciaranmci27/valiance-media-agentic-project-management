@@ -14,6 +14,7 @@ import { applySetupChange, readSetup, EMPTY_SETUP, type AssistantSetupStored } f
 import { chatProviderLabel } from '@/lib/chat/types';
 import { chatAdapter } from '@/lib/chat/providers';
 import { TELEMETRY_EVENT_TYPES } from '@/lib/agent-events';
+import { assistantSorting } from '@/lib/communications/inbox-sorting-status';
 import { comms } from '@/lib/communications/db';
 import { moveToTrash, restoreFromTrash } from '@/lib/supabase/trash';
 import { accessAllows } from './access';
@@ -337,7 +338,7 @@ async function personalConnections(service: SupabaseClient): Promise<ChatConnect
  * A working assistant gets any chat messages held for it while it was
  * paused (deliverHeldChat).
  */
-export async function myAssistantView(service: SupabaseClient, memberId: string, access: AccessContext): Promise<MyAssistantView> {
+export async function myAssistantView(service: SupabaseClient, memberId: string, access: AccessContext, channel: 'app' | 'api' = 'app'): Promise<MyAssistantView> {
   const settings = await readAssistantSettings(service);
   const agentsOn = isModuleEnabled(access, 'agents');
   const base: MyAssistantView = { enabled: settings.enabled, label: settings.label, agents_on: agentsOn, assistant: null, connections: [] };
@@ -362,6 +363,7 @@ export async function myAssistantView(service: SupabaseClient, memberId: string,
     ...base,
     assistant: {
       id: agent.id, name: agent.name, avatar_tone: preferences.avatar_tone, state, reason, host_down: alert === 'host_down', fixer, preferences, has_personal_inbox: inboxes.length > 0, setup,
+      inbox_sorting: channel === 'app' && accessAllows(access, 'inbound_email.personal', 'app') ? await assistantSorting(service, inboxes, { id: agent.id, name: agent.name }, preferences.switches.sort_inbox, state === 'working') : undefined,
     },
     connections,
   };
@@ -431,6 +433,9 @@ export async function setSortInbox(service: SupabaseClient, agentId: string, per
  */
 export async function updateMyAssistant(service: SupabaseClient, memberId: string, access: AccessContext, input: UpdateMyAssistant, door?: AuditDoor): Promise<MyAssistantView> {
   const agent = await requireMyAssistant(service, memberId, access);
+  if (input.switches?.sort_inbox === true && !accessAllows(access, 'inbound_email.personal', 'app')) {
+    throw forbidden('Connecting your own inbox needs permission to manage your personal inbox.', { reason: 'personal_inbox' });
+  }
   if (input.name !== undefined && input.name !== agent.name) {
     const { error } = await service.from('team_members').update({ name: input.name }).eq('id', agent.id);
     if (error) throw error;
@@ -463,7 +468,10 @@ export async function updateMyAssistant(service: SupabaseClient, memberId: strin
       updated_by: memberId,
     }, { onConflict: 'agent_id' });
     if (error) fail(error);
-    if (input.switches?.sort_inbox !== undefined && input.switches.sort_inbox !== current.switches.sort_inbox) {
+    // A dedicated request to turn sorting on can repair a missing grant or
+    // handler. Saving unrelated preferences must never restore removed access.
+    const repair = input.switches?.sort_inbox === true && Object.keys(input).length === 1 && Object.keys(input.switches).length === 1;
+    if (input.switches?.sort_inbox !== undefined && (repair || input.switches.sort_inbox !== current.switches.sort_inbox)) {
       await setSortInbox(service, agent.id, memberId, input.switches.sort_inbox);
     }
   }
@@ -482,7 +490,7 @@ export async function updateMyAssistant(service: SupabaseClient, memberId: strin
     request_body: input, status_code: 200,
   });
   if (auditError) console.error('[assistant] audit write failed', auditError);
-  return myAssistantView(service, memberId, access);
+  return myAssistantView(service, memberId, access, door ? 'api' : 'app');
 }
 
 // ── What it did ─────────────────────────────────────────────────────────

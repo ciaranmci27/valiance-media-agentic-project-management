@@ -6,13 +6,16 @@ import { Task } from '@/lib/types';
 import { ProjectSectionTag, useTaskProjectSectionName } from '@/components/project-sections/ProjectSectionBits';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
-import { PriorityBadge, StatusBadge } from '@/components/ui/Badge';
-import { Avatar, AvatarGroup } from '@/components/ui/Avatar';
-import { Calendar, Check, ChevronDown, History, MessageSquare, Paperclip, Trash2, Lock, FileQuestion, ArrowRight, ClipboardCopy, Link2, Hash, PanelRight, BellRing, Plus, CircleCheck, Bot, UserRound, Repeat, LockOpen } from 'lucide-react';
+import { PriorityBadge } from '@/components/ui/Badge';
+import { AvatarGroup } from '@/components/ui/Avatar';
+import { Calendar, ChevronDown, History, MessageSquare, Paperclip, Trash2, Lock, FileQuestion, ArrowRight, ClipboardCopy, Link2, Hash, PanelRight, BellRing, Plus, CircleCheck, Bot, UserRound, Repeat, LockOpen } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
-import { parseDateOnly, isDateOverdue } from '@/lib/date-utils';
+import { toLocalDateString } from '@/lib/date-utils';
+import { taskDates } from '@/lib/project-rows';
+import { taskIsOverdue } from '@/lib/project-metrics';
+import { daysBetween } from '@/lib/schedules';
 import { hasPermission, canEditTask, canManageAllTasks, isModuleEnabled } from '@/lib/access-control';
 import { TASK_STATUS_LABELS, taskAsText, taskUrl, copyText } from '@/lib/task-copy';
 import { nextReminderFor, reminderGroup, whenLabel } from '@/lib/reminders';
@@ -28,11 +31,14 @@ import { formatCalendarDay } from '@/lib/time-format';
 import { useAskAiAction } from '@/components/chat/useAskAi';
 import { useSubtaskMenuActions } from './MakeSubtaskDialog';
 import { useMoveTaskMenuAction } from './MoveTaskDialog';
-import { SubtaskRing, SUBTASK_STATUS_RING as STATUS_RING } from './SubtaskRing';
+import { SubtaskRow } from './SubtaskRow';
+import { SubtaskRing } from './SubtaskRing';
 import { claimUntil, liveClaim, occurrenceLabel } from '@/lib/claims';
 import { previewText } from '@/lib/link-text';
 
 interface TaskCardProps {
+  showTags?: boolean;
+  showSection?: boolean;
   task: Task;
   onView?: (task: Task) => void;
   onDelete?: (id: string) => void;
@@ -60,7 +66,6 @@ const PANEL_ROW = 'grid w-full grid-cols-[18px_minmax(0,1fr)_auto] items-center 
 
 const shortDate = (date: string) => formatCalendarDay(date);
 const longDate = (date: string) => formatCalendarDay(date, { weekday: true });
-const daysOverdue = (date: string) => Math.max(1, Math.round((Date.now() - parseDateOnly(date).getTime()) / 86_400_000));
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 // Which cards have their subtasks open, kept per browser so the board looks
@@ -91,8 +96,8 @@ function useTrayOpen(taskId: string): [boolean, (open: boolean) => void] {
   return [open, set];
 }
 
-export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskCardProps) {
-  const { team, tasks, getProject, reminders, getSubtasks, getTaskUpdate, addSubtask, updateTask, releaseTaskClaim } = useApp();
+export function TaskCard({ task, showTags = true, showSection = true, onView, onDelete, onMove, subtaskMatch }: TaskCardProps) {
+  const { team, tasks, getProject, reminders, getSubtasks, getTaskUpdate, addSubtask, releaseTaskClaim } = useApp();
   const cardUnread = useCardUnread();
   const { teamMemberId, access } = useAuth();
   const trayId = useId();
@@ -119,13 +124,12 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
   const canManageAgents = hasPermission(access, 'agents.manage');
 
   const assignees = team.filter(m => task.assignee_ids.includes(m.id));
-  const nameOf = (id: string) => team.find(m => m.id === id)?.name;
   // Boards show top-level tasks, but a card's access still follows a parent when it has one.
   const parent = task.parent_task_id ? tasks.find(t => t.id === task.parent_task_id) : undefined;
   const canEdit = canEditTask(access, task, teamMemberId, parent);
   // The section it is in, named; a subtask names its parent instead, which carries it.
   const projectSectionName = useTaskProjectSectionName(task);
-  const showProjectSection = !!projectSectionName && !parent;
+  const showProjectSection = showSection && !!projectSectionName && !parent;
   const canDelete = canManageAllTasks(access);
   const subtaskList = getSubtasks(task.id);
   const subtasks = subtaskProgress(subtaskList);
@@ -154,12 +158,12 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
   // A question on the task still open: the card shows the oldest, answerable in place.
   const openQuestion = useOpenQuestions().find(q => q.task_id === task.id) ?? null;
 
-  const dueOverdue = !!task.due_date && isDateOverdue(task.due_date) && task.status !== 'done' && task.status !== 'backlog';
+  const dueOverdue = taskIsOverdue(task);
   // The step the task is waiting on. A done task's reminders close with it.
   const next = task.status !== 'done' ? nextReminderFor(reminders, task.id) : null;
   const nextOverdue = next ? reminderGroup(next.next) === 'overdue' : false;
   const nextWhen = next ? whenLabel(next.next) : null;
-  const hasPanel = subtasks.total > 0 || !!next || openBlockers.length > 0 || !!task.due_date || !!claim;
+  const hasPanel = subtasks.total > 0 || !!next || openBlockers.length > 0 || !!task.start_date || !!task.due_date || !!claim;
   // The footer always carries when anything last happened; created is on hover.
   const lastAt = lastActivityAt(task, subtaskList, getTaskUpdate(task.id));
 
@@ -203,66 +207,16 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
   };
 
   const subtaskRow = (subtask: Task) => {
-    const done = subtask.status === 'done';
-    const late = !!subtask.due_date && !done && isDateOverdue(subtask.due_date);
-    const people = subtask.assignee_ids.map(nameOf).filter((name): name is string => !!name);
-    const first = team.find(m => m.id === subtask.assignee_ids[0]);
-    // Its own status, named when it differs from the parent's (a done one shows its check instead).
-    const ownStatus = !done && subtask.status !== task.status;
-    // In a filtered view the matching rows stand out and the rest step back;
-    // on phones the rest wait behind "Show N more".
     const dimmed = matchedIds.size > 0 && !matchedIds.has(subtask.id);
-    const detail = [
-      TASK_STATUS_LABELS[subtask.status],
-      subtask.due_date ? `due ${longDate(subtask.due_date)}${late ? ', overdue' : ''}` : null,
-      people.length ? people.join(', ') : 'No one assigned',
-    ].filter(Boolean).join(' · ');
     return (
       <li
         key={subtask.id}
-        className={`group/row grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-[10px] px-2.5 py-2 text-xs transition-[background-color,opacity] hover:bg-white/[0.07] ${
-          dimmed ? `opacity-60 hover:opacity-100 bg-white/[0.02] ${showUnmatched ? 'grid' : 'hidden lg:grid'}` : `grid ${matchedIds.size > 0 ? 'bg-white/[0.07]' : 'bg-white/[0.04]'}`
+        className={`rounded-[10px] transition-[background-color,opacity] hover:bg-white/[0.07] ${
+          dimmed ? `opacity-60 hover:opacity-100 focus-within:opacity-100 bg-white/[0.02] ${showUnmatched ? '' : 'hidden lg:block'}`
+            : matchedIds.size > 0 ? 'bg-white/[0.07]' : 'bg-white/[0.04]'
         }`}
       >
-        {/* The circle finishes it (or reopens it) right here; its ring keeps the status colour. */}
-        {canEdit ? (
-          <Tooltip content={done ? 'Mark not done' : 'Mark done'}>
-            <button
-              type="button"
-              onClick={() => updateTask(subtask.id, { status: done ? 'todo' : 'done' })}
-              aria-label={done ? `Mark "${subtask.title}" not done` : `Mark "${subtask.title}" done`}
-              aria-pressed={done}
-              className="-m-1 flex rounded-full p-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-            >
-              <span className={`flex h-3.5 w-3.5 items-center justify-center rounded-full transition-colors ${done ? 'bg-emerald-500' : `${STATUS_RING[subtask.status]} hover:border-emerald-400`}`}>
-                {done
-                  ? <Check size={10} strokeWidth={3} className="text-white" aria-hidden="true" />
-                  : <Check size={9} strokeWidth={3} className="text-emerald-400 opacity-0 transition-opacity group-hover/row:opacity-60" aria-hidden="true" />}
-              </span>
-            </button>
-          </Tooltip>
-        ) : (
-          <span className={`flex h-3.5 w-3.5 items-center justify-center rounded-full ${done ? 'bg-emerald-500' : STATUS_RING[subtask.status]}`} aria-hidden="true">
-            {done && <Check size={10} strokeWidth={3} className="text-white" />}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => onView?.(subtask)}
-          className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-2 rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-        >
-          <Tooltip content={<span className="block max-w-[240px] whitespace-normal">{detail}</span>} className="min-w-0 max-w-full justify-self-start">
-            <span className={`min-w-0 truncate ${done ? 'text-zinc-500 line-through' : 'text-zinc-200'}`}>
-              {subtask.title}
-              <span className="sr-only">, {detail}</span>
-            </span>
-          </Tooltip>
-          {ownStatus ? <span aria-hidden="true"><StatusBadge status={subtask.status} tooltip={false} /></span> : <span aria-hidden="true" />}
-          <span className={late ? 'text-red-300' : 'text-zinc-400'} aria-hidden="true">
-            {subtask.due_date ? shortDate(subtask.due_date) : ''}
-          </span>
-          {first ? <Avatar name={first.name} src={first.avatar || undefined} size="xs" /> : <span aria-hidden="true" />}
-        </button>
+        <SubtaskRow task={subtask} parent={task} onOpen={child => onView?.(child)} />
       </li>
     );
   };
@@ -417,17 +371,20 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
               <span className="text-zinc-400">{claim.since ? `since ${claim.since}` : ''}</span>
             </div>
           )}
-          {task.due_date && (
-            <div className={PANEL_ROW}>
-              <Calendar size={15} className={dueOverdue ? 'text-red-300' : 'text-zinc-400'} aria-hidden="true" />
-              <span className="truncate text-zinc-200">Due</span>
-              <Tooltip content={`Due ${longDate(task.due_date)}${dueOverdue ? ` · ${plural(daysOverdue(task.due_date), 'day')} overdue` : ''}`}>
-                <span className={dueOverdue ? 'text-red-300' : 'text-zinc-400'}>
-                  {shortDate(task.due_date)}{dueOverdue && <span className="sr-only">, overdue</span>}
-                </span>
-              </Tooltip>
-            </div>
-          )}
+          {taskDates(task).map(({ date, kind }) => {
+            const overdue = kind !== 'Start' && dueOverdue;
+            return (
+              <div key={kind} className={PANEL_ROW}>
+                <Calendar size={15} className={overdue ? 'text-red-300' : 'text-zinc-400'} aria-hidden="true" />
+                <span className="truncate text-zinc-200">{kind}</span>
+                <Tooltip content={`${kind} ${longDate(date)}${overdue ? ` · ${plural(daysBetween(date, toLocalDateString()), 'day')} overdue` : ''}`}>
+                  <span className={overdue ? 'text-red-300' : 'text-zinc-400'}>
+                    {shortDate(date)}{overdue && <span className="sr-only">, overdue</span>}
+                  </span>
+                </Tooltip>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -463,7 +420,7 @@ export function TaskCard({ task, onView, onDelete, onMove, subtaskMatch }: TaskC
                 <span className="sr-only">. {createdLabel(task.created_at)}</span>
               </span>
             </Tooltip>
-            {task.tags.length > 0 && (
+            {showTags && task.tags.length > 0 && (
               <Tooltip content={`Tags: ${task.tags.join(', ')}`} className="min-w-0 max-w-full">
                 <span className="truncate text-zinc-400">
                   <span className="sr-only">Tags: {task.tags.join(', ')}</span>

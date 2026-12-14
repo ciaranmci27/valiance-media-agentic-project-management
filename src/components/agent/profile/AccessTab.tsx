@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState, type ReactNode } from 'react';
+import { InboxPowersNote } from '@/components/agent/InboxPowersNote';
 import Link from 'next/link';
 import { KeyRound, Network, Server, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
 import { useApp } from '@/lib/store';
@@ -113,7 +114,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
           <>
             <Card title="Who it works for" icon={<Users />} id="access-person">
               <p className="text-sm text-zinc-300">
-                {person.name || 'One person'}&apos;s personal assistant. Only they can use it, and it never joins the company&apos;s agent team.
+                {person.name || 'One person'}&apos;s personal assistant. Only they can use it. They control “Sort my inbox” under Your assistant in AI.
               </p>
             </Card>
             <AssistantRunsOnCard agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />
@@ -168,7 +169,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
               ) : !powers.data ? (
                 <EmptyState variant="error" compact title="Could not load what it may do" onRetry={powers.reload} />
               ) : (
-                <PowersSummary scopes={powers.data.scopes} liveKeys={powers.data.live_keys.length} outOfStep={powers.data.out_of_step} name={name} />
+                <PowersSummary scopes={powers.data.scopes} keys={powers.data.live_keys} outOfStep={powers.data.out_of_step} name={name} />
               )}
             </Card>
           )}
@@ -208,8 +209,9 @@ function AccessLayout({ main, side, advanced, advancedOpen, children }: { main: 
   );
 }
 
-function PowersSummary({ scopes, liveKeys, outOfStep, name }: { scopes: string[]; liveKeys: number; outOfStep: boolean; name: string }) {
+function PowersSummary({ scopes, keys, outOfStep, name }: { scopes: string[]; keys: { scopes: string[] }[]; outOfStep: boolean; name: string }) {
   const [all, setAll] = useState(false);
+  const liveKeys = keys.length;
   if (liveKeys === 0 && scopes.length === 0) {
     return <p className="text-sm text-zinc-400">Nothing yet. Make a key and choose what {name} may do.</p>;
   }
@@ -218,9 +220,10 @@ function PowersSummary({ scopes, liveKeys, outOfStep, name }: { scopes: string[]
   return (
     <div className="space-y-2">
       <p className="text-sm text-zinc-200">
-        {powersCountWords(scopes.length)}{liveKeys > 1 ? `, on each of its ${liveKeys} keys` : liveKeys === 1 ? ', through its key' : ''}.
+        {powersCountWords(scopes.length)}{outOfStep ? ' across its permissions and keys' : liveKeys > 1 ? `, on each of its ${liveKeys} keys` : liveKeys === 1 ? ', through its key' : ''}.
         {liveKeys === 0 && ' It has no working key, so none of it works yet.'}
       </p>
+      <InboxPowersNote scopes={scopes} liveKeys={keys} saved />
       {outOfStep && <p className="text-xs text-amber-300">Its keys and its powers differ. Edit and save to line them up.</p>}
       <p className="text-xs leading-relaxed text-zinc-400">
         {shown.join(', ')}

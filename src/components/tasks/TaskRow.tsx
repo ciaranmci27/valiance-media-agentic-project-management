@@ -6,7 +6,7 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { StatusBadge, PriorityBadge, TaskTypeBadge } from '@/components/ui/Badge';
 import { AvatarGroup } from '@/components/ui/Avatar';
-import { Calendar, CheckSquare, MessageSquare, MoreHorizontal, Paperclip, Trash2, Clock, Lock, FileQuestion } from 'lucide-react';
+import { CheckSquare, MessageSquare, MoreHorizontal, Paperclip, Trash2, Clock, Lock, FileQuestion } from 'lucide-react';
 import { useState, useRef } from 'react';
 import { Popover } from '@/components/ui/Popover';
 import { TaskLinkCountBadges, useTaskLinkCounts } from '@/components/inbox/TaskSourceEmails';
@@ -21,8 +21,7 @@ import { useMoveTaskMenuAction } from './MoveTaskDialog';
 import { useAskAiAction } from '@/components/chat/useAskAi';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Checkbox } from '@/components/ui/inputs/Checkbox';
-import { isDateOverdue } from '@/lib/date-utils';
-import { formatCalendarDay } from '@/lib/time-format';
+import { TaskDates } from './TaskDates';
 import { hasPermission, canEditTask, canManageAllTasks, isModuleEnabled } from '@/lib/access-control';
 import { previewText } from '@/lib/link-text';
 
@@ -40,10 +39,16 @@ import { previewText } from '@/lib/link-text';
  * dedicated column for any of them sat empty on most rows and left its
  * header floating over dead space.
  */
-export const LIST_GRID_COLS =
-  'items-center gap-x-4 px-4 grid-cols-[16px_minmax(0,1fr)_80px_88px_92px_32px] xl:grid-cols-[16px_minmax(0,1fr)_80px_88px_84px_92px_32px]';
+export function listGrid(priority: boolean, updated: boolean) {
+  const regular = priority ? 'grid-cols-[16px_minmax(0,1fr)_80px_88px_92px_32px]' : 'grid-cols-[16px_minmax(0,1fr)_80px_92px_32px]';
+  const wide = priority ? 'xl:grid-cols-[16px_minmax(0,1fr)_80px_88px_84px_92px_32px]' : 'xl:grid-cols-[16px_minmax(0,1fr)_80px_84px_92px_32px]';
+  return `items-center gap-x-4 px-4 ${regular} ${updated ? wide : ''}`;
+}
 
 interface TaskRowProps {
+  showStatus?: boolean;
+  priorityColumn?: boolean;
+  updatedColumn?: boolean;
   task: Task;
   onView?: (task: Task) => void;
   onDelete?: (id: string) => void;
@@ -53,7 +58,7 @@ interface TaskRowProps {
   matchLabel?: string;
 }
 
-export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
+export function TaskRow({ task, showStatus, priorityColumn = true, updatedColumn = true, onView, onDelete, matchLabel }: TaskRowProps) {
   const { team, tasks, getSubtasks, getTaskUpdate } = useApp();
   const warmTask = useTaskWarmer();
   const { teamMemberId, access } = useAuth();
@@ -75,16 +80,6 @@ export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
   const moveMenu = useMoveTaskMenuAction(task, canEdit);
   const menuActions = [...useAskAiAction(task), ...moveMenu.actions];
 
-  const formatDate = (date: string | null) => {
-    if (!date) return null;
-    const isOverdue = isDateOverdue(date) && task.status !== 'done' && task.status !== 'backlog';
-    return {
-      text: formatCalendarDay(date),
-      isOverdue
-    };
-  };
-
-  const dueInfo = formatDate(task.due_date);
   const childTasks = getSubtasks(task.id);
   const subtasks = subtaskProgress(childTasks);
   const lastAt = lastActivityAt(task, childTasks, getTaskUpdate(task.id));
@@ -133,16 +128,16 @@ export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
           </div>
 
           {task.description && (
-            <p className="text-xs text-zinc-400 mt-1 line-clamp-1">{previewText(task.description)}</p>
+            <p className="hidden sm:line-clamp-1 text-xs text-zinc-400 mt-1">{previewText(task.description)}</p>
           )}
 
-          {projectSectionName && !parent && (
+          {!showStatus && projectSectionName && !parent && (
             <div className="mt-1.5 flex min-w-0"><ProjectSectionTag name={projectSectionName} /></div>
           )}
 
           {/* Tags */}
           {task.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1 mt-2">
+            <div className="hidden sm:flex flex-wrap gap-1 mt-2">
               {task.tags.slice(0, 3).map((tag) => (
                 <span
                   key={tag}
@@ -156,11 +151,11 @@ export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
 
           {/* Meta info row; assignees lead it rather than sitting on a
               lonely row of their own below. */}
-          <div className="flex items-center gap-3 mt-2 flex-wrap">
+          <div className="flex items-center gap-x-2 gap-y-1.5 sm:gap-3 mt-1.5 flex-wrap">
             {assignees.length > 0 && (
               <AvatarGroup users={assignees} max={3} size="xs" />
             )}
-            <PriorityBadge priority={task.priority} />
+            {priorityColumn && <span className={task.priority === 'medium' || task.priority === 'low' ? 'hidden sm:inline-flex' : 'inline-flex'}><PriorityBadge priority={task.priority} /></span>}
             <StatusBadge status={task.status} />
             {isAgentsEnabled && canManageAgents && task.task_type && (
               <TaskTypeBadge taskType={task.task_type} />
@@ -178,11 +173,7 @@ export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
               </Pill>
             )}
 
-            {dueInfo && (
-              <span className={`text-xs ${dueInfo.isOverdue ? 'text-red-400 font-medium' : 'text-zinc-400'}`}>
-                {dueInfo.text}
-              </span>
-            )}
+            <TaskDates task={task} />
 
             {subtasks.total > 0 && (
               <span className="text-xs text-zinc-400 flex items-center gap-1">
@@ -211,12 +202,12 @@ export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
 
             {!task.parent_task_id && <TaskRepeatIcon taskId={task.id} size={12} className="text-zinc-400" />}
 
-            <Tooltip content={taskTimesTooltip(task.created_at, lastAt)}>
-              <span className="text-xs text-zinc-500 flex items-center gap-1 whitespace-nowrap">
+            {updatedColumn && <Tooltip content={taskTimesTooltip(task.created_at, lastAt)}>
+              <span className="text-xs text-zinc-500 hidden sm:flex items-center gap-1 whitespace-nowrap">
                 <Clock size={12} />
                 {timeAgo(lastAt)}
               </span>
-            </Tooltip>
+            </Tooltip>}
           </div>
 
         </div>
@@ -259,8 +250,8 @@ export function TaskRow({ task, onView, onDelete, matchLabel }: TaskRowProps) {
 }
 
 /* Desktop table row view. Every cell below maps 1:1, in order, onto
-   LIST_GRID_COLS; add or remove a column there and here together. */
-export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelect, matchLabel }: TaskRowProps) {
+   listGrid. Add or remove a column there and here together. */
+export function TaskRowDesktop({ task, showStatus, priorityColumn = true, updatedColumn = true, onView, onDelete, selected, onToggleSelect, matchLabel }: TaskRowProps) {
   const { team, tasks, getSubtasks, getTaskUpdate } = useApp();
   const warmTask = useTaskWarmer();
   const { teamMemberId, access } = useAuth();
@@ -282,16 +273,6 @@ export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelec
   const moveMenu = useMoveTaskMenuAction(task, canEdit);
   const menuActions = [...useAskAiAction(task), ...moveMenu.actions];
 
-  const formatDate = (date: string | null) => {
-    if (!date) return null;
-    const isOverdue = isDateOverdue(date) && task.status !== 'done' && task.status !== 'backlog';
-    return {
-      text: formatCalendarDay(date),
-      isOverdue
-    };
-  };
-
-  const dueInfo = formatDate(task.due_date);
   const childTasks = getSubtasks(task.id);
   const subtasks = subtaskProgress(childTasks);
   const lastAt = lastActivityAt(task, childTasks, getTaskUpdate(task.id));
@@ -315,7 +296,7 @@ export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelec
   return (
     <>
     <div
-      className={`hidden lg:grid ${LIST_GRID_COLS} py-2.5 bg-surface-raised hover:bg-white/[0.03] transition-colors group cursor-pointer ${selected ? 'bg-brand-500/[0.06]' : ''}`}
+      className={`hidden lg:grid ${listGrid(priorityColumn, updatedColumn)} py-2.5 bg-surface-raised hover:bg-white/[0.03] transition-colors group cursor-pointer ${selected ? 'bg-brand-500/[0.06]' : ''}`}
       onClick={handleRowClick}
       {...warmTask(task.id)}
     >
@@ -351,7 +332,8 @@ export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelec
             <span className="sr-only">Subtask of </span><span aria-hidden="true">in </span>{parent.title}
           </span>
         )}
-        {projectSectionName && !parent && <ProjectSectionTag name={projectSectionName} className="flex-shrink max-w-[180px]" />}
+        {showStatus && <StatusBadge status={task.status} />}
+        {!showStatus && projectSectionName && !parent && <ProjectSectionTag name={projectSectionName} className="flex-shrink max-w-[180px]" />}
         <span className="min-w-0 flex-shrink"><UnreadLabel task={task} /></span>
         {isBlocked && (
           <Tooltip content="Blocked by another task">
@@ -420,28 +402,20 @@ export function TaskRowDesktop({ task, onView, onDelete, selected, onToggleSelec
       </div>
 
       {/* Priority */}
-      <div className="overflow-hidden">
+      {priorityColumn && <div className="overflow-hidden">
         <PriorityBadge priority={task.priority} />
-      </div>
+      </div>}
 
       {/* Updated (xl only) */}
-      <div className="hidden xl:block">
+      {updatedColumn && <div className="hidden xl:block">
         <Tooltip content={taskTimesTooltip(task.created_at, lastAt)}>
           <span className="text-xs text-zinc-500 whitespace-nowrap">
             {timeAgo(lastAt)}
           </span>
         </Tooltip>
-      </div>
+      </div>}
 
-      {/* Due Date */}
-      <div>
-        {dueInfo && (
-          <div className={`flex items-center gap-1 text-xs ${dueInfo.isOverdue ? 'text-red-400 font-medium' : 'text-zinc-400'}`}>
-            <Calendar size={12} />
-            <span>{dueInfo.text}</span>
-          </div>
-        )}
-      </div>
+      <div><TaskDates task={task} /></div>
 
       {/* Actions */}
       <div className="relative">

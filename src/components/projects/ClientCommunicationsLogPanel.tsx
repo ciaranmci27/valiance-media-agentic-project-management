@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   History, Eye, CheckCircle2, Clock, XCircle, X as XIcon,
 } from 'lucide-react';
+import { useAuth } from '@/lib/auth-context';
+import { hasPermission } from '@/lib/access-control';
 import { useDemo } from '@/lib/demo-context';
 import { useApp } from '@/lib/store';
 import { demoClientCommunications } from '@/lib/demo-data';
@@ -42,6 +44,9 @@ const COLS = '@2xl:grid-cols-[88px_minmax(0,1.6fr)_minmax(0,1fr)_96px_92px]';
  * waiting for approval pinned on top: the Communication tab's Sent view.
  */
 export function CommunicationHistory({ projectId, refreshSignal = 0, query = '' }: CommunicationHistoryProps) {
+  const { access } = useAuth();
+  const canReview = (comm: ClientCommunication) => hasPermission(access, 'communications.manage')
+    && (comm.notification_type !== 'invoice' || hasPermission(access, 'invoices.manage'));
   const { isDemoMode } = useDemo();
   const { commsRefreshSignal } = useApp();
 
@@ -103,7 +108,7 @@ export function CommunicationHistory({ projectId, refreshSignal = 0, query = '' 
           {pending.length > 0 && (
             <div className="flex items-center gap-2 px-5 py-3 bg-amber-500/[0.08] border-b border-amber-500/20 text-sm text-amber-300">
               <Clock size={15} aria-hidden="true" />
-              {pending.length === 1 ? '1 alert is' : `${pending.length} alerts are`} waiting for your approval
+              {pending.length === 1 ? '1 alert is' : `${pending.length} alerts are`} waiting for approval
             </div>
           )}
           <div className={`hidden @2xl:grid ${COLS} gap-3 px-5 py-2.5 border-b border-white/[0.06] text-[11px] font-semibold text-zinc-400`}>
@@ -116,13 +121,13 @@ export function CommunicationHistory({ projectId, refreshSignal = 0, query = '' 
           {matching.length === 0 && <NoMatches>No emails match.</NoMatches>}
           <ul className="divide-y divide-white/[0.05]">
             {[...pending, ...rest].map(c => (
-              <CommRow key={c.id} comm={c} onReview={setPendingModal} onPreview={setReadonlyModal} />
+              <CommRow key={c.id} comm={c} onReview={canReview(c) ? setPendingModal : undefined} onPreview={setReadonlyModal} />
             ))}
           </ul>
         </section>
       )}
 
-      {pendingModal && (
+      {pendingModal && canReview(pendingModal) && (
         <ClientEmailPreviewModal
           open={!!pendingModal}
           onClose={() => setPendingModal(null)}
@@ -188,7 +193,7 @@ function CommRow({
   onPreview,
 }: {
   comm: ClientCommunication;
-  onReview: (c: ClientCommunication) => void;
+  onReview?: (c: ClientCommunication) => void;
   onPreview: (c: ClientCommunication) => void;
 }) {
   const status = STATUS[comm.status as keyof typeof STATUS] ?? STATUS.dismissed;
@@ -205,7 +210,7 @@ function CommRow({
   const recipientLabel = toList.length ? toList.join(', ') : comm.contact?.email || 'unknown recipient';
   const subject = comm.subject || COMM_TYPE_LABELS[comm.notification_type];
 
-  const action = comm.status === 'pending' ? (
+  const action = comm.status === 'pending' && onReview ? (
     <Button size="sm" onClick={() => onReview(comm)} icon={<Eye size={13} aria-hidden="true" />}>
       Review
     </Button>

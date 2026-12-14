@@ -1,3 +1,4 @@
+import { inboxSortingReport } from './inbox-sorting-status';
 import { inboxAgentName, syncWaitingNotification, type PlanMessage } from './plans';
 import { realMessageId } from '@/lib/communications/email/reply-link';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -261,19 +262,24 @@ export function ctxSelect(service: SupabaseClient | ReturnType<typeof comms>, ta
   return (service as SupabaseClient).from(table).select(columns, count ? { count } : undefined);
 }
 
-async function inboxSummaries(service: SupabaseClient, ids: string[]): Promise<InboxSummary[]> {
+async function inboxSummaries(ctx: InboxContext, ids: string[]): Promise<InboxSummary[]> {
+  const { service } = ctx;
   if (ids.length === 0) return [];
   // Before the 1.6.0 migration there is no owner column: every inbox is shared.
   const inboxes = (await ownerColumnRead<{ id: string; name: string; address: string; enabled: boolean; handler_member_id: string | null; owner_member_id?: string | null }[] | null>(
     () => comms(service).from('inboxes').select('id, name, address, enabled, handler_member_id, owner_member_id').in('id', ids).order('name'),
     () => comms(service).from('inboxes').select('id, name, address, enabled, handler_member_id').in('id', ids).order('name'),
   )) ?? [];
-  const names = await memberNames(service, inboxes.flatMap((inbox) => [inbox.handler_member_id, inbox.owner_member_id]));
+  const [names, sorting] = await Promise.all([
+    memberNames(service, inboxes.flatMap((inbox) => [inbox.handler_member_id, inbox.owner_member_id])),
+    inboxSortingReport(ctx, inboxes, 'summary'),
+  ]);
   return inboxes.map((inbox) => ({
     id: inbox.id,
     name: inbox.name,
     address: inbox.address,
     enabled: inbox.enabled,
+    sorting_state: sorting.states?.get(inbox.id),
     handler: inbox.handler_member_id ? { id: inbox.handler_member_id, name: names.get(inbox.handler_member_id) ?? 'Agent' } : null,
     owner: inbox.owner_member_id ? { id: inbox.owner_member_id, name: names.get(inbox.owner_member_id) ?? 'A former teammate' } : null,
   }));
@@ -657,7 +663,7 @@ export async function listThreads(ctx: InboxContext, filters: ThreadListFilters)
   if (inboxId && !readable.includes(inboxId)) throw new InboxError(403, 'You cannot read this inbox');
   const scope = inboxId ? [inboxId] : readable;
   // The inbox names (with their handlers) are read alongside and awaited only once needed.
-  const inboxesRead = inboxSummaries(ctx.service, readable);
+  const inboxesRead = inboxSummaries(ctx, readable);
   inboxesRead.catch(() => undefined);
   const search = filters.search.trim();
   // Read alongside the threads: what the waiting rule needs, and a search's matches in email text.
@@ -977,7 +983,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
     .select(`id, channel, status, subject, received_at, sent_at, text_body, html_body, new_text, is_forward, internet_message_id, auth, auto_mail_reason, kind, topic, sort_action, sort_reason, sender_rule_id, superseded_by, reviewed_at, reviewed_by, forwarded_by_member_id, ${ROUTING_COLUMNS}`)
     .eq('thread_id', thread.id).neq('status', 'receiving').order('received_at', { ascending: true }).order('id'));
   const ids = messages.map((message) => message.id as string);
-  const [inbox] = await inboxSummaries(service, [thread.inbox_id]);
+  const [inbox] = await inboxSummaries(ctx, [thread.inbox_id]);
   // Looked up alongside the reads below; a slow DNS answer is just "not known".
   const mailHost = inbox?.address ? inboxMailHost(inbox.address) : Promise.resolve(null);
   const [recipients, attachments, triageRows, links, candidates, reminderRows, answerRows, meetingRow] = await Promise.all([

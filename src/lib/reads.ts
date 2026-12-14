@@ -734,6 +734,9 @@ export interface InboxThreadsQuery {
   search: string;
 }
 
+const INBOX_SORTING_TABLES = ['communications.inboxes', 'communications.inbox_access', 'communications.inbox_handlers',
+  'team_members', 'assistant_preferences', 'api_keys', 'business_settings', 'role_permissions', 'team_member_permissions'] as const;
+
 /**
  * The first page of the inbox list for one set of filters. The list paints
  * it at once and refreshes behind it; later pages are its own to load.
@@ -741,7 +744,7 @@ export interface InboxThreadsQuery {
 export function inboxThreadsRead(query: InboxThreadsQuery, isDemo: boolean): Read<InboxThreadList> {
   return {
     key: `${inboxThreadsKeyPrefix(isDemo)}${query.inboxId ?? ''}:${query.projectId ?? ''}:${query.taskId ?? ''}:${query.tab}:${query.state ?? ''}:${query.search}`,
-    tables: INBOX_TABLES,
+    tables: [...INBOX_TABLES, ...INBOX_SORTING_TABLES],
     load: () => inboxClient(isDemo).listThreads({ ...query, limit: INBOX_PAGE_SIZE, offset: 0 }),
   };
 }
@@ -776,7 +779,7 @@ export function inboxLandingRead(projectId: string | null, isDemo: boolean): Rea
 export function inboxThreadRead(threadId: string, isDemo: boolean): Read<InboxThreadDetail> {
   return {
     key: `inbox-thread:${isDemo ? 'demo:' : ''}${threadId}`,
-    tables: INBOX_TABLES,
+    tables: [...INBOX_TABLES, ...INBOX_SORTING_TABLES],
     load: () => inboxClient(isDemo).threadDetail(threadId),
   };
 }
@@ -1350,17 +1353,17 @@ export function taskTemplateRead(templateId: string, isDemo = false): Read<TaskT
 }
 
 /** A template's latest uses, newest first (its panel's history). */
-export function taskTemplateRunsRead(templateId: string, isDemo = false): Read<{ rows: TaskTemplateRunView[]; total: number }> {
+export function taskTemplateRunsRead(templateId: string, isDemo = false, page = 1): Read<{ rows: TaskTemplateRunView[]; total: number }> {
   return {
-    key: `task-template-runs:${isDemo ? 'demo:' : ''}${templateId}`,
+    key: `task-template-runs:${isDemo ? 'demo:' : ''}${templateId}${page === 1 ? '' : ':' + page}`,
     tables: ['task_template_runs'],
     load: async () => {
       if (isDemo) {
         const rows = demoTaskTemplateRuns(templateId);
-        return { rows, total: demoTaskTemplates.find((t) => t.id === templateId)?.run_count ?? rows.length };
+        return { rows: rows.slice((page - 1) * 10, page * 10), total: rows.length };
       }
       const data = await workspaceApi<{ runs: TaskTemplateRunView[]; meta?: { total?: number } }>(
-        `/api/workspace/task-templates/${encodeURIComponent(templateId)}/runs?limit=10`);
+        `/api/workspace/task-templates/${encodeURIComponent(templateId)}/runs?limit=10&page=${page}`);
       return { rows: data.runs ?? [], total: data.meta?.total ?? data.runs?.length ?? 0 };
     },
   };
@@ -1548,7 +1551,7 @@ export function projectSectionEntriesRead(projectId: string, initiativeId: strin
 // ── The personal Assistant ──────────────────────────────────────────────
 
 /** Tables whose changes make the person's assistant view stale. */
-export const ASSISTANT_TABLES = ['team_members', 'assistant_preferences', 'chat_connections', 'api_keys', 'business_settings'] as const;
+export const ASSISTANT_TABLES = [...INBOX_SORTING_TABLES, 'chat_connections'] as const;
 
 /**
  * The signed-in person's own assistant: whether assistants are on, what the
@@ -2091,7 +2094,7 @@ export const appChatSettingsRead: Read<AppChatSettingsView> = {
 export function myInboxesRead(isDemo: boolean): Read<MyInboxList> {
   return {
     key: `my-inboxes:${isDemo ? 'demo' : 'live'}`,
-    tables: ['communications.inboxes', 'communications.inbox_access'],
+    tables: INBOX_SORTING_TABLES,
     load: () => inboxSettingsClient(isDemo).myInboxes(),
   };
 }
@@ -2100,7 +2103,7 @@ export function myInboxesRead(isDemo: boolean): Read<MyInboxList> {
 export function teamInboxesRead(isDemo: boolean): Read<InboxSettingsList> {
   return {
     key: `team-inboxes:${isDemo ? 'demo' : 'live'}`,
-    tables: ['communications.inboxes', 'communications.inbox_access', 'business_settings'],
+    tables: INBOX_SORTING_TABLES,
     load: () => inboxSettingsClient(isDemo).list(),
   };
 }

@@ -12,8 +12,10 @@
  *  - While receiving is off, the Owner keeps the same buttons (each wizard
  *    starts by turning email on); anyone else sees one calm line instead.
  *  - The health line (whoever sets up receiving, mail rules or sending), at the
- *    bottom, or at the top when receiving could not be checked.
+ *    bottom, or at the top when receiving needs attention.
  */
+
+import { configuredRelay, forwardingAddress } from './communications/email/relay';
 
 /** A read that is loading (undefined), failed (null) or done. */
 export type Loaded<T> = T | null | undefined;
@@ -22,6 +24,7 @@ export type Loaded<T> = T | null | undefined;
 export interface InboxHealthFields {
   id: string;
   enabled: boolean;
+  routing_address?: string;
   verified_at?: string | null;
   last_received_at: string | null;
   last_error?: string | null;
@@ -38,8 +41,9 @@ function hasCurrentError(inbox: InboxHealthFields): boolean {
 }
 
 /** Whether mail reaches an inbox: off, a current error, mail (or a verified forward) seen, or waiting for the first email. */
-export function mailState(inbox: InboxHealthFields): MailState {
+export function mailState(inbox: InboxHealthFields, demo = false): MailState {
   if (!inbox.enabled) return 'off';
+  if (!demo && inbox.routing_address !== undefined && !forwardingAddress(inbox.routing_address)) return 'problem';
   if (hasCurrentError(inbox)) return 'problem';
   if (inbox.last_received_at || inbox.verified_at) return 'receiving';
   return 'waiting';
@@ -61,6 +65,8 @@ export interface EmailHomeViewer {
 }
 
 export interface EmailHomeInput {
+  /** The sample wizards can illustrate setup without real receiving credentials. */
+  demo?: boolean;
   viewer: EmailHomeViewer;
   /** The relay domain: '' while receiving is not set up. Any read that carries it will do. */
   relayDomain: Loaded<string>;
@@ -101,7 +107,7 @@ export interface EmailHomeState {
   teamCount: number;
   /** Sets up receiving, mail rules or sending. */
   canSetup: boolean;
-  /** The health line: hidden, at the bottom, or at the top when receiving could not be checked. */
+  /** The health line: hidden, at the bottom, or at the top when receiving needs attention. */
   health: 'hidden' | 'top' | 'bottom';
   /** What needs a fix, worst first: drives the health line (open, broken row first). */
   problems: HealthProblem[];
@@ -138,20 +144,20 @@ export function emailHomeState(input: EmailHomeInput): EmailHomeState {
   // Receiving's own read failing is the Owner's red Check on the health line, not a page error.
   const failed = !loading && ((viewer.myInbox && input.myInboxes === null) || teamRead === null);
 
-  const receivingSetUp = typeof input.relayDomain === 'string' ? input.relayDomain !== '' : null;
-  const actions: EmailHomeState['actions'] = receivingSetUp === false && !viewer.receiving ? 'blocked' : 'ready';
+  const receivingSetUp = typeof input.relayDomain === 'string' ? !!configuredRelay(input.relayDomain) : null;
+  const actions: EmailHomeState['actions'] = receivingSetUp === false && !viewer.receiving && !input.demo ? 'blocked' : 'ready';
 
   const mine = viewer.myInbox ? input.myInboxes : null;
   const myInbox: MyInboxState | null = !mine ? null
     : mine.length === 0 ? 'none'
-      : worst(mine.map(mailState));
+      : worst(mine.map((item) => mailState(item, input.demo)));
   const yourInbox: EmailHomeState['yourInbox'] = !viewer.myInbox ? 'hidden' : myInbox === 'none' ? 'connect' : 'list';
   const teamCount = Array.isArray(teamRead) ? teamRead.length : 0;
 
   const problems: HealthProblem[] = [];
   if (viewer.receiving) {
     if (input.relayDomain === null) problems.push({ key: 'receiving', kind: 'unknown' });
-    else if (input.relayDomain === '') problems.push({ key: 'receiving', kind: 'not_set_up' });
+    else if (receivingSetUp === false) problems.push({ key: 'receiving', kind: 'not_set_up' });
   }
   if (viewer.smtp) {
     if (input.sending === null) problems.push({ key: 'sending', kind: 'unknown' });
@@ -159,10 +165,10 @@ export function emailHomeState(input: EmailHomeInput): EmailHomeState {
   }
   if (myInbox === 'problem') problems.push({ key: 'my_inbox', kind: 'problem' });
   if (viewer.manageInboxes && input.teamInboxes) {
-    for (const inbox of input.teamInboxes) if (mailState(inbox) === 'problem') problems.push({ key: 'team_inbox', kind: 'problem', inboxId: inbox.id });
+    for (const inbox of input.teamInboxes) if (mailState(inbox, input.demo) === 'problem') problems.push({ key: 'team_inbox', kind: 'problem', inboxId: inbox.id });
   }
   const health: EmailHomeState['health'] = !canSetup ? 'hidden'
-    : problems.some((p) => p.key === 'receiving' && p.kind === 'unknown') ? 'top'
+    : problems.some((p) => p.key === 'receiving') ? 'top'
       : 'bottom';
 
   return { loading, failed, receivingSetUp, actions, yourInbox, myInbox, team, teamCount, canSetup, health, problems };
@@ -223,6 +229,13 @@ export function mailHostFromMx(records: readonly { exchange: string }[]): MailHo
   }
   return null;
 }
+
+// Used by both the forwarding wizard and the personal and team help pages.
+export const gmailForwarding = {
+  identity: 'If Google asks you to confirm your identity, use the method it offers, such as a phone prompt or text. Enter sign-in codes only on Google.',
+  address: 'If Gmail asks you to confirm the address, open the confirmation link in the app’s Inbox or enter the forwarding code in Gmail’s Verify box. If you can already select the address, skip this step.',
+  finish: 'Refresh Gmail settings. Select “Forward a copy of incoming mail to” and choose the app’s address. Keep Gmail’s copy in your inbox and click Save Changes.',
+};
 
 /** Gmail's forwarding confirmation code, from its email's subject ("(#123456789) Gmail Forwarding Confirmation ..."). */
 export function gmailConfirmationCode(subject: string): string | null {

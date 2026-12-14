@@ -72,6 +72,11 @@ export const PROJECT_SETUP_STEPS = [
 ] as const satisfies readonly StepDef<string>[];
 export type ProjectSetupStep = (typeof PROJECT_SETUP_STEPS)[number]['key'];
 
+/** Setup always starts with the project and ends with the result. */
+export function projectSetupSteps(available: { brief: boolean; agents: boolean; people: boolean }) {
+  return PROJECT_SETUP_STEPS.filter(({ key }) => key === 'basics' || key === 'done' || available[key]);
+}
+
 export type StepErrors = Record<string, string>;
 
 export const AGENT_NAME_MAX = 80;

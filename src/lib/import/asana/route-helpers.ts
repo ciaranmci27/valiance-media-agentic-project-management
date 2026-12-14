@@ -1,4 +1,5 @@
 import 'server-only';
+import { sectionMappings } from '@/lib/import/asana/section-mappings';
 import { z } from 'zod';
 import { afterResponse } from '@/lib/api/after-response';
 import { getServiceClient } from '@/lib/api/supabase-service';
@@ -10,7 +11,7 @@ export const tokenSchema = z.object({ token: z.string().trim().min(1, 'Paste you
 export const startSchema = z.object({
   workspace_id: z.string().trim().regex(/^\d{1,40}$/, 'workspace_id is an Asana workspace id'),
   project_ids: z.array(z.string().trim().regex(/^\d{1,40}$/, 'Each project id is an Asana project id')).min(1, 'Choose at least one project').max(500),
-  restore_deleted: z.boolean().optional(),
+  section_mappings: sectionMappings.optional(), restore_deleted: z.boolean().optional(),
 }).strict();
 export const workspaceQuery = (value: string | null) => (value && /^\d{1,40}$/.test(value) ? value : null);
 

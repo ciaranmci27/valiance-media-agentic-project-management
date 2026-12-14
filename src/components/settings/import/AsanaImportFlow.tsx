@@ -42,7 +42,7 @@ import {
 const STEPS: readonly FlowStep[] = [
   { key: 'connect', label: 'Connect' },
   { key: 'choose', label: 'Choose' },
-  { key: 'people', label: 'People' },
+  { key: 'people', label: 'Review' },
   { key: 'import', label: 'Import' },
   { key: 'done', label: 'Done' },
 ];
@@ -264,7 +264,7 @@ function ChooseStep({ workspaceId, onWorkspace, selected, onSelected, onBack, on
   const tasks = projects.filter((p) => selected.has(p.id)).reduce((sum, p) => sum + (p.task_count ?? 0), 0);
 
   return (
-    <StepPanel stepKey="choose" title="Choose what to bring over" description="Pick the Asana projects to import. Ones you imported before can be chosen again: only what is new in Asana is added.">
+    <StepPanel stepKey="choose" title="Choose what to bring over" description="Pick the Asana projects to import. Importing again adds missing work and updates fields you have left unchanged.">
       {preview.loading ? <StepSkeleton /> : preview.failed || !data ? (
         <EmptyState variant="error" title="Could not read Asana" description="Asana did not answer. Try again in a moment." onRetry={preview.reload} />
       ) : (
@@ -318,7 +318,7 @@ function ChooseStep({ workspaceId, onWorkspace, selected, onSelected, onBack, on
           )}
         </div>
       )}
-      <StepFooter onBack={onBack} onNext={onNext} nextLabel="Check people" nextDisabled={selected.size === 0} error={null}
+      <StepFooter onBack={onBack} onNext={onNext} nextLabel="Review import" nextDisabled={selected.size === 0} error={null}
         extra={selected.size === 0 && projects.length > 0 ? <span className="text-xs text-zinc-400">Choose at least one project</span> : undefined} />
     </StepPanel>
   );
@@ -343,13 +343,22 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
   const [error, setError] = useState<string | null>(null);
   const [restore, setRestore] = useState(false);
 
+  const [mapped, setMapped] = useState(new Set<string>());
+  const [shown, setShown] = useState(SHOW_MORE_STEP);
+  const headings = people.data?.sections ?? [];
+  const projects = new Map(preview.data?.projects.map(p => [p.id, p.name]));
+  const keyOf = (s: ImportPeople['sections'][number]) => JSON.stringify([s.project_id, s.section_id, s.name]);
+  const choices = headings.filter(s => s.suggestion && mapped.has(keyOf(s)));
+  const ready = !!workspace && !!people.data && !people.loading && !people.failed && !preview.loading && !preview.failed;
+
   const start = async () => {
     const data = preview.data as AsanaPreview | undefined;
-    if (!data?.workspace) return;
+    if (!data?.workspace || !ready || busy) return;
     setBusy(true);
     setError(null);
     try {
-      onStarted(await startAsanaImport(data.workspace.id, [...selected], restore));
+      const mappings = choices.map(({ project_id, section_id, name }) => ({ project_id, section_id, name }));
+      onStarted(await startAsanaImport(data.workspace.id, [...selected], restore, mappings));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'It did not start. Try again.');
       setBusy(false);
@@ -357,11 +366,56 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
   };
 
   return (
-    <StepPanel stepKey="people" title="Check who is who" description={PEOPLE_HELP}>
+    <StepPanel stepKey="people" title="Review import" description={PEOPLE_HELP}>
       {preview.loading || (read && people.loading) ? <StepSkeleton /> : !workspace || people.failed || !people.data || !read ? (
         <EmptyState variant="error" title="Could not read Asana" description="Asana did not answer. Try again in a moment." onRetry={workspace ? people.reload : preview.reload} />
       ) : (
-        <PeoplePicker read={read} data={people.data} />
+        <>
+          <PeoplePicker read={read} data={people.data} />
+          <div className="glass-card mt-6 overflow-hidden rounded-xl">
+            <div className="space-y-2 p-4">
+              <h3 className="text-sm font-semibold text-white">Sections and task details</h3>
+              <p className="text-sm text-zinc-400">New projects keep named sections in order. Only Asana completion marks tasks done. You can also use a heading to set an open status or a new task’s priority. A priority field takes precedence.</p>
+              {preview.data?.projects.some(p => selected.has(p.id) && p.imported === 'yes') && (
+                <p className="text-xs text-zinc-400">Repeat imports keep existing priorities and previous status choices. Older projects keep their original section rules. Tasks previously marked done by a Done heading can stay done even if Asana lists them as open.</p>
+              )}
+              <p className="text-xs text-zinc-400">Preview from project task lists. Nested tasks and empty sections may be missing. New tasks keep start dates and milestones on the schedule. Descriptions also show these details, due times, other projects and approvals.</p>
+              {Object.entries(people.data.details ?? {}).map(([label, count]) => (
+                <p key={label} className="text-xs text-zinc-400">{label} · {count} {count === 1 ? 'task' : 'tasks'}</p>
+              ))}
+              {!people.data.complete && <p role="status" className="text-xs text-amber-300">Asana returned a partial preview. Unseen headings follow the project’s existing import rules.</p>}
+              {choices.length >= 500 && <p role="status" className="text-xs text-amber-300">Up to 500 headings can set task fields per run.</p>}
+            </div>
+            <ul className="divide-y divide-white/[0.06]">
+              {headings.slice(0, shown).map(s => {
+                const key = keyOf(s);
+                const label = <span className="break-words text-sm text-white">{s.name} · {projects.get(s.project_id)} · {s.tasks} {s.tasks === 1 ? 'task' : 'tasks'}</span>;
+                return (
+                  <li key={key} className="px-4 py-3">
+                    {s.suggestion && s.name.length <= 500 ? (
+                      <Checkbox
+                        checked={mapped.has(key)}
+                        disabled={busy || (!mapped.has(key) && choices.length >= 500)}
+                        onChange={checked => setMapped(current => {
+                          const next = new Set(current);
+                          if (checked) next.add(key);
+                          else next.delete(key);
+                          return next;
+                        })}
+                        label={label}
+                        description={`Also set ${s.kind} to ${s.suggestion.replaceAll('_', ' ')}${s.kind === 'priority' ? ' on new tasks' : ''}`}
+                      />
+                    ) : label}
+                    {s.conflict_count > 0 && (
+                      <p className="mt-1 text-xs text-amber-300">{s.conflict_count} still open in Asana · {s.conflicts.join(', ')}{s.conflict_count > s.conflicts.length ? ' and more' : ''}</p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {headings.length > shown && <ShowMore shown={shown} total={headings.length} onMore={() => setShown(n => n + SHOW_MORE_STEP)} />}
+          </div>
+        </>
       )}
       <div className="mt-6 rounded-xl border border-white/[0.08] px-4 py-3">
         <Checkbox
@@ -371,7 +425,7 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
           description={<span className="text-xs text-zinc-400">Off: anything imported before and then deleted in this app stays deleted. On: it is imported again, in the projects you chose only. What you deleted stays in Trash.</span>}
         />
       </div>
-      <StepFooter onBack={onBack} onNext={() => void start()} nextLabel={`Import ${selected.size} ${selected.size === 1 ? 'project' : 'projects'}`} busy={busy} busyLabel="Starting" nextDisabled={!workspace} error={error} />
+      <StepFooter onBack={onBack} onNext={() => void start()} nextLabel={`Import ${selected.size} ${selected.size === 1 ? 'project' : 'projects'}`} busy={busy} busyLabel="Starting" nextDisabled={!ready} error={error} />
     </StepPanel>
   );
 }
@@ -384,7 +438,7 @@ function PeopleStep({ workspaceId, selected, onBack, onStarted }: {
 function PeoplePicker({ read, data }: { read: Read<ImportPeople>; data: ImportPeople }) {
   const [shown, setShown] = useState(PROJECTS_SHOWN);
   const latest = useRef(data);
-  latest.current = data;
+  useEffect(() => { latest.current = data; }, [data]);
   const options = useMemo<SelectOption[]>(() => [
     { value: NOBODY, label: 'Nobody', detail: 'Unassigned; comments name them' },
     ...data.members.map((m) => ({ value: m.id, label: m.name, detail: m.email, keywords: m.email })),

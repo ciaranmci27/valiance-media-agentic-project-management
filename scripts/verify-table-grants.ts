@@ -43,6 +43,9 @@ const NO_DELETE = 'SELECT,INSERT,UPDATE';
 const MEMBER_TABLES: Record<string, string> = {
   // Read only: the row policy is SELECT; writes go through server routes on
   // the service role or SECURITY DEFINER functions.
+  // The task panel reads schedule history under the current task and project row policy.
+  // The database writes the events. Members cannot insert or edit history.
+  task_schedule_events: 'SELECT',
   activities: 'SELECT', agent_health: 'SELECT', agent_health_history: 'SELECT',
   agent_owner_groups: 'SELECT', agent_owners: 'SELECT', agent_runs: 'SELECT',
   // Who can use an agent (20261127001000): written by the server; team.read and the agent read it.

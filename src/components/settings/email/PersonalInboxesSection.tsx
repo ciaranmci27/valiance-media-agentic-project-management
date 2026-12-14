@@ -160,7 +160,9 @@ export function PersonalInboxesSection() {
       ) : inboxes.length > 0 ? (
         <ul className="border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
           {inboxes.map((inbox) => {
-            const status = inboxStatus(inbox);
+            const status = inbox.enabled && inbox.needs_repair
+              ? { tone: 'off' as const, text: 'Ask the inbox owner to select Use workspace relay in their inbox settings.' }
+              : inboxStatus(inbox);
             const error = currentError(inbox);
             const toggling = togglingIds.has(inbox.id);
             return (

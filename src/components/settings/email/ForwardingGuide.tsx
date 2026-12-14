@@ -10,11 +10,12 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { ChoiceCard, ChoiceGroup } from '@/components/ui/Stepper';
 import { CopyValueButton, relativeTime } from '@/components/settings/EmailConnectChecklist';
 import { currentError } from '@/components/settings/email/inbox-status';
+import { forwardingAddress } from '@/lib/communications/email/relay';
 import { useDemo } from '@/lib/demo-context';
 import { useApp } from '@/lib/store';
 import { receivingHref } from '@/components/settings/email/email-links';
 import { inboxClient, inboxSettingsClient } from '@/lib/communications/inbox-client';
-import { MAIL_HOST_WORDS, gmailConfirmationCode, mailHostFromAddress, mailHostFromMx, type MailHost } from '@/lib/email-home';
+import { MAIL_HOST_WORDS, gmailConfirmationCode, gmailForwarding, mailHostFromAddress, mailHostFromMx, type MailHost } from '@/lib/email-home';
 import type { InboxSettings } from '@/lib/communications/inbox-types';
 
 /**
@@ -23,6 +24,15 @@ import type { InboxSettings } from '@/lib/communications/inbox-types';
  * line that flips from "Waiting for the first email" to "Receiving" the
  * moment mail arrives, with a test send that proves it.
  */
+
+export function RelayPreviewNotice() {
+  return (
+    <div className="mb-5 rounded-lg bg-white/[0.04] px-4 py-3 text-sm leading-relaxed text-zinc-300">
+      <p className="font-medium text-white">Preview only</p>
+      <p className="mt-1">An Owner must set up the relay domain first. In your workspace, open Settings, then Email, then Receiving. This demo cannot receive mail.</p>
+    </div>
+  );
+}
 
 /** An address to copy, set apart so it reads as the one thing to take away. */
 export function CopyAddress({ label, value }: { label: string; value: string }) {
@@ -65,7 +75,7 @@ function FieldMock({ label, value }: { label: string; value: string }) {
 }
 
 function Code({ children }: { children: string }) {
-  return <span className="break-all font-mono text-zinc-100">{children}</span>;
+  return children.includes('@') ? <span className="break-all font-mono text-zinc-100">{children}</span> : <>{children}</>;
 }
 
 interface GuideStep {
@@ -80,16 +90,10 @@ interface GuideStep {
 }
 
 const POLL_MS = 8_000;
-/** Gmail's email lands within a minute; after this the step points to the Inbox instead of waiting on. */
 const GIVE_UP_MS = 3 * 60_000;
 
-/**
- * Gmail's forwarding confirmation, read live from the inbox: Gmail sends a
- * code to the app's address, and it shows here the moment it lands. It stops
- * looking once the inbox already receives mail, after about three minutes, or
- * when this person cannot read the inbox (a manager who is not one of its
- * readers): then it says where the code is instead.
- */
+/** Only forwarding confirmations can supply a code here. Google handles
+ * account verification separately. Never make someone wait for a code. */
 function GmailCode({ inboxId, receiving = false }: { inboxId?: string; receiving?: boolean }) {
   const { isDemoMode } = useDemo();
   const client = useMemo(() => inboxClient(isDemoMode), [isDemoMode]);
@@ -125,7 +129,7 @@ function GmailCode({ inboxId, receiving = false }: { inboxId?: string; receiving
       <div className="mt-2 flex max-w-md flex-wrap items-center gap-3 rounded-lg bg-emerald-500/[0.08] p-3 ring-1 ring-inset ring-emerald-500/25" aria-live="polite">
         <ProviderLogo provider="gmail" size="sm" decorative badge="done" />
         <div className="min-w-0 flex-1">
-          <p className="text-xs text-zinc-300">Gmail&apos;s confirmation code arrived</p>
+          <p className="text-xs text-zinc-300">Forwarding code for Gmail’s Verify box</p>
           <p className="mt-0.5 font-mono text-lg tracking-wider text-white">{code.code}</p>
         </div>
         <CopyValueButton value={code.code} label={`Copy ${code.code}`} />
@@ -134,17 +138,11 @@ function GmailCode({ inboxId, receiving = false }: { inboxId?: string; receiving
   }
   return (
     <div className="mt-2 flex max-w-md items-center gap-3 rounded-lg bg-white/[0.03] p-3 ring-1 ring-inset ring-white/[0.08]" aria-live="polite">
-      <ProviderLogo provider="gmail" size="sm" decorative badge={looking ? 'waiting' : undefined} />
+      <ProviderLogo provider="gmail" size="sm" decorative />
       <p className="min-w-0 flex-1 text-xs text-zinc-400">
         {stopped === 'not_reader'
-          ? 'Someone who reads this inbox will find Gmail’s code in the Inbox.'
-          : receiving
-            ? <>Mail already arrives here. If Gmail still asks for a code, <a href={inboxId ? `/inbox?inbox=${encodeURIComponent(inboxId)}` : '/inbox'} target="_blank" rel="noreferrer" className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">open the Inbox</a> and find the email from Gmail Team.</>
-            : stopped === 'timed_out'
-              ? <>Gmail&apos;s email hasn&apos;t shown up yet. When it does, <a href={inboxId ? `/inbox?inbox=${encodeURIComponent(inboxId)}` : '/inbox'} target="_blank" rel="noreferrer" className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">open the Inbox</a> and find the email from Gmail Team.</>
-              : inboxId
-                ? 'Waiting for Gmail’s email. The code shows here the moment it arrives, usually within a minute.'
-                : <>It arrives in this inbox within a minute: <a href="/inbox" target="_blank" rel="noreferrer" className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">open the Inbox</a> and find the email from Gmail Team.</>}
+          ? 'If Gmail requests confirmation, ask someone who can read this inbox to check for the forwarding message.'
+          : <>Need the confirmation message? <a href={inboxId ? `/inbox?inbox=${encodeURIComponent(inboxId)}` : '/inbox'} target="_blank" rel="noreferrer" className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Open the Inbox</a> and look for Gmail Forwarding Confirmation.</>}
       </p>
     </div>
   );
@@ -152,14 +150,26 @@ function GmailCode({ inboxId, receiving = false }: { inboxId?: string; receiving
 
 function gmailSteps(publicAddress: string, relay: string, workspace: boolean): GuideStep[] {
   return [
-    { title: 'Open Gmail’s settings', body: <>Open Gmail signed in as <Code>{publicAddress}</Code>, click the gear at the top right, then See all settings.</>, path: ['Settings', 'See all settings', 'Forwarding and POP/IMAP'] },
-    { title: 'Add the app’s address', body: 'Click Add a forwarding address, paste this, then Next and Proceed.', path: ['Add a forwarding address'], field: { label: 'Please enter a new forwarding email address', value: relay } },
-    { title: 'Type in the confirmation code', body: 'Gmail emails a code to that address to check it is yours. Paste it into the Verify box on the same page.', code: true },
     {
-      title: 'Forward a copy',
-      body: <>Pick Forward a copy of incoming mail to <Code>{relay}</Code> and keep Gmail&apos;s copy in the Inbox, then Save Changes at the bottom.</>,
-      path: ['Forward a copy of incoming mail to', 'keep Gmail’s copy in the Inbox', 'Save Changes'],
-      note: workspace ? 'No Add a forwarding address button? Your company turned forwarding off: ask whoever runs your Google Workspace to allow automatic forwarding.' : undefined,
+      title: 'Open Gmail’s forwarding settings',
+      body: <>On a computer, open Gmail for <Code>{publicAddress}</Code>. Under See all settings, choose Forwarding or Forwarding and POP/IMAP.</>,
+      path: ['Settings', 'See all settings', 'Forwarding'],
+    },
+    {
+      title: 'Add the app’s address',
+      body: <>Click Add a forwarding address, paste the inbox’s forwarding address and click Next. Choose Proceed and OK if shown. {gmailForwarding.identity}</>,
+      field: { label: 'Forwarding address', value: relay },
+      note: workspace ? 'No forwarding option? Ask your Google Workspace admin whether forwarding is allowed.' : undefined,
+    },
+    {
+      title: 'Confirm the address if asked',
+      body: gmailForwarding.address,
+      code: true,
+    },
+    {
+      title: 'Turn on forwarding',
+      body: <>Refresh Gmail settings. Choose “Forward a copy of incoming mail to” and select <Code>{relay}</Code>. Keep Gmail’s copy in your inbox and click Save Changes.</>,
+      path: ['Forward a copy of incoming mail to', 'Keep Gmail’s copy in the Inbox', 'Save Changes'],
     },
   ];
 }
@@ -170,16 +180,22 @@ function stepsFor(host: MailHost, publicAddress: string, relay: string, personal
     if (personal) return gmailSteps(publicAddress, relay, true);
     return [
       {
-        title: 'Is it a Google Group? Add the app as a member',
-        body: <>Most team addresses like <Code>{publicAddress}</Code> are Google Groups. Open groups.google.com, open the group, then Members, Add members, and add this address. That is all: groups need no code.</>,
+        title: 'If this address is a Google Group',
+        body: <>Open the group for <Code>{publicAddress}</Code> in Google Groups. Add the inbox’s forwarding address as a member, then send a test email to the group. Skip the Gmail steps.</>,
         path: ['groups.google.com', 'Your group', 'Members', 'Add members'],
         field: { label: 'Group members', value: relay },
       },
       {
-        title: 'A mailbox someone signs in to? Forward it',
-        body: <>Sign in to Gmail as <Code>{publicAddress}</Code>, then Settings, See all settings, Forwarding and POP/IMAP, and add the app&apos;s address. Gmail sends a confirmation code first.</>,
-        path: ['Settings', 'See all settings', 'Forwarding and POP/IMAP', 'Add a forwarding address'],
+        title: 'If this address has its own Gmail mailbox',
+        body: <>Open Gmail for <Code>{publicAddress}</Code>. Open Forwarding or Forwarding and POP/IMAP and add the app’s address. {gmailForwarding.identity}</>,
+        path: ['Settings', 'See all settings', 'Forwarding', 'Add a forwarding address'],
+        field: { label: 'Forwarding address', value: relay },
+      },
+      {
+        title: 'Finish in Gmail if you use a mailbox',
+        body: gmailForwarding.address,
         code: true,
+        note: gmailForwarding.finish,
       },
     ];
   }
@@ -193,7 +209,7 @@ function stepsFor(host: MailHost, publicAddress: string, relay: string, personal
         },
         {
           title: 'Turn on email forwarding',
-          body: 'Under Email forwarding, click Edit, turn on Forward all emails sent to this mailbox, paste this, and tick Keep a copy of forwarded email in this mailbox. Save.',
+          body: 'Under Email forwarding, click Edit, turn on Forward all emails sent to this mailbox, paste the inbox’s forwarding address, and tick Keep a copy of forwarded email in this mailbox. Save.',
           path: ['Email forwarding', 'Edit', 'Forward all emails sent to this mailbox'],
           field: { label: 'Forwarding email address', value: relay },
           note: 'Mail never arrives? Microsoft 365 blocks automatic forwarding outside the company by default: in the Microsoft Defender portal, the outbound spam policy needs Automatic forwarding set to On.',
@@ -201,22 +217,22 @@ function stepsFor(host: MailHost, publicAddress: string, relay: string, personal
       ];
     }
     return [
-      { title: 'Open Outlook’s mail settings', body: <>Open Outlook on the web (outlook.com, or outlook.office.com for work mail) signed in as <Code>{publicAddress}</Code>, then the gear at the top right.</>, path: ['Settings', 'Mail', 'Forwarding'] },
+      { title: 'Open Outlook’s mail settings', body: <>Open Outlook on the web (outlook.com, or outlook.office.com for work mail) for <Code>{publicAddress}</Code>, then the gear at the top right.</>, path: ['Settings', 'Mail', 'Forwarding'] },
       {
         title: 'Turn on forwarding',
-        body: 'Turn on Enable forwarding, paste this, tick Keep a copy of forwarded messages, and Save. Outlook needs no confirmation code.',
+        body: 'Turn on Enable forwarding, paste the inbox’s forwarding address, tick Keep a copy of forwarded messages, and Save. Outlook needs no confirmation code.',
         path: ['Enable forwarding', 'Keep a copy of forwarded messages', 'Save'],
         field: { label: 'Forward my email to', value: relay },
-        note: 'No Forwarding option, or it is greyed out? Use a rule instead: Settings, Mail, Rules, Add new rule, apply it to all messages, and Forward to the address above. If mail still never arrives, your company blocks forwarding: ask whoever runs your email to allow it.',
+        note: 'No Forwarding option, or it is greyed out? Use a rule instead: Settings, Mail, Rules, Add new rule, apply it to all messages, and forward to the inbox’s private forwarding address. If mail still doesn’t arrive, ask your email admin whether forwarding is allowed.',
       },
     ];
   }
   if (host === 'icloud') {
     return [
-      { title: 'Open Forwarding in iCloud Mail', body: <>In iCloud Mail on the web (icloud.com/mail, signed in as <Code>{publicAddress}</Code>), open Settings, then Forwarding.</>, path: ['iCloud Mail on the web', 'Settings', 'Forwarding'] },
+      { title: 'Open Forwarding in iCloud Mail', body: <>In iCloud Mail on the web (icloud.com/mail, for <Code>{publicAddress}</Code>), open Settings, then Forwarding.</>, path: ['iCloud Mail on the web', 'Settings', 'Forwarding'] },
       {
         title: 'Forward your email',
-        body: 'Tick Forward my email to, paste this, leave Delete messages after forwarding unticked so iCloud keeps its copy, and click Done.',
+        body: 'Tick Forward my email to, paste the inbox’s forwarding address, leave Delete messages after forwarding unticked so iCloud keeps its copy, and click Done.',
         path: ['Forward my email to', 'Done'],
         field: { label: 'Forward my email to', value: relay },
       },
@@ -226,7 +242,7 @@ function stepsFor(host: MailHost, publicAddress: string, relay: string, personal
     { title: 'Find forwarding at your mail host', body: 'Look in its settings for Forwarding. Some call it Forwarders, Aliases or Redirects.', path: ['Settings', 'Forwarding'] },
     {
       title: 'Forward a copy to the app',
-      body: <>Forward <Code>{publicAddress}</Code> to this address, keeping a copy if it offers to, and save. If it sends a confirmation email, it arrives here: open it in the Inbox and follow its link.</>,
+      body: <>Forward <Code>{publicAddress}</Code> to its private forwarding address, keeping a copy if it offers to, and save. If it sends a confirmation email, it arrives here: open it in the Inbox and follow its link.</>,
       field: { label: 'Forward to', value: relay },
       note: <>Can&apos;t forward? Ask your email provider to add a forwarding rule or an alias that sends mail for <Code>{publicAddress}</Code> to <Code>{relay}</Code>.</>,
     },
@@ -259,25 +275,28 @@ export function ForwardingGuide({ publicAddress, relayAddress, personal = false,
   // A company domain: its MX records say where its mail lives (when this person may look them up).
   const domain = publicAddress.split('@')[1]?.trim().toLowerCase() ?? '';
   useEffect(() => {
-    if (fromAddress || !domain) return;
+    if (fromAddress || !domain || !forwardingAddress(publicAddress)) return;
     let cancelled = false;
     settings.mx(domain).then((status) => {
       const found = mailHostFromMx(status.records);
       if (!cancelled && found) { setHost((current) => current ?? found); setGuessed('mx'); }
     }, () => { /* They pick it themselves. */ });
     return () => { cancelled = true; };
-  }, [settings, domain, fromAddress]);
+  }, [settings, domain, fromAddress, publicAddress]);
 
   // A company domain puts the company hosts first; a free address its own host first.
   const order: MailHost[] = fromAddress ? ['gmail', 'microsoft', 'icloud', 'google-workspace', 'other'] : ['google-workspace', 'microsoft', 'gmail', 'icloud', 'other'];
-  const steps = host ? stepsFor(host, publicAddress, relayAddress, personal) : [];
+  const destination = forwardingAddress(relayAddress);
+  if (!destination && !isDemoMode) return null;
+  const mailbox = forwardingAddress(publicAddress) ?? (personal ? 'your account' : 'the team mailbox');
+  const steps = host ? stepsFor(host, mailbox, destination ?? 'your private forwarding address', personal) : [];
   const logo = host ? MAIL_HOST_WORDS[host].logo : null;
 
   return (
     <div className="space-y-6">
       <div>
         <p className="text-sm font-medium text-white">Where does {personal ? 'your' : 'this'} mail live?</p>
-        {guessed && host && (
+        {guessed && host && forwardingAddress(publicAddress) && (
           <p className="mt-1 text-xs text-zinc-400">{guessed === 'address' ? `Picked from ${publicAddress}.` : `Picked from ${domain}'s mail settings.`} Change it if that is wrong.</p>
         )}
         <ChoiceGroup label="Where this mail lives" className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -303,8 +322,8 @@ export function ForwardingGuide({ publicAddress, relayAddress, personal = false,
                   </p>
                   {step.body && <p className="mt-1 text-sm leading-relaxed text-zinc-300">{step.body}</p>}
                   {step.path && <ClickPath parts={step.path} />}
-                  {step.field && <FieldMock label={step.field.label} value={step.field.value} />}
-                  {step.code && <GmailCode inboxId={inboxId} receiving={receiving} />}
+                  {step.field && destination && <FieldMock label={step.field.label} value={step.field.value} />}
+                  {step.code && destination && <GmailCode inboxId={inboxId} receiving={receiving} />}
                   {step.note && <p className="mt-2 text-xs leading-relaxed text-zinc-400">{step.note}</p>}
                 </div>
               </div>
@@ -380,7 +399,7 @@ export function useTurnOnLine(): string {
   const { team } = useApp();
   const owners = team.filter((m) => m.role === 'owner' && m.status !== 'suspended').map((m) => m.name);
   const ask = owners.length === 0 ? '' : owners.length === 1 ? owners[0] : `${owners.slice(0, -1).join(', ')} or ${owners[owners.length - 1]}`;
-  return `Email isn't turned on for the company yet. An Owner turns it on${ask ? `: ask ${ask}` : ''}.`;
+  return `Ask ${ask || 'an Owner'} to set up the relay domain in Settings, then Email, then Receiving. Then return here for your forwarding address.`;
 }
 
 /**
@@ -391,10 +410,10 @@ export function useTurnOnLine(): string {
 export function ReceivingNotReady({ canSetUp, next }: { canSetUp: boolean; next: string }) {
   const line = useTurnOnLine();
   return (
-    <EmptyState icon={<MailOpen />} title={canSetUp ? 'First, turn on email for your company' : "Email isn't turned on yet"}
+    <EmptyState icon={<MailOpen />} title={canSetUp ? 'Set up your relay domain first' : 'Your workspace needs a relay domain'}
       description={canSetUp
-        ? 'One time, about 2 minutes. Every inbox forwards to the address it gives you; then you carry on here.'
+        ? 'Choose where your workspace receives mail. Then come back here for this inbox’s forwarding address and instructions.'
         : line}
-      action={canSetUp ? <Button size="sm" href={receivingHref(next)}>Turn on email</Button> : undefined} />
+      action={canSetUp ? <Button size="sm" href={receivingHref(next)}>Set up relay domain</Button> : undefined} />
   );
 }

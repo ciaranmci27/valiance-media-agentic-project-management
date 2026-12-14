@@ -28,6 +28,7 @@ import { PanelHeader } from '@/components/ui/PanelHeader';
 import { TaskPanelShell } from '@/components/tasks/TaskPanelShell';
 import Link from 'next/link';
 import { isWaiting } from '@/components/settings/email/inbox-status';
+import { configuredRelay, forwardingAddress } from '@/lib/communications/email/relay';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useRead } from '@/lib/query-cache';
@@ -53,7 +54,7 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 function domainsOf(data: InboxSettingsList): string[] {
-  return [...new Set([data.relay_domain, ...data.inboxes.map((inbox) => inbox.routing_domain)].filter(Boolean))].sort();
+  return [...new Set([data.relay_domain, ...data.inboxes.map((inbox) => inbox.routing_domain)].map(configuredRelay).filter(Boolean))].sort();
 }
 
 export function EmailHandlerSection() {
@@ -77,6 +78,7 @@ export function EmailHandlerSection() {
   /** The list loaded at least once, so the relay domain and rows are real. */
   const [loaded, setLoaded] = useState(false);
   const [relay, setRelay] = useState('');
+  const [sortingAgents, setSortingAgents] = useState<InboxSettingsList['sorting_agents']>();
   const [inboxes, setInboxes] = useState<InboxSettings[]>([]);
   const [mx, setMx] = useState<Record<string, MxCheck>>({});
   /** Inboxes whose switch is saving: one change per inbox at a time, each on its own. */
@@ -131,6 +133,7 @@ export function EmailHandlerSection() {
     try {
       const data = await client.list();
       setRelay(data.relay_domain);
+      setSortingAgents(data.sorting_agents);
       setInboxes(data.inboxes);
       setLoadError(null);
       setLoaded(true);
@@ -212,7 +215,10 @@ export function EmailHandlerSection() {
   const openForm = (inbox: InboxSettings | null) => {
     // Its switch is saving: the form would start from the old state.
     if (inbox && togglingRef.current.has(inbox.id)) return;
-    setForm(inbox ? formFromInbox(inbox, team) : emptyInboxForm(team));
+    setForm(inbox ? {
+      ...formFromInbox(inbox, team),
+      routing_domain: configuredRelay(inbox.routing_domain),
+    } : emptyInboxForm(team));
     setErrors({});
     setEditing(inbox);
     setShowForm(true);
@@ -372,6 +378,7 @@ export function EmailHandlerSection() {
 
       {showForm && (
         <InboxForm
+          sortingAgents={sortingAgents}
           form={form}
           errors={errors}
           editing={editing}
@@ -424,6 +431,7 @@ export function EmailHandlerSection() {
           <ul className="border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
             {inboxes.map((inbox) => (
               <InboxCard
+                sortingAgents={sortingAgents}
                 key={inbox.id}
                 inbox={inbox}
                 team={team}
@@ -474,23 +482,25 @@ export function EmailHandlerSection() {
           {setupOpen && (
             <div id={setupId} className="mt-4">
               <p className="mb-4 rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-300 ring-1 ring-inset ring-white/[0.06]">
-                Relay domain <span className="font-mono text-white">{relay || 'not set'}</span>.{' '}
+                {configuredRelay(relay) ? `Relay domain: ${relay}. ` : 'Set up your relay domain first. '}
                 {show.receiving
-                  ? <Link href={EMAIL_PAGES.receiving} className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Change it in Receiving</Link>
-                  : <span className="text-zinc-400">An Owner changes it under Mail server.</span>}
+                  ? <Link href={EMAIL_PAGES.receiving} className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{configuredRelay(relay) ? 'Change it in Receiving' : 'Set up relay domain'}</Link>
+                  : <span className="text-zinc-400">An Owner sets it up in Settings, then Email, then Receiving.</span>}
               </p>
               {domains.length > 0 && <MxStatusBlock domains={domains} checks={mx} onRefresh={() => checkMx(domains)} />}
               {inboxes.length > 0 && (
                 <ul className="space-y-4">
                   {inboxes.map((inbox) => (
                     <li key={inbox.id} className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span className="text-xs text-zinc-400 flex-shrink-0">{inbox.name}&apos;s relay address</span>
-                        <code title={inbox.routing_address} className="min-w-0 truncate px-1.5 py-0.5 bg-white/[0.06] rounded text-xs font-mono text-zinc-300">
-                          {inbox.routing_address}
-                        </code>
-                        <CopyValueButton value={inbox.routing_address} label={`Copy ${inbox.routing_address}`} />
-                      </div>
+                      {forwardingAddress(inbox.routing_address) ? (
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="text-xs text-zinc-400 flex-shrink-0">{inbox.name}&apos;s relay address</span>
+                          <code title={inbox.routing_address} className="min-w-0 truncate px-1.5 py-0.5 bg-white/[0.06] rounded text-xs font-mono text-zinc-300">
+                            {inbox.routing_address}
+                          </code>
+                          <CopyValueButton value={inbox.routing_address} label={`Copy ${inbox.routing_address}`} />
+                        </div>
+                      ) : <p className="text-xs text-zinc-400">{inbox.name} · {isDemoMode ? 'Preview only' : 'After relay setup, edit and save this inbox to get its forwarding address.'}</p>}
                       <EmailConnectChecklist
                         routingAddress={inbox.routing_address}
                         publicAddress={inbox.address}
@@ -512,7 +522,7 @@ export function EmailHandlerSection() {
           header={<PanelHeader id="inbox-members-title" title={`Who reads ${membersOf.name}`} detail={membersOf.address} onClose={() => { setMembersOf(null); void load(true); }} />}>
           <div className="px-5 pb-5">
             <p className="mb-4 text-sm text-zinc-400">Everyone here reads its mail. Whoever sorts it also files it and acts on it. Managing inboxes alone does not let you read them.</p>
-            <InboxMembers inboxId={membersOf.id} />
+            <InboxMembers sortingAgents={sortingAgents} inboxId={membersOf.id} />
           </div>
         </TaskPanelShell>
       )}

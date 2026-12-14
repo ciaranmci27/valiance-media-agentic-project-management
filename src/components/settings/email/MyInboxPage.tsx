@@ -26,7 +26,7 @@ export function MyInboxPage() {
     client.myInboxes().then(
       ({ inboxes }) => {
         // Still waiting for its first email: the setup resumes at forwarding.
-        if (!cancelled) setState(inboxes.length && inboxes.some((inbox) => receivingState(inbox) !== 'waiting') ? 'connected' : 'setup');
+        if (!cancelled) setState(inboxes.length > 1 || inboxes.some((inbox) => receivingState(inbox) !== 'waiting') ? 'connected' : 'setup');
       },
       () => { if (!cancelled) setState('failed'); },
     );

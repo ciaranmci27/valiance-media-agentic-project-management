@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect, type ReactNode } from 'react';
-import { ChevronUp } from 'lucide-react';
+import { IconButton } from '@/components/ui/IconButton';
+import { ChevronUp, Plus } from 'lucide-react';
 import { Task } from '@/lib/types';
 import { TaskCard, type SubtaskMatch } from '@/components/tasks/TaskCard';
 import { useFillHeight } from '@/lib/use-fill-height';
@@ -49,12 +50,18 @@ export const BOARD_COLUMNS = [
 ] as const;
 
 interface BoardViewProps {
+  onAddTask?: (status: Task['status']) => void;
   tasks: Task[];
   onViewTask?: (task: Task) => void;
   onDeleteTask?: (id: string) => void;
   onStatusChange?: (taskId: string, newStatus: Task['status'], targetIndex?: number) => void;
   onReorder?: (taskId: string, newSortOrder: number) => void;
   /** Parents shown only because of matching subtasks, by parent id (a filtered board). */
+  revealMatches?: boolean;
+  editable?: (task: Task) => boolean;
+  foldDone?: boolean;
+  showTags?: boolean;
+  showSection?: boolean;
   subtaskMatches?: Map<string, SubtaskMatch>;
 }
 
@@ -140,7 +147,7 @@ function ColumnFooter({
           {showDropLabel ? dropLabel : label}
         </span>
         {!showDropLabel && (
-          <span className="text-xs text-zinc-400 bg-white/[0.06] px-1.5 py-0.5 rounded tabular-nums">
+          <span className="text-xs text-zinc-400 tabular-nums tabular-nums">
             {count}
             <span className="sr-only"> {count === 1 ? 'task' : 'tasks'}</span>
           </span>
@@ -168,7 +175,7 @@ function ColumnFooter({
   );
 }
 
-export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onReorder, subtaskMatches }: BoardViewProps) {
+export function BoardView({ tasks, onAddTask, editable, revealMatches, foldDone = true, showTags, showSection, onViewTask, onDeleteTask, onStatusChange, onReorder, subtaskMatches }: BoardViewProps) {
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
   const draggedTaskIdRef = useRef<string | null>(null);
@@ -180,7 +187,11 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
   const scrollAreasRef = useRef<Record<string, HTMLDivElement | null>>({});
   const dragPointerRef = useRef<{ x: number; y: number } | null>(null);
   const autoScrollRafRef = useRef<number | null>(null);
-  const [backlogOpen, setBacklogOpen] = useState(false);
+  const [savedBacklogOpen, setBacklogOpen] = useState(false);
+  const reveal = !!revealMatches && tasks.some(t => t.status === 'backlog');
+  const [closedMatches, setClosedMatches] = useState(false);
+  if (!reveal && closedMatches) setClosedMatches(false);
+  const backlogOpen = reveal ? !closedMatches : savedBacklogOpen;
   const [archiveOpen, setArchiveOpen] = useState(false);
   // Off for the first frame, so a footer left open does not slide open again
   // on every page load.
@@ -200,12 +211,16 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
   }, []);
 
   const toggleBacklog = useCallback((open?: boolean) => {
+    if (reveal) {
+      setClosedMatches(prev => open === undefined ? !prev : !open);
+      return;
+    }
     setBacklogOpen(prev => {
       const next = open ?? !prev;
       rememberOpen(BACKLOG_OPEN_KEY, next);
       return next;
     });
-  }, []);
+  }, [reveal]);
 
   const toggleArchive = useCallback(() => {
     setArchiveOpen(prev => {
@@ -317,8 +332,8 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
 
   // Done keeps only what was finished this week, and a parent a filter found
   // through a subtask still open, which would otherwise hide in Archive.
-  const inDone = useCallback((t: Task) => finishedAt(t) >= archiveBefore || !!subtaskMatches?.get(t.id)?.anyOpen,
-    [archiveBefore, subtaskMatches]);
+  const inDone = useCallback((t: Task) => !foldDone || !!revealMatches || finishedAt(t) >= archiveBefore || !!subtaskMatches?.get(t.id)?.anyOpen,
+    [archiveBefore, subtaskMatches, revealMatches, foldDone]);
 
   // The cards a column shows: for Done, only what inDone keeps there.
   const getColumnTasks = useCallback((columnId: string) => {
@@ -430,11 +445,12 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
 
   const handleDrop = (e: React.DragEvent, columnId: string) => {
     e.preventDefault();
-    const taskId = draggedTaskIdRef.current ?? e.dataTransfer.getData('text/plain');
+    const taskId = draggedTaskIdRef.current;
     const indicator = dropIndicatorRef.current;
     endDrag();
+    if (!taskId) return;
     const task = tasks.find(t => t.id === taskId);
-    if (!task) return;
+    if (!task || (editable && !editable(task))) return;
 
     if (task.status === columnId) {
       // Within-column reorder. No indicator means a no-op spot (the card's own).
@@ -470,8 +486,11 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
         <li
           key={task.id}
           data-task-id={task.id}
-          draggable
-          onDragStart={(e) => handleDragStart(e, task.id)}
+          draggable={editable?.(task) ?? true}
+          onDragStart={e => {
+            if (editable && !editable(task)) e.preventDefault();
+            else handleDragStart(e, task.id);
+          }}
           onDragEnd={endDrag}
           onDragOver={listId ? (e) => handleCardDragOver(e, listId, idx) : undefined}
           className={`relative transition-opacity duration-150 ${draggedTaskId === task.id ? 'opacity-40' : ''}`}
@@ -483,6 +502,8 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
             onView={onViewTask}
             onDelete={onDeleteTask}
             onMove={moveTask}
+            showTags={showTags}
+            showSection={showSection}
             subtaskMatch={subtaskMatches?.get(task.id)}
           />
         </li>
@@ -523,10 +544,12 @@ export function BoardView({ tasks, onViewTask, onDeleteTask, onStatusChange, onR
             {/* Column header */}
             <div className="flex items-center gap-2 mb-3 px-1 flex-shrink-0">
               <div className={`w-2.5 h-2.5 rounded-full ${column.color}`} aria-hidden="true" />
-              <h3 className="font-semibold text-zinc-100 text-lg">{column.title}</h3>
-              <span className="text-xs text-zinc-400 bg-white/[0.06] px-1.5 py-0.5 rounded" aria-hidden="true">
+              <h3 className="font-semibold text-zinc-100 text-sm">{column.title}</h3>
+              <span className="text-xs text-zinc-400 tabular-nums" aria-hidden="true">
                 {columnTasks.length}
               </span>
+              {onAddTask && <IconButton className="ml-auto" icon={<Plus />} label={`Add task to ${column.title}`}
+                onClick={() => onAddTask(column.id)} />}
             </div>
 
             {/* Scrollable card area. It runs to the column's bottom edge (or

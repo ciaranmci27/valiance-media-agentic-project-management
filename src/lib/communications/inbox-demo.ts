@@ -1,3 +1,4 @@
+import { clientUuid } from '@/lib/client-uuid';
 import { normalizeAddress, validateClientSenderAddress } from './email/addresses';
 import { mergeClientSenders, type ProjectContactAddress } from './mapping';
 import { isPublicEmailDomain, validateClientDomain } from './email/public-domains';
@@ -751,13 +752,13 @@ export const demoInbox = {
       const valid = validateClientDomain(request.remember_domain.domain);
       if (!valid.ok) throw new Error(valid.error);
       const added = request.remember_domain.project_ids.filter((projectId) => !demoDomains.some((d) => d.domain === valid.domain && d.project_id === projectId));
-      demoDomains = [...demoDomains, ...added.map((projectId) => ({ id: crypto.randomUUID(), domain: valid.domain, project_id: projectId, created_at: new Date().toISOString() }))];
+      demoDomains = [...demoDomains, ...added.map((projectId) => ({ id: clientUuid(), domain: valid.domain, project_id: projectId, created_at: new Date().toISOString() }))];
       rememberedDomain = { domain: valid.domain, added_project_ids: added };
     }
     return {
       project: detail.project,
       remembered_sender: request.remember_sender
-        ? { contact_id: crypto.randomUUID(), created_contact: true, linked_project_ids: request.remember_sender.project_ids }
+        ? { contact_id: clientUuid(), created_contact: true, linked_project_ids: request.remember_sender.project_ids }
         : null,
       remembered_domain: rememberedDomain,
     };
@@ -927,7 +928,7 @@ export const demoInbox = {
     const valid = validateClientDomain(input);
     if (!valid.ok) throw new Error(valid.error);
     if (demoDomains.some((d) => d.project_id === projectId && d.domain === valid.domain)) throw new Error(`${valid.domain} is already on this project.`);
-    const row = { id: crypto.randomUUID(), domain: valid.domain, project_id: projectId, created_at: new Date().toISOString() };
+    const row = { id: clientUuid(), domain: valid.domain, project_id: projectId, created_at: new Date().toISOString() };
     demoDomains = [...demoDomains, row];
     return row;
   },
@@ -957,7 +958,7 @@ export const demoInbox = {
     if (DEMO_CONTACT_ADDRESSES.some((row) => row.project_id === projectId && row.address === valid.address)) {
       throw new Error(`${valid.address} belongs to a contact on this project, so it already routes here.`);
     }
-    const row = { id: crypto.randomUUID(), address: valid.address, project_id: projectId, created_at: new Date().toISOString() };
+    const row = { id: clientUuid(), address: valid.address, project_id: projectId, created_at: new Date().toISOString() };
     demoSenders = [...demoSenders, row];
     return { address: row.address, source: 'manual', id: row.id, contact_id: null, contact_name: null, created_at: row.created_at };
   },
@@ -980,7 +981,7 @@ export const demoInbox = {
     await pause();
     const now = new Date().toISOString();
     const row = demoAddressRow({
-      id: crypto.randomUUID(), project_id: projectId, inbox_id: input.inbox_id, routing_local_part: '', routing_domain: relay,
+      id: clientUuid(), project_id: projectId, inbox_id: input.inbox_id, routing_local_part: '', routing_domain: relay,
       routing_address: '', public_address: null, owner_member_id: null, enabled: true, last_received_at: null, created_at: now, updated_at: now,
     }, input);
     demoAddresses = [...demoAddresses, row];
@@ -1153,7 +1154,7 @@ export const demoInboxSettings = {
     await pause();
     if (settings.some((s) => s.address === input.address.toLowerCase())) throw new Error('An inbox already uses that address.');
     const blank: InboxSettings = {
-      ...settings[0], id: crypto.randomUUID(), routing_local_part: '', routing_domain: '', verified_at: null,
+      ...settings[0], id: clientUuid(), routing_local_part: '', routing_domain: '', verified_at: null,
       verification_code: `VM-${Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, 'Q').padEnd(4, 'Q')}`,
       last_received_at: null, last_error: null, last_error_at: null, message_count: 0, created_at: new Date().toISOString(),
     };
@@ -1215,7 +1216,7 @@ export const demoInboxSettings = {
     await pause();
     const local = input.address.split('@')[0].replace(/[^a-z0-9._-]/g, '') || 'inbox';
     const created: InboxSettings = {
-      ...settings[0], id: crypto.randomUUID(), name: 'You', address: input.address.toLowerCase(), routing_local_part: local, routing_domain: relay,
+      ...settings[0], id: clientUuid(), name: 'You', address: input.address.toLowerCase(), routing_local_part: local, routing_domain: relay,
       routing_address: `${local}@${relay}`, handler_member_id: input.handler_member_id, enabled: input.enabled, aliases: [], verified_at: null,
       verification_code: 'VM-DEMO', last_received_at: null, last_error: null, last_error_at: null, message_count: 0, project_address_count: 0,
       access_member_ids: [...new Set([...input.access_member_ids, ...(input.handler_member_id ? [input.handler_member_id] : [])])],
@@ -1273,14 +1274,14 @@ export const demoInboxSettings = {
     if (input.project_id) {
       const now = new Date().toISOString();
       const row = demoAddressRow({
-        id: crypto.randomUUID(), project_id: input.project_id, inbox_id: inbox.id, routing_local_part: '', routing_domain: relay,
+        id: clientUuid(), project_id: input.project_id, inbox_id: inbox.id, routing_local_part: '', routing_domain: relay,
         routing_address: '', public_address: null, owner_member_id: input.owner_member_id, enabled: true, last_received_at: null, created_at: now, updated_at: now,
       }, { public_address: address });
       demoAddresses = [...demoAddresses, row];
       return structuredClone(fromProjectRow(row));
     }
     const row: YourAddress = {
-      id: crypto.randomUUID(), address, project_id: null, owner_member_id: input.owner_member_id, routing_address: null,
+      id: clientUuid(), address, project_id: null, owner_member_id: input.owner_member_id, routing_address: null,
       inbox_id: inbox.id, enabled: true, last_received_at: null,
     };
     demoForwarders = [...demoForwarders, row];
@@ -1342,7 +1343,7 @@ export const demoInboxSettings = {
     if (!validateClientDomain(domain).ok) throw new Error('A public email domain (like gmail.com) cannot be yours.');
     if (demoDomains.some((row) => row.domain === domain)) throw new Error(`${domain} is a client's domain on a project.`);
     if (demoOwnDomains.some((row) => row.domain === domain)) throw new Error(`${domain} is already one of your domains.`);
-    const row: OwnDomain = { id: crypto.randomUUID(), domain, created_at: new Date().toISOString() };
+    const row: OwnDomain = { id: clientUuid(), domain, created_at: new Date().toISOString() };
     demoOwnDomains = [...demoOwnDomains, row].sort((a, b) => a.domain.localeCompare(b.domain));
     return structuredClone(row);
   },

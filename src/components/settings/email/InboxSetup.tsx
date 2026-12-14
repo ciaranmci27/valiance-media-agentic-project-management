@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { HOSTNAME_PATTERN } from '@/components/settings/email/InboxForm';
+import { EXAMPLE_RELAY_ERROR, isExampleDomain } from '@/lib/communications/email/relay';
 import type { MxStatus } from '@/lib/communications/inbox-types';
 
 /**
@@ -42,6 +43,7 @@ export function RelayDomainRow({
 
   const save = async () => {
     const domain = draft.trim().toLowerCase();
+    if (isExampleDomain(domain)) { setError(EXAMPLE_RELAY_ERROR); return; }
     if (!HOSTNAME_PATTERN.test(domain)) {
       setError('Enter a domain such as relay.yourdomain.com');
       return;

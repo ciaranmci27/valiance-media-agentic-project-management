@@ -1,9 +1,10 @@
+import { sectionMappings } from '@/lib/import/asana/section-mappings';
 import { z } from 'zod';
 import { routeTool, type PmTool } from '../core';
 import { id } from './shared';
 
 const asanaId = (what: string) => z.string().trim().regex(/^\d{1,40}$/, `${what} is an Asana id (digits)`);
-const NEVER = 'One way, and the app always wins: it adds what is missing and updates tasks (title, description, status, due date, assignee, section), comments (author once matched, text) and sections made from Asana sections (name, order, status) already here, each field only while it still holds what the import wrote, never one changed here. Asana sections become sections unless their name is a status or priority; people match by the pick made for them, else by email. Nothing is removed, and anything imported and then deleted here stays deleted.';
+const NEVER = 'One way, and the app always wins: it adds what is missing and updates tasks (title, description, status, due date, assignee, section), comments (author once matched, text) and sections made from Asana sections (name, order, status) already here, each field only while it still holds what the import wrote, never one changed here. New projects keep all named sections. Repeats keep the original section policy and previous status choices. A legacy Done heading can keep an old completion. Only explicit Asana completion marks a task done. Optional section_mappings from list_asana_import_people also apply an open status or a new task priority for this run. People match by the pick made for them, else by email. Nothing is removed, and anything imported and then deleted here stays deleted.';
 
 /**
  * Import from Asana (Settings > Data): the same routes and permission
@@ -38,7 +39,7 @@ export const IMPORT_TOOLS: PmTool[] = [
     name: 'list_asana_import_people',
     lead: 'See who is who for the Asana projects about to be imported.',
     progressLabel: 'Listing asana import people',
-    detail: 'workspace_id and project_ids as for start_asana_import. Answers people [{ id, name, email, tasks, projects, last_import_items, email_match, pick: { member: { id, name } | null (Nobody), set_at } | null }]: everyone with work in those projects whom no teammate\'s email matches, then everyone picked before; matched (how many matched by email), complete (false: Asana\'s time ran out, counts are at least these) and members (who can be picked). Reads Asana only; changes nothing.',
+    detail: 'workspace_id and project_ids as for start_asana_import. Answers people [{ id, name, email, tasks, projects, last_import_items, email_match, pick: { member: { id, name } | null (Nobody), set_at } | null }]: everyone with work in those projects whom no teammate\'s email matches, then everyone picked before; matched (how many matched by email), complete (false: Asana\'s time ran out, counts are at least these) and members (who can be picked). Also previews sections with conflicts and suggestions, and details stored in descriptions. Changes nothing.',
     input: z.object({ workspace_id: asanaId('workspace_id'), project_ids: z.array(asanaId('project_id')).min(1).max(500) }).strict(),
     permission: 'data.import',
     method: 'GET',
@@ -74,7 +75,7 @@ export const IMPORT_TOOLS: PmTool[] = [
     lead: 'Import chosen Asana projects into the app.',
     progressLabel: 'Starting an asana import',
     detail: `project_ids from preview_asana_import, in workspace_id. Runs in the background: follow it with get_asana_import_job. ${NEVER} restore_deleted true (default false) imports again, in the chosen projects only, what was imported before and deleted here since; what was deleted stays in Trash. One import at a time (409 import_open).`,
-    input: z.object({ workspace_id: asanaId('workspace_id'), project_ids: z.array(asanaId('project_id')).min(1).max(500), restore_deleted: z.boolean().optional() }).strict(),
+    input: z.object({ workspace_id: asanaId('workspace_id'), project_ids: z.array(asanaId('project_id')).min(1).max(500), section_mappings: sectionMappings.optional(), restore_deleted: z.boolean().optional() }).strict(),
     permission: 'data.import',
     method: 'POST',
     path: '/api/v1/imports/asana/jobs',

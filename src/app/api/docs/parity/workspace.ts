@@ -83,6 +83,45 @@ export const WORKSPACE_ENDPOINTS: EndpointDoc[] = [
     ],
   },
   {
+    method: 'GET', path: '/api/v1/projects/:id/schedule', group: 'Tasks', scopes: ['tasks.read'],
+    description: 'Read a task’s date changes and delays in this project, newest first. Each event includes recorded_at, kind (dates, delay or resolved), note, previous_start, previous_due, start_date and due_date. MCP tool get_task_schedule_history takes project_id and task_id.',
+    queryParams: [
+      { name: 'task_id', type: 'uuid', description: 'Required. A live task in this project.' },
+      { name: 'page', type: 'integer', description: 'Page number from 1.' },
+      { name: 'limit', type: 'integer', description: 'Rows per page, 1 to 100. Defaults to 25.' },
+    ],
+  },
+  {
+    method: 'POST', path: '/api/v1/projects/:id/schedule', group: 'Tasks', scopes: ['tasks.manage_all'],
+    description: 'Preview returns policy, moves, conflicts, allowed and version without changing dates. Warn only moves the edited task. Consume uses spare time. Preserve keeps planned gaps. Both block on conflicts. Apply repeats the exact preview inputs and version and returns batch. The original caller can undo that batch until the next edit. A 409 means the schedule changed. Preview again. MCP tool plan_project_schedule takes project_id and this body in plan.',
+    body: [
+      { name: 'action', type: 'preview | apply | undo', required: true, description: 'Preview before applying. Undo takes only action and batch.' },
+      { name: 'change', type: 'object', required: false, description: 'Preview and apply require id (task UUID), start_date and due_date. Each date is YYYY-MM-DD or null.' },
+      { name: 'original', type: 'object', required: false, description: 'Preview and apply require the current start_date and due_date, each YYYY-MM-DD or null.' },
+      { name: 'reason', type: 'string', required: false, description: 'Required for preview and apply. Up to 1000 characters, recorded with changed tasks.' },
+      { name: 'version', type: 'string', required: false, description: 'Apply only. Use the version returned by the preview.' },
+      { name: 'batch', type: 'uuid', required: false, description: 'Undo only. Use the batch returned by apply.' },
+    ],
+  },
+  {
+    method: 'GET', path: '/api/v1/project-experience', group: 'Workspace', scopes: ['projects.read'],
+    description: 'Read the applicable workspace policy, shared project views and your personal views. Each scope has its own revision, initially zero. An Owner may omit projectId to read workspace history and the IDs of visible projects with overrides. A pending migration returns ready false. MCP tool get_project_experience.',
+    queryParams: [{ name: 'projectId', type: 'uuid', description: 'A project you can open. Required except for workspace settings.' }],
+  },
+  {
+    method: 'PUT', path: '/api/v1/project-experience', group: 'Workspace',
+    scopes: ['projects.read or a broader project grant for personal, projects.manage for project, settings.manage for workspace'],
+    description: 'Replace one document. Read it first to preserve other saved views. A stale revision returns 409. Workspace changes require an Owner and cannot be made by an agent. MCP tool set_project_experience takes this body in change.',
+    body: [
+      { name: 'scope', type: 'workspace | project | personal', required: true, description: 'Which settings to replace.' },
+      { name: 'revision', type: 'integer', required: true, description: 'Current revision of that scope.' },
+      { name: 'projectId', type: 'uuid', required: false, description: 'Required for project and personal settings.' },
+      { name: 'settings', type: 'object', required: false, description: 'For project or personal, optional start overrides and up to 30 views with id, name, start (layout, scope, group) and filters (status, priority, assigneeIds, tags and optional initiativeIds and unread). Use {} to reset.' },
+      { name: 'defaults', type: 'object', required: false, description: 'Workspace only. Set landing (overview or tasks), layout (board, list, calendar or timeline), group (section or status), scope (mine or everyone), and booleans foldDone, priority, updated, showTags, showSection, assignMe and pins. Start overrides may set any subset except pins.' },
+      { name: 'apply', type: 'all | new', required: false, description: 'Workspace only. Apply to all projects or only those created after this change.' },
+    ],
+  },
+  {
     method: 'GET', path: '/api/v1/workspace/projects-mode', group: 'Workspace', scopes: ['projects.read'],
     description: 'Settings > Workspace > Projects: whether the workspace uses its home project. The home project (is_home: true on project reads) holds work that belongs to no client project: internal tasks, follow-ups, reminders. It is internal (no client, portal or invoices; time on it is always internal), cannot go to Trash, be archived or completed, and triage files work with no fitting project on it (shared inboxes only). Every active person but a guest can open it, and so can agents that handle a shared inbox (as project members the app keeps in step); anyone else is added as on any project. Answers { ready (false before the migration), mode (projects_and_home, the default; projects_only; or home_only, where the app shows the home project alone), home_in_use, home_project: { id, name } or null }. Any key that reads projects. MCP: get_projects_mode.',
   },

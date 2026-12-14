@@ -13,6 +13,7 @@ import {
   type CreateProjectSectionInput, type ProjectSectionView, type UpdateProjectSectionInput,
 } from '@/lib/project-sections';
 import { Button } from '@/components/ui/Button';
+import { NumberInput } from '@/components/ui/inputs/NumberInput';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import { Select, type SelectOption } from '@/components/ui/inputs/Select';
@@ -34,6 +35,7 @@ interface Fields {
   health: ProjectSectionHealth | '';
   startDate: string;
   targetDate: string;
+  order: number | '';
 }
 
 const fieldsOf = (section: ProjectSectionView | null): Fields => ({
@@ -44,11 +46,13 @@ const fieldsOf = (section: ProjectSectionView | null): Fields => ({
   health: section?.health ?? '',
   startDate: section?.start_date ?? '',
   targetDate: section?.target_date ?? '',
+  order: section?.sort_order ?? '',
 });
 
 function payloadOf(fields: Fields): CreateProjectSectionInput {
   return {
     name: fields.name.trim(),
+    ...(fields.order === '' ? {} : { sort_order: fields.order }),
     description: fields.description.trim(),
     owner_member_id: fields.owner.startsWith('m:') ? fields.owner.slice(2) : null,
     owner_group_id: fields.owner.startsWith('g:') ? fields.owner.slice(2) : null,
@@ -102,7 +106,7 @@ export function ProjectSectionPanel({ projectId, section = null, onClose, onSave
   const { requestClose, dialog: discardDialog } = useDiscardGuard(dirty, onClose, `Your edits to this ${PROJECT_SECTION_LABEL.lower} are not saved. Discarding them cannot be undone.`);
 
   const parsed = createProjectSectionSchema.safeParse(payloadOf(fields));
-  const errors: Partial<Record<'name' | 'target_date' | 'owner_group_id', string>> = {};
+  const errors: Partial<Record<'name' | 'target_date' | 'sort_order' | 'owner_group_id', string>> = {};
   if (showErrors && !parsed.success) {
     for (const issue of parsed.error.issues) {
       const key = issue.path[0] as keyof typeof errors;
@@ -193,6 +197,11 @@ export function ProjectSectionPanel({ projectId, section = null, onClose, onSave
             error={errors.name}
             autoFocus={!editing}
           />
+          {editing && (
+            <NumberInput label="Section order" description="Lower numbers appear first. Ties show the oldest section first."
+              value={fields.order} onChange={order => set({ order })} disabled={saving}
+              min={0} max={1000000} precision={0} error={errors.sort_order} />
+          )}
           <Textarea
             label="Description"
             value={fields.description}

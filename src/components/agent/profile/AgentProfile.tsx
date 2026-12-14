@@ -1,6 +1,6 @@
 'use client';
 
-import { NO_AI_SERVER_LABEL, companyAgentHowTo, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
+import { aiHomeHref, NO_AI_SERVER_LABEL, companyAgentHowTo, orgPresence, runsOnItsOwn } from '@/lib/ai-home';
 import { HowToUseMe } from '@/components/ai/HowToUseMe';
 import { useCompanyServerConnected } from '@/lib/use-ai-hub';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -326,7 +326,13 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const currentRun = live?.currentRun ?? data?.current_run ?? null;
   const openRun = openRunId && currentRun?.id === openRunId ? { ...currentRun, agent_name: name } : null;
   const presence = suspended ? presenceOf(null, true) : held ? presenceOf(null, false, true) : live?.presence ?? null;
-  const sentence = retiredAt ? 'Retired: cannot act' : suspended ? 'Suspended: cannot act' : held ? 'Paused: reads and reports only' : live?.sentence ?? 'Status unknown';
+  const missingServer = data && live && !data.agent.delegate_of && presence && orgPresence(presence, 0, {
+    agentServerConnected: companyServer,
+    runsOnItsOwn: runsOnItsOwn({ lastSeenAt: live.lastSeenAt, hasHealth: live.hasHealth, ownKeyUsed: (data.keys ?? []).some((k) => !!k.last_used_at), external: data.template_key === 'external-agent' }),
+  }).label === NO_AI_SERVER_LABEL;
+  const sentence = retiredAt ? 'Retired: cannot act' : suspended ? 'Suspended: cannot act' : held ? 'Paused: reads and reports only' : missingServer
+    ? 'Work waits until an owner connects the AI server.'
+    : live?.sentence ?? 'Status unknown';
   const openLimits = () => {
     setTab('rules');
     window.setTimeout(() => document.getElementById('rp-limits')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
@@ -378,10 +384,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {presence && (
                   <PresencePill presence={presence}>
-                    {retiredAt ? 'Retired' : data && live && !data.agent.delegate_of && orgPresence(presence, 0, {
-                      agentServerConnected: companyServer,
-                      runsOnItsOwn: runsOnItsOwn({ lastSeenAt: live.lastSeenAt, hasHealth: live.hasHealth, ownKeyUsed: (data.keys ?? []).some((k) => !!k.last_used_at), external: data.template_key === 'external-agent' }),
-                    }).label === NO_AI_SERVER_LABEL ? NO_AI_SERVER_LABEL : undefined}
+                    {retiredAt ? 'Retired' : missingServer ? NO_AI_SERVER_LABEL : undefined}
                   </PresencePill>
                 )}
                 {levelPill && <Pill tone={levelPill.tone}>{levelPill.label}</Pill>}
@@ -396,13 +399,27 @@ export function AgentProfile({ agentId }: { agentId: string }) {
               ) : null}
               {person && (
                 <p className="mt-1 text-xs text-zinc-400">
-                  Works for <span className="font-medium text-zinc-200">{person.name || 'one person'}</span>. Their keys are made in their AI, under Your assistant.
+                  Works for <span className="font-medium text-zinc-200">{person.name || 'one person'}</span>. {person.id === teamMemberId ? (
+                    <Link href={aiHomeHref('assistant', {}, 'sort-inbox')} className="font-medium text-brand-300 hover:text-brand-200">Manage inbox sorting</Link>
+                  ) : 'They control inbox sorting and keys under Your assistant in AI.'}
                 </p>
               )}
               <p className="mt-3 text-sm text-zinc-200">
                 {sentence}
                 {workers && <span className="text-zinc-400"> · {workers}</span>}
               </p>
+              {missingServer && isWorkspaceOwner && !isDemoMode && (
+                <Button size="sm" variant="secondary" className="mt-2" href={aiHomeHref('setup', {}, 'ai-server')}>Connect AI server</Button>
+              )}
+              {presence === 'offline' && data && !data.agent.delegate_of && (
+                <p className="mt-2 text-sm text-zinc-300">
+                  {canManage ? (
+                    <>Check where this agent runs and whether its key is active.{' '}
+                      <Button size="sm" variant="secondary" onClick={() => setTab('access')}>Review access</Button>
+                    </>
+                  ) : 'Ask its manager to check the connection.'}
+                </p>
+              )}
               {live?.statusNote && !held && !suspended && <p className="mt-1 text-sm text-zinc-400"><span className="sr-only">Status note: </span>{live.statusNote}</p>}
               {holds.length > 0 && (
                 <HoldsList

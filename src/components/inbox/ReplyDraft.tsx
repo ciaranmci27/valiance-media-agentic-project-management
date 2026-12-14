@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AlignLeft, Check, ChevronDown, ChevronUp, Copy, Loader2, PenLine, RefreshCw } from 'lucide-react';
+import { AlignLeft, Check, ChevronDown, ChevronUp, Copy, PenLine, RefreshCw } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
@@ -16,8 +16,8 @@ export type DraftPurpose = 'reply' | 'follow_up';
 
 /** What the agent did, in its card's one line under its name. */
 export const DRAFT_STATUS: Record<DraftPurpose, Record<InboxReplyDraft['status'], string>> = {
-  reply: { requested: 'Writing a reply', ready: 'Drafted a reply', failed: 'Could not write a reply' },
-  follow_up: { requested: 'Writing a follow-up email', ready: 'Drafted a follow-up email', failed: 'Could not write a follow-up email' },
+  reply: { requested: 'Reply draft requested', ready: 'Drafted a reply', failed: 'Could not write a reply' },
+  follow_up: { requested: 'Follow-up requested', ready: 'Drafted a follow-up email', failed: 'Could not write a follow-up email' },
 };
 
 /** Ask the agent for a reply draft (or a meeting's follow-up email), optionally saying what it should say. */
@@ -186,7 +186,7 @@ export function ReplyDraftCard({ draft, agentName, viewerId = null, triage = nul
           </figure>
         )}
         {draft.status === 'requested' && (
-          <p className="text-xs text-zinc-400">It shows here in a minute or two.</p>
+          <p className="text-xs text-zinc-400">The draft will appear here if the request succeeds. Nothing has been sent.</p>
         )}
         {draft.status === 'ready' && draft.body && (
           <div className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white/[0.03] px-3.5 py-3 text-sm leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">{draft.body}</div>
@@ -256,8 +256,7 @@ export function ReplyDraftCard({ draft, agentName, viewerId = null, triage = nul
         )}
         {draft.status === 'requested' && (
           <p className="flex items-center gap-2 text-sm text-zinc-300" role="status">
-            <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            {who} is writing it. It shows here in a minute or two.
+            Waiting for a draft from {who}. Nothing has been sent.
           </p>
         )}
         {draft.status === 'ready' && draft.body && (

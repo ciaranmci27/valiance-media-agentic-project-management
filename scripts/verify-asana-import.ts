@@ -58,6 +58,7 @@ async function main() {
   const stub: Stub = await startAsanaStub(sampleData());
   process.env.ASANA_API_URL = stub.url;
   try {
+    const currentApply = (await h.q<{ sql: string }>("SELECT pg_get_functiondef('pm.import_apply(uuid,text,jsonb,uuid)'::regprocedure) AS sql"))[0].sql;
     // Both migrations again, in order (the later one replaces pm.import_apply).
     await h.db.exec(MIGRATION_SQL);
     await h.db.exec(UPDATES_SQL);
@@ -65,6 +66,9 @@ async function main() {
     await h.db.exec(FINISH_SQL);
     await h.db.exec(FINISH_SQL);
     check('the migrations run twice', true);
+    // Restore the current implementation after replaying the historical migrations.
+    await h.db.exec(currentApply);
+    Object.assign(stub.data.tasks['2001'][2], { resource_subtype: 'milestone' });
     await scenario(h, stub);
     await finishScenario(h);
   } catch (error) {
@@ -179,8 +183,8 @@ async function scenario(h: Harness, stub: Stub) {
   const siteMembers = (await q<{ member_id: string }>('SELECT member_id FROM pm.project_members WHERE project_id = $1', [site?.id])).map((r) => r.member_id);
   check('projects: members are the starter and the matched assignee', siteMembers.includes(members.owner) && siteMembers.includes(members.member) && siteMembers.length === 2, siteMembers);
 
-  type TaskRow = { id: string; title: string; status: string; priority: string; due_date: string | null; tags: string[]; completed_at: string | null; parent_task_id: string | null; description: string; created_via: string; created_note: string | null };
-  const tasks = async () => q<TaskRow>("SELECT t.id, t.title, t.status, t.priority, t.due_date, t.tags, t.completed_at, t.parent_task_id, t.description, t.created_via, t.created_note FROM pm.tasks t JOIN pm.import_sources s ON s.entity_id = t.id AND s.entity_type = 'task'");
+  type TaskRow = { start_date: string | null; milestone: boolean; id: string; title: string; status: string; priority: string; due_date: string | null; tags: string[]; completed_at: string | null; parent_task_id: string | null; description: string; created_via: string; created_note: string | null };
+  const tasks = async () => q<TaskRow>("SELECT t.id, t.start_date::text, t.milestone, t.title, t.status, t.priority, t.due_date, t.tags, t.completed_at, t.parent_task_id, t.description, t.created_via, t.created_note FROM pm.tasks t JOIN pm.import_sources s ON s.entity_id = t.id AND s.entity_type = 'task'");
   const byTitle = (rows: TaskRow[], title: string) => rows.find((t) => t.title === title);
   let rows = await tasks();
   const design = byTitle(rows, 'Design the homepage');
@@ -188,8 +192,9 @@ async function scenario(h: Harness, stub: Stub) {
   const checklist = byTitle(rows, 'Launch checklist');
   const forms = byTitle(rows, 'Check the forms');
   const contact = byTitle(rows, 'Test the contact form');
+  check('tasks: structured starts and milestones are available to schedules', design?.start_date === '2026-04-01' && checklist?.milestone === true);
   check('tasks: all six made, each once', rows.length === 6, rows.map((r) => r.title));
-  check('tasks: a section naming where work stands sets the status (and is no tag); Priority sets the priority; due date kept', design?.status === 'in_progress' && design.priority === 'high'
+  check('tasks: a heading alone leaves work open; Priority sets the priority; due date kept', design?.status === 'todo' && design.priority === 'high'
     && design.due_date === '2026-04-15' && JSON.stringify(design.tags) === JSON.stringify(['Design']), design);
   check('tasks: the Asana link, start date and other custom fields are lines under the notes', design?.description
     === 'Design the homepage notes\n\nFrom Asana: [Open in Asana](https://app.asana.com/0/0/3001)\nStart date: 2026-04-01\nEffort: 3', design?.description);
@@ -249,21 +254,29 @@ async function scenario(h: Harness, stub: Stub) {
   const untouched = byTitle(rows, 'Launch checklist')!;
   const editedHere = byTitle(rows, 'Check the forms')!;
   const trashed = byTitle(rows, 'Test the contact form')!;
+  await q("UPDATE pm.tasks SET start_date = '2026-04-12', milestone = true WHERE id = $1", [design?.id]);
+  Object.assign(stub.data.tasks['2001'][0], { due_on: '2026-04-10' });
+  await q("UPDATE pm.tasks SET start_date = '2026-03-05', milestone = true WHERE id = $1", [copy?.id]);
   await q("UPDATE pm.tasks SET title = 'Forms (ours)' WHERE id = $1", [editedHere.id]);
   await q('UPDATE pm.tasks SET deleted_at = now() WHERE id = $1', [trashed.id]);
-  Object.assign(stub.data.tasks['2001'][2], { name: 'Launch checklist (final)', completed: true, completed_at: '2026-04-02T09:00:00.000Z', due_on: '2026-04-30' });
+  Object.assign(stub.data.tasks['2001'][2], { name: 'Launch checklist (final)', start_on: '2026-04-25', resource_subtype: 'default_task', completed: true, completed_at: '2026-04-02T09:00:00.000Z', due_on: '2026-04-30' });
   Object.assign(stub.data.subtasks['3003'][0], { name: 'Check every form', due_on: '2026-04-20' });
   Object.assign(stub.data.subtasks['3201'][0], { name: 'Test the contact form again' });
   const updating = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: ['2001'] });
   await drain(db, service, updating.id);
   const updatingView = await service.importResults(db, updating.id);
-  const one = async (id: string) => (await q<TaskRow & { deleted_at: string | null }>('SELECT title, status, due_date, completed_at, deleted_at FROM pm.tasks WHERE id = $1', [id]))[0];
+  const one = async (id: string) => (await q<TaskRow & { deleted_at: string | null }>('SELECT title, start_date::text, milestone, status, due_date, completed_at, deleted_at FROM pm.tasks WHERE id = $1', [id]))[0];
   check('update: tasks imported before this release can be marked as such (snapshot column)', legacy.length === 2, legacy);
   check('update (1): a task whose Asana assignee now matches a member by email is assigned to them', JSON.stringify(await assignees(copy?.id)) === JSON.stringify([zed]),
     await assignees(copy?.id));
   const reauthored = (await q<{ user_id: string; text: string }>('SELECT user_id, text FROM pm.task_comments WHERE id = $1', [zedComment]))[0];
   check('update (2): a "From Asana: <name>" comment moves to the member who now matches, without the prefix', reauthored?.user_id === zed && reauthored.text === 'Can we try blue?', reauthored);
   const final = await one(untouched.id);
+  check('update: untouched starts and milestones follow Asana', final.start_date === '2026-04-25' && !final.milestone, final);
+  const planned = await one(design!.id);
+  const oldPlan = await one(copy!.id);
+  check('update: manual edits win even when the new deadline conflicts', planned.start_date === '2026-04-12' && planned.milestone && planned.due_date === '2026-04-15', planned);
+  check('update: legacy tasks keep their local plans', oldPlan.start_date === '2026-03-05' && oldPlan.milestone, oldPlan);
   check('update (3): a task nobody edited here takes Asana\'s title, status (with when) and due date', final?.title === 'Launch checklist (final)' && final.status === 'done'
     && final.due_date === '2026-04-30' && !!final.completed_at && new Date(final.completed_at).toISOString() === '2026-04-02T09:00:00.000Z', final);
   const forms2 = await one(editedHere.id);
@@ -577,11 +590,12 @@ async function finishScenario(h: Harness) {
   const priorityOf = (fields: [string, string][]) => rows.taskPriority({ gid: '1', custom_fields: fields.map(([name, display_value], i) => ({ gid: `f${i}`, name, display_value })) });
   check('priority: Priority, Priority level or Criticality (the first with a priority value; P0 to P4; the highest of several)', priorityOf([['Priority level', 'P1']]) === 'high'
     && priorityOf([['Priority', 'Blocker'], ['Criticality', 'Low, Critical']]) === 'urgent' && priorityOf([['Priority', 'P3']]) === 'low' && priorityOf([['Effort', 'High']]) === 'medium'
-    && rows.taskPriority({ gid: '1' }, 'Low priority') === 'low' && rows.taskPriority({ gid: '1', custom_fields: [{ gid: 'f', name: 'Priority', display_value: 'Urgent' }] }, 'Low priority') === 'urgent');
+    && rows.taskPriority({ gid: '1' }, 'Low priority', true) === 'low' && rows.taskPriority({ gid: '1', custom_fields: [{ gid: 'f', name: 'Priority', display_value: 'Urgent' }] }, 'Low priority') === 'urgent');
   const status = (completed: boolean, section: string) => rows.taskStatus({ gid: '1', completed }, section);
-  check('status: completed is done; a done section is done even when Asana has not completed it; a status word sets it; else to do', status(true, 'Backlog') === 'done'
-    && status(false, 'Shipped') === 'done' && status(false, 'Testing') === 'in_review' && status(false, 'Phase 1') === 'todo');
-
+  check('status: only explicit completion closes a task', status(true, 'Backlog') === 'done'
+    && status(false, 'Shipped') === 'todo' && status(false, 'Testing') === 'todo' && status(false, 'Phase 1') === 'todo');
+  check('status: even explicit mapping never finishes open work', rows.taskStatus({ gid: '1', completed: false }, 'Done', true) === 'todo');
+  check('priority: default is independent of the section', rows.taskPriority({ gid: '1' }, 'Low priority') === 'medium');
   // ── Rich text, on its own ──────────────────────────────────────────────
   const people = new Map([
     ['9001', { id: '9001', name: 'Max Member', email: null, member_id: 'm1', member_name: 'Max (here)' }],
@@ -714,7 +728,9 @@ async function finishScenario(h: Harness) {
     const sharedRow = () => base('7121', 'Shared later', { memberships: [at(P2, 'Platform', S.build), at(P1, 'Roadmap', S.phase2)] });
     data.tasks[P1].push(sharedRow());
     data.tasks[P2].push(sharedRow());
-    const runB = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1, P2] });
+    const runB = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1, P2],
+      section_mappings: [S.review, S.high, S.done, { ...S.enProgreso, name: 'Stale name' }].map(s => ({ project_id: P1, section_id: s.gid, name: s.name })),
+    });
     await drain(db, service, runB.id);
     const viewA = await service.importResults(db, runA.id);
     const viewB = await service.importResults(db, runB.id);
@@ -727,8 +743,8 @@ async function finishScenario(h: Harness) {
     const inis = async (project: string) => q<Ini>('SELECT id, name, status, sort_order, owner_member_id, start_date, health, deleted_at FROM pm.initiatives WHERE project_id = $1 ORDER BY sort_order, created_at', [project]);
     const iniOf = async (sectionGid: string) => (await q<{ entity_id: string }>("SELECT entity_id FROM pm.import_sources WHERE external_id = $1 AND entity_type = 'initiative'", [sectionGid]))[0]?.entity_id ?? null;
     const roadmapInis = await inis(roadmap);
-    check('initiatives: every other section is one, in Asana\'s order (same names kept apart); status words, priority, unnamed and due sections make none',
-      JSON.stringify(roadmapInis.map((i) => [i.name, i.sort_order])) === JSON.stringify([['Phase 2', 0], ['Phase 1', 1], ['Phase 1', 2], ['Empty phase', 3]])
+    check('initiatives: every named section in order, including duplicate names and status, priority or date words',
+      JSON.stringify(roadmapInis.map((i) => [i.name, i.sort_order])) === JSON.stringify(data.sections[P1].map((s, i) => [s.name, i]))
       && roadmapInis.every((i) => !i.owner_member_id && !i.start_date && !i.health), roadmapInis);
     const statusOf = async (gid: string) => (await q<{ status: string }>('SELECT status FROM pm.initiatives WHERE id = $1', [await iniOf(gid)]))[0]?.status;
     // Phase 2's open "Mu child" is a subtask here (it follows Mu), so only Alpha, completed, counts.
@@ -742,10 +758,11 @@ async function finishScenario(h: Harness) {
       ['7101', '7103', '7104', '7105', '7106', '7107', '7108', '7109', '7110', '7111', '7112', '7301', '7114', '7115', '7116', '7120', '7201', '7121'].map(task));
     check('tasks: a section\'s tasks join its initiative, and section names are no tags', alpha?.initiative_id === await iniOf('71') && gamma?.initiative_id === await iniOf('72')
       && mu?.initiative_id === await iniOf('80') && [alpha, gamma, mu, epsilon].every((x) => x?.tags.length === 0), { alpha, gamma, mu });
-    check('tasks: a done section is done (stamped now), a status section sets the status, a priority section the priority; none of them an initiative',
-      delta?.status === 'done' && !!delta.completed_at && !delta.initiative_id && epsilon?.status === 'in_review' && !epsilon.initiative_id
-      && zeta?.priority === 'high' && !zeta.initiative_id && kappa?.status === 'in_progress' && lambda?.status === 'backlog', { delta, epsilon, zeta, kappa, lambda });
-    check('tasks: unnamed (also in Spanish) and due-bucket sections make nothing', [eta, theta, iota].every((x) => x?.status === 'todo' && !x.initiative_id), { eta, theta, iota });
+    check('tasks: headings stay as sections, incomplete work stays open, and only selected unchanged headings also set status or priority',
+      delta?.status === 'todo' && !delta.completed_at && delta.initiative_id === await iniOf('76')
+      && epsilon?.status === 'in_review' && epsilon.initiative_id === await iniOf('77')
+      && zeta?.priority === 'high' && zeta.initiative_id === await iniOf('78') && kappa?.status === 'todo' && lambda?.status === 'todo', { delta, epsilon, zeta, kappa, lambda });
+    check('tasks: untitled and date bucket headings stay attached', [eta, theta, iota].every((x) => x?.status === 'todo' && !!x.initiative_id), { eta, theta, iota });
     check('subtasks: follow their parent\'s initiative; one also in the project is a subtask, never a top-level copy', muSub?.parent_task_id === mu?.id && muSub?.initiative_id === mu?.initiative_id
       && muChild?.parent_task_id === mu?.id && (await q("SELECT 1 FROM pm.tasks WHERE title = 'Mu child in the project'")).length === 1, { muSub, muChild });
     check('home project: a task in several chosen projects is made once, in the first of its projects chosen, whatever order they run in, with that project\'s initiative',
@@ -782,7 +799,7 @@ async function finishScenario(h: Harness) {
     const loud = await q("SELECT 1 FROM pm.activities WHERE entity_type = 'initiative'");
     const hooks = await q("SELECT 1 FROM pm.webhook_events WHERE event_type LIKE 'initiative.%'");
     check('quiet: making initiatives writes no activity lines or webhook events', loud.length === 0 && hooks.length === 0, { loud: loud.length, hooks: hooks.length });
-    check('counts: initiatives counted as added', viewB.counts.added.initiative === 4 && viewA.counts.added.initiative === 1, { a: viewA.counts, b: viewB.counts });
+    check('counts: initiatives counted as added', viewB.counts.added.initiative === data.sections[P1].length && viewA.counts.added.initiative === 1, { a: viewA.counts, b: viewB.counts });
     check('counts: a task already here and listed in two chosen projects counts once as already here', viewB.counts.present.task === 2, viewB.counts.present);
     check('people: an unmatched Asana project member is listed with the run\'s unmatched people', viewA.unmatched.some((p) => p.id === '9005'), viewA.unmatched);
     const lateFile = async () => (await q<{ id: string; kind: string; url: string | null; storage_path: string | null }>("SELECT f.id, f.kind, f.url, f.storage_path FROM pm.task_files f JOIN pm.import_sources s ON s.entity_id = f.id WHERE s.external_id = '7501'"))[0];
@@ -802,6 +819,8 @@ async function finishScenario(h: Harness) {
     await q("UPDATE pm.tasks SET description = 'Ours' WHERE id = $1", [kappa?.id]);
     await q('UPDATE pm.tasks SET initiative_id = $2 WHERE id = $1', [alpha?.id, await iniOf('80')]);
     // Older rows: Theta had no snapshot at all, Eta's is from before initiatives.
+    // Simulate legacy imports where placeholder headings left the section empty.
+    await q("UPDATE pm.tasks SET initiative_id = NULL WHERE id IN ($1, $2)", [eta.id, theta.id]);
     await q("UPDATE pm.import_sources SET snapshot = snapshot - 'initiative_id' WHERE external_id = '7107'");
     await q("UPDATE pm.import_sources SET snapshot = NULL WHERE external_id = '7108'");
     const sections1 = data.sections[P1];
@@ -823,7 +842,7 @@ async function finishScenario(h: Harness) {
     check('re-run: an initiative follows Asana\'s name and order unless renamed here; status follows too; a new section adds one',
       byId(await iniOf('71'))?.name === 'Phase two' && byId(await iniOf('71'))?.sort_order === 1 && byId(phase1)?.name === 'Our phase' && byId(phase1)?.sort_order === 0
       && byId(phase1)?.status === 'done' && byId(await iniOf('84'))?.name === 'Phase 3' && viewC.counts.added.initiative === 1
-      && viewC.counts.deleted.initiative === 1 && viewC.counts.present.initiative === 2 && viewC.counts.updated.initiative === 2, { after, counts: viewC.counts });
+      && viewC.counts.deleted.initiative === 1 && viewC.counts.present.initiative === 11 && viewC.counts.updated.initiative === 2, { after, counts: viewC.counts });
     const newPhase = await task('7130');
     const inDeleted = await task('7131');
     check('re-run: an initiative deleted here stays deleted, and its new tasks get none; a new section\'s task joins its new initiative',
@@ -866,7 +885,9 @@ async function finishScenario(h: Harness) {
     const doingB = { gid: '92', name: 'In progress' };
     data.sections[P2].push(doingB);
     data.tasks[P1].push(base('7150', 'Moving on', { memberships: r(S.doing) }), base('7151', 'Later a subtask', { memberships: r(S.doing) }));
-    const runF = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1] });
+    const runF = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1],
+      section_mappings: [[P1, S.doing.gid]].map(([project_id, section_id]) => ({ project_id, section_id, name: 'In progress' })),
+    });
     await drain(db, service, runF.id);
     const firstStatus = [(await task('7150'))?.status, (await task('7151'))?.status];
     // In Asana: Moving on leaves Roadmap for Platform's In progress; Later a subtask goes under Gamma (still in Roadmap's In progress).
@@ -875,13 +896,64 @@ async function finishScenario(h: Harness) {
     const subRow = base('7151', 'Later a subtask', { memberships: r(S.doing), parent: { gid: '7103', name: 'Gamma' } });
     data.tasks[P1] = data.tasks[P1].map((x) => (x.gid === '7151' ? subRow : x.gid === '7103' ? { ...x, num_subtasks: 1 } : x));
     data.subtasks['7103'] = [subRow];
-    const runG = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1, P2] });
+    const runG = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [P1, P2],
+      section_mappings: [[P1, S.doing.gid], [P2, doingB.gid]].map(([project_id, section_id]) => ({ project_id, section_id, name: 'In progress' })),
+    });
     await drain(db, service, runG.id);
     const movingOn = await task('7150');
     const laterSub = await task('7151');
     check('re-run: a task moved to another Asana project keeps the status of the section it sits in there',
       JSON.stringify(firstStatus) === JSON.stringify(['in_progress', 'in_progress']) && movingOn?.status === 'in_progress' && movingOn.project_id === roadmap, { firstStatus, movingOn });
     check('re-run: a task imported at the top that is now a subtask keeps its section\'s status', laterSub?.status === 'in_progress', laterSub);
+
+    // Recreate a pre-upgrade run using the real writer, including its snapshots.
+    const oldProject = '8200';
+    const ordinary = sec('8201', 'Delivery');
+    const headings = [sec('8202', 'In progress'), sec('8203', 'Done'), sec('8204', 'High priority'), ordinary];
+    data.projects.push({ gid: oldProject, name: 'Legacy' });
+    data.sections[oldProject] = headings;
+    data.tasks[oldProject] = headings.map((section, i) => base(String(8300 + i), section.name, {
+      memberships: [at(oldProject, 'Legacy', section)],
+    }));
+    const legacy = await service.startAsanaImport(db, members.owner, { workspace_id: '1001', project_ids: [oldProject] });
+    await q("UPDATE pm.import_jobs SET selection = $1::jsonb WHERE id = $2", [JSON.stringify([{ id: oldProject, name: 'Legacy' }]), legacy.id]);
+    const writeLegacy = async (kind: string, payload: object[]) => {
+      await q('SELECT pm.import_apply($1, $2, $3::jsonb)', [legacy.id, kind, JSON.stringify(payload)]);
+    };
+    await writeLegacy('project', [{ external_id: oldProject, name: 'Legacy' }]);
+    await writeLegacy('initiative', [{ external_id: ordinary.gid, project_external_id: oldProject, name: ordinary.name, sort_order: 0 }]);
+    await writeLegacy('task', data.tasks[oldProject].map((t, i) => ({
+      external_id: t.gid, title: t.name, project_external_id: oldProject,
+      status: ['in_progress', 'done', 'todo', 'todo'][i], priority: i === 2 ? 'high' : 'medium',
+      initiative_external_id: i === 3 ? ordinary.gid : null,
+    })));
+    await q("UPDATE pm.import_jobs SET status = 'finished', finished_at = now() WHERE id = $1", [legacy.id]);
+    const rerun = async (map = false) => {
+      const job = await service.startAsanaImport(db, members.owner, {
+        workspace_id: '1001', project_ids: [oldProject],
+        section_mappings: map ? [{ project_id: oldProject, section_id: headings[0].gid, name: headings[0].name }] : [],
+      });
+      await drain(db, service, job.id);
+    };
+    const stamp = (await task('8301')).completed_at;
+    await rerun();
+    const oldRows = await Promise.all(['8300', '8301', '8302', '8303'].map(task));
+    check('legacy: a repeat keeps previously mapped open status, inferred Done time and priority',
+      oldRows[0].status === 'in_progress' && oldRows[1].status === 'done' && !!stamp && !!oldRows[1].completed_at
+      && new Date(oldRows[1].completed_at).getTime() === new Date(stamp).getTime()
+      && oldRows[2].priority === 'high', { stamp, oldRows });
+    const oldSections = await inis(await projectId(oldProject));
+    check('legacy: a repeat never materializes previously skipped headings, shifts order or moves old tasks',
+      oldSections.length === 1 && oldSections[0].sort_order === 0 && oldSections[0].name === 'Delivery'
+      && oldRows.slice(0, 3).every(t => !t.initiative_id) && oldRows[3].initiative_id === oldSections[0].id, oldSections);
+    headings[0].name = 'Review';
+    Object.assign(data.tasks[oldProject][2], { completed: true, completed_at: '2026-12-01T10:00:00Z' });
+    await rerun(true);
+    check('legacy: an explicit new choice and a real completion still apply', (await task('8300')).status === 'in_review' && (await task('8302')).status === 'done');
+    Object.assign(data.tasks[oldProject][2], { completed: false, completed_at: null });
+    await rerun();
+    check('legacy: explicit completion can reopen and a previous mapping survives a later repeat',
+      (await task('8300')).status === 'in_review' && (await task('8302')).status === 'todo');
   } finally {
     await q("DELETE FROM pm.import_people WHERE source = 'asana'");
     await stub.close();

@@ -1,48 +1,44 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useApp, defaultFilters } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
-import { boardLastChoiceKey, boardScopeKey, initialAssigneeFilter, isBoardScope, scopeOfFilter } from '@/lib/board-default';
+import { legacyScope, rememberScope, isBoardScope, type BoardScope } from '@/lib/board-default';
 import { readSaved, writeSaved } from '@/lib/use-remembered';
+import { openingAssignees, type SavedView } from '@/lib/project-experience';
 
-/**
- * Opens a project's task views on the right people's tasks (lib/board-default)
- * and remembers the person's own choice for this project: once the opening
- * filter is in place, every change they make to it that is exactly them, or
- * no one, is kept for next time. A link's filter is used, never remembered.
- * Replaces the page's filter reset, so it is the only one.
- */
-export function useBoardScope(projectId: string, linkAssignee: string | null): void {
+function browserScope(key: string) {
+  const choice = readSaved(key, isBoardScope);
+  return choice.found ? choice.value : null;
+}
+
+/** Published defaults replace the old automatic browser preference. */
+export function useBoardScope(projectId: string, url: string | null, scope: BoardScope | null, saved: SavedView | undefined, ready: boolean) {
   const { filters, setFilters } = useApp();
   const { teamMemberId } = useAuth();
-  // The ids the page opened with, then whether the person has had them.
-  const opened = useRef<{ ids: string[]; settled: boolean } | null>(null);
-
+  const applied = useRef<{ key: string; ids: string[]; settled: boolean } | null>(null);
+  const key = JSON.stringify([projectId, teamMemberId, url, saved?.id]);
+  // Apply a link to the shared task filter before paint. Returning to the tab
+  // or receiving a newer settings revision must not interrupt edits in progress.
+  useLayoutEffect(() => {
+    if (!ready || key === applied.current?.key) return;
+    const startingScope = saved?.start.scope ?? scope ?? (teamMemberId ? legacyScope(teamMemberId, projectId, browserScope) : null);
+    const assigneeIds = openingAssignees(teamMemberId, url, startingScope, saved?.filters.assigneeIds ?? []);
+    applied.current = { key, ids: assigneeIds, settled: false };
+    setFilters({ ...defaultFilters, ...saved?.filters, assigneeIds });
+  }, [key, projectId, ready, saved, scope, setFilters, teamMemberId, url]);
   useEffect(() => {
-    const saved = teamMemberId ? readSaved(boardScopeKey(teamMemberId, projectId), isBoardScope) : { found: false as const };
-    const last = teamMemberId ? readSaved(boardLastChoiceKey(teamMemberId), isBoardScope) : { found: false as const };
-    const ids = initialAssigneeFilter({
-      memberId: teamMemberId, stored: saved.found ? saved.value : null, lastChoice: last.found ? last.value : null, url: linkAssignee,
-    });
-    opened.current = { ids, settled: false };
-    setFilters({ ...defaultFilters, assigneeIds: ids });
-    // Once per project and person; a later link change is a new visit only when the page reopens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, teamMemberId]);
-
-  useEffect(() => {
-    const state = opened.current;
-    if (!state || !teamMemberId) return;
-    if (!state.settled) {
-      // The store holds the opening filter now; changes from here on are the person's.
-      if (filters.assigneeIds === state.ids) state.settled = true;
+    const visit = applied.current;
+    if (!ready || !teamMemberId || !visit || visit.key !== key || scope || saved) return;
+    // Wait for the store to reflect the opening filter. A link by itself
+    // must never become a remembered choice.
+    if (!visit.settled) {
+      if (filters.assigneeIds === visit.ids) visit.settled = true;
       return;
     }
-    const scope = scopeOfFilter(filters.assigneeIds, teamMemberId);
-    if (scope) {
-      writeSaved(boardScopeKey(teamMemberId, projectId), scope);
-      writeSaved(boardLastChoiceKey(teamMemberId), scope);
-    }
-  }, [filters.assigneeIds, projectId, teamMemberId]);
+    if (visit.ids === filters.assigneeIds) return;
+    visit.ids = filters.assigneeIds;
+    rememberScope(teamMemberId, projectId, visit.ids, writeSaved);
+  }, [filters.assigneeIds, key, projectId, ready, saved, scope, teamMemberId]);
+  return ready;
 }

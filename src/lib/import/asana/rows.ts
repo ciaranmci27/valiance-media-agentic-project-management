@@ -7,14 +7,10 @@
  *   color (the nearest of the app's), dates and state: archived in Asana is
  *   archived here, completed is completed. Time tracking stays off. Its
  *   Asana members who match a member here join it (nobody is removed).
- * - Sections: a section whose name says where work stands (Backlog, To do,
- *   In progress, Review, Done and their usual variants, some Spanish too)
- *   sets the status of its tasks and makes nothing else; so does a priority
- *   section (High priority...) for the priority. Unnamed sections and the
- *   due-date buckets of My Tasks make nothing. Every other section becomes
- *   a section in its project, in Asana's order, and its tasks join it
- *   (subtasks follow their parent). Completed in Asana is Done here, with
- *   when; a task in a done section that Asana has not completed is Done too.
+ * - New projects keep every named section. Older projects still skip
+ *   headings they used as workflow labels. For this run,
+ *   an exact heading can supply an open status or a new task priority. Only
+ *   explicit completion in Asana can mark a task done.
  * - A task in several chosen Asana projects is made once, in its home
  *   project: the first of its Asana projects among those chosen, whatever
  *   order they run in. A task already here stays where it is. A task whose
@@ -22,7 +18,7 @@
  * - Asana tags become tags. A custom field named Priority, Priority level or
  *   Criticality sets the priority. The description keeps Asana's formatting
  *   as plain text (links as [text](url), lists, headings, @mentions), then
- *   a block of what the app has no field for: the link back to Asana, the
+ *   a block of source details: the link back to Asana, the
  *   other projects it is in, start date, due time, milestone or approval,
  *   custom type, and every other custom field.
  * - Subtasks are the app's subtasks, one level deep: a subtask of a subtask
@@ -37,7 +33,8 @@
  * - What is missing is added. What was deleted here stays deleted unless
  *   the run brings deleted items back on purpose.
  * - A task already here takes Asana's title, description, status (with
- *   when it was done), due date, assignee and section, each only while
+ *   when it was done), start and due dates, milestone flag, assignee and
+ *   section, each only while
  *   the app still holds what the import last wrote there
  *   (pm.import_sources.snapshot). A field changed here is the app's from
  *   then on, unless it later agrees with Asana again. An assignee is one
@@ -56,6 +53,7 @@
  *   alone (old section tags and old-style descriptions stay).
  */
 
+import type { SectionMapping } from './section-mappings';
 import { formatInZone } from '@/lib/time-format';
 
 export interface AsanaUserRef { gid: string; name?: string | null; email?: string | null }
@@ -421,7 +419,7 @@ export function projectRow(project: AsanaProject, options: { people?: Map<string
 
 // ── Sections ─────────────────────────────────────────────────────────────
 
-type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done';
+export type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done';
 type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
 
 /** Case, accents, emoji and punctuation set aside ("On-hold 🚧" reads "on hold"); a "/" is kept. */
@@ -454,9 +452,7 @@ export type SectionKind =
   | { kind: 'initiative'; name: string };
 
 /**
- * What a section makes: nothing (unnamed, a due bucket), a status (its name
- * says where work stands; "Ready to review / In review" when any part does),
- * a priority, or else a section named after it (trimmed to 120).
+ * Suggest a mapping for the preview. This never decides placement.
  */
 export function classifySection(name: string | null | undefined): SectionKind {
   const raw = (name ?? '').trim();
@@ -489,9 +485,9 @@ export function taskSection(task: AsanaTask, projectGid: string | null): { gid: 
 export function projectSectionRows(projectGid: string, sections: AsanaSection[], flags: Record<string, [boolean, boolean]> | null = null) {
   const rows: { external_id: string; label: string; project_external_id: string; name: string; sort_order: number; status?: 'active' | 'done'; create_only?: boolean }[] = [];
   for (const section of sections) {
-    const made = classifySection(section.name);
-    if (made.kind !== 'initiative') continue;
-    const row: (typeof rows)[number] = { external_id: section.gid, label: made.name, project_external_id: projectGid, name: made.name, sort_order: rows.length };
+    const name = Array.from(section.name?.trim() ?? '').slice(0, 120).join('').trim();
+    if (!name) continue;
+    const row: (typeof rows)[number] = { external_id: section.gid, label: name, project_external_id: projectGid, name, sort_order: rows.length };
     if (flags) {
       const [seen, open] = flags[section.gid] ?? [false, false];
       row.status = seen && !open ? 'done' : 'active';
@@ -506,14 +502,12 @@ export function projectSectionRows(projectGid: string, sections: AsanaSection[],
 
 // ── Tasks ────────────────────────────────────────────────────────────────
 
-/**
- * Status from Asana: completed is done; otherwise the section's word (a
- * done section is done even though Asana has not completed it); else to do.
- */
-export function taskStatus(task: AsanaTask, section: string | null): TaskStatus {
-  if (task.completed) return 'done';
+/** A heading can suggest an open status. Only Asana can mark work done. */
+export function taskStatus(task: AsanaTask, section: string | null, mapped = false): TaskStatus {
+  if (task.completed === true) return 'done';
+  if (!mapped) return 'todo';
   const made = classifySection(section);
-  return made.kind === 'status' ? made.status : 'todo';
+  return made.kind === 'status' && made.status !== 'done' ? made.status : 'todo';
 }
 
 const PRIORITY_FIELDS = ['priority', 'priority level', 'criticality'];
@@ -543,9 +537,10 @@ function priorityField(task: AsanaTask): { gid: string; priority: TaskPriority }
 }
 
 /** Priority from a priority custom field, else a priority section; medium otherwise. */
-export function taskPriority(task: AsanaTask, section: string | null = null): TaskPriority {
+export function taskPriority(task: AsanaTask, section: string | null = null, mapped = false): TaskPriority {
   const field = priorityField(task);
   if (field) return field.priority;
+  if (!mapped) return 'medium';
   const made = classifySection(section);
   return made.kind === 'priority' ? made.priority : 'medium';
 }
@@ -564,7 +559,7 @@ function timeIn(value: string, zone: string): string | null {
 }
 
 /**
- * The lines under the description for what the app has no field for, in
+ * Keep source details under the description for older imports, in
  * this order: the link back to Asana, the parent when it is not the top
  * task, the other Asana projects, start date, due time, milestone or
  * approval, custom type, then every other custom field with a value.
@@ -669,6 +664,9 @@ export function taskRow(task: AsanaTask, context: {
    * the status Asana shows. Defaults to projectGid.
    */
   readingGid?: string;
+  mappings?: readonly SectionMapping[];
+  legacy?: boolean;
+  previousStatus?: TaskStatus;
   /** The top-level task it joins (a subtask of a subtask joins the top one). */
   parentGid: string | null;
   /** Its own parent's name when that is not the top task. */
@@ -677,10 +675,25 @@ export function taskRow(task: AsanaTask, context: {
   zone?: string;
 }) {
   const placement = context.parentGid ? null : context.placementGid === undefined ? context.projectGid : context.placementGid;
-  const section = taskSection(task, placement ?? context.readingGid ?? context.projectGid);
-  const status = taskStatus(task, section?.name ?? null);
+  const headingProject = placement ?? context.readingGid ?? context.projectGid;
+  const section = taskSection(task, headingProject);
+  const mapped = context.mappings?.some(m => m.project_id === headingProject && m.section_id === section?.gid && m.name === section.name);
+  const inferred = classifySection(section?.name);
+  const statusChoice = mapped && inferred.kind === 'status' && inferred.status !== 'done';
+  // An absent choice is not a request to reset imported open work. A
+  // legacy Done heading may have supplied completion itself. Leave that
+  // ambiguous case untouched. A reopened task elsewhere follows Asana.
+  const previous = context.previousStatus;
+  const legacyDone = context.legacy && inferred.kind === 'status' && inferred.status === 'done';
+  const keep = previous && !statusChoice && (previous !== 'done' || legacyDone || task.completed == null);
+  const status = !task.completed && keep ? previous : taskStatus(task, section?.name ?? null, mapped);
   const assignee = matchPerson(context.people, task.assignee);
-  const made = classifySection(section?.name);
+  const due = day(task.due_on ?? task.due_at);
+  const start = day(task.start_on);
+  // Only an explicit null clears a start. Partial responses or malformed
+  // ranges must not erase a previously imported plan.
+  const validStart = start && (!due || start <= due) && Number.isFinite(Date.parse(start))
+    && new Date(start).toISOString().slice(0, 10) === start;
   const row = {
     external_id: task.gid,
     label: task.name ?? '',
@@ -690,18 +703,20 @@ export function taskRow(task: AsanaTask, context: {
     title: (task.name ?? '').trim() || 'Untitled task',
     description: taskDescription(task, { parentName: context.parentName, projectGid: placement ?? (context.parentGid ? null : context.projectGid), zone: context.zone, people: context.people }),
     status,
-    priority: taskPriority(task, section?.name ?? null),
-    due_date: day(task.due_on ?? task.due_at),
+    priority: taskPriority(task, section?.name ?? null, mapped),
+    due_date: due,
+    ...(task.start_on === null || validStart ? { start_date: start } : {}),
+    ...(task.resource_subtype ? { milestone: task.resource_subtype === 'milestone' } : {}),
     tags: taskTags(task),
     created_at: stamp(task.created_at),
-    // Done in Asana keeps when; done by its section only is stamped now.
-    completed_at: status === 'done' ? stamp(task.completed_at) : null,
+    completed_at: task.completed ? stamp(task.completed_at) : null,
     assignee_id: assignee?.member_id ?? null,
     /** Asana's assignee, kept so a later run can tell a reassignment from a person who left the team. */
     asana_assignee: personRef(task.assignee),
   };
   // The project section for this Asana placement (null: none). Left out when there is no placement: the app's stands.
-  return placement ? { ...row, initiative_external_id: made.kind === 'initiative' && section ? section.gid : null } : row;
+  if (context.legacy && section && inferred.kind !== 'initiative') return row;
+  return placement ? { ...row, initiative_external_id: section?.name?.trim() ? section.gid : null } : row;
 }
 
 /** Only real comments: Asana's stories also log every change, which the app does not copy. */

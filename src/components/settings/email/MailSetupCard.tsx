@@ -1,5 +1,6 @@
 'use client';
 
+import { configuredRelay } from '@/lib/communications/email/relay';
 import { useId, useState, type ReactNode } from 'react';
 import { AtSign, ChevronDown, Filter, MailOpen, Send, Server } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -43,6 +44,17 @@ interface SetupRow {
   summary?: string;
 }
 
+export function receivingSetupRow(relay: Read<string>): SetupRow {
+  const row = { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving' };
+  if (relay === undefined) return { ...row, meta: 'Checking', broken: false };
+  if (relay === null) return { ...row, meta: "We couldn't check that the app can receive mail.", broken: true, fix: 'Fix' };
+  const domain = configuredRelay(relay);
+  if (!domain) {
+    return { ...row, meta: 'Set up a relay domain first to get forwarding instructions for each inbox.', broken: true, fix: 'Set up relay domain' };
+  }
+  return { ...row, meta: <span className="break-all">Relay domain: {domain}</span>, broken: false, summary: `Relay domain: ${domain}` };
+}
+
 export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
   /** What needs a fix (emailHomeState): those rows come first, with a Fix button, and the card starts open. */
   problems: HealthProblem[];
@@ -58,15 +70,7 @@ export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
 
   const problem = (key: HealthProblem['key']) => problems.some((p) => p.key === key);
   const rows: SetupRow[] = [];
-  if (relay !== false) {
-    rows.push(relay === undefined
-      ? { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving', meta: 'Checking', broken: false }
-      : relay === null
-        ? { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving', meta: "We couldn't check that the app can receive mail.", broken: problem('receiving'), fix: 'Fix' }
-        : !relay
-          ? { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving', meta: 'Not set up yet. Do this first: every inbox needs it.', broken: problem('receiving'), fix: 'Set up receiving' }
-          : { key: 'receiving', href: EMAIL_PAGES.receiving, icon: <MailOpen />, title: 'Receiving', meta: <span className="break-all">Mail arrives on {relay}</span>, broken: false, summary: `Receiving on ${relay}` });
-  }
+  if (relay !== false) rows.push(receivingSetupRow(relay));
   if (smtp !== false) {
     const main = smtp ? smtp.accounts.find((account) => account.is_default) ?? smtp.accounts[0] : undefined;
     const others = smtp ? smtp.accounts.length - 1 : 0;
@@ -115,9 +119,11 @@ export function MailSetupCard({ problems, relay, smtp, rules, addresses }: {
   const ordered = [...broken, ...rows.filter((row) => !row.broken)];
   const summary = rows.map((row) => row.summary).filter(Boolean).join(' · ');
 
-  const state = checking ? null
+  const state = rules === 'demo' ? <Pill tone="neutral">Preview</Pill>
+    : checking ? null
     : broken.length > 0 ? <Pill tone="problem" dot>Needs a fix</Pill>
-        : <Pill tone="good" dot>Working</Pill>;
+    : problem('my_inbox') || problem('team_inbox') ? <Pill tone="waiting" dot>Check inboxes</Pill>
+    : <Pill tone="good" dot>Working</Pill>;
 
   const description = checking ? 'Checking'
     : broken.length > 0 ? `${broken.map((row) => row.title).join(' and ')} ${broken.length === 1 ? 'needs' : 'need'} a look.`

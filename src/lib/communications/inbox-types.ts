@@ -114,7 +114,24 @@ export const MEETING_PACKAGE_LABELS: Record<MeetingPackageKind, string> = {
   notes: "Gemini's notes",
 };
 
+// Configuration only. A new message is never evidence that a worker claimed it.
+export type InboxSortingState = 'no_assistant' | 'no_handler' | 'off' | 'missing_access' | 'missing_handler' | 'unavailable' | 'configured' | 'unknown';
+
+export interface PersonalInboxSorting {
+  agent_id: string | null;
+  name: string | null;
+  enabled: boolean;
+  inboxes: { inbox_id: string; state: InboxSortingState }[];
+}
+
+export interface InboxSortingAgent {
+  agent_id: string;
+  name: string;
+  state: 'configured' | 'off' | 'unavailable';
+}
+
 export interface InboxSummary {
+  sorting_state?: InboxSortingState;
   id: string;
   name: string;
   address: string;
@@ -515,6 +532,8 @@ export interface InboxThreadDetail {
    * by the demo and older servers, where the inbox's handler decides.
    */
   reply_drafter?: { id: string; name: string } | null;
+  /** Only the person who owns the inbox can see their own assistant preference. */
+  draft_replies_off?: boolean;
   /**
    * Where the inbox's own mail lives (gmail, google-workspace, microsoft,
    * icloud, other), from its address or its domain's MX records; null when
@@ -726,6 +745,7 @@ export interface InboxHandler {
  * exists and how it is doing, never its mail, its routing or who reads it.
  */
 export interface PersonalInboxHealth {
+  needs_repair?: boolean;
   id: string;
   name: string;
   address: string;
@@ -740,6 +760,7 @@ export interface PersonalInboxHealth {
 }
 
 export interface InboxSettingsList {
+  sorting_agents?: InboxSortingAgent[];
   relay_domain: string;
   /** Shared inboxes (no owner), in full. */
   inboxes: InboxSettings[];
@@ -802,6 +823,8 @@ export interface InboxMembershipList {
 
 /** Settings > Email > Your inbox: the signed-in person's own personal inboxes. */
 export interface MyInboxList {
+  inbox_sorting?: PersonalInboxSorting;
+  sorting_agents?: InboxSortingAgent[];
   relay_domain: string;
   inboxes: InboxSettings[];
   /** While true, every personal inbox's settings say Owners can read it. */
@@ -810,6 +833,7 @@ export interface MyInboxList {
 
 /** Connecting or changing one of your own inboxes. */
 export interface MyInboxInput {
+  use_workspace_relay?: boolean;
   address: string;
   handler_member_id: string | null;
   enabled: boolean;

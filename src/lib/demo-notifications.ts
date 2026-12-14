@@ -139,6 +139,7 @@ export function demoUpdateNotificationPreferences(patch: NotificationPreferences
   const now = demoNotificationPreferences();
   demoPrefs = {
     ...now,
+    work_queue: patch.work_queue ?? now.work_queue,
     in_app: { ...now.in_app, ...(patch.in_app ?? {}) },
     email: { ...now.email, ...(patch.email ?? {}) },
     chat: { ...now.chat, ...(patch.chat ?? {}) },
