@@ -545,6 +545,7 @@ export interface InboxThreadDetail {
 
 /** A reply the agent drafted on request: copied into a person's own mail, never sent. */
 export interface InboxReplyDraft {
+  avoided_phrases?: string[];
   id: string;
   status: 'requested' | 'ready' | 'failed';
   instructions: string;

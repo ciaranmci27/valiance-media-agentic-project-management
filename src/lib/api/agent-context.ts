@@ -14,7 +14,8 @@ import { resolveAgentProfile, resolveAgentTemplate } from './agent-registries';
 import { getBrand } from '@/lib/brand/server';
 import { personalAgentBrief } from '@/lib/personal-agents';
 import type { AssistantPreferences } from '@/lib/assistant';
-import { preferenceLinesFor } from './assistant';
+import { preferenceLinesFor, readStylePreferences } from './assistant';
+import { profileDraftOf, profileLines } from '@/lib/agent-personalization';
 import { IDEMPOTENCY_KEY_ARGUMENT } from '@/lib/mcp/core';
 import type { AgentProfile } from '@/lib/mcp/profiles';
 import { GUIDE_TOOL, PM_TOOLS } from '@/lib/mcp/tools';
@@ -24,7 +25,7 @@ import { escalationRecipient } from './agent-rules';
 import { groupNames } from './groups';
 import { groupTargetLabel } from '@/lib/groups';
 import { agentProjects, memberApiKeys, type Granter } from './agent-setup';
-import { ownersOf } from './agent-owners';
+import { canManageAgent, ownersOf } from './agent-owners';
 import { pinnedEntries } from './project-brief';
 import { pinnedForAgent, type PinnedScope } from './context-scopes';
 import { SCOPE_WORDS as CONTEXT_SCOPE_WORDS } from '@/lib/context-scopes';
@@ -105,6 +106,8 @@ export interface PackKey {
 
 export interface ContextPack {
   format: 'pm-agent-context';
+  /** Wording only, separate from the tool profile and the owner's rules. */
+  profile?: { says: string[] };
   version: 1;
   generated_at: string;
   workspace: string;
@@ -600,16 +603,32 @@ export async function buildContextPack(
   }
   // A personal agent knows whose it is, first.
   let worksFor: ContextPack['works_for'];
+  let writing: ContextPack['profile'];
+  let description = row.description ?? null;
+  const identity = { name: row.name, title: row.title, timezone: row.timezone, description: row.description };
   if (isAgent && typeof row.delegate_of === 'string') {
-    const { data: person } = await service.from('team_members').select('id, name').eq('id', row.delegate_of).maybeSingle();
+    const { data: person } = await service.from('team_members').select('id, name, timezone').eq('id', row.delegate_of).maybeSingle();
     const name = (person as { name?: string } | null)?.name ?? 'your person';
     // A person's preferences for their assistant are theirs: the assistant
     // itself, its person and an Owner read them; anyone else setting it up
     // sees whose it is, not what they asked of it.
     const seesPreferences = input.mode === 'self' || viewer.memberId === row.delegate_of || viewer.access.role === 'owner';
     const settings = seesPreferences ? await preferenceLinesFor(service, row.id, name) : null;
+    // Only an explicit writing style replaces the runtime's short reply
+    // default. Legacy tone and notes already travel in preferences_say.
+    if (!settings || settings.style) description = null;
+    if (settings?.style) {
+      const draft = profileDraftOf({ ...identity, timezone: person?.timezone ?? 'UTC' },
+        { ...settings.preferences, writing_style: settings.style }, true);
+      writing = { says: profileLines(draft) };
+    }
     if (!seesPreferences) omitted.push({ part: 'preferences', needs: `${name} or an Owner` });
     worksFor = { id: row.delegate_of, name, says: personalAgentBrief(name), ...(settings ? { preferences: settings.preferences, preferences_say: settings.says } : {}) };
+  } else if (isAgent && (input.mode === 'self' || await canManageAgent(service, viewer, row.id))) {
+    const { preferences, style } = await readStylePreferences(service, row.id);
+    if (style) {
+      writing = { says: profileLines(profileDraftOf(identity, { ...preferences, writing_style: style }, false)) };
+    }
   }
   const conventions = conventionsFor(toolNames, health, (tools ?? PM_TOOLS).some((tool) => tool.write && IDEMPOTENCY_KEY_ARGUMENT in tool.input.shape),
     !worksFor && !!effective?.includes('agents.act_for'));
@@ -621,8 +640,9 @@ export async function buildContextPack(
     member: {
       id: row.id, name: row.name, title: row.title ?? null, role: row.role, is_agent: isAgent, profile,
       agent_role: isAgent ? row.agent_role ?? null : null,
-      description: row.description ?? null,
+      description,
     },
+    ...(writing ? { profile: writing } : {}),
     owners,
     ...(worksFor ? { works_for: worksFor } : {}),
     key: key
@@ -701,6 +721,8 @@ export function renderContextPack(pack: ContextPack, as: 'agents' | 'skill' = 'a
   if (pack.key?.name) you.push(`Your key: ${pack.key.name}${pack.key.read_only ? ' (read-only: it refuses every write)' : ''}.`);
   if (pack.key?.note) you.push(pack.key.note);
   parts.push(`## Who you are\n\n${bullet(you)}`);
+
+  if (pack.profile?.says.length) parts.push(`## Communication preferences\n\n${bullet(pack.profile.says)}`);
 
   if (pack.works_for?.preferences_say?.length) parts.push(`## What ${pack.works_for.name} wants from you\n\n${bullet(pack.works_for.preferences_say)}`);
 

@@ -124,7 +124,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
           <StepPanel stepKey="meet" title={`Meet ${assistant.name}`}
             description={`Your own ${label.toLowerCase()}. It keeps your work moving, reminds you of what matters and answers you in chat. ${ASSISTANT_VS_COMPANY}`}>
             <div className="flex items-start gap-4">
-              <AgentAvatar id={assistant.id} name={trimmed || assistant.name} tone={assistant.avatar_tone} size="lg" />
+              <AgentAvatar id={assistant.id} name={trimmed || assistant.name} src={assistant.avatar_url} tone={assistant.avatar_tone} size="lg" />
               <div className="min-w-0 flex-1 max-w-sm">
                 <TextInput label="Its name" value={name} onChange={setName} maxLength={60} placeholder={label}
                   description="Call it anything you like. You can change it later." />

@@ -93,6 +93,7 @@ export interface AgentDetail {
     title: string | null;
     description: string | null;
     avatar_url: string | null;
+    avatar_tone?: number | null;
     status: 'active' | 'suspended';
     agent_role: string | null;
     /** When it was paused (reads, heartbeats and telemetry only); null while it works. */
@@ -216,9 +217,10 @@ export class WorkspaceApiError extends Error {
  * { data }) or a bare body, and turns an error body into a WorkspaceApiError
  * with the server's own message, so a screen can show it as is.
  */
-export async function workspaceApi<T>(url: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function workspaceApi<T>(url: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const response = await fetch(url, {
     method: init.method ?? 'GET',
+    signal: init.signal,
     cache: 'no-store',
     ...(init.body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) } : {}),
   });

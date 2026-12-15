@@ -133,12 +133,20 @@ When the person's assistant will not answer right now, the app says so itself, u
 
 ## What employees see
 
-In AI Agents, people see **Your assistant** under the name you chose. During setup, Home opens the next step. After setup they can use four views.
+In AI Agents, people see **Your assistant** under the name you chose. During setup, Home opens the next step. After setup they can use six views.
 
 - **Home** opens chat and shows the assistant's status, inbox sorting, questions, approvals and reply drafts. Each draft opens the original message.
+- **Profile** holds the photo, initials color, name, title, purpose and writing preferences. The assistant follows the person's time zone.
 - **Activity** lists recent actions, with Undo for tasks the assistant created or finished and for inbox sorts.
-- **Settings** controls the name, tone, work preferences and switches. People can review and remove their assistant's memories here.
+- **Memory** lets people review and remove what their assistant remembers.
 - **Connections** groups chat accounts, connected AI tools and personal keys. Keys are available to team members only.
+- **Settings** controls approvals, inbox sorting and the other switches. People can pause or resume their assistant here.
+
+In **Profile**, choose a preset or set the chat tone and reply length separately. Under **External email**, choose how to address people, sign off and write replies. The person's own draft review flags phrases they asked the assistant to avoid. Presets leave permissions, approvals and inbox access alone.
+
+**Show guidance** shows the instructions for the current edits before saving. **Run live preview** sends the draft and sample question to a [compatible AI server](runtime.md#writing-preferences-and-samples). A sample counts toward AI usage. It has no chat history, memory or tools.
+
+The person controls their writing preferences. A manager with permission to edit the agent can change its shared name, title and photo. Anyone with a photo link can see that photo. Workspace Owners can read the preferences through the context pack. The AI server operator can access preferences, chats and memory. Leave client details out of writing examples.
 
 **Updates** is a separate tab for notices from agents. People who manage agents can open **Analytics** directly from the AI Agents tabs.
 

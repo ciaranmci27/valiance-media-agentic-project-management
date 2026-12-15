@@ -48,6 +48,7 @@ import {
   PROJECT_AGENT_COLUMNS,
   requireTemplate,
 } from './project-agents';
+import { agentColors } from './agent-colors';
 import { requireAgentsEnabled } from './agents';
 import { agentHistory } from './agent-retire';
 import { loadAgentAccess } from './agent-access';
@@ -449,7 +450,7 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
   if (!canHooks) omitted.push('webhooks');
   // A personal agent works for one person (team_members.delegate_of): its keys are theirs to make, its escalation theirs.
   const delegateId = typeof row.delegate_of === 'string' ? row.delegate_of : null;
-  const [health, run, assignments, owners, keys, webhooks, templateKey, access, canManage, ownerGroups, limitState, isOwner, person, heldScopes, chart, audiences] = await Promise.all([
+  const [health, run, assignments, owners, keys, webhooks, templateKey, access, canManage, ownerGroups, limitState, isOwner, person, heldScopes, chart, audiences, colors] = await Promise.all([
     service.from('agent_health').select('*').eq('member_id', agentId).maybeSingle().then(({ data }) => (data as Row | null) ?? null),
     service.from('agent_runs').select('*').eq('agent_id', agentId).eq('status', 'running').order('started_at', { ascending: false }).limit(1)
       .then(async ({ data, error }) => {
@@ -480,6 +481,7 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
       : Promise.resolve(null),
     loadAgentAccess(service, [agentId]).then((map) => map.get(agentId) ?? null),
     audienceSummaries(service, [agentId]),
+    agentColors(service, [agentId]),
   ]);
   // Which of its keys the AI server collected (the rest were made by hand); none before 20261205100000.
   const collectedByServer = keys?.length ? await aiServerCollectedIds(service, agentId) : new Set<string>();
@@ -491,7 +493,7 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     viewer.access.role === 'owner' && !delegateId ? agentHistory(service, agentId) : Promise.resolve(undefined),
   ]);
   return {
-    agent: { ...agentView(row), delegate_of: delegateId },
+    agent: { ...agentView(row), avatar_tone: colors.get(agentId) ?? null, delegate_of: delegateId },
     // A personal agent's person, and whether they paused it on My Assistant.
     person: delegateId
       ? {

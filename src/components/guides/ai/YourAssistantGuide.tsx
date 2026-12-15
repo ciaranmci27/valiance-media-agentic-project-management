@@ -38,7 +38,7 @@ export default function YourAssistantGuide() {
   const connections = (data.hub.assistant?.connections ?? []).filter((connection) => connection.enabled);
   // Example prompts open the chat with the words typed, to the assistant itself when it is reachable.
   const pick = data.canChat && data.assistantChat ? (text: string) => ask(text, data.assistantChat!.id) : undefined;
-  const openPage = (label: string, anchor: 'draft-replies' | 'assistant-memory') => (
+  const openPage = (label: string, anchor: 'draft-replies' | 'assistant-memory' | 'assistant-profile') => (
     <Button href={`${GUIDE_SETUP_HREFS.assistant}#${anchor}`} variant="secondary" size="sm">{label}</Button>
   );
   const switchPill = (on: boolean | undefined) => (switches ? <Pill tone={on ? 'good' : 'neutral'} dot>{on ? 'On' : 'Off'}</Pill> : null);
@@ -153,6 +153,19 @@ export default function YourAssistantGuide() {
       ),
     },
     {
+      id: 'profile',
+      title: 'Name, photo and writing style',
+      icon: <Settings2 />,
+      action: assistant ? openPage('Edit profile', 'assistant-profile') : undefined,
+      children: (
+        <GuideText>
+          <p>Open Profile to change the name, picture or initials. Choose a preset for chat, then set a different tone for email if you like. Settings controls what your assistant can do.</p>
+          <p>Show guidance lets you read the instructions before saving. A live preview uses AI budget and sends the draft preferences and sample request to the model. It has no chat history or tools.</p>
+          <p>Workspace Owners can read preferences. Keep client details out of writing samples.</p>
+        </GuideText>
+      ),
+    },
+    {
       id: 'memory',
       title: 'What it remembers',
       icon: <BookHeart />,
@@ -167,12 +180,12 @@ export default function YourAssistantGuide() {
                 aside: switchPill(switches?.remember),
                 detail: `Off until you turn it on. While it is on, ${it} keeps short notes about how you like to work, so you don't have to repeat yourself.`,
               },
-              { icon: <ListChecks />, title: 'You see every note', detail: `All of it is listed under What it remembers, on ${it}'s page in AI Agents.` },
+              { icon: <ListChecks />, title: 'You see every note', detail: `Open Memory on ${it}'s page in AI Agents to review these notes.` },
               { icon: <Lock />, title: 'Make it forget', detail: 'Delete any note there and it is gone. Turn the switch off and it stops reading or adding notes.' },
             ]}
           />
           <GuideCallout tone="privacy" title="Private to you">
-            Only you and {it} read what it remembers about you. Owners and admins don&apos;t, and company agents never see it.
+            In the app, only you and {it} can read your memory. Whoever runs the AI server can read memory and chats.
           </GuideCallout>
         </div>
       ),
@@ -282,7 +295,7 @@ function LiveState({ data }: { data: AiGuideData }) {
       />
     );
   }
-  const face = <AgentAvatar id={assistant.id} name={assistant.name} tone={assistant.avatar_tone} size="sm" />;
+  const face = <AgentAvatar id={assistant.id} name={assistant.name} src={assistant.avatar_url} tone={assistant.avatar_tone} size="sm" />;
   const open = <Button href={GUIDE_SETUP_HREFS.assistant} size="sm">Open</Button>;
   switch (assistant.state) {
     case 'working':

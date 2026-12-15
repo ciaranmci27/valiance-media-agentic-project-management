@@ -412,16 +412,18 @@ export function aiTabFrom(value: string | null | undefined, access: AiHomeAccess
   return visible[0] ?? null;
 }
 
-export const ASSISTANT_VIEWS = ['overview', 'activity', 'settings', 'connections'] as const;
+export const ASSISTANT_VIEWS = ['overview', 'profile', 'activity', 'memory', 'connections', 'settings'] as const;
 export type AssistantView = (typeof ASSISTANT_VIEWS)[number];
 export const ASSISTANT_VIEW_LABELS: Record<AssistantView, string> = {
-  overview: 'Home', activity: 'Activity', settings: 'Settings', connections: 'Connections',
+  overview: 'Home', profile: 'Profile', activity: 'Activity', memory: 'Memory', connections: 'Connections', settings: 'Settings',
 };
 
 /** Existing Inbox, Settings and guide links name the destination control by its anchor. */
 export function assistantViewFrom(view: string | null, anchor = ''): AssistantView {
   if (['connect-ai', 'chat-accounts', 'linked-accounts', 'my-keys'].includes(anchor)) return 'connections';
-  if (['sort-inbox', 'draft-replies', 'assistant-memory'].includes(anchor)) return 'settings';
+  if (anchor === 'assistant-memory') return 'memory';
+  if (anchor === 'assistant-profile') return 'profile';
+  if (['sort-inbox', 'draft-replies'].includes(anchor)) return 'settings';
   if (anchor === 'needs-you-mine') return 'overview';
   return ASSISTANT_VIEWS.find((key) => key === view) ?? 'overview';
 }

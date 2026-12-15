@@ -122,6 +122,7 @@ export function LimitsPanel({ agentName, limits, usage, pausedAt, canEditLimits,
 
   return (
     <Card
+      fill
       title="Limits"
       icon={<Gauge />}
       id="rp-limits"
@@ -134,7 +135,7 @@ export function LimitsPanel({ agentName, limits, usage, pausedAt, canEditLimits,
             Paused {formatAgo(pausedAt, { midSentence: true })}. It reads and reports only.
           </p>
         )}
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2">
           {copies && (
             <NumberInput label="Copies at once" description={copies.canEdit ? 'Copies of it working at the same time, each with its own timer.' : 'Copies of it working at the same time. Who manages it changes this.'} value={copies.value} onChange={copies.onChange} min={1} max={100} step={1} disabled={!copies.canEdit} placeholder="1" />
           )}

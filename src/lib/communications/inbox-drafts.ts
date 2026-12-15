@@ -5,7 +5,8 @@ import { InboxError, loadTriageableThread, many, one, type InboxContext } from '
 import { comms } from '@/lib/communications/db';
 import { inboxDecisionRecipients, primaryPersonHandler } from './inbox-handlers';
 import { grantedInboxIds, inboxOwnerOf } from './inbox-visibility';
-import { findPersonalAgent, readAssistantSettings, readPreferences } from '@/lib/api/assistant';
+import { avoidedPhrases } from '@/lib/agent-personalization';
+import { findPersonalAgent, readAssistantSettings, readStylePreferences } from '@/lib/api/assistant';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 
 /**
@@ -112,6 +113,8 @@ export interface DraftWriter {
   /** Why a draft cannot be asked for now, in words for the person; null when it can. */
   refusal: string | null;
   switchOff?: boolean;
+  /** Only the owner can see a match. Never serialize the preference list. */
+  checkDraft?: (memberId: string, draft: InboxReplyDraft) => string[];
 }
 
 /**
@@ -157,9 +160,13 @@ export async function draftWriter(service: SupabaseClient, access: AccessContext
 async function writerOf(service: SupabaseClient, agent: { id: string; name: string; delegate_of: string | null }): Promise<DraftWriter> {
   const writer = { id: agent.id, name: agent.name };
   if (!agent.delegate_of) return { writer, refusal: null };
-  const preferences = await readPreferences(service, agent.id);
+  const { preferences, style } = await readStylePreferences(service, agent.id);
+  const avoid = typeof style?.avoid === 'string' ? style.avoid : '';
+  const checkDraft = (memberId: string, draft: InboxReplyDraft) =>
+    memberId === agent.delegate_of && draft.drafted_by?.id === agent.id && draft.status === 'ready' && draft.body
+      ? avoidedPhrases(draft.body, avoid) : [];
   return preferences.switches.draft_replies
-    ? { writer, refusal: null }
+    ? { writer, refusal: null, ...(avoid ? { checkDraft } : {}) }
     : { writer: null, switchOff: true, refusal: `${agent.name} has Draft replies switched off, so it writes no drafts. Its person turns it on from their Assistant page.` };
 }
 

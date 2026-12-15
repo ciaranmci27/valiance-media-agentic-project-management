@@ -101,7 +101,7 @@ export async function updateAssistantSettings(service: SupabaseClient, access: A
 
 // ── A person's assistant ────────────────────────────────────────────────
 
-const AGENT_COLUMNS = 'id, name, status, suspended_by, suspended_at, delegate_of, delegate_paused_at, assistant_template, created_at';
+const AGENT_COLUMNS = 'id, name, avatar, status, suspended_by, suspended_at, delegate_of, delegate_paused_at, assistant_template, created_at';
 
 /** The person's assistant: their personal agent (the personal-assistant one first, then the oldest), or null. */
 export async function findPersonalAgent(service: SupabaseClient, personId: string): Promise<Row | null> {
@@ -115,15 +115,23 @@ export async function findPersonalAgent(service: SupabaseClient, personId: strin
   return rows.find((row) => row.assistant_template === 'personal-assistant') ?? rows[0] ?? null;
 }
 
-export async function readPreferences(service: SupabaseClient, agentId: string): Promise<AssistantPreferences> {
-  const { data, error } = await service.from('assistant_preferences').select('tone, personality, avatar_tone, switches').eq('agent_id', agentId).maybeSingle();
+/** Private style stays separate from AssistantPreferences, which is also served
+ * to callers that only need switches. Old installations have no writing_style. */
+export async function readStylePreferences(service: SupabaseClient, agentId: string, includeStyle = true) {
+  const columns = includeStyle ? '*' : 'tone, personality, avatar_tone, switches';
+  const { data, error } = await service.from('assistant_preferences').select(columns).eq('agent_id', agentId).maybeSingle();
   if (error) {
-    if (missingAssistantSchema(error)) return { ...DEFAULT_PREFERENCES };
-    throw error;
+    if (!missingAssistantSchema(error)) throw error;
   }
   const row = data as Row | null;
-  if (!row) return { ...DEFAULT_PREFERENCES };
-  return { tone: readTone(row.tone), personality: row.personality ?? null, avatar_tone: row.avatar_tone ?? null, switches: readSwitches(row.switches) };
+  const preferences: AssistantPreferences = row
+    ? { tone: readTone(row.tone), personality: row.personality ?? null, avatar_tone: row.avatar_tone ?? null, switches: readSwitches(row.switches) }
+    : { ...DEFAULT_PREFERENCES };
+  return { preferences, style: row?.writing_style as Record<string, unknown> | null | undefined, updated: row?.updated_at as string | undefined };
+}
+
+export async function readPreferences(service: SupabaseClient, agentId: string): Promise<AssistantPreferences> {
+  return (await readStylePreferences(service, agentId, false)).preferences;
 }
 
 /**
@@ -362,7 +370,7 @@ export async function myAssistantView(service: SupabaseClient, memberId: string,
   return {
     ...base,
     assistant: {
-      id: agent.id, name: agent.name, avatar_tone: preferences.avatar_tone, state, reason, host_down: alert === 'host_down', fixer, preferences, has_personal_inbox: inboxes.length > 0, setup,
+      id: agent.id, name: agent.name, avatar_url: agent.avatar || null, avatar_tone: preferences.avatar_tone, state, reason, host_down: alert === 'host_down', fixer, preferences, has_personal_inbox: inboxes.length > 0, setup,
       inbox_sorting: channel === 'app' && accessAllows(access, 'inbound_email.personal', 'app') ? await assistantSorting(service, inboxes, { id: agent.id, name: agent.name }, preferences.switches.sort_inbox, state === 'working') : undefined,
     },
     connections,
@@ -457,17 +465,31 @@ export async function updateMyAssistant(service: SupabaseClient, memberId: strin
   }
   const touchesPreferences = input.tone !== undefined || input.personality !== undefined || input.avatar_tone !== undefined || input.switches !== undefined;
   if (touchesPreferences) {
-    const current = await readPreferences(service, agent.id);
+    const { preferences: current, style, updated } = await readStylePreferences(service, agent.id, input.tone !== undefined);
     const switches = { ...current.switches, ...Object.fromEntries(Object.entries(input.switches ?? {}).filter(([, value]) => typeof value === 'boolean')) };
-    const { error } = await service.from('assistant_preferences').upsert({
-      agent_id: agent.id,
-      tone: input.tone ?? current.tone,
-      personality: input.personality !== undefined ? (input.personality?.trim() || null) : current.personality,
-      avatar_tone: input.avatar_tone !== undefined ? input.avatar_tone : current.avatar_tone,
-      switches,
+    const fields = {
+      ...(input.tone !== undefined ? { tone: input.tone } : {}),
+      ...(input.personality !== undefined ? { personality: input.personality?.trim() || null } : {}),
+      ...(input.avatar_tone !== undefined ? { avatar_tone: input.avatar_tone } : {}),
+      ...(input.switches !== undefined ? { switches } : {}),
       updated_by: memberId,
-    }, { onConflict: 'agent_id' });
-    if (error) fail(error);
+    };
+    if (style && input.tone && updated) {
+      // Legacy clients put length and tone in one field. Preserve the rest of
+      // the profile and reject a concurrent save instead of undoing it.
+      const writing_style = {
+        ...style, preset: 'custom',
+        ...(input.tone === 'brief' ? { length: 'short' } : { tone: input.tone }),
+        ...(current.tone === 'brief' && input.tone !== 'brief' && style.length === 'short' ? { length: 'balanced' } : {}),
+      };
+      const { data, error } = await service.from('assistant_preferences').update({ ...fields, writing_style })
+        .eq('agent_id', agent.id).eq('updated_at', updated).select('agent_id').maybeSingle();
+      if (error) fail(error);
+      if (!data) throw new ApiError(409, 'CONFLICT', 'The profile changed. Refresh before saving.');
+    } else {
+      const { error } = await service.from('assistant_preferences').upsert({ agent_id: agent.id, ...fields }, { onConflict: 'agent_id' });
+      if (error) fail(error);
+    }
     // A dedicated request to turn sorting on can repair a missing grant or
     // handler. Saving unrelated preferences must never restore removed access.
     const repair = input.switches?.sort_inbox === true && Object.keys(input).length === 1 && Object.keys(input.switches).length === 1;
@@ -487,7 +509,7 @@ export async function updateMyAssistant(service: SupabaseClient, memberId: strin
   }
   const { error: auditError } = await insertAuditRows(service, {
     method: 'PATCH', ...auditDoorFields(door, '/api/workspace/assistant'), entity_type: 'team_member', entity_id: agent.id, team_member_id: memberId,
-    request_body: input, status_code: 200,
+    request_body: input.personality === undefined ? input : { ...input, personality: '[private]' }, status_code: 200,
   });
   if (auditError) console.error('[assistant] audit write failed', auditError);
   return myAssistantView(service, memberId, access, door ? 'api' : 'app');
@@ -779,7 +801,7 @@ export async function assistantSwitchesOff(service: SupabaseClient, memberId: st
 }
 
 /** For the context pack: the person's settings, in words, or null when they kept every default. */
-export async function preferenceLinesFor(service: SupabaseClient, agentId: string, personName: string): Promise<{ preferences: AssistantPreferences; says: string[] }> {
-  const preferences = await readPreferences(service, agentId);
-  return { preferences, says: preferencesToContext(preferences, personName) };
+export async function preferenceLinesFor(service: SupabaseClient, agentId: string, personName: string) {
+  const { preferences, style } = await readStylePreferences(service, agentId);
+  return { preferences, style, says: preferencesToContext(preferences, personName, !!style) };
 }

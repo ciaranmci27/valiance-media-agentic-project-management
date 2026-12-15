@@ -5,6 +5,7 @@ import {
   openEventSchema, type AgentEventType,
 } from '@/lib/agent-events';
 import { API_ENDPOINT_PERMISSIONS } from '@/lib/access-control';
+import { profilePreviewSchema, profileSaveSchema } from '@/lib/agent-personalization';
 import { agentLimitsPatchSchema } from '@/lib/agent-limits';
 import { WEBHOOK_EVENT_TYPES } from '@/lib/types';
 import { notificationLinkSchema } from '@/lib/schemas/notifications';
@@ -2380,6 +2381,58 @@ export const PM_TOOLS: PmTool[] = [
     method: 'PUT',
     path: '/api/v1/agents/{id}/billing',
     request: ({ agent_id, ...body }) => ({ params: { id: agent_id }, body }),
+  }),
+  routeTool({
+    name: 'get_agent_personalization',
+    lead: "Read an agent's identity and writing preferences.",
+    progressLabel: 'Reading the agent profile',
+    detail: "For a person or their connected tool. Returns the editable draft, revision, photo, preview availability and editing permissions. Only the assistant's own person can customize its private preferences. Company agents use their managers' shared settings.",
+    input: z.object({ agent_id: id('agent_id') }).strict(),
+    peopleOnly: true,
+    permission: ['team.read', 'tasks.read', 'tasks.manage_assigned'],
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/agents/{id}/profile',
+    request: ({ agent_id }) => ({ params: { id: agent_id } }),
+  }),
+  routeTool({
+    name: 'update_agent_personalization',
+    lead: "Save an agent's identity, photo and writing preferences.",
+    progressLabel: 'Saving the agent profile',
+    detail: "For a person or their connected tool. Start with get_agent_personalization and send the full draft and revision. Keep fields you cannot edit unchanged. Omit picture to keep it, use null to remove it or send a cropped JPEG or PNG data URL. Read again after a 409. This never changes tools, powers or approvals.",
+    input: profileSaveSchema.extend({ agent_id: id('agent_id') }),
+    peopleOnly: true,
+    permission: ['team.read', 'tasks.manage_assigned'],
+    module: 'agents',
+    method: 'PATCH',
+    path: '/api/v1/agents/{id}/profile',
+    request: ({ agent_id, ...body }) => ({ params: { id: agent_id }, body }),
+  }),
+  routeTool({
+    name: 'preview_agent_reply',
+    lead: 'Generate one paid sample chat reply or email draft.',
+    progressLabel: 'Drafting a sample reply',
+    detail: "For a person who can edit the writing style. Sends the draft guidance and question to the configured model and counts toward AI usage. No tools, memory, messages or saved changes. Use the returned id as preview_id in get_agent_reply_preview.",
+    input: profilePreviewSchema.extend({ agent_id: id('agent_id') }),
+    peopleOnly: true,
+    permission: ['team.read', 'tasks.manage_assigned'],
+    module: 'agents',
+    method: 'POST',
+    path: '/api/v1/agents/{id}/profile/previews',
+    request: ({ agent_id, ...body }) => ({ params: { id: agent_id }, body }),
+  }),
+  routeTool({
+    name: 'get_agent_reply_preview',
+    lead: 'Read your sample reply without generating another.',
+    progressLabel: 'Checking the sample reply',
+    detail: 'Only the requester can read this. Returns pending, ready with an answer, or failed. Check again after a few seconds while pending. Results expire three minutes after the request.',
+    input: z.object({ agent_id: id('agent_id'), preview_id: id('preview_id') }).strict(),
+    peopleOnly: true,
+    permission: ['team.read', 'tasks.manage_assigned'],
+    module: 'agents',
+    method: 'GET',
+    path: '/api/v1/agents/{id}/profile/previews/{previewId}',
+    request: ({ agent_id, preview_id }) => ({ params: { id: agent_id, previewId: preview_id } }),
   }),
   routeTool({
     name: 'update_agent',

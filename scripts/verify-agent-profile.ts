@@ -3,7 +3,7 @@
  * they grant, what owners Change opens on and offers (a suspended owner
  * stays visible and removable, and the server lets one stay), who an agent
  * escalates to by default, what holds it back, and how the Rules and powers
- * form follows a trimmed save and saves made elsewhere. Pure, apart from
+ * form follows changes elsewhere without saving identity fields. Pure, apart from
  * checkOwnerIds over a stand-in for its one read.
  *
  *   npm run -s test:agent-profile
@@ -11,8 +11,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   activeKeys, agentHolds, dropsViewer, endedKeys, escalateDefaultLabel, heldKeyScopes, keyState, newKeyPresetScopes, startingKeyScopes,
-  ownerPickerOptions, ownersEditorStart, ownersSaveBody, profileFormOf, sameProfileForm, savedProfileForm, startProfileForm, syncProfileForm,
-  trimmedProfileForm, type ProfileForm, agentSubtitle, instancesLine, profileTabOf, PROFILE_TABS,
+  ownerPickerOptions, ownersEditorStart, ownersSaveBody, rulesDraftOf, rulesPatch, startRulesForm, syncRulesForm,
+  agentSubtitle, instancesLine, profileTabOf, profileTabs, PROFILE_TABS, demoProfileView,
 } from '@/lib/agent-profile';
 import { statusSentence } from '@/lib/agent-status';
 import { DEFAULT_AGENT_RULES, type AgentRulesDraft } from '@/lib/agent-rules';
@@ -120,40 +120,36 @@ async function serverOwners() {
   check('demo: a shared agent works for nobody', !!shared && shared.agent.delegate_of === null && shared.person === null);
   check('demo: a personal agent names its person and their pause, with no key powers to offer', !!personal && personal.agent.delegate_of === personal.person?.id
     && !!personal.person?.name && !!personal.person.paused_at && personal.key_scopes_available === undefined);
+  if (shared && personal) {
+    const company = demoProfileView(shared, 'viewer', 'Europe/Paris');
+    check('the demo editor gets the company identity and its time zone', company.can_edit_style && company.can_edit_timezone
+      && company.draft.name === shared.agent.name && company.draft.purpose === shared.agent.description
+      && company.draft.timezone === 'Europe/Paris' && !company.preview.available);
+    check('a manager cannot edit personal style', !demoProfileView(personal, 'viewer').can_edit_style);
+    check('an assistant follows its person', demoProfileView(personal, personal.agent.delegate_of).can_edit_style
+      && !demoProfileView(personal, personal.agent.delegate_of).can_edit_timezone);
+  }
 }
 
 // ── The Rules and powers form ─────────────────────────────────────────
 {
   const rules: AgentRulesDraft = { ...DEFAULT_AGENT_RULES, agent_escalate_to_group: null };
-  const saved = profileFormOf({
-    agent: { id: 'a', name: 'Scout', title: null, description: null, avatar_url: null, status: 'active', agent_role: 'reviewer' },
-    rules,
-  }, (r) => ({ ...DEFAULT_AGENT_RULES, ...r, agent_escalate_to_group: r.agent_escalate_to_group ?? null }));
-  let state = startProfileForm(saved);
-  check('the form starts on the saved values, clean', sameProfileForm(state.draft, saved) && !state.conflict);
-
-  // Type "Scouty " and save: the server stores "Scouty".
-  state = { ...state, draft: { ...state.draft, name: 'Scouty ' } };
-  check('a typed change is dirty', !sameProfileForm(state.draft, saved));
-  const submitted = trimmedProfileForm(state.draft);
-  check('what is sent is trimmed', submitted.name === 'Scouty');
-  state = savedProfileForm(state, submitted);
-  check('after the save the draft holds the trimmed value', state.draft.name === 'Scouty' && !state.conflict);
-  const after: ProfileForm = { ...saved, name: 'Scouty' };
-  const resynced = syncProfileForm(state, after);
-  check('the saved read arriving changes nothing: Save and Discard go quiet', resynced === state && sameProfileForm(resynced.draft, after));
-  check('a trailing space alone is not a change', sameProfileForm({ ...after, name: 'Scouty  ' }, after));
-
-  // Someone else saves while the form is untouched: it takes their values.
-  const theirs: ProfileForm = { ...after, title: 'Lead reviewer' };
-  const followed = syncProfileForm(resynced, theirs);
-  check('untouched, the form takes a save made elsewhere', followed.draft.title === 'Lead reviewer' && !followed.conflict);
-
-  // Someone else saves while the form has edits: the edits stay, and it says so.
-  const editing = { ...followed, draft: { ...followed.draft, description: 'Checks every PR' } };
-  const clash = syncProfileForm(editing, { ...theirs, title: 'Head reviewer' });
-  check('with edits, a save elsewhere keeps them and flags it', clash.conflict && clash.draft.description === 'Checks every PR' && clash.base.title === 'Head reviewer');
-  check('the role is compared as it is stored', sameProfileForm({ ...after, role: 'Reviewer ' }, after));
+  const saved = rulesDraftOf({ ...rules, agent_escalate_to_group: 'g' });
+  const state = startRulesForm(saved);
+  check('the form starts clean', !Object.keys(rulesPatch(state.draft, saved)).length && !state.conflict);
+  const draft = { ...saved, agent_self_assign: false, agent_escalate_to_group: null };
+  const edited = { ...state, draft };
+  const patch = rulesPatch({ ...draft, ...{ name: 'Stale', title: 'Stale', avatar_url: 'old', description: 'old' } }, saved);
+  check('only rules are sent, including clearing a previous group',
+    JSON.stringify(patch) === JSON.stringify({ rules: draft }), patch);
+  check('edits survive a profile save', syncRulesForm(edited, { ...saved }) === edited);
+  const committed = syncRulesForm(edited, draft);
+  check('the saved read clears dirty state', committed.draft === draft && committed.base === draft && !committed.conflict);
+  const theirs: AgentRulesDraft = { ...draft, agent_close_policy: 'review' };
+  const followed = syncRulesForm(committed, theirs);
+  check('an untouched form follows a save elsewhere', followed.draft === theirs && !followed.conflict);
+  const clash = syncRulesForm(edited, theirs);
+  check('a conflicting save preserves the draft', clash.conflict && clash.draft === draft && clash.base === theirs);
 }
 
 // ── Header words and tabs ─────────────────────────────────────────────
@@ -165,11 +161,16 @@ async function serverOwners() {
   check('one worker or none says nothing', instancesLine({ count: 1, working: 1 }) === null && instancesLine({ count: 0, working: 0 }) === null && instancesLine(null) === null);
   check('three working is "3 working now"', instancesLine({ count: 3, working: 3 }) === '3 working now', instancesLine({ count: 3, working: 3 }));
   check('some idle are counted apart', instancesLine({ count: 3, working: 1 }) === '3 running, 1 working now', instancesLine({ count: 3, working: 1 }));
-  check('six tabs at most (Billing shows only while Client invoicing is on)', PROFILE_TABS.length === 6, PROFILE_TABS);
-  check('an old Activity link lands on Overview', profileTabOf('activity').tab === 'overview' && profileTabOf('activity').anchor === 'ov-activity');
+  check('Profile and Activity come before project setup', PROFILE_TABS.join() === 'overview,profile,activity,projects,rules,access,billing', PROFILE_TABS);
+  check('leave out gated tabs for viewers without either permission', profileTabs(false, false).join() === 'overview,profile,projects,rules,access');
+  check('billing and runs have separate permissions', profileTabs(false, true).includes('billing') && !profileTabs(false, true).includes('activity')
+    && profileTabs(true, false).includes('activity') && !profileTabs(true, false).includes('billing'));
+  check('activity has its own tab', profileTabOf('activity').tab === 'activity');
+  check('old Activity anchor opens Activity', profileTabOf(null, '#ov-activity').tab === 'activity');
+  check('old Identity anchor opens Profile', profileTabOf('rules', '#rp-identity').tab === 'profile' && profileTabOf(null, '#rp-identity').tab === 'profile');
   check('an old Agent notes link lands on Rules', profileTabOf('notes').tab === 'rules' && profileTabOf('notes').anchor === 'rp-notes');
   check('an old Connect link lands on Access', profileTabOf('connect').tab === 'access' && profileTabOf('connect').anchor === 'cn-host');
-  check('a current tab stays', profileTabOf('runs').tab === 'runs' && profileTabOf('runs').anchor === null);
+  check('a runs link opens Activity', profileTabOf('runs').tab === 'activity');
   check('anything else is Overview', profileTabOf('nope').tab === 'overview' && profileTabOf(null).tab === 'overview');
   const idleNow = statusSentence({ mood: 'idle', since: NOW - 5_000, sinceMeans: 'idle', telemetry: 'live' } as never, NOW);
   check('a fresh idle never says a clock reading', !/under a minute|0s/.test(idleNow) && idleNow === 'Idle, active just now', idleNow);

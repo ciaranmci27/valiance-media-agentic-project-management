@@ -75,8 +75,8 @@ function tag(cls: RiskClass, does: string, ...keys: string[]) {
 
 // ── 1. Read and talk ──────────────────────────────────────────────────────
 tag(1, 'report what it is doing', 'POST /agent-activities', 'POST /agents/heartbeat', 'POST /agents/health', 'POST /ai-server/heartbeat');
-// The AI server's own encrypted backups, like its heartbeat: only the AI server key may call them (403
-// ai_server_key_only), never an agent's key, so they never ask; the class only names them.
+// Only the AI server key handles these operations. They never ask for approval.
+tag(1, 'return a sample reply', 'POST /ai-server/profile-previews/{id}/claim', 'POST /ai-server/profile-previews/{id}/complete');
 tag(1, 'back up the AI server', 'POST /ai-server/backups', 'POST /ai-server/backups/{id}/complete');
 tag(1, 'record its own run', 'POST /agents/runs', 'PATCH /agents/runs/{id}', 'POST /agents/runs/{id}/finish');
 tag(1, 'ask a question', 'POST /questions', 'POST /approvals', 'POST /questions/{id}/answer', 'POST /questions/{id}/cancel');
@@ -130,6 +130,7 @@ tag(2, 'run or plan templates', 'POST /task-templates', 'PATCH /task-templates/{
   'POST /task-templates/{id}/schedules', 'POST /task-templates/drafts/{draftId}/approve', 'POST /task-templates/drafts/{draftId}/reject',
   'POST /task-templates/runs/{runId}/reflow', 'PATCH /schedules/{id}');
 tag(2, 'restore something from Trash', 'POST /trash/{type}/{recordId}/restore');
+tag(2, "edit an agent's profile", 'PATCH /agents/{id}/profile');
 tag(2, 'notify team members', 'POST /notifications', 'POST /agent-activities/{id}/labels', 'POST /reminders', 'PATCH /reminders/{id}');
 tag(2, 'reply in chat', 'POST /chat/messages/{id}/reply', 'POST /chat/messages/{id}/finish', 'POST /assistant/messages/{id}/reply', 'POST /chat/app/messages', 'POST /chat/app/uploads', 'PATCH /chat/app/settings');
 tag(2, 'change your own settings', 'PATCH /me/assistant', 'POST /me/assistant/memory/forget', 'POST /me/assistant/memory/restore', 'POST /me/assistant/request',
@@ -149,6 +150,7 @@ tag(4, "change {project}'s billing", 'PATCH /projects/{id}/billing-plan', 'POST 
   'PATCH /billing/invoice-details', 'POST /billing/draft-notices/relayed', 'PATCH /time/hour-approvals');
 tag(4, 'change AI budgets', 'PUT /ai-budgets', 'POST /ai-budgets/extend');
 tag(4, 'change team pay', 'POST /payroll/adjustments', 'POST /payroll/payouts', 'POST /payroll/rates');
+tag(4, 'run a paid sample reply', 'POST /agents/{id}/profile/previews');
 tag(4, "change an agent's billing or spend", 'PUT /agents/{id}/billing', 'PUT /workspace/provider-plans');
 
 // ── 5. Deleting, access and keys ──────────────────────────────────────────
@@ -223,6 +225,7 @@ table[`PATCH ${P}/agents/{id}`] = {
  * step with the routes.
  */
 const PEOPLE_ONLY = new Set([
+  'PATCH /agents/{id}/profile', 'POST /agents/{id}/profile/previews',
   'DELETE /agents/{id}', 'DELETE /imports/asana/token', 'DELETE /inbox/threads/{threadId}/links', 'DELETE /inbox/threads/{threadId}/projects/{projectId}',
   'DELETE /me/inboxes/{id}', 'DELETE /projects/{id}/email-addresses/{addressId}', 'DELETE /projects/{id}/email-domains/{domainId}',
   'DELETE /projects/{id}/email-senders/{senderId}', 'PATCH /chat/app/settings', 'PATCH /me/assistant', 'PATCH /projects/{id}/email-addresses/{addressId}',

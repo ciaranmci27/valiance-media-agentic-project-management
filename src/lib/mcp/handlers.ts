@@ -71,6 +71,9 @@ import * as myStatus from '@/app/api/v1/agents/me/status/route';
 import * as agentTemplates from '@/app/api/v1/agent-templates/route';
 import * as agentOne from '@/app/api/v1/agents/[id]/route';
 import * as agentAccess from '@/app/api/v1/agents/[id]/access/route';
+import * as agentPersonalization from '@/app/api/v1/agents/[id]/profile/route';
+import * as agentPreviews from '@/app/api/v1/agents/[id]/profile/previews/route';
+import * as agentPreview from '@/app/api/v1/agents/[id]/profile/previews/[previewId]/route';
 import * as agentBilling from '@/app/api/v1/agents/[id]/billing/route';
 import * as agentTree from '@/app/api/v1/agents/tree/route';
 import * as myProjects from '@/app/api/v1/agents/me/projects/route';
@@ -230,6 +233,9 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/agents': agents,
   '/api/v1/agents/{id}/setup': agentSetup,
   '/api/v1/agents/{id}/access': agentAccess,
+  '/api/v1/agents/{id}/profile': agentPersonalization,
+  '/api/v1/agents/{id}/profile/previews': agentPreviews,
+  '/api/v1/agents/{id}/profile/previews/{previewId}': agentPreview,
   '/api/v1/agents/{id}/billing': agentBilling,
   '/api/v1/agents/tree': agentTree,
   '/api/v1/agents/{id}/projects': agentProjects,

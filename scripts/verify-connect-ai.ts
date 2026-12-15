@@ -490,11 +490,32 @@ async function main() {
     // connected AI tool"), and whether every agent is paused, which any member but a guest reads.
     const personOwn = ['list_project_agents', 'ask_human', 'list_my_projects', 'get_my_assistant', 'update_my_assistant', 'undo_assistant_action',
       'list_my_assistant_activity', 'list_my_personal_agents', 'get_agents_pause',
-      'get_my_assistant_request', 'request_my_assistant'];
+      'get_my_assistant_request', 'request_my_assistant',
+      'get_agent_personalization', 'update_agent_personalization', 'preview_agent_reply', 'get_agent_reply_preview'];
     check('mcp: an Owner\'s token has no admin tools (keys, team, agents, webhooks, access)', ownerTools.names.includes('create_task')
       && !ownerTools.names.some((n) => /api_key|agent|team|group|webhook|identity|assistant|setup/.test(n) && !personOwn.includes(n)),
       ownerTools.names.filter((n) => /api_key|agent|team|group|webhook|identity|assistant|setup/.test(n) && !personOwn.includes(n)));
     check('mcp: while the Owner\'s own key with those scopes has them', ownerKeyTools.names.includes('create_api_key') && ownerKeyTools.names.includes('list_team'));
+
+    // These four tools serve both types of agent. A connected tool has only
+    // the person's own assistant permissions, even if that person is an Owner.
+    const [personal] = await s.q<{ id: string }>(
+      "INSERT INTO pm.team_members (name, email, role, delegate_of) VALUES ('Robin', 'robin@example.com', 'agent', $1) RETURNING id",
+      [s.owner],
+    );
+    const ownerConnection = ownerConn.tokens.body.access_token;
+    const myProfile = await callTool(ownerConnection, 'get_agent_personalization', { agent_id: personal.id });
+    check('mcp: the connection can open its own editable profile', myProfile?.ok && myProfile.data?.can_edit_style === true);
+    const companyProfile = await callTool(ownerConnection, 'get_agent_personalization', { agent_id: s.jeff });
+    check('mcp: the same Owner connection cannot read a company profile', companyProfile?.status === 403);
+    if (myProfile?.data?.draft) {
+      const { draft, revision } = myProfile.data;
+      const write = await callTool(ownerConnection, 'update_agent_personalization', { agent_id: s.jeff, revision, draft });
+      const sample = await callTool(ownerConnection, 'preview_agent_reply', { agent_id: s.jeff, draft, mode: 'chat', question: 'Hello' });
+      const result = await callTool(ownerConnection, 'get_agent_reply_preview', { agent_id: s.jeff, preview_id: randomUUID() });
+      check('mcp: company edit, paid sample and sample read each require separate access',
+        [write, sample, result].every((attempt) => attempt?.status === 403), [write?.status, sample?.status, result?.status]);
+    }
 
     // ── Tool catalog ──────────────────────────────────────────────────
     const catalog = async (headers: Record<string, string>) => read(await catalogRoute.GET(new NextRequest(`${APP}/api/v1/mcp/tools`, { headers }), { params: Promise.resolve({}) } as never));

@@ -58,6 +58,7 @@ import { CONNECT_SCOPES, type MyConnectionsView } from '@/lib/connect-ai';
 import type { AiSetupView } from '@/lib/ai-setup';
 import { GOOGLE_NOT_LINKED, type AccountSignInView, type SignInMethodsView } from '@/lib/sign-in';
 import type { ProjectsModeView } from '@/lib/home-project';
+import type { ProfileView } from '@/lib/agent-personalization';
 import type { AssistantActivity, AssistantServiceView, AssistantSetupView, AssistantStatusRow, MyAssistantView } from '@/lib/assistant';
 import type { AiBudgetUsage } from '@/lib/ai-budgets';
 import type { AiBudgetList, MyAiBudget } from '@/lib/api/ai-budgets';
@@ -1093,6 +1094,24 @@ export function agentRolesRead(isDemo: boolean): Read<string[]> {
       if (isDemo) return [];
       const data = await workspaceApi<{ roles: string[] }>('/api/workspace/agents/roles');
       return data.roles ?? [];
+    },
+  };
+}
+
+/** Private answers are scoped to the viewer. A revoked grant must evict a
+ * previous answer even though normal refresh failures keep cached data. */
+export function personalizationRead(agentId: string, viewer: string): Read<ProfileView | null> {
+  return {
+    key: `agent-personalization:${viewer}:${agentId}`,
+    tables: ['team_members', 'assistant_preferences', 'agent_owners', 'agent_owner_groups', 'group_members',
+      'team_member_permissions', 'role_permissions', 'business_settings', 'ai_server_heartbeats'],
+    load: async () => {
+      try {
+        return await workspaceApi<ProfileView>(`/api/workspace/agents/${encodeURIComponent(agentId)}/profile`);
+      } catch (error) {
+        if (error instanceof WorkspaceApiError && [401, 403, 404].includes(error.status)) return null;
+        throw error;
+      }
     },
   };
 }

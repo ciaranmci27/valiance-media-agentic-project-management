@@ -1,5 +1,8 @@
 import { DEMO_MY_ASSISTANT } from '../src/lib/assistant-demo';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { DraftBody } from '../src/components/inbox/ReplyDraft';
 import { readFileSync } from 'node:fs';
 import { showWaitingCard, waitingForSort, sortIssue } from '../src/lib/communications/inbox-waiting';
 
@@ -25,5 +28,19 @@ for (const state of ['unavailable', 'missing_access', 'missing_handler', 'no_ass
 for (const screen of ['ReplyDraft', 'ThreadView', 'ThreadAgentCard', 'MessageCard', 'InboxView', 'agent-card']) {
   const source = readFileSync('src/components/inbox/' + screen + '.tsx', 'utf8');
   assert.doesNotMatch(source, /is writing it|shows here in a minute|Reading this email|will read it in full|Reading the notes|aria-busy=\{!!activity\}/);
+}
+const body = 'Just checking in. Is <Friday> still good?';
+const ready = { status: 'ready', body } as const;
+const reviewed = renderToStaticMarkup(createElement(DraftBody, {
+  draft: { ...ready, avoided_phrases: ['just checking in', '<Friday>'] },
+}));
+assert.match(reviewed, /role="status"/);
+assert.match(reviewed, /“just checking in”, “&lt;Friday&gt;”/);
+assert.match(reviewed, /Just checking in. Is &lt;Friday&gt; still good/);
+for (const avoided_phrases of [undefined, []]) {
+  assert.doesNotMatch(renderToStaticMarkup(createElement(DraftBody, { draft: { ...ready, avoided_phrases } })), /role="status"/);
+}
+for (const status of ['requested', 'failed'] as const) {
+  assert.equal(renderToStaticMarkup(createElement(DraftBody, { draft: { status, body, avoided_phrases: ['checking'] } })), '');
 }
 console.log('Inbox waiting, missing grants, manual handoff and unclaimed mail checks passed');

@@ -210,7 +210,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
     const reports = node.report_ids.map((id) => names.get(id)).filter(Boolean) as string[];
     // Not running for want of an AI server: the fix sits beside the row for who can make it.
     const fix = serverFixHref && presence.label === NO_AI_SERVER_LABEL;
-    return { dot, presence, reports, fix, avatar: node.avatar_url ?? entry?.avatar ?? null };
+    return { dot, presence, reports, fix, avatar: node.avatar_url };
   }
 
   function renderAgent(node: AgentTreeNode) {
@@ -221,7 +221,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
         <Link data-agent-profile href={agentPageHref(node.id)} draggable={false} prefetch={false} {...warmAgent(node.id)}
           className="flex h-full flex-col justify-between rounded-xl px-4 py-3 focus:outline-none active:cursor-grabbing">
           <div className="flex min-w-0 items-center gap-3">
-            <AgentAvatar id={node.id} name={node.name} src={avatar} presence={dot} label={presence.label} size="md" />
+            <AgentAvatar id={node.id} name={node.name} src={avatar} tone={node.avatar_tone} presence={dot} label={presence.label} size="md" />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-white">{node.name}</p>
               <p className="line-clamp-2 wrap-anywhere text-xs text-zinc-400">{node.title || (reports.length ? 'Orchestrator' : 'Company agent')}</p>
@@ -263,7 +263,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 @2xl/row:grid @2xl/row:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_10rem] @2xl/row:gap-4">
             <div className="flex min-w-0 flex-1 basis-36 items-center gap-3" style={{ paddingLeft: indent }}>
-              <AgentAvatar id={node.id} name={node.name} src={avatar} presence={dot} label={presence.label} size="sm" />
+              <AgentAvatar id={node.id} name={node.name} src={avatar} tone={node.avatar_tone} presence={dot} label={presence.label} size="sm" />
               <div className="min-w-0">
                 <p className="wrap-anywhere text-sm font-medium text-white">{node.name}</p>
                 {(node.title || reports.length > 0) && (

@@ -3,7 +3,8 @@ import { hasPermission, type AccessContext } from '@/lib/access-control';
 import { accessAllows, accessAllowsEntity, accessAllowsProject, resolveMemberAccess } from '@/lib/api/access';
 import { afterResponse } from '@/lib/api/after-response';
 import { gateAgentWork, loadAgentAccess, memberManagesAgent, memberMayUseAgent, missingHierarchy } from '@/lib/api/agent-access';
-import { alertOf, assistantFixer, findPersonalAgent, missingAssistantSchema, notifyAssistantBroken, readAssistantSettings, readPreferences, statesOf } from '@/lib/api/assistant';
+import { agentColors } from '@/lib/api/agent-colors';
+import { alertOf, assistantFixer, findPersonalAgent, missingAssistantSchema, notifyAssistantBroken, readAssistantSettings, statesOf } from '@/lib/api/assistant';
 import { ASSISTANT_SERVICE_HREF, type AssistantStatus } from '@/lib/assistant';
 import type { AiBudgetStop } from '@/lib/api/ai-budgets';
 import { extendStep } from '@/lib/ai-budgets';
@@ -296,13 +297,10 @@ export function budgetWaitOf(stop: AiBudgetStop, agent: { name: string; kind: 'a
 }
 
 async function presentAgents(service: SupabaseClient, rows: { row: Row; kind: 'assistant' | 'company' }[], working: Map<string, string | null>, reader: AppChatPerson): Promise<AppChatAgent[]> {
-  const [states, quiet] = rows.length
-    ? await Promise.all([statesOf(service, rows.map((entry) => entry.row)), notRespondingAgents(service, rows.map((entry) => entry.row.id as string))])
-    : [new Map(), new Set<string>()];
-  const tones = new Map<string, number | null>();
-  for (const entry of rows.filter((item) => item.kind === 'assistant')) {
-    tones.set(entry.row.id, (await readPreferences(service, entry.row.id).catch(() => null))?.avatar_tone ?? null);
-  }
+  const ids = rows.map((entry) => entry.row.id as string);
+  const [states, quiet, tones] = rows.length
+    ? await Promise.all([statesOf(service, rows.map((entry) => entry.row)), notRespondingAgents(service, ids), agentColors(service, ids)])
+    : [new Map(), new Set<string>(), new Map<string, number>()];
   // Only for agents that cannot answer until reconnected (rare): who fixes each, as this reader reads it.
   const unavailable = new Map<string, AppChatUnavailable>();
   await Promise.all(rows.map(async ({ row, kind }) => {

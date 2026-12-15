@@ -21,7 +21,7 @@ import { buildAgentNeedsYou } from '@/lib/agents-tab';
 import { agentBounds, canPlaceAgent, fitAgents, isArrangement, positionAgents, zoomAgents } from '@/lib/agent-canvas-view';
 import { AGENT_HEIGHT, AGENT_WIDTH, layoutAgents } from '@/lib/agent-canvas';
 import {
-  AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
+  ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
   hubOrder, legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
   myHubItems, orgChartRows, orgChartSplit, orgPresence, aiHomeState, companySetup, namesInWords, companyRunByLine, companyHealthParts, needsSummary, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer, type HubItem,
 } from '@/lib/ai-home';
@@ -250,7 +250,11 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     aiTabFrom('analytics', viewer) === 'assistant' && aiTabFrom('company', viewer, 'analytics') !== 'analytics'));
   check('everyone with the AI page has a separate Updates tab', [manager, member, guest, owner].every((viewer) => aiTabFrom('updates', viewer) === 'updates'));
   check('old agent updates anchors open Updates', aiTabFrom('company', manager, null, 'agent-updates') === 'updates' && aiTabFrom('assistant', member, null, 'agent-updates') === 'updates');
-  check('old assistant links open the control they point to', ['sort-inbox', 'draft-replies', 'assistant-memory'].every((id) => assistantViewFrom(null, id) === 'settings')
+  check('personal tabs put profile beside home and separate memory from settings',
+    ASSISTANT_VIEWS.map((key) => ASSISTANT_VIEW_LABELS[key]).join() === 'Home,Profile,Activity,Memory,Connections,Settings');
+  check('profile and memory open from links', assistantViewFrom('profile') === 'profile' && assistantViewFrom('memory') === 'memory'
+    && assistantViewFrom('settings', 'assistant-memory') === 'memory' && assistantViewFrom('activity', 'assistant-profile') === 'profile');
+  check('old assistant links open the control they point to', ['sort-inbox', 'draft-replies'].every((id) => assistantViewFrom(null, id) === 'settings')
     && ['chat-accounts', 'linked-accounts', 'my-keys', 'connect-ai'].every((id) => assistantViewFrom(null, id) === 'connections'));
   check('personal views do not inherit company filters', assistantViewFrom('runs') === 'overview'
     && assistantViewFrom('activity') === 'activity' && assistantViewFrom('settings', 'my-keys') === 'connections');

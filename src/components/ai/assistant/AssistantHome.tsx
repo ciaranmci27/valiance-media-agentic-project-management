@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Lightbulb, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { AssistantActivityBand } from '@/components/assistant/AssistantActivityBand';
@@ -11,7 +11,10 @@ import { Button } from '@/components/ui/Button';
 import { Pill } from '@/components/ui/Pill';
 import { toast } from '@/components/ui/Toast';
 import { Card } from '@/components/ui/Card';
-import { SubNav } from '@/components/ui/Tabs';
+import { Tabs, tabId, tabPanelId } from '@/components/ui/Tabs';
+import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
+import { AgentProfilePanel } from '@/components/ai/AgentProfilePanel';
+import { profileDraftOf, type ProfileView } from '@/lib/agent-personalization';
 import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { openAsk } from '@/lib/chat/app-chat-client';
@@ -45,6 +48,8 @@ export type AssistantNavigation = {
 export function AssistantSections({ section, onChange, ...panels }: AssistantNavigation & {
   overview: ReactNode;
   activity?: ReactNode;
+  profile?: ReactNode;
+  memory?: ReactNode;
   settings?: ReactNode;
   connections: ReactNode;
 }) {
@@ -55,10 +60,13 @@ export function AssistantSections({ section, onChange, ...panels }: AssistantNav
 
   return (
     <div className="space-y-6">
-      <SubNav label="Assistant views" items={available.map((key) => ({ key, label: ASSISTANT_VIEW_LABELS[key] }))}
+      <Tabs label="Assistant views" idPrefix="assistant" scrollable
+        tabs={available.map((key) => ({ key, label: ASSISTANT_VIEW_LABELS[key] }))}
         active={active} onChange={onChange} />
-      {available.map((key) => (key === active || visited.includes(key)) && (
-        <div key={key} hidden={key !== active}>{panels[key]}</div>
+      {available.map((key) => (
+        <div key={key} role="tabpanel" id={tabPanelId('assistant', key)} aria-labelledby={tabId('assistant', key)} hidden={key !== active}>
+          {(key === active || visited.includes(key)) && panels[key]}
+        </div>
       ))}
     </div>
   );
@@ -72,9 +80,10 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
   tools: ReactNode;
 }) {
   const { isDemoMode } = useDemo();
-  const { access } = useAuth();
+  const { access, teamMemberId } = useAuth();
   const { team } = useApp();
-  const avatar = team.find((member) => member.id === assistant.id)?.avatar;
+  const member = team.find((person) => person.id === assistant.id);
+  const avatar = assistant.avatar_url === undefined ? member?.avatar || null : assistant.avatar_url;
   const isOwner = access?.role === 'owner';
   const manageBudgets = hasPermission(access, 'agents.budgets');
   const identities = useRead(myIdentitiesRead(isDemoMode)).data;
@@ -91,6 +100,23 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
   const [examplesOpen, setExamplesOpen] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
+  const [dirty, setDirty] = useState(false);
+  const [profileKey, setProfileKey] = useState(0);
+  // History and the outer AI tabs keep visited panels mounted. Explicit
+  // discard also replaces the hidden editor so a return starts clean.
+  const afterDiscard = useRef<() => void>(null);
+  const guard = useDiscardGuard(dirty && progress.finished, () => {
+    setDirty(false);
+    setProfileKey((key) => key + 1);
+    afterDiscard.current?.();
+  }, 'Your profile edits have not been saved. Leaving discards them.', { links: true });
+  const change = (next: AssistantView) => {
+    if (next === navigation.section) return;
+    if (navigation.section !== 'profile' || !dirty) return navigation.onChange(next);
+    afterDiscard.current = () => navigation.onChange(next);
+    guard.requestClose();
+  };
+
   const again = async () => {
     setRestarting(true);
     try {
@@ -101,6 +127,12 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
     } finally {
       setRestarting(false);
     }
+  };
+
+  const restart = () => {
+    if (!dirty) return void again();
+    afterDiscard.current = again;
+    guard.requestClose();
   };
 
   if (!progress.finished) {
@@ -122,7 +154,10 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
         <div className={working ? 'grid items-center gap-4 lg:grid-cols-2 lg:gap-6' : ''}>
           <div className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-center gap-3">
-              <AgentAvatar id={assistant.id} name={assistant.name} src={avatar || null} tone={assistant.avatar_tone} size="lg" />
+              <button type="button" aria-label={`Edit ${assistant.name}’s profile`} onClick={() => change('profile')}
+                className="inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                <AgentAvatar id={assistant.id} name={assistant.name} src={avatar} tone={assistant.avatar_tone} size="lg" />
+              </button>
               <div className="min-w-28 flex-1 space-y-1">
                 <h2 className="wrap-anywhere text-base font-semibold text-white">{assistant.name}</h2>
                 <Pill tone={working ? 'good' : assistant.state === 'broken' ? 'problem' : 'waiting'} dot>
@@ -135,10 +170,13 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
                     onClick={() => setExamplesOpen(!examplesOpen)} aria-expanded={examplesOpen} aria-controls="assistant-prompts" />
                 </span>
               )}
-              {!isDemoMode && working && (
-                <Button size="sm" icon={<Chat size={15} aria-hidden="true" />}
-                  onClick={() => openAsk({ agentId: assistant.id, context: null })}>Chat</Button>
-              )}
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={() => change('profile')}>Edit profile</Button>
+                {!isDemoMode && working && (
+                  <Button size="sm" icon={<Chat size={15} aria-hidden="true" />}
+                    onClick={() => openAsk({ agentId: assistant.id, context: null })}>Chat</Button>
+                )}
+              </div>
             </div>
             <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} />
             {assistant.has_personal_inbox ? (
@@ -158,16 +196,33 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
     </div>
   );
 
+  const demo: ProfileView | undefined = isDemoMode ? {
+    agent_id: assistant.id, personal: true, revision: 'demo', avatar_url: avatar,
+    can_edit: true, can_edit_style: true, can_edit_timezone: false,
+    draft: profileDraftOf({
+      name: assistant.name, title: member?.title, timezone: team.find((person) => person.id === teamMemberId)?.timezone,
+    }, { ...assistant.preferences, avatar_tone: assistant.avatar_tone }, true),
+    preview: { available: false, reason: null, delivery: '' },
+  } : undefined;
   const settings = (
-    <div className="space-y-6">
-      <AssistantSettingsCard assistant={assistant} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort} action={isDemoMode ? undefined : (
-        <Button size="sm" variant="ghost" onClick={again} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>Run setup again</Button>
-      )} />
-      <AssistantMemoryCard assistantName={assistant.name} isDemo={isDemoMode} />
-    </div>
+    <AssistantSettingsCard assistant={assistant} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort} action={isDemoMode ? undefined : (
+      <Button size="sm" variant="ghost" onClick={restart} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>Run setup again</Button>
+    )} />
   );
-  return <AssistantSections {...navigation} overview={overview} settings={settings} connections={tools}
-    activity={<AssistantActivityBand assistantName={assistant.name} isDemo={isDemoMode} />} />;
+  return (
+    <>
+      <AssistantSections section={navigation.section} onChange={change}
+        overview={overview} settings={settings} connections={tools}
+        profile={(
+          <div id="assistant-profile" className="scroll-mt-24">
+            <AgentProfilePanel key={profileKey} agentId={assistant.id} onDirtyChange={setDirty} demo={demo} />
+          </div>
+        )}
+        activity={<AssistantActivityBand assistantName={assistant.name} isDemo={isDemoMode} />}
+        memory={<AssistantMemoryCard assistantName={assistant.name} isDemo={isDemoMode} onOpenSettings={() => change('settings')} />} />
+      {guard.dialog}
+    </>
+  );
 }
 
 // Setup shows a quiet recovery note. After setup, surface problems and their actions beside the assistant.

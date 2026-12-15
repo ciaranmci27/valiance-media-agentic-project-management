@@ -52,7 +52,7 @@ export const SWITCH_WORDS: Record<AssistantSwitch, { label: string; help: string
   create_tasks: { label: 'Create tasks for me', help: 'Turns what you ask for into tasks.' },
   draft_replies: { label: 'Draft replies', help: 'Writes replies for you to check and send.' },
   remind_me: { label: 'Remind me', help: 'Sets reminders so nothing slips.' },
-  remember: { label: 'Remember things for me', help: 'Keeps notes about how you work. You see and delete them below; nobody else does.' },
+  remember: { label: 'Remember things for me', help: 'Keeps notes about how you work. Review or delete them in Memory.' },
 };
 
 export const ASSISTANT_TONES = ['warm', 'brief', 'formal'] as const;
@@ -93,9 +93,9 @@ export const DEFAULT_PREFERENCES: AssistantPreferences = { tone: 'warm', persona
  * context pack. One line per setting; each switch that is off says what the
  * server will refuse, so the agent never tries.
  */
-export function preferencesToContext(prefs: AssistantPreferences, personName: string): string[] {
-  const lines = [TONE_WORDS[prefs.tone].says];
-  if (prefs.personality?.trim()) lines.push(`${personName} says about how they like to work: ${prefs.personality.replace(/\s+/g, ' ').trim()}`);
+export function preferencesToContext(prefs: AssistantPreferences, personName: string, separateStyle = false): string[] {
+  const lines = separateStyle ? [] : [TONE_WORDS[prefs.tone].says];
+  if (!separateStyle && prefs.personality?.trim()) lines.push(`${personName} says about how they like to work: ${prefs.personality.replace(/\s+/g, ' ').trim()}`);
   lines.push(prefs.switches.sort_inbox
     ? `Sort my inbox is on: you handle ${personName}'s own inbox. Read it and file what arrives; only their personal inboxes, nothing shared.`
     : `Sort my inbox is off: leave ${personName}'s inbox alone.`);
@@ -380,6 +380,7 @@ export interface MyAssistantView {
   assistant: null | {
     id: string;
     name: string;
+    avatar_url?: string | null;
     avatar_tone: number | null;
     state: AssistantState;
     reason: AssistantReason | null;

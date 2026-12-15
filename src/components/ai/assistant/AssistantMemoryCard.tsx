@@ -65,7 +65,11 @@ function withoutForgotten(view: View, ids: string[]): View {
  * reload and a second Forget, overall and per group. Only the person sees it;
  * never an Owner.
  */
-export function AssistantMemoryCard({ assistantName, isDemo }: { assistantName: string; isDemo: boolean }) {
+export function AssistantMemoryCard({ assistantName, isDemo, onOpenSettings }: {
+  assistantName: string;
+  isDemo: boolean;
+  onOpenSettings: () => void;
+}) {
   const read = assistantMemoryRead(isDemo);
   const { data, loading, failed, reload } = useRead(read);
   const [busy, setBusy] = useState(false);
@@ -98,6 +102,9 @@ export function AssistantMemoryCard({ assistantName, isDemo }: { assistantName: 
     (view) => withForgotten(view, 'entry_ids' in body ? body.entry_ids : view.groups.flatMap((group) => group.entries.map((entry) => entry.id))),
     () => forgetCall(body), 'Could not forget that. Try again.');
   const bringBack = (ids: string[]) => change((view) => withoutForgotten(view, ids), () => restoreCall(ids), 'Could not bring it back. Try again.');
+  const settings = data?.remembering === false
+    ? <Button variant="secondary" size="sm" onClick={onOpenSettings}>Open settings</Button>
+    : undefined;
   const until = forgotten.gone_at ? `Undo works until ${formatFull(forgotten.gone_at)}.` : '';
 
   return (
@@ -105,13 +112,16 @@ export function AssistantMemoryCard({ assistantName, isDemo }: { assistantName: 
       id="assistant-memory"
       title={`What ${assistantName} knows about you`}
       icon={<BookHeart size={16} />}
-      description="This is everything it remembers. Only you see it."
+      description="Only you can see these notes in the app. Whoever runs the AI server can read them."
       action={shown > 0 && !isDemo ? (
         <Button size="sm" variant="ghost" onClick={() => setConfirmAll(true)} disabled={busy}>Forget everything</Button>
       ) : undefined}
     >
       {data?.remembering === false && shown > 0 && (
-        <p className="mb-3 text-xs text-zinc-500">Remember things for me is off, so it reads none of this until you turn it on.</p>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <p className="text-xs text-zinc-400">Remember things for me is off. Your assistant won’t use these notes until you turn it on.</p>
+          {settings}
+        </div>
       )}
       {forgotten.count > 0 && !isDemo && (
         <UndoLine className="mb-3" onUndo={() => void bringBack(forgotten.ids)} busy={busy}>
@@ -131,7 +141,8 @@ export function AssistantMemoryCard({ assistantName, isDemo }: { assistantName: 
           title="It doesn't remember anything about you yet"
           description={data?.remembering
             ? `Tell ${assistantName} what to remember, like "Remember that I prefer short updates".`
-            : 'Turn on Remember things for me in its settings, then tell it what to remember.'}
+            : 'Turn on Remember things for me in Settings, then tell your assistant what to remember.'}
+          action={settings}
         />
       ) : (
         <div className="space-y-4">

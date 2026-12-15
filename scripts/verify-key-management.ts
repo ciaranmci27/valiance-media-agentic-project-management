@@ -36,7 +36,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
-import { createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
+import { applySchema, createFullSchemaDatabase, SCHEMA_PATH } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
 import { PERMISSIONS, PERMISSION_IMPLIED_BY, permissionLabel, type PermissionKey } from '../src/lib/access-control';
@@ -74,7 +74,12 @@ async function migrationChecks() {
   const end = next > 0 ? next : SCHEMA_SQL.length;
   check('schema.sql: the section mirrors the migration body', SCHEMA_SQL.slice(at, end).includes(MIGRATION_SQL.trim()));
 
-  const old = await createFullSchemaDatabase({ schemaSql: SCHEMA_SQL.slice(0, banner) + SCHEMA_SQL.slice(end) });
+  // The preview host query reads api_keys.paused_at. Install it after key
+  // management, in the same order as a database that upgrades in place.
+  const profiles = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261215060600_agent_profiles.sql'), 'utf8')
+    .replace(/\r\n/g, '\n').trim();
+  check('schema.sql: the agent profiles section mirrors its migration', SCHEMA_SQL.includes(profiles));
+  const old = await createFullSchemaDatabase({ schemaSql: SCHEMA_SQL.slice(0, banner) + SCHEMA_SQL.slice(end).replace(profiles, '') });
   const member = (await old.query<{ id: string }>("INSERT INTO pm.team_members (name, email, role) VALUES ('Old', 'old@example.com', 'agent') RETURNING id")).rows[0].id;
   await old.query("INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions) VALUES ('Old key', 'pk_live', 'h1', $1, '{tasks.read}', 'scoped')", [member]);
   await old.exec(MIGRATION_SQL);
@@ -88,6 +93,7 @@ async function migrationChecks() {
   // An install upgrading in order then runs the later migration that redefines pm.rotate_api_key (it now calls
   // pm.rotate_api_key_with_lineage), as schema.sql ends with it.
   await old.exec(readFileSync(join(__dirname, '..', 'supabase', 'migrations', '20261212400000_ai_server_takeover_lineage.sql'), 'utf8'));
+  await applySchema(old, profiles, { strict: true });
   // The same copy of schema.sql both sides, read once (other work may be appending to the file).
   const fresh = await createFullSchemaDatabase({ schemaSql: SCHEMA_SQL });
   const diff = diffSnapshots(await pmSnapshot(fresh), await pmSnapshot(old));

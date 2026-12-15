@@ -1,8 +1,8 @@
-import type { AgentRulesDraft } from '@/lib/agent-rules';
-import { ESCALATE_DEFAULT_LABEL } from '@/lib/agent-rules';
+import { profileDraftOf, type ProfileView } from '@/lib/agent-personalization';
+import { agentRulesOf, ESCALATE_DEFAULT_LABEL, type AgentRulesDraft } from '@/lib/agent-rules';
 import type { BudgetPeriod } from '@/lib/agent-limits';
 import type { AgentDetail, AgentKeyView, AgentOwner } from '@/lib/agent-workspace';
-import { normalizeRole, ownerPickerValue, splitOwnerPicker } from '@/lib/agents-ui';
+import { ownerPickerValue, rulesRequestFrom, splitOwnerPicker } from '@/lib/agents-ui';
 import { groupTargetLabel } from '@/lib/groups';
 
 /**
@@ -161,72 +161,46 @@ export function agentHolds(input: {
 
 // ── The Rules and powers form ───────────────────────────────────────────
 
-export interface ProfileForm {
-  name: string;
-  title: string;
-  role: string;
-  description: string;
-  rules: AgentRulesDraft;
+export function rulesDraftOf(rules: AgentDetail['rules']): AgentRulesDraft {
+  return { ...agentRulesOf(rules), agent_escalate_to_group: rules.agent_escalate_to_group ?? null };
 }
 
-export interface ProfileFormState {
-  draft: ProfileForm;
-  /** The saved values the draft started from. */
-  base: ProfileForm;
-  /** Someone saved a change elsewhere while this draft had edits. */
+interface RulesFormState {
+  draft: AgentRulesDraft;
+  base: AgentRulesDraft;
   conflict: boolean;
 }
 
-export function profileFormOf(detail: Pick<AgentDetail, 'agent' | 'rules'>, rulesOf: (rules: AgentDetail['rules']) => AgentRulesDraft): ProfileForm {
-  return {
-    name: detail.agent.name,
-    title: detail.agent.title ?? '',
-    role: detail.agent.agent_role ?? '',
-    description: detail.agent.description ?? '',
-    rules: rulesOf(detail.rules),
-  };
-}
-
-/** The form as it saves: names and words trimmed, the role in its stored form. */
-export function trimmedProfileForm(form: ProfileForm): ProfileForm {
-  return {
-    name: form.name.trim(),
-    title: form.title.trim(),
-    role: normalizeRole(form.role) ?? '',
-    description: form.description.trim(),
-    rules: form.rules,
-  };
-}
-
-/** Two forms that save the same way compare equal ("Scout " and "Scout"). */
-export function sameProfileForm(a: ProfileForm, b: ProfileForm): boolean {
-  return JSON.stringify(trimmedProfileForm(a)) === JSON.stringify(trimmedProfileForm(b));
-}
-
-export function startProfileForm(saved: ProfileForm): ProfileFormState {
+export function startRulesForm(saved: AgentRulesDraft): RulesFormState {
   return { draft: saved, base: saved, conflict: false };
 }
 
-/**
- * After a save here: what was sent, trimmed, is the new saved base, and a
- * draft still equal to it takes the trimmed values, so Save and Discard go
- * quiet ("Scout " saved reads "Scout"). Edits typed while it saved stay.
- */
-export function savedProfileForm(state: ProfileFormState, submitted: ProfileForm): ProfileFormState {
-  const saved = trimmedProfileForm(submitted);
-  return { draft: sameProfileForm(state.draft, saved) ? saved : state.draft, base: saved, conflict: false };
+function sameRules(a: AgentRulesDraft, b: AgentRulesDraft): boolean {
+  return a.agent_self_assign === b.agent_self_assign && a.agent_close_policy === b.agent_close_policy
+    && a.agent_create_policy === b.agent_create_policy && a.agent_escalate_to === b.agent_escalate_to
+    && a.agent_escalate_to_group === b.agent_escalate_to_group;
 }
 
-/**
- * Follows the saved values: untouched, the form takes the new ones; with
- * edits, they stay and the form says the saved values moved under them.
- * Answers the same state when nothing changed.
- */
-export function syncProfileForm(state: ProfileFormState, saved: ProfileForm): ProfileFormState {
-  if (sameProfileForm(state.base, saved)) return state;
-  if (sameProfileForm(state.draft, state.base)) return startProfileForm(saved);
-  if (sameProfileForm(state.draft, saved)) return startProfileForm(saved);
+/** Only the Rules fields can travel with this save, even if the agent was renamed elsewhere. */
+export function rulesPatch(draft: AgentRulesDraft, saved: AgentRulesDraft) {
+  return sameRules(draft, saved) ? {} : { rules: rulesRequestFrom(rulesDraftOf(draft), saved) };
+}
+
+/** A refresh updates untouched fields. Keep edits when a competing save arrives. */
+export function syncRulesForm(state: RulesFormState, saved: AgentRulesDraft): RulesFormState {
+  if (sameRules(state.base, saved)) return state;
+  if (sameRules(state.draft, state.base) || sameRules(state.draft, saved)) return startRulesForm(saved);
   return { draft: state.draft, base: saved, conflict: true };
+}
+
+export function demoProfileView({ agent }: AgentDetail, viewerId?: string | null, timezone?: string | null): ProfileView {
+  const personal = !!agent.delegate_of;
+  return {
+    agent_id: agent.id, personal, avatar_url: agent.avatar_url, revision: 'demo',
+    draft: profileDraftOf({ ...agent, timezone }, null, personal),
+    can_edit: true, can_edit_timezone: !personal, can_edit_style: !personal || agent.delegate_of === viewerId,
+    preview: { available: false, reason: 'Live samples are off in the demo.', delivery: '' },
+  };
 }
 
 // ── The profile's header words and tabs ─────────────────────────────────
@@ -255,18 +229,19 @@ export function instancesLine(pool: { count: number; working: number } | null | 
 }
 
 /** An agent page's sections, in order. */
-export const PROFILE_TABS = ['overview', 'runs', 'projects', 'rules', 'billing', 'access'] as const;
+export const PROFILE_TABS = ['overview', 'profile', 'activity', 'projects', 'rules', 'access', 'billing'] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
 
-/** Sections that moved into another tab: old ?tab= links land there, on the part they named. */
-const MOVED_TABS: Record<string, { tab: ProfileTab; anchor: string }> = {
-  activity: { tab: 'overview', anchor: 'ov-activity' },
-  notes: { tab: 'rules', anchor: 'rp-notes' },
-  connect: { tab: 'access', anchor: 'cn-host' },
-};
+export function profileTabs(manageAgents: boolean, manageBilling: boolean): ProfileTab[] {
+  return PROFILE_TABS.filter((key) => (key !== 'activity' || manageAgents) && (key !== 'billing' || manageBilling));
+}
 
-/** The tab a ?tab= value opens, and the part to scroll to when it named a section that moved. */
-export function profileTabOf(requested: string | null | undefined): { tab: ProfileTab; anchor: string | null } {
-  if (requested && (PROFILE_TABS as readonly string[]).includes(requested)) return { tab: requested as ProfileTab, anchor: null };
-  return (requested && MOVED_TABS[requested]) || { tab: 'overview', anchor: null };
+/** Keep old deep links, including anchors that were once part of Overview or Rules. */
+export function profileTabOf(requested: string | null | undefined, hash = ''): { tab: ProfileTab; anchor: string | null } {
+  if (hash === '#rp-identity') return { tab: 'profile', anchor: 'rp-identity' };
+  if (hash === '#ov-activity') return { tab: 'activity', anchor: 'ov-activity' };
+  if (requested === 'runs') return { tab: 'activity', anchor: null };
+  if (requested === 'notes') return { tab: 'rules', anchor: 'rp-notes' };
+  if (requested === 'connect') return { tab: 'access', anchor: 'cn-host' };
+  return { tab: PROFILE_TABS.find((key) => key === requested) ?? 'overview', anchor: null };
 }

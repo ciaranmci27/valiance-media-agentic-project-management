@@ -1,3 +1,4 @@
+import { pendingPreviews } from '@/lib/api/profile-previews';
 import { runtimeWake } from '@/lib/api/runtime-wake';
 import { NextResponse } from 'next/server';
 import { withApi } from '@/lib/api/middleware';
@@ -91,13 +92,16 @@ export const GET = withApi(async ({ supabase, searchParams, access, scopes, team
 
   // Only a runtime requesting a non-waiting catch-up needs its wake lease.
   const instance = headers.get('X-Runtime-Wake');
-  const wake = host && instance && wait === 0 && !query.agents
-    ? await runtimeWake(supabase, apiKeyId, instance) : null;
+  const [wake, previews] = await Promise.all([
+    host && instance && wait === 0 && !query.agents ? runtimeWake(supabase, apiKeyId, instance) : null,
+    host && !query.agents ? pendingPreviews(supabase, apiKeyId, headers.get('X-Profile-Preview')) : [],
+  ]);
 
   return NextResponse.json({
     success: true,
     data: page.events,
     meta: {
+      ...(previews.length ? { profile_previews: previews } : {}),
       ...(wake ? { runtime_wake: wake } : {}),
       next_cursor: encodeFeedCursor(page.cursor),
       has_more: page.has_more,

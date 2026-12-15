@@ -139,6 +139,17 @@ An app before this answers `422` to `stream_modes`: start again without it, and 
 
 The standard runtime keeps the original response on disk. On the standard PM provider, `COMPACT_CONTEXT=1` sends only the structured pack when it fits in full. This avoids sending the same fields again in Markdown. Leave this off when a custom Markdown rendering adds instructions. The switch does not change memory, tools, permissions or history.
 
+#### Writing preferences and samples
+
+The roster includes `profile_revision`. Reload the context pack when it changes. The standard runtime checks the roster every minute. Starting with runtime 0.2.0, it uses `profile.says` as communication guidance in `RULES.md` for chat, work and scheduled runs. The guidance can shape wording only. Rules and permission checks still apply. Older versions receive the preferences as context data.
+
+Profile samples use an independent request. Each sample uses the configured provider and counts toward the agent's usage. The app checks the current host, version, connection, pause state, remaining budget and editor access. Save and Show guidance work without a live sample.
+
+1. Include `X-Profile-Preview` with the current instance ID on feed reads to receive `meta.profile_previews`. Roster reads with `X-Runtime-Instance` also return a pending `profile_preview_id` when available.
+2. Use the AI server key and `X-Runtime-Instance` to claim a sample once with `POST /api/v1/ai-server/profile-previews/{id}/claim`. The response includes the draft guidance, question and mode. Keep this content out of logs.
+3. Give normal work priority. Run one isolated model call without tools, chat history, memory or a session.
+4. Return the answer and usage with `POST /api/v1/ai-server/profile-previews/{id}/complete` using the same key and instance. Retry delivery only. The app counts a given result once.
+
 ### 8. Send a heartbeat
 
 `POST /api/v1/ai-server/heartbeat` with the AI server key, every 60 seconds:

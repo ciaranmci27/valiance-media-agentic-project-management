@@ -9,6 +9,24 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.134 (2026-12-15)
+
+### Added
+
+- Open Profile on your assistant or a company agent to upload, replace or remove a photo, choose a preset and set the tone and length for chat and email separately. You can also set a greeting, sign-off, phrases to avoid and a writing example. Choose Show guidance to read the instructions before saving.
+- On AI server 0.2.0 or newer, try a sample reply without tools, memory or chat history. Each live preview counts toward AI usage. Older servers receive the preferences as context until updated.
+- Personal inbox drafts flag wording from your assistant’s list of phrases to avoid. You decide what to copy.
+- The API and MCP tools support reading profiles, saving a revision and requesting and reading a sample.
+
+### Changed
+
+- Your assistant has a separate Memory tab. Settings keeps approvals, inbox sorting and other permissions. Company agents have Profile alongside Overview, with runs under Activity and permissions under Rules and Access. Earlier links still work.
+- Only the person an assistant works for can edit its writing style. Workspace Owners can still read preferences in the assistant context. A manager can change shared appearance without editing personal preferences.
+
+### Database
+
+- `20261215060600_agent_profiles.sql`
+
 ## 2.0.133 (2026-12-15)
 
 ### Changed

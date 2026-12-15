@@ -3,14 +3,17 @@ import { FileInput } from '@/components/ui/inputs/FileInput';
 
 import { useRef, useState } from 'react';
 import { Avatar } from './Avatar';
+import { Button } from './Button';
 import { AvatarCropModal } from './AvatarCropModal';
 import { Camera, Loader2, X } from 'lucide-react';
 
 interface AvatarUploadProps {
   name: string;
   currentSrc?: string;
+  tone?: number | null;
+  chooseLabel?: string;
   size?: 'md' | 'lg';
-  /** Called with a cropped, compressed 256x256 JPEG blob ready for upload. */
+  /** Called with a cropped, compressed 256x256 JPEG or PNG blob ready for upload. */
   onCropped: (blob: Blob) => void;
   uploading?: boolean;
   onRemove?: () => void;
@@ -24,6 +27,8 @@ const sizeMap = {
 export function AvatarUpload({
   name,
   currentSrc,
+  tone,
+  chooseLabel,
   size = 'lg',
   onCropped,
   uploading = false,
@@ -53,6 +58,7 @@ export function AvatarUpload({
           <Avatar
             name={name}
             src={currentSrc}
+            tone={tone}
             size={size === 'lg' ? 'lg' : 'md'}
             className="!w-full !h-full !text-lg"
           />
@@ -64,12 +70,14 @@ export function AvatarUpload({
             type="button"
             onClick={() => inputRef.current?.click()}
             aria-label={currentSrc ? 'Change picture' : 'Upload a picture'}
-            className="absolute inset-0 rounded-full bg-black/30 sm:bg-black/0 sm:group-hover:bg-black/40 sm:focus-visible:bg-black/40 flex items-center justify-center transition-all cursor-pointer"
+            className={`absolute inset-0 rounded-full flex items-center justify-center transition-all cursor-pointer ${chooseLabel
+              ? 'focus-visible:ring-2 focus-visible:ring-brand-500'
+              : 'bg-black/30 sm:bg-black/0 sm:group-hover:bg-black/40 sm:focus-visible:bg-black/40'}`}
           >
-            <Camera
+            {!chooseLabel && <Camera
               size={size === 'lg' ? 20 : 16}
               className="text-white sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition-opacity"
-            />
+            />}
           </button>
         )}
 
@@ -103,7 +111,13 @@ export function AvatarUpload({
         />
       </div>
 
-      <AvatarCropModal file={cropFile} onCrop={handleCrop} onCancel={() => setCropFile(null)} />
+      {chooseLabel && (
+        <Button type="button" variant="secondary" size="sm" disabled={uploading} onClick={() => inputRef.current?.click()}>
+          {chooseLabel}
+        </Button>
+      )}
+
+      <AvatarCropModal startFilled={!!chooseLabel} file={cropFile} onCrop={handleCrop} onCancel={() => setCropFile(null)} />
     </>
   );
 }

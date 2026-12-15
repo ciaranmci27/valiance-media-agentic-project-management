@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AlignLeft, Check, ChevronDown, ChevronUp, Copy, PenLine, RefreshCw } from 'lucide-react';
+import { AlertTriangle, AlignLeft, Check, ChevronDown, ChevronUp, Copy, PenLine, RefreshCw } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
@@ -54,6 +54,25 @@ export function DraftRequestDialog({ isOpen, onClose, onAsk, purpose = 'reply' }
         />
       </div>
     </Modal>
+  );
+}
+
+/** Both card layouts keep the warning outside the scrollable text and the clipboard. */
+export function DraftBody({ draft }: { draft: Pick<InboxReplyDraft, 'status' | 'body' | 'avoided_phrases'> }) {
+  if (draft.status !== 'ready' || !draft.body) return null;
+  const matches = draft.avoided_phrases;
+  return (
+    <>
+      {matches && matches.length > 0 && (
+        <p role="status" className="flex items-start gap-2 rounded-lg bg-amber-500/[0.1] px-3 py-2 text-xs leading-relaxed text-amber-300">
+          <AlertTriangle size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            You asked to avoid {matches.map((phrase) => `“${phrase}”`).join(', ')}. Review before sending.
+          </span>
+        </p>
+      )}
+      <div className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white/[0.03] px-3.5 py-3 text-sm leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">{draft.body}</div>
+    </>
   );
 }
 
@@ -188,9 +207,7 @@ export function ReplyDraftCard({ draft, agentName, viewerId = null, triage = nul
         {draft.status === 'requested' && (
           <p className="text-xs text-zinc-400">The draft will appear here if the request succeeds. Nothing has been sent.</p>
         )}
-        {draft.status === 'ready' && draft.body && (
-          <div className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white/[0.03] px-3.5 py-3 text-sm leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">{draft.body}</div>
-        )}
+        <DraftBody draft={draft} />
         {draft.status === 'failed' && (
           <p className="text-sm text-zinc-300">{who} did not write one: {draft.failure ?? 'no reason given'}.</p>
         )}
@@ -259,9 +276,7 @@ export function ReplyDraftCard({ draft, agentName, viewerId = null, triage = nul
             Waiting for a draft from {who}. Nothing has been sent.
           </p>
         )}
-        {draft.status === 'ready' && draft.body && (
-          <div className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white/[0.03] px-3.5 py-3 text-sm leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">{draft.body}</div>
-        )}
+        <DraftBody draft={draft} />
         {draft.status === 'failed' && (
           <p className="text-sm text-zinc-300">{who} did not write one: {draft.failure ?? 'no reason given'}.</p>
         )}

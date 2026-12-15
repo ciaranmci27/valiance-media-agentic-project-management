@@ -54,8 +54,10 @@ export interface TabView {
 export const tabId = (prefix: string, key: string) => `${prefix}-tab-${key}`;
 export const tabPanelId = (prefix: string, key: string) => `${prefix}-panel-${key}`;
 
-export function Tabs<K extends string>({ tabs, active, onChange, activeView, onViewChange, label, idPrefix = 'page' }: {
+export function Tabs<K extends string>({ tabs, active, onChange, activeView, onViewChange, label, scrollable = false, idPrefix = 'page' }: {
   tabs: TabItem<K>[];
+  /** Keep every destination on a horizontally scrollable strip. */
+  scrollable?: boolean;
   active: K;
   onChange: (key: K) => void;
   /** The open view inside the open tab, marked in its views menu. */
@@ -89,6 +91,15 @@ export function Tabs<K extends string>({ tabs, active, onChange, activeView, onV
   useLayoutEffect(() => {
     const row = rowRef.current;
     const measure = measureRef.current;
+    if (row && scrollable) {
+      const button = refs.current[active];
+      if (!button) return;
+      const edge = row.getBoundingClientRect();
+      const tab = button.getBoundingClientRect();
+      if (tab.left < edge.left) row.scrollLeft += tab.left - edge.left - 12;
+      if (tab.right > edge.right) row.scrollLeft += tab.right - edge.right + 12;
+      return;
+    }
     if (!row || !measure) return;
     const fit = () => {
       const items = [...measure.querySelectorAll<HTMLElement>('[data-measure-tab]')];
@@ -109,10 +120,10 @@ export function Tabs<K extends string>({ tabs, active, onChange, activeView, onV
     return () => observer.disconnect();
     // tabsKey stands for tabs: a new array each render with the same tabs must not re-measure.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabsKey, activeIndex]);
+  }, [tabsKey, activeIndex, scrollable, active]);
 
-  const visible = shownKeys ? tabs.filter((tab) => shownKeys.includes(tab.key)) : tabs;
-  const hidden = shownKeys ? tabs.filter((tab) => !shownKeys.includes(tab.key)) : [];
+  const visible = !scrollable && shownKeys ? tabs.filter((tab) => shownKeys.includes(tab.key)) : tabs;
+  const hidden = !scrollable && shownKeys ? tabs.filter((tab) => !shownKeys.includes(tab.key)) : [];
   const hiddenBadges = hidden.reduce((sum, tab) => sum + (tab.badge?.count ?? 0), 0);
 
   const choose = (key: K) => {
@@ -201,7 +212,7 @@ export function Tabs<K extends string>({ tabs, active, onChange, activeView, onV
   return (
     <div className="relative border-b border-white/[0.08]">
       {/* Every tab and More at their natural width, unseen: what fitTabs measures. */}
-      <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex h-0 max-w-full overflow-hidden whitespace-nowrap" style={{ gap: TAB_GAP }}>
+      {!scrollable && <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex h-0 max-w-full overflow-hidden whitespace-nowrap" style={{ gap: TAB_GAP }}>
         {tabs.map((tab) => (
           <span key={tab.key} data-measure-tab="" className="flex flex-shrink-0">
             <span className={`${TAB_CLASS} ${menuOf(tab) ? 'pr-1' : ''}`}>{content(tab, false)}</span>
@@ -209,12 +220,12 @@ export function Tabs<K extends string>({ tabs, active, onChange, activeView, onV
           </span>
         ))}
         <span data-measure-more="" className={`${TAB_CLASS} flex-shrink-0`}>More<ChevronDown size={14} /></span>
-      </div>
+      </div>}
       <div
         ref={rowRef}
         role="tablist"
         aria-label={label}
-        className="flex items-end -mb-px pb-px overflow-hidden"
+        className={`flex items-end -mb-px pb-px ${scrollable ? 'overflow-x-auto overscroll-x-contain [scrollbar-width:none]' : 'overflow-hidden'}`}
         style={{ gap: TAB_GAP }}
       >
         {visible.map((tab) => {

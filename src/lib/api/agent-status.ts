@@ -173,7 +173,7 @@ async function aiBudgetOf(db: SupabaseClient, memberId: string): Promise<AgentAi
 }
 
 /** The calling member's status now. One database call; a database before the migration takes a few. */
-export async function loadAgentStatus(db: SupabaseClient, memberId: string): Promise<AgentStatus> {
+export async function loadAgentStatus(db: SupabaseClient, memberId: string, options: { notify?: boolean } = {}): Promise<AgentStatus> {
   const [{ data, error }, aiBudget] = await Promise.all([db.rpc('agent_status', { p_member_id: memberId }), aiBudgetOf(db, memberId)]);
   let status: AgentStatus;
   let state: LimitState | null = null;
@@ -207,7 +207,7 @@ export async function loadAgentStatus(db: SupabaseClient, memberId: string): Pro
     });
   }
   // A spent budget nobody told about yet: tell the owners and send budget.exceeded, once a period.
-  if (status.budget.exceeded && state && state.alerted_period !== state.usage.period_start) {
+  if (options.notify !== false && status.budget.exceeded && state && state.alerted_period !== state.usage.period_start) {
     const spent = state;
     afterResponse('status budget notice', async () => { await notifyBudgetSpent(db, memberId, spent); });
   }

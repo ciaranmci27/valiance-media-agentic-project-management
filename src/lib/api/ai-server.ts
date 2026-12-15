@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { API_ENDPOINT_PERMISSION_SET, apiScopesFor, isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
@@ -261,6 +262,8 @@ export async function fitAiServerKeysTo(service: SupabaseClient, access: AccessC
 
 export interface AiServerAgent {
   id: string;
+  /** Refresh a hosted profile without sending any of its text in the roster. */
+  profile_revision: string;
   kind: 'personal' | 'company';
   name: string;
   /** Who a personal agent works for; null for a company agent. */
@@ -281,7 +284,7 @@ export interface AiServerAgent {
   model: string | null;
 }
 
-const AGENT_COLUMNS_BEFORE_MODEL = 'id, name, role, status, delegate_of, assistant_template, agent_template_key, delegate_paused_at, agent_paused_at, retired_at, runtime_hosted, runtime_key_scopes, created_at';
+const AGENT_COLUMNS_BEFORE_MODEL = 'id, name, role, status, delegate_of, assistant_template, agent_template_key, delegate_paused_at, agent_paused_at, retired_at, runtime_hosted, runtime_key_scopes, created_at, updated_at';
 const AGENT_COLUMNS = `${AGENT_COLUMNS_BEFORE_MODEL}, runtime_model`;
 
 /** The database has not had 20261212500000_runtime_model.sql yet: the column it adds is missing. */
@@ -359,12 +362,14 @@ async function liveKeysOf(service: SupabaseClient, ids: string[]): Promise<Map<s
 
 async function presentAgents(service: SupabaseClient, rows: Row[]): Promise<AiServerAgent[]> {
   const personIds = [...new Set(rows.map((row) => row.delegate_of).filter(Boolean) as string[])];
-  const [people, keys, pause] = await Promise.all([
+  const [people, keys, pause, preferences] = await Promise.all([
     personIds.length
-      ? service.from('team_members').select('id, name').in('id', personIds).then(({ data }) => new Map(((data ?? []) as Row[]).map((p) => [p.id as string, p.name as string])))
-      : Promise.resolve(new Map<string, string>()),
+      ? service.from('team_members').select('id, name, timezone').in('id', personIds).then(({ data }) => new Map(((data ?? []) as Row[]).map((p) => [p.id as string, p])))
+      : Promise.resolve(new Map<string, Row>()),
     liveKeysOf(service, rows.map((row) => row.id as string)),
     agentsPauseState(service),
+    rows.length ? service.from('assistant_preferences').select('agent_id, updated_at').in('agent_id', rows.map((r) => r.id))
+      .then(({ data }) => new Map((data ?? []).map((p) => [p.agent_id, p.updated_at]))) : new Map<string, string>(),
   ]);
   return rows.map((row) => {
     const retired = !!row.retired_at;
@@ -374,7 +379,10 @@ async function presentAgents(service: SupabaseClient, rows: Row[]): Promise<AiSe
       id: row.id,
       kind: row.delegate_of ? 'personal' : 'company',
       name: row.name,
-      person: row.delegate_of ? { id: row.delegate_of, name: people.get(row.delegate_of) ?? '' } : null,
+      profile_revision: createHash('sha256').update(JSON.stringify([
+        row.updated_at, preferences.get(row.id), people.get(row.delegate_of)?.timezone,
+      ])).digest('hex'),
+      person: row.delegate_of ? { id: row.delegate_of, name: people.get(row.delegate_of)?.name ?? '' } : null,
       template_key: row.assistant_template ?? row.agent_template_key ?? null,
       status,
       paused: !retired && (status === 'suspended' || !!row.agent_paused_at || !!row.delegate_paused_at || !!pause.paused_at),

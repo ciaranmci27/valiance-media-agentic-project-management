@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { ZoomIn, ZoomOut } from 'lucide-react';
+import { Loader2, ZoomIn, ZoomOut } from 'lucide-react';
 import Modal from './Modal';
 
 interface AvatarCropModalProps {
   file: File | null;
+  startFilled?: boolean;
   onCrop: (blob: Blob) => void;
   onCancel: () => void;
 }
@@ -15,46 +16,43 @@ const QUALITY = 0.8;
 const CONTAINER_SIZE = 280;
 const MAX_ZOOM = 3;
 
-export function AvatarCropModal({ file, onCrop, onCancel }: AvatarCropModalProps) {
+export function AvatarCropModal(props: AvatarCropModalProps) {
+  return props.file ? <PictureCrop {...props} file={props.file} /> : null;
+}
+
+function PictureCrop({ file, onCrop, onCancel, startFilled = false }: AvatarCropModalProps & { file: File }) {
   const [imgSrc, setImgSrc] = useState<string | null>(null);
   const [naturalW, setNaturalW] = useState(0);
   const [naturalH, setNaturalH] = useState(0);
+  const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef({ startX: 0, startY: 0, panStartX: 0, panStartY: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
 
   // Load file into image
   useEffect(() => {
-    if (!file) {
-      setImgSrc(null);
-      setNaturalW(0);
-      setNaturalH(0);
-      imgRef.current = null;
-      return;
-    }
-
     const url = URL.createObjectURL(file);
-    setImgSrc(url);
-    setPan({ x: 0, y: 0 });
-
     const img = new Image();
     img.onload = () => {
+      setImgSrc(url);
       setNaturalW(img.naturalWidth);
       setNaturalH(img.naturalHeight);
       imgRef.current = img;
-      // Start zoomed out enough to see the full image
+      // Profiles fill the circle by default. Keep zooming out available for logos.
       const containZoom = Math.min(img.naturalWidth, img.naturalHeight) / Math.max(img.naturalWidth, img.naturalHeight);
-      setZoom(Math.max(0.4, containZoom));
+      setZoom(startFilled ? 1 : Math.max(0.4, containZoom));
     };
+    img.onerror = () => setFailed(true);
     img.src = url;
 
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
+    return () => {
+      img.onload = img.onerror = null;
+      URL.revokeObjectURL(url);
+    };
+  }, [file, startFilled]);
 
   const baseScale = naturalW && naturalH
     ? CONTAINER_SIZE / Math.min(naturalW, naturalH)
@@ -92,27 +90,24 @@ export function AvatarCropModal({ file, onCrop, onCancel }: AvatarCropModalProps
 
   const handlePointerUp = () => setDragging(false);
 
-  const minZoomRef = useRef(minZoom);
-  minZoomRef.current = minZoom;
-
   const handleZoom = useCallback((z: number) => {
-    const clamped = Math.max(minZoomRef.current, Math.min(MAX_ZOOM, z));
+    const clamped = Math.max(minZoom, Math.min(MAX_ZOOM, z));
     setZoom(clamped);
     setPan(prev => clampPan(prev.x, prev.y, clamped));
-  }, [clampPan]);
+  }, [clampPan, minZoom]);
 
-  // Wheel zoom — native listener so we can preventDefault (React wheel is passive)
+  // Wheel zoom uses a native listener so we can preventDefault (React wheel is passive)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const handler = (e: WheelEvent) => {
       e.preventDefault();
       const delta = e.deltaY > 0 ? -0.15 : 0.15;
-      handleZoom(zoomRef.current + delta);
+      handleZoom(zoom + delta);
     };
     el.addEventListener('wheel', handler, { passive: false });
     return () => el.removeEventListener('wheel', handler);
-  }, [handleZoom]);
+  }, [handleZoom, imgSrc, zoom]);
 
   const handleSave = () => {
     const img = imgRef.current;
@@ -125,14 +120,14 @@ export function AvatarCropModal({ file, onCrop, onCancel }: AvatarCropModalProps
     const sy = naturalH / 2 - (CONTAINER_SIZE / 2 + pan.y) / es;
 
     // Preserve transparency for PNG inputs
-    const isPng = file?.type === 'image/png';
+    const isPng = file.type === 'image/png';
     const outMime = isPng ? 'image/png' : 'image/jpeg';
 
     const canvas = document.createElement('canvas');
     canvas.width = OUTPUT_SIZE;
     canvas.height = OUTPUT_SIZE;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) return setFailed(true);
 
     // For JPEG, fill white background first (no transparency support)
     if (!isPng) {
@@ -143,20 +138,25 @@ export function AvatarCropModal({ file, onCrop, onCancel }: AvatarCropModalProps
     ctx.drawImage(img, sx, sy, viewSize, viewSize, 0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
 
     canvas.toBlob(
-      (blob) => { if (blob) onCrop(blob); },
+      (blob) => { if (blob) onCrop(blob); else setFailed(true); },
       outMime,
       isPng ? undefined : QUALITY
     );
   };
 
-  if (!file || !imgSrc) return null;
+  if (failed) return (
+    <Modal isOpen onClose={onCancel} title="Could not open picture" size="sm"
+      primaryAction={{ label: 'Close', onClick: onCancel }}>
+      <p role="alert" className="text-sm text-zinc-300">Choose another JPEG, PNG or WebP image.</p>
+    </Modal>
+  );
 
   const es = baseScale * zoom;
 
   return (
-    <Modal isOpen={!!file} onClose={onCancel} title="Crop picture" size="sm" primaryAction={{ label: 'Use picture', onClick: handleSave }}>
+    <Modal isOpen onClose={onCancel} title="Crop picture" size="sm" primaryAction={{ label: 'Use picture', onClick: handleSave, disabled: !naturalW }}>
       <div className="space-y-4">
-        {/* Crop area — circular viewport */}
+        {/* Circular crop area */}
         <div className="flex justify-center">
           <div
             ref={containerRef}
@@ -165,8 +165,13 @@ export function AvatarCropModal({ file, onCrop, onCancel }: AvatarCropModalProps
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
           >
-            {naturalW > 0 && (
+            {!imgSrc && <div role="status" aria-label="Loading picture" className="grid h-full place-items-center">
+              <Loader2 aria-hidden="true" size={22} className="animate-spin text-zinc-400" />
+            </div>}
+            {imgSrc && (
+              // eslint-disable-next-line @next/next/no-img-element -- local blob sized to the crop viewport
               <img
                 src={imgSrc}
                 alt="Crop preview"
@@ -190,6 +195,7 @@ export function AvatarCropModal({ file, onCrop, onCancel }: AvatarCropModalProps
         <div className="flex items-center gap-3 px-2">
           <button
             type="button"
+            aria-label="Zoom out"
             onClick={() => handleZoom(zoom - 0.25)}
             className="p-1 rounded text-zinc-500 hover:text-zinc-300 transition-colors"
           >
@@ -197,6 +203,7 @@ export function AvatarCropModal({ file, onCrop, onCancel }: AvatarCropModalProps
           </button>
           <input
             type="range"
+            aria-label="Picture zoom"
             min={minZoom}
             max={MAX_ZOOM}
             step={0.01}
@@ -206,6 +213,7 @@ export function AvatarCropModal({ file, onCrop, onCancel }: AvatarCropModalProps
           />
           <button
             type="button"
+            aria-label="Zoom in"
             onClick={() => handleZoom(zoom + 0.25)}
             className="p-1 rounded text-zinc-500 hover:text-zinc-300 transition-colors"
           >

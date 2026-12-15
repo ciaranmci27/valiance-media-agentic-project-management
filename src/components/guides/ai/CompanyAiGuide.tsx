@@ -290,6 +290,11 @@ function runningSection(data: AiGuideData): GuideSection {
                 : 'Owners hire agents. You can set up the ones you manage: their projects and who may ask them.',
             },
             {
+              icon: <Bot />,
+              title: 'Profile',
+              detail: 'Open an agent and choose Profile to change its picture, purpose and writing style. Activity holds its history and runs.',
+            },
+            {
               icon: <ShieldCheck />,
               title: 'Rules',
               detail: 'Each agent follows your company’s rules and its own: what it may do alone, and what needs a yes first.',

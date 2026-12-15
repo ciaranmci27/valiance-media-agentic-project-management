@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { loadAgentAccess, missingHierarchy } from './agent-access';
 import { callerHolds, canManageAgent, type AgentCaller } from './agent-owners';
+import { agentColors } from './agent-colors';
 import { requireAgentsEnabled } from './agents';
 import { ApiError, forbidden, notFound } from './errors';
 import { isGuestReader } from '@/lib/team/guest-reach';
@@ -383,6 +384,7 @@ export interface AgentTreeNode {
   name: string;
   title: string | null;
   avatar_url: string | null;
+  avatar_tone?: number | null;
   status: string;
   orchestrator_id: string | null;
   /** Levels above it (0 at the top). */
@@ -419,7 +421,8 @@ export async function agentTree(db: SupabaseClient, caller: AgentCaller): Promis
   }
   if (error) throw error;
   const rows = (data ?? []) as Row[];
-  const [summaries, retired] = await Promise.all([
+  const [tones, summaries, retired] = await Promise.all([
+    agentColors(db, rows.map((r) => r.id)),
     before ? new Map<string, AudienceSummary>() : audienceSummaries(db, rows.map((r) => r.id)),
     retiredAgents(db),
   ]);
@@ -436,7 +439,7 @@ export async function agentTree(db: SupabaseClient, caller: AgentCaller): Promis
     if (out.some((n) => n.id === row.id) || depth > 8) return;
     const reports = children.get(row.id) ?? [];
     out.push({
-      id: row.id, name: row.name, title: row.title ?? null, avatar_url: row.avatar || null, status: row.status ?? 'active',
+      id: row.id, name: row.name, title: row.title ?? null, avatar_url: row.avatar || null, avatar_tone: tones.get(row.id) ?? null, status: row.status ?? 'active',
       orchestrator_id: row.orchestrator_id ?? null, depth,
       reachable_directly: row.reachable_directly !== false, ask_first: row.ask_first === true,
       audience_summary: summaries.get(row.id) ?? audienceWords([]),

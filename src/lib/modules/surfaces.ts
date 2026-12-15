@@ -152,6 +152,8 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       'assistant_setups',
       // The personal Assistant: a person's settings for theirs, and the chat switchboard.
       'assistant_preferences', 'ai_setup_sessions', 'chat_connections', 'chat_messages', 'chat_rate_limits', 'chat_answer_tokens',
+      // Short-lived writing samples for personal and company profiles.
+      'profile_previews',
       // The company bot: the agents a company connection reaches, and channel mappings.
       'chat_connection_agents', 'chat_channel_routes',
       // Per-agent limits and the per-agent request windows.

@@ -126,7 +126,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
             {permissionsCard}
           </>
         )}
-        advanced={<><ToolProfileCard agentId={agentId} name={name} />{connect}{reads}</>}
+        advanced={connect && <><ToolProfileCard agentId={agentId} name={name} />{connect}{reads}</>}
         advancedOpen={advancedOpen}
       >
         {permissionsModal}
@@ -177,7 +177,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
         </>
       )}
       side={<AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} held={held} />}
-      advanced={<><ToolProfileCard agentId={agentId} name={name} />{connect}{reads}</>}
+      advanced={connect && <><ToolProfileCard agentId={agentId} name={name} />{connect}{reads}</>}
       advancedOpen={advancedOpen}
     >
       {editingPowers && powers.data && (
@@ -201,9 +201,11 @@ function AccessLayout({ main, side, advanced, advancedOpen, children }: { main: 
         <div className="flex min-w-0 flex-col gap-6">{main}</div>
         <div className="flex min-w-0 flex-col gap-6">{side}</div>
       </div>
-      <ModalAdvanced label="Advanced: tools, connection and what it reads" defaultOpen={advancedOpen}>
-        <div className="flex flex-col gap-6">{advanced}</div>
-      </ModalAdvanced>
+      {advanced && (
+        <ModalAdvanced label="Advanced: tools, connection and what it reads" defaultOpen={advancedOpen}>
+          <div className="flex flex-col gap-6">{advanced}</div>
+        </ModalAdvanced>
+      )}
       {children}
     </div>
   );

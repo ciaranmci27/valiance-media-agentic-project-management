@@ -1,3 +1,4 @@
+import { pendingPreviews } from '@/lib/api/profile-previews';
 import { withApi } from '@/lib/api/middleware';
 import { paginated } from '@/lib/api/response';
 import { parsePagination } from '@/lib/api/pagination';
@@ -14,10 +15,12 @@ import { listAiServerAgents } from '@/lib/api/ai-server';
  * Permission: assistants.provision, on the AI server key only (403
  * ai_server_key_only), with the AI agents module on.
  */
-export const GET = withApi(async ({ supabase, access, scopes, teamMemberId, apiKeyId, searchParams }) => {
+export const GET = withApi(async ({ supabase, access, scopes, teamMemberId, apiKeyId, searchParams, headers }) => {
   const { page, limit, offset } = parsePagination(searchParams);
   const result = await listAiServerAgents(supabase, { memberId: teamMemberId, access, scopes, apiKeyId }, {
     needsKey: searchParams.get('needs_key') === 'true', offset, limit,
   });
-  return paginated(result.rows, { page, limit, total: result.total });
+  const pending = await pendingPreviews(supabase, apiKeyId, headers.get('X-Runtime-Instance'));
+  const first = new Map(pending.reverse().map((job) => [job.agent_id, job.id]));
+  return paginated(result.rows.map((row) => ({ ...row, profile_preview_id: first.get(row.id) ?? null })), { page, limit, total: result.total });
 }, { permission: 'assistants.provision' });
