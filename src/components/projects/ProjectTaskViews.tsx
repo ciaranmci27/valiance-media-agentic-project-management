@@ -176,6 +176,7 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
   } : null;
   const matches = projectRows(everyProjectTask, passes);
   const projectTasks = matches.parents;
+  const completedCount = sectioned ? projectTasks.filter(task => task.status === 'done').length : 0;
 
   // Exactly the viewer's own tasks, as the Tasks tab opens for most people.
   const showingMine = mineNote && !!teamMemberId
@@ -532,6 +533,11 @@ export function ProjectTaskViews({ projectId, active = true, defaults = compatib
         actions={<>
           {onOpenView && onSections && (
             <ProjectViewOptions projectId={projectId} layout={viewMode} group={group}
+              completed={completedCount ? {
+                count: completedCount,
+                visible: !list.collapsed.has('completed'),
+                toggle: () => toggleGroup('completed'),
+              } : undefined}
               onGroup={next => setChoice({ ...choice, layout: 'list', group: next })}
               onOpenView={id => {
                 setChoice({ visit });

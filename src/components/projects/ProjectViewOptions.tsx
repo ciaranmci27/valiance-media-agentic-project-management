@@ -31,6 +31,7 @@ interface Props {
   projectId: string;
   layout: ViewMode;
   group: Group;
+  completed?: { count: number; visible: boolean; toggle: () => void };
   onGroup: (group: Group) => void;
   onOpenView: (id: string | null) => void;
   onSections: () => void;
@@ -49,6 +50,13 @@ export function ProjectViewOptions(props: Props) {
       { label: 'By section', checked: props.group === 'section', divider: true, onClick: () => props.onGroup('section') },
       { label: 'By status', checked: props.group === 'status', onClick: () => props.onGroup('status') },
     );
+    if (props.completed) {
+      actions.push({
+        label: `Show completed (${props.completed.count})`,
+        checked: props.completed.visible,
+        onClick: props.completed.toggle,
+      });
+    }
   }
   actions.push({ label: 'Section overview', icon: <Layers size={14} />, divider: true, onClick: props.onSections });
   if (hasPermission(access, 'initiatives.manage')) actions.push({ label: 'New section', icon: <Plus size={14} />, onClick: props.onAddSection });

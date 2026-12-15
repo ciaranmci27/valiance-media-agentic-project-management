@@ -313,11 +313,6 @@ export function ListView({ tasks, editable, sections, projectId, priorityColumn,
         <div />
       </div>
 
-      {sections && tasks.some(t => t.status === 'done') && (
-        <Button variant="ghost" size="sm" className="mx-2 my-1" onClick={() => toggleGroup('completed')}>
-          {collapsed.has('completed') ? 'Show' : 'Hide'} completed ({tasks.filter(t => t.status === 'done').length})
-        </Button>
-      )}
       {groups.map(group => (
         <div
           key={group.key}

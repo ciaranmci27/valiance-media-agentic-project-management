@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.132 (2026-12-15)
+
+### Changed
+
+- In a project list grouped by section, find Show completed in View options beside the grouping choices. The first section now starts directly below the column headings.
+
 ## 2.0.131 (2026-12-14)
 
 ### Added
