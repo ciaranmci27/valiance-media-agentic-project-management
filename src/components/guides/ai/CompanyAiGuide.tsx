@@ -18,7 +18,7 @@ import {
 } from '@/components/guides/GuidePage';
 import { GUIDE_SETUP_HREFS, canRunCompanyAi, guideHref } from '@/components/guides/registry';
 import { agentLine, chatPresence } from '@/components/chat/chat-ui';
-import { HIRE_HREF } from '@/lib/ai-home';
+import { HIRE_HREF, aiHomeHref } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
 
 /**
@@ -34,7 +34,7 @@ import { useAuth } from '@/lib/auth-context';
 export default function CompanyAiGuide() {
   const { access } = useAuth();
   const data = useAiGuide();
-  const { lead, ask, hub, state } = data;
+  const { lead, ask, hub } = data;
   const leadName = lead?.name ?? 'your lead agent';
   const LeadName = lead?.name ?? 'Your lead agent';
   const runs = canRunCompanyAi(access);
@@ -42,7 +42,8 @@ export default function CompanyAiGuide() {
   // Example prompts go to the lead agent when this person may message it, else open the chooser.
   const pick = data.canChat && data.companyAgents.length > 0 ? (text: string) => ask(text, lead?.id ?? null) : undefined;
   // Needs you: Company AI's for people who manage agents, Your assistant's tab for everyone else.
-  const needsHref = hub.access.companyAgents ? GUIDE_SETUP_HREFS.companyAi : GUIDE_SETUP_HREFS.assistant;
+  const needsHref = hub.access.companyAgents ? aiHomeHref('company', { view: 'needs' }) : GUIDE_SETUP_HREFS.assistant;
+  const waiting = (hub.access.companyAgents ? hub.company : hub.mine).items.length;
 
   const sections: GuideSection[] = [
     {
@@ -86,7 +87,16 @@ export default function CompanyAiGuide() {
       title: 'Who the company agents are',
       icon: <Bot />,
       action: data.canHire ? <Button href={HIRE_HREF} variant="secondary" size="sm">Hire an agent</Button> : undefined,
-      children: <AgentList data={data} />,
+      children: (
+        <div className="space-y-4">
+          {hub.access.companyAgents && (
+            <GuideText>
+              <p>In Company AI, switch between Canvas view to see who directs whom and List view to check access and status. Drag an agent to arrange your own view. Reporting lines stay the same.</p>
+            </GuideText>
+          )}
+          <AgentList data={data} />
+        </div>
+      ),
     },
     {
       id: 'how-to-ask',
@@ -120,11 +130,13 @@ export default function CompanyAiGuide() {
       id: 'needs-you',
       title: 'Needs you',
       icon: <BellRing />,
-      action: <Button href={needsHref} variant="secondary" size="sm">{hub.count > 0 ? `Open Needs you (${hub.count})` : 'Open Needs you'}</Button>,
+      action: <Button href={needsHref} variant="secondary" size="sm">{waiting > 0 ? `Open Needs you (${waiting})` : 'Open Needs you'}</Button>,
       children: (
         <div className="space-y-4">
           <GuideText>
-            <p>When an agent needs a person, it asks in one place: Needs you. Your own assistant asks there too, so there is one list to check.</p>
+            <p>{hub.access.companyAgents
+              ? 'Open Needs you in Company AI to review team decisions. Requests addressed to you personally appear on your own home screen in AI Agents.'
+              : 'Open your home screen in AI Agents to answer questions and review requests from agents.'}</p>
           </GuideText>
           <GuideRows
             rows={[

@@ -1,5 +1,6 @@
 'use client';
 
+import { useDemo } from '@/lib/demo-context';
 import { createClient } from '@/lib/supabase/client';
 import { useRead, type Read } from '@/lib/query-cache';
 import type { AgentHealth } from '@/lib/agent-status';
@@ -66,5 +67,6 @@ const agentHealthRead: Read<Record<string, AgentHealth>> = {
 const NO_HEALTH: Record<string, AgentHealth> = {};
 
 export function useAgentHealth(): Record<string, AgentHealth> {
-  return useRead(agentHealthRead).data ?? NO_HEALTH;
+  const { isDemoMode } = useDemo();
+  return useRead(isDemoMode ? null : agentHealthRead).data ?? NO_HEALTH;
 }

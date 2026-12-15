@@ -8,6 +8,7 @@
  *
  *   npm run -s test:ai-home
  */
+import { chatAccountGroups, type ChatConnectionCard } from '../src/lib/assistant';
 import { personalSorting, sharedSorting } from '@/components/ai/assistant/inbox-status';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -17,8 +18,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { computeNeedsYou } from '@/lib/autonomy';
 import { buildAgentNeedsYou } from '@/lib/agents-tab';
+import { agentBounds, canPlaceAgent, fitAgents, isArrangement, positionAgents, zoomAgents } from '@/lib/agent-canvas-view';
+import { AGENT_HEIGHT, AGENT_WIDTH, layoutAgents } from '@/lib/agent-canvas';
 import {
-  AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
+  AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
   hubOrder, legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
   myHubItems, orgChartRows, orgChartSplit, orgPresence, aiHomeState, companySetup, namesInWords, companyRunByLine, companyHealthParts, needsSummary, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer, type HubItem,
 } from '@/lib/ai-home';
@@ -38,6 +41,23 @@ function check(label: string, ok: boolean, detail?: unknown) {
 }
 
 // Connection, consent, agent availability and handler access are separate.
+{
+  const bot = (id: string, workspace_id: string | null, enabled: boolean): ChatConnectionCard => ({
+    id, workspace_id, enabled, display_name: id, provider: 'slack', provider_label: 'Slack', open_url: null, bot_handle: null,
+  });
+  const accounts = [
+    { id: 'a', provider: 'slack', workspace_id: 'one', verified: true },
+    { id: 'b', provider: 'slack', workspace_id: 'two', verified: false },
+    { id: 'c', provider: 'telegram', workspace_id: null, verified: true },
+  ];
+  const groups = chatAccountGroups([bot('offline', 'one', false), bot('first', 'one', true), bot('second', 'one', true), bot('other', 'two', true)], accounts);
+  check('chat accounts: all three bots appear under one verified account', groups.accounts.length === 3
+    && groups.accounts[0].connections.map((bot) => bot.id).join() === 'offline,first,second');
+  check('chat accounts: a different workspace or unverified account cannot make a bot connected',
+    groups.available.map((bot) => bot.id).join() === 'other' && groups.accounts[1].connections.length === 0);
+  check('chat accounts: a linked identity stays manageable after its bot goes away', groups.accounts[2].identity.id === 'c' && !groups.accounts[2].connections.length);
+  check('chat accounts: setup lists only identities that match an available bot', chatAccountGroups([bot('first', 'one', true)], accounts, true).accounts.length === 1);
+}
 {
   const base = { connected: true, enabled: true, state: 'working', inboxes: ['configured'] } as const;
   check('sorting configured', personalSorting(base).ready);
@@ -108,8 +128,8 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('/agent?tab=agents opens Company AI', legacyAgentsRedirect(p('tab=agents')) === '/ai?tab=company');
   check('/agent?tab=runs keeps its filters', legacyAgentsRedirect(p('tab=runs&agent=x&status=failed&page=2')) === '/ai?tab=company&view=runs&agent=x&status=failed&page=2',
     legacyAgentsRedirect(p('tab=runs&agent=x&status=failed&page=2')));
-  check('/agent?tab=analytics opens Analytics', legacyAgentsRedirect(p('tab=analytics')) === '/ai?tab=company&view=analytics');
-  check('the old usage name opens Analytics', legacyAgentsRedirect(p('tab=usage')) === '/ai?tab=company&view=analytics');
+  check('/agent?tab=analytics opens Analytics', legacyAgentsRedirect(p('tab=analytics')) === '/ai?tab=analytics');
+  check('the old usage name opens Analytics', legacyAgentsRedirect(p('tab=usage')) === '/ai?tab=analytics');
   check('an old roster selection opens that agent', legacyAgentsRedirect(p('tab=agents&agent=abc')) === '/ai/agents/abc');
   check('the open task comes along', legacyAgentsRedirect(p('task=t1')) === '/ai?tab=company&task=t1');
   check('/agent/<id>?tab=rules keeps its tab', legacyAgentProfileRedirect('abc', p('tab=rules')) === '/ai/agents/abc?tab=rules');
@@ -182,7 +202,7 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('old #sign-in-methods and #encryption links find Security',
     settingsHrefForSection('sign-in-methods') === '/settings/security' && settingsHrefForSection('encryption') === '/settings/security',
     [settingsHrefForSection('sign-in-methods'), settingsHrefForSection('encryption')]);
-  check('provider plans live in Company AI > Analytics, scrolled to their card', PROVIDER_PLANS_HREF === '/ai?tab=company&view=analytics#provider-plans', PROVIDER_PLANS_HREF);
+  check('provider plans live in Analytics, scrolled to their card', PROVIDER_PLANS_HREF === '/ai?tab=analytics#provider-plans', PROVIDER_PLANS_HREF);
   check('an old /settings/workspace#sign-in-methods link goes on to Security',
     movedSectionHref('/settings/workspace', 'sign-in-methods', {}) === '/settings/security#sign-in-methods');
   check('an old /settings/workspace#encryption link goes on to Security',
@@ -213,13 +233,27 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('assistants on: the first part takes the workspace word', assistantTabLabel(true, 'Helper') === 'Your helper' && assistantTabLabel(true, null) === 'Your assistant');
   const manager = aiHomeAccess({ ...base, role: 'admin', manageAgents: true });
   check('a manager sees Company AI, not Setup', manager.company && manager.companyAgents && !manager.setup, manager);
-  check('a manager\'s Company AI has all four views, Agents first',
-    companyViewsFor(manager).join() === 'agents,runs,analytics,knowledge' && companyViewFrom(null, manager) === 'agents' && companyViewFrom('knowledge', manager) === 'knowledge');
+  check('a manager\'s Company AI has four views, Agents first',
+    companyViewsFor(manager).join() === 'agents,needs,runs,knowledge' && companyViewFrom(null, manager) === 'agents' && companyViewFrom('knowledge', manager) === 'knowledge');
+  check('only a manager can open the company decision queue', companyViewFrom('needs', manager) === 'needs'
+    && companyViewFrom('needs', member) === 'knowledge');
+  check('the old company decision links open the queue with the task intact', legacyAgentsRedirect(new URLSearchParams('tab=needs&task=t1')) === '/ai?tab=company&view=needs&task=t1'
+    && companyViewFrom('agents', manager, 'needs-you-company') === 'needs' && companyViewFrom('agents', member, 'needs-you-company') === 'knowledge');
   const owner = aiHomeAccess({ ...base, role: 'owner', manageAgents: true, assistantsOn: false });
   check('an Owner sees all three parts', owner.assistant && owner.company && owner.setup, owner);
   check('assistants off: an Owner sees no assistant either (Setup turns them on)', !owner.assistantContent);
   const guest = aiHomeAccess({ ...base, role: 'guest', manageAgents: true });
   check('a guest never sees Company AI, its knowledge included', !guest.company && !guest.companyAgents && !guest.setup);
+  check('analytics is its own destination, including old Company AI bookmarks', aiTabFrom('analytics', manager) === 'analytics'
+    && aiTabFrom('company', manager, 'analytics') === 'analytics');
+  check('neither analytics address grants report access', [member, guest].every((viewer) =>
+    aiTabFrom('analytics', viewer) === 'assistant' && aiTabFrom('company', viewer, 'analytics') !== 'analytics'));
+  check('everyone with the AI page has a separate Updates tab', [manager, member, guest, owner].every((viewer) => aiTabFrom('updates', viewer) === 'updates'));
+  check('old agent updates anchors open Updates', aiTabFrom('company', manager, null, 'agent-updates') === 'updates' && aiTabFrom('assistant', member, null, 'agent-updates') === 'updates');
+  check('old assistant links open the control they point to', ['sort-inbox', 'draft-replies', 'assistant-memory'].every((id) => assistantViewFrom(null, id) === 'settings')
+    && ['chat-accounts', 'linked-accounts', 'my-keys', 'connect-ai'].every((id) => assistantViewFrom(null, id) === 'connections'));
+  check('personal views do not inherit company filters', assistantViewFrom('runs') === 'overview'
+    && assistantViewFrom('activity') === 'activity' && assistantViewFrom('settings', 'my-keys') === 'connections');
   check('an agent sees nothing', !aiHomeAccess({ ...base, role: 'agent', manageAgents: true }).entry);
   check('with AI agents off nobody sees the AI home', !aiHomeAccess({ ...base, role: 'owner', manageAgents: true, agentsOn: false }).entry);
   check('a part someone cannot see falls back to their first', aiTabFrom('setup', member) === 'assistant' && aiTabFrom(null, member) === 'assistant' && aiTabFrom('company', manager) === 'company' && aiTabFrom(null, owner) === 'assistant');
@@ -321,6 +355,24 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
 
 // ── The org chart ───────────────────────────────────────────────────────
 {
+  const group = new Map([['a', { x: -100, y: 30 }], ['b', { x: 280, y: 300 }]]);
+  const bounds = agentBounds(group);
+  const mobile = { width: 324, height: 360 };
+  const view = fitAgents(bounds, mobile);
+  check('fit includes moved agents and both edges at phone width', bounds.left * view.scale + view.x >= 12
+    && bounds.right * view.scale + view.x <= mobile.width - 12 && bounds.top * view.scale + view.y >= 12
+    && bounds.bottom * view.scale + view.y <= mobile.height - 12);
+  const zoom = zoomAgents(view, mobile, 1.2);
+  check('zoom holds the team point in the center', Math.abs((mobile.width / 2 - view.x) / view.scale - (mobile.width / 2 - zoom.x) / zoom.scale) < 0.01);
+  check('moving a node cannot hide its neighbor', !canPlaceAgent(group, 'a', { x: 310, y: 310 }) && canPlaceAgent(group, 'a', { x: -88, y: 36 }));
+  const saved = { tree: 't', moves: { b: { x: 520, y: 20 } } };
+  check('personal placement can only affect this team', positionAgents(group, 't', saved).get('b')?.x === 520 && positionAgents(group, 'changed', saved).get('b')?.x === 280);
+  check('stale or invalid coordinates never hide an agent', !isArrangement({tree:'t', moves:{b:{x:10, y:NaN}}})
+    && !isArrangement({tree:'t', moves:{a:'bad'}}) && isArrangement(saved)
+    && positionAgents(group, 't', {tree:'t', moves:{b:{x:-100, y:30}}}).get('b')?.x === 280);
+}
+
+{
   check('several runs read as "3 working now"', orgPresence('idle', 3).label === '3 working now');
   check('one run reads Working', orgPresence('idle', 1).label === 'Working' && orgPresence('working', 0).label === 'Working');
   check('a quiet agent reads Idle', orgPresence('idle', 0).label === 'Idle');
@@ -335,6 +387,9 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('every agent shows, teams under their orchestrator', orgChartRows(nodes).rows.map((n) => n.id).join() === 'a,b,d,c,e');
   check('a window keeps whole branches', orgChartRows(nodes, { topShown: 1 }).rows.map((n) => n.id).join() === 'a,b,d,c' && orgChartRows(nodes, { topShown: 1 }).tops === 2);
   check('a search keeps the match and the orchestrators above it', orgChartRows(nodes, { match: (n) => n.name === 'Junior' }).rows.map((n) => n.id).join() === 'a,b,d');
+  const filtered = layoutAgents(orgChartRows(nodes, { match: (n) => n.name === 'Junior' }).rows);
+  check('canvas: hidden reports and roots leave no space in a search', filtered.size === 3
+    && ['a', 'b', 'd'].every((id, i) => filtered.get(id)?.x === 0 && filtered.get(id)?.y === i * (AGENT_HEIGHT + 56)));
   // QA with 63 agents: suspended ones go in one collapsed row at the end; one still heading a live team stays in place.
   const withSuspended = [
     { id: 'a', name: 'Alexa', orchestrator_id: null, depth: 0, report_ids: ['b', 's1'], status: 'suspended' },
@@ -346,6 +401,43 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   const split = orgChartSplit(withSuspended);
   check('suspended agents leave the chart for one row at the end; paused ones stay; a suspended orchestrator of a live agent stays',
     split.chart.map((n) => n.id).join() === 'a,b,p' && split.suspended.map((n) => n.id).join() === 's1,s2', split);
+}
+
+{
+  const agent = (id: string, orchestrator_id: string | null = null) => ({ id, orchestrator_id });
+  const column = AGENT_WIDTH + 24;
+  const level = AGENT_HEIGHT + 56;
+  const positions = layoutAgents([
+    agent('lead'),
+    agent('left', 'lead'), agent('one', 'left'), agent('two', 'left'),
+    agent('right', 'lead'), agent('three', 'right'), agent('junior', 'three'),
+    agent('solo'), agent('next'),
+  ]);
+  const at = (id: string) => positions.get(id)!;
+  check('canvas: each team has room for its reports in reading order', ['one', 'two', 'three'].every((id, i) =>
+    at(id).x === i * column && at(id).y === 2 * level));
+  check('canvas: managers sit over their direct reports even when teams differ in size',
+    at('left').x === column / 2 && at('right').x === at('three').x && at('left').y === level && at('right').y === level
+    && at('lead').x === (at('left').x + at('right').x) / 2 && at('lead').y === 0);
+  check('canvas: roots share a row until full, then clear its deepest team', at('solo').x === 3 * column && at('solo').y === 0
+    && at('junior').y === 3 * level && at('next').x === 0 && at('next').y === 4 * level);
+
+  const solos = Array.from({ length: 17 }, (_, i) => agent(String(i)));
+  const grid = layoutAgents(solos);
+  check('canvas: unconnected agents fill four columns before wrapping', solos.every(({ id }, i) =>
+    grid.get(id)?.x === (i % 4) * column && grid.get(id)?.y === Math.floor(i / 4) * level));
+  const reports = solos.slice(0, 6).map(({ id }) => agent(id, 'lead'));
+  const wide = layoutAgents([agent('lead'), ...reports, agent('next')]);
+  check('canvas: a wide team stays together on its own row', reports.every(({ id }, i) =>
+    wide.get(id)?.x === i * column && wide.get(id)?.y === level) && wide.get('next')?.y === 2 * level);
+  const partial = layoutAgents([agent('first', 'missing'), agent('second', 'first')]);
+  check('canvas: a hidden manager makes the visible team a root', partial.size === 2
+    && partial.get('first')?.y === 0 && partial.get('second')?.y === level);
+  const cycle = layoutAgents([agent('a', 'b'), agent('b', 'a'), agent('c', 'c')]);
+  check('canvas: a reporting cycle still places each agent once', cycle.size === 3 && cycle.get('a')?.y === 0
+    && cycle.get('b')?.y === level && cycle.get('c')?.x === column);
+  const chain = Array.from({ length: 10_000 }, (_, i) => agent(String(i), i ? String(i - 1) : null));
+  check('canvas: a long reporting chain keeps every level', layoutAgents(chain).get('9999')?.y === 9999 * level);
 }
 
 // ── Agent server keys (lib/host-keys-ui.ts) ─────────────────────────────
@@ -492,12 +584,12 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('who runs it: a manager is pointed at hiring', companyRunByLine(['Ciara', 'Sam'], { manageAgents: true }).includes('Ask them to hire your first agent'));
   check('who runs it: never an em dash', !/—/.test(runBy + companyRunByLine(['A', 'B'], { manageAgents: true })));
 
-  const health = companyHealthParts({ serverLive: true, activeAgents: 3, agentsPaused: false, chatApps: ['Telegram', 'Slack', 'Telegram'] });
-  check('health: server, agents running, chat apps once each', health.join(' | ') === 'AI server connected | 3 agents running | Telegram and Slack connected', health);
-  const down = companyHealthParts({ serverLive: false, activeAgents: 3, agentsPaused: false, chatApps: ['Telegram'] });
-  check('health: with the AI server down, agents wait rather than run', down.join(' | ') === 'AI server not connected | 3 agents waiting | Telegram connected', down);
-  check('health: unknown server state still reads running', companyHealthParts({ serverLive: null, activeAgents: 1, agentsPaused: false, chatApps: [] })[1] === '1 agent running');
-  check('health: paused and no chat app read plainly', companyHealthParts({ serverLive: true, activeAgents: 1, agentsPaused: true, chatApps: [] }).join(' | ') === 'AI server connected | Every agent paused | No chat app');
+  const health = companyHealthParts({ serverLive: true, agentsPaused: false, chatApps: ['Telegram', 'Slack', 'Telegram'] });
+  check('health: server and distinct chat apps without inferring activity from accounts', health.join(' | ') === 'AI server connected | Telegram and Slack connected', health);
+  const down = companyHealthParts({ serverLive: false, agentsPaused: false, chatApps: ['Telegram'] });
+  check('health: a disconnected server says so', down.join(' | ') === 'AI server not connected | Telegram connected', down);
+  check('health: an unknown server state never implies connected', companyHealthParts({ serverLive: null, agentsPaused: false, chatApps: [] })[0] === 'Server status unknown');
+  check('health: paused and no chat app read plainly', companyHealthParts({ serverLive: true, agentsPaused: true, chatApps: [] }).join(' | ') === 'AI server connected | Every agent paused | No chat app');
 
   const howTo = companyAgentHowTo({ title: 'Developer', description: 'Builds features from tasks. Opens pull requests for review.', projects: ['Site', 'App'],
     rules: { agent_self_assign: true, agent_close_policy: 'review', agent_create_policy: 'approval' } });
@@ -508,9 +600,9 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('how to use: no description, its title says its job', bare.does[0] === 'Works as your support lead' && bare.examples[1] === 'What could you take off my plate this week?', bare);
   check('how to use: knowing nothing still says something plain', companyAgentHowTo({}).does[0] === 'Takes on work you hand it and reports back');
 
-  check('strip: nothing waiting, no line', needsSummary([]) === null);
+  check('decision summary: nothing waiting, no line', needsSummary([]) === null);
   const summary = needsSummary([{ kind: 'suggestion' }, { kind: 'review' }, { kind: 'blocked' }, { kind: 'question' }, { kind: 'approval' }, { kind: 'merge' }]);
-  check('strip: most pressing first, in plain words', summary === '1 stuck, 2 decisions, 2 to check, 1 suggestion', summary);
+  check('decision summary: most pressing first, in plain words', summary === '1 stuck, 2 decisions, 2 to check, 1 suggestion', summary);
 
   // On Your assistant, someone who also sees Company AI's Needs you gets only what is asked of them by name.
   const needs = buildAgentNeedsYou({
@@ -561,16 +653,19 @@ const setupChecks = (async () => {
 // The setup dialog's checks are async: report once they are done.
 void setupChecks.then(() => {
   {
-    // An Owner's first run: company AI's three steps lead the tab, above agent notices and the views.
     const home = readFileSync(join(process.cwd(), 'src', 'components', 'ai', 'AiHomePage.tsx'), 'utf8');
-    const company = home.slice(home.indexOf("panel('company'"));
-    const first = company.indexOf('{settingUp && <CompanySetupCard');
-    check('company: setup leads the tab while it is unfinished', /const settingUp = isOwner && setup\.mode === 'checklist'/.test(home)
-      && first > 0 && first < company.indexOf('<AgentUpdatesCard />') && first < company.indexOf('<SubNav'));
+    const company = home.slice(home.indexOf("panel('company'"), home.indexOf("panel('updates'"));
+    const agents = company.slice(company.indexOf("viewPanel('agents'"), company.indexOf("viewPanel('needs'"));
+    check('company: the decision queue has a view outside the roster', company.includes("viewPanel('needs'") && !agents.includes('NeedsYou')
+      && company.includes('<NeedsYouView scope="company"'));
+    check('company: navigation precedes setup and the roster, with no history feed above it',
+      company.includes('<SubNav') && company.indexOf('<SubNav') < company.indexOf("viewPanel('agents'")
+      && !company.includes('<AgentUpdatesCard') && !company.includes('<AgentAnalytics'));
     check('guest: without an assistant the page is Your AI, with no assistant guide', /const guestWithout = access\?\.role === 'guest' && !hub\.assistant\?\.assistant;/.test(home)
       && home.includes('const assistantsOn = hub.access.assistantContent && !guestWithout;') && home.includes("!(guestWithout && active === 'assistant')")
       && assistantTabLabel(false, null) === 'Your AI');
-    check('company: once set up, its health line stays in Agents', company.includes('{isOwner && !settingUp && <CompanySetupCard'));
+    check('company: setup and health are inside Agents and lead the roster for owners',
+      agents.includes('{isOwner && <CompanySetupCard') && agents.indexOf('<CompanySetupCard') < agents.indexOf('<AgentOrgChart'));
   }
   // ── AI budgets, used up (slice 2): Extend reads the same everywhere ──
   {

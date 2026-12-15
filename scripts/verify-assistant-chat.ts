@@ -722,6 +722,21 @@ async function main() {
     check('drafts: switched back on, it writes the draft for her own inbox', draftOn.status === 200
       && (await s.q<Loose>('SELECT status FROM pm.reply_drafts WHERE id = $1', [draftId]))[0].status === 'ready', draftOn.body);
 
+    const draftActivity = async () => (await session(activityRoute.GET, 'GET', '/api/workspace/assistant/activity')).body?.data?.drafts;
+    const hasMail = (rows: Loose[]) => rows?.some((row) => row.id === draftId && row.subject === 'Venue' && row.thread_id === conversation && row.message_id === mail);
+    check('drafts: activity names the exact message the reply answers', hasMail(await draftActivity()));
+    const apiActivity = await import('../src/app/api/v1/me/assistant/activity/route');
+    const keyDrafts = async (scopes: string[]) => {
+      const key = await s.key(s.ana, scopes);
+      return (await v1(apiActivity.GET, 'GET', '/api/v1/me/assistant/activity', {}, key.secret)).body?.data?.drafts;
+    };
+    await s.q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, 'inbound_email.read', 'api', 'allow') ON CONFLICT DO NOTHING", [s.ana]);
+    check('drafts: a key with mail access sees the same subject', hasMail(await keyDrafts(['tasks.read', 'inbound_email.read'])));
+    check('drafts: a tasks-only key sees no drafts', (await keyDrafts(['tasks.read']))?.length === 0);
+    await s.q('UPDATE pm.inboxes SET owner_member_id = $2 WHERE id = $1', [anaInbox, s.ben]);
+    check('drafts: a reassigned inbox leaves activity', (await draftActivity())?.length === 0);
+    await s.q('UPDATE pm.inboxes SET owner_member_id = $2 WHERE id = $1', [anaInbox, s.ana]);
+
     // Her personal inbox has no handler of its own: a draft she asks for goes to her assistant.
     const asked = await session(askDraftRoute.POST, 'POST', `/api/workspace/inbox/threads/${conversation}/draft`, { id: conversation }, { instructions: 'Say yes.' });
     const waitingFor = await v1(v1Drafts.GET, 'GET', '/api/v1/inbox/reply-drafts', {}, s.keys.anaAgent.secret);

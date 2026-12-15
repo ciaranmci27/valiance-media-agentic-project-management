@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
  *
  * Permission: tasks.read, on a person's own key.
  */
-export const GET = withApi(async ({ supabase, access, teamMemberId }) => {
+export const GET = withApi(async ({ supabase, access, teamMemberId, scopes }) => {
   assertPersonCaller(access);
-  return success(await myAssistantActivity(supabase, teamMemberId, access));
+  return success(await myAssistantActivity(supabase, teamMemberId, access, scopes));
 }, { permission: 'tasks.read' });

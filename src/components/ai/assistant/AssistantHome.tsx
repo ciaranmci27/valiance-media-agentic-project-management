@@ -1,18 +1,23 @@
 'use client';
 
-import { useMemo, useState, type ReactNode } from 'react';
-import { AlertTriangle, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { AlertTriangle, Lightbulb, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { AssistantActivityBand } from '@/components/assistant/AssistantActivityBand';
-import { AssistantChatCard, linkedFor } from '@/components/assistant/AssistantChatCard';
 import { AssistantSettingsCard } from '@/components/assistant/AssistantSettingsCard';
 import { saveMyAssistant } from '@/components/assistant/assistant-api';
+import { IconButton } from '@/components/ui/IconButton';
 import { Button } from '@/components/ui/Button';
 import { Pill } from '@/components/ui/Pill';
 import { toast } from '@/components/ui/Toast';
-import { HowToUseMe, type HowToUseMeChannel } from '@/components/ai/HowToUseMe';
+import { Card } from '@/components/ui/Card';
+import { SubNav } from '@/components/ui/Tabs';
+import { ICONS } from '@/lib/icons';
+import { useApp } from '@/lib/store';
+import { openAsk } from '@/lib/chat/app-chat-client';
+import { ExamplePrompts } from '@/components/ai/HowToUseMe';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
-import { aiHomeHref } from '@/lib/ai-home';
+import { ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, aiHomeHref, type AssistantView } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -21,9 +26,9 @@ import { extendStepOf, myBudgetLine, myBudgetPill } from '@/lib/ai-budgets-ui';
 import { ExtendBudget } from '@/components/ai/budgets/ExtendBudget';
 import type { AiBudgetUsage } from '@/lib/ai-budgets';
 import {
-  BROKEN_WORDS, fixerWords, HOLD_WORDS, HOST_DOWN_WORDS, PERSON_STATE_WORDS, type BrokenReason, type HoldReason, type MyAssistantView,
+  BROKEN_WORDS, fixerWords, linkedFor, HOLD_WORDS, HOST_DOWN_WORDS, PERSON_STATE_WORDS, type BrokenReason, type HoldReason, type MyAssistantView,
 } from '@/lib/assistant';
-import { EMPTY_SETUP, assistantDoesLines, assistantExamples, setupProgress } from '@/lib/assistant-setup';
+import { EMPTY_SETUP, assistantExamples, setupProgress } from '@/lib/assistant-setup';
 import { InboxSorting } from './InboxSorting';
 import { sortingFor } from './inbox-status';
 import { AssistantMemoryCard } from './AssistantMemoryCard';
@@ -31,32 +36,45 @@ import { AssistantSetupWizard } from './AssistantSetupWizard';
 
 type Assistant = NonNullable<MyAssistantView['assistant']>;
 
-/**
- * The person's own assistant on AI > Your assistant, by state.
- * - Being set up: the setup wizard is the page. Above it only a problem that
- *   stops the assistant working, and Needs you and agents' notices only when
- *   something waits. Your own AI tools and keys sit below it; its activity,
- *   memory and settings wait until setup is finished.
- * - Set up: its state, Needs you, notices, "How to use <name>", then what it
- *   did, what it knows about you, its settings, chat accounts and your tools.
- * No keys, scopes, templates or rules: those live in Company AI and Setup.
- */
-export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUpdates, tools }: {
+export type AssistantNavigation = {
+  section: AssistantView;
+  onChange: (view: AssistantView) => void;
+};
+
+/** Settings edits and setup steps survive a switch. Unopened views do no work. */
+export function AssistantSections({ section, onChange, ...panels }: AssistantNavigation & {
+  overview: ReactNode;
+  activity?: ReactNode;
+  settings?: ReactNode;
+  connections: ReactNode;
+}) {
+  const available = ASSISTANT_VIEWS.filter((key) => panels[key] != null);
+  const active = available.includes(section) ? section : 'overview';
+  const [visited, setVisited] = useState<AssistantView[]>([]);
+  if (!visited.includes(active)) setVisited([...visited, active]);
+
+  return (
+    <div className="space-y-6">
+      <SubNav label="Assistant views" items={available.map((key) => ({ key, label: ASSISTANT_VIEW_LABELS[key] }))}
+        active={active} onChange={onChange} />
+      {available.map((key) => (key === active || visited.includes(key)) && (
+        <div key={key} hidden={key !== active}>{panels[key]}</div>
+      ))}
+    </div>
+  );
+}
+
+export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navigation }: AssistantNavigation & {
   view: MyAssistantView;
   assistant: Assistant;
-  /** What agents wait on you for (Needs you). */
   needs: ReactNode;
-  /** Whether anything actually waits on you. */
   hasNeeds: boolean;
-  /** Agents' notices to you, when this tab lists them. */
-  updates: ReactNode;
-  /** Whether any of them are unread (the tab's badge counts them). */
-  hasUpdates: boolean;
-  /** Your own AI tools, keys and chat accounts. */
   tools: ReactNode;
 }) {
   const { isDemoMode } = useDemo();
   const { access } = useAuth();
+  const { team } = useApp();
+  const avatar = team.find((member) => member.id === assistant.id)?.avatar;
   const isOwner = access?.role === 'owner';
   const manageBudgets = hasPermission(access, 'agents.budgets');
   const identities = useRead(myIdentitiesRead(isDemoMode)).data;
@@ -64,26 +82,20 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
   const budget = useRead(myAiBudgetRead(isDemoMode)).data?.budget ?? null;
   const label = view.label || 'Assistant';
   const switches = { ...assistant.preferences.switches, sort_inbox: sortingFor(assistant).ready };
-  const enabledChats = useMemo(() => view.connections.filter((connection) => connection.enabled), [view.connections]);
   const progress = setupProgress(assistant.setup ?? EMPTY_SETUP, {
     hasInbox: assistant.has_personal_inbox,
     inboxAvailable: isModuleEnabled(access, 'inbox') && hasPermission(access, 'inbound_email.personal'),
-    chatLinked: enabledChats.some((connection) => !!linkedFor(connection, identities ?? [])),
+    chatLinked: view.connections.some((connection) => connection.enabled && !!linkedFor(connection, identities ?? [])),
   });
-  const channels: HowToUseMeChannel[] = enabledChats.map((connection) => ({
-    provider: connection.provider,
-    label: connection.provider_label,
-    handle: connection.bot_handle,
-    openUrl: connection.open_url,
-    linked: !!linkedFor(connection, identities ?? []),
-  }));
-  const { does, doesNot } = assistantDoesLines(switches);
+  const [savingSort, setSavingSort] = useState(false);
+  const [examplesOpen, setExamplesOpen] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
   const again = async () => {
     setRestarting(true);
     try {
       await saveMyAssistant(false, { setup: { reset: true } });
+      navigation.onChange('overview');
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not start again. Try again.');
     } finally {
@@ -92,60 +104,73 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, updates, hasUp
   };
 
   if (!progress.finished) {
-    return (
+    const setup = (
       <div className="space-y-6">
         <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} problemsOnly />
-        {hasNeeds && needs}
-        {hasUpdates && updates}
         <AssistantSetupWizard view={view} assistant={assistant} progress={progress} label={label} isDemo={isDemoMode} />
-        {/* Your own AI tools and keys stay reachable (and their links land), below the setup. */}
-        {tools}
+        {hasNeeds && needs}
       </div>
     );
+    return <AssistantSections {...navigation} overview={setup} connections={tools} />;
   }
 
-  return (
+  const working = assistant.state === 'working';
+  const Chat = ICONS.chats;
+  const overview = (
     <div className="space-y-6">
-      {needs}
-      {updates}
-      <div id={assistant.has_personal_inbox ? 'sort-inbox' : undefined} tabIndex={-1} className="scroll-mt-24 space-y-3">
-        <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} />
-        {assistant.has_personal_inbox && <InboxSorting assistant={assistant} isDemo={isDemoMode} anchored />}
-      </div>
-      <HowToUseMe
-        agent={{ id: assistant.id, name: assistant.name }}
-        does={does}
-        doesNot={doesNot}
-        examples={assistantExamples(switches)}
-        channels={channels}
-        afterTitle={<Pill tone="good">Setup {progress.handled} of {progress.total}</Pill>}
-        action={isDemoMode ? undefined : (
-          <Button size="sm" variant="ghost" onClick={again} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>Run setup again</Button>
-        )}
-      />
-      <div className="grid gap-6 lg:grid-cols-5">
-        <div className="min-w-0 space-y-6 lg:col-span-3">
-          <AssistantActivityBand assistantName={assistant.name} isDemo={isDemoMode} />
-          <AssistantMemoryCard assistantName={assistant.name} isDemo={isDemoMode} />
+      <Card>
+        <div className={working ? 'grid items-center gap-4 lg:grid-cols-2 lg:gap-6' : ''}>
+          <div className="min-w-0 space-y-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <AgentAvatar id={assistant.id} name={assistant.name} src={avatar || null} tone={assistant.avatar_tone} size="lg" />
+              <div className="min-w-28 flex-1 space-y-1">
+                <h2 className="wrap-anywhere text-base font-semibold text-white">{assistant.name}</h2>
+                <Pill tone={working ? 'good' : assistant.state === 'broken' ? 'problem' : 'waiting'} dot>
+                  {PERSON_STATE_WORDS[assistant.state]}
+                </Pill>
+              </div>
+              {hasNeeds && working && (
+                <span className="lg:hidden">
+                  <IconButton icon={<Lightbulb />} label={examplesOpen ? 'Hide examples' : 'Show examples'}
+                    onClick={() => setExamplesOpen(!examplesOpen)} aria-expanded={examplesOpen} aria-controls="assistant-prompts" />
+                </span>
+              )}
+              {!isDemoMode && working && (
+                <Button size="sm" icon={<Chat size={15} aria-hidden="true" />}
+                  onClick={() => openAsk({ agentId: assistant.id, context: null })}>Chat</Button>
+              )}
+            </div>
+            <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} />
+            {assistant.has_personal_inbox ? (
+              <InboxSorting assistant={assistant} isDemo={isDemoMode} anchored busy={savingSort} onSaving={setSavingSort} className="border-t border-white/[0.06] pt-4" />
+            ) : working && (
+              <p className={`text-sm text-zinc-400 ${hasNeeds ? 'hidden lg:block' : ''}`}>Ask about your projects, tasks and deadlines. Your assistant can only see what you can.</p>
+            )}
+          </div>
+          {working && (
+            <div id="assistant-prompts" className={hasNeeds && !examplesOpen ? 'hidden lg:block' : ''}>
+              <ExamplePrompts agentId={assistant.id} examples={assistantExamples(switches)} chatWorks={!isDemoMode} />
+            </div>
+          )}
         </div>
-        <div className="min-w-0 space-y-6 lg:col-span-2">
-          <AssistantSettingsCard assistant={assistant} isDemo={isDemoMode} />
-          <AssistantChatCard connections={view.connections} assistantName={assistant.name} isDemo={isDemoMode} />
-        </div>
-      </div>
-      {tools}
+      </Card>
+      {hasNeeds && needs}
     </div>
   );
+
+  const settings = (
+    <div className="space-y-6">
+      <AssistantSettingsCard assistant={assistant} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort} action={isDemoMode ? undefined : (
+        <Button size="sm" variant="ghost" onClick={again} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>Run setup again</Button>
+      )} />
+      <AssistantMemoryCard assistantName={assistant.name} isDemo={isDemoMode} />
+    </div>
+  );
+  return <AssistantSections {...navigation} overview={overview} settings={settings} connections={tools}
+    activity={<AssistantActivityBand assistantName={assistant.name} isDemo={isDemoMode} />} />;
 }
 
-/**
- * One line of state, and when it is not working or on hold, why and who fixes
- * it. `problemsOnly` (during setup) leaves out the state line: the wizard
- * already names the assistant, and "Not working" before it is set up only confuses.
- * From 80% of your AI budget, a pill on the state line and one line of how
- * much is used and when it starts again (lib/ai-budgets-ui). Used up, it is
- * on hold, and someone who manages AI budgets can Extend it right there.
- */
+// Setup shows a quiet recovery note. After setup, surface problems and their actions beside the assistant.
 function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly = false }: { assistant: Assistant; isOwner: boolean; budget: AiBudgetUsage | null; manageBudgets: boolean; problemsOnly?: boolean }) {
   const { isDemoMode } = useDemo();
   const [resuming, setResuming] = useState(false);
@@ -164,14 +189,6 @@ function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly =
   const budgetPill = budget ? myBudgetPill(budget) : null;
   return (
     <>
-      {!problemsOnly && <p className="flex flex-wrap items-center gap-2 text-sm text-zinc-400">
-        <AgentAvatar id={assistant.id} name={assistant.name} tone={assistant.avatar_tone} size="xs"
-          presence={assistant.state === 'working' || assistant.state === 'getting_ready' ? 'idle' : 'paused'} />
-        <span className="wrap-anywhere font-medium text-zinc-200">{assistant.name}</span>
-        <span aria-hidden="true">·</span>
-        <span>{PERSON_STATE_WORDS[assistant.state]}</span>
-        {budgetPill && <Pill tone={budgetPill.tone} dot>{budgetPill.label}</Pill>}
-      </p>}
       {assistant.state === 'paused' && (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm text-zinc-300">You paused {assistant.name}. Resume to let it pick up waiting chat messages.</p>
@@ -180,7 +197,7 @@ function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly =
       )}
       {budget && budgetPill && (
         <p role="status" className="flex flex-wrap items-center gap-2 text-sm text-zinc-400">
-          {problemsOnly && <Pill tone={budgetPill.tone} dot>{budgetPill.label}</Pill>}
+          <Pill tone={budgetPill.tone} dot>{budgetPill.label}</Pill>
           <span>{myBudgetLine(budget)}</span>
         </p>
       )}
@@ -227,7 +244,7 @@ function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly =
       {assistant.state === 'getting_ready' && (
         <div role="status" className="flex items-start gap-3 rounded-xl bg-white/[0.04] px-4 py-3">
           <Loader2 size={16} className="mt-0.5 flex-shrink-0 animate-spin text-zinc-400 motion-reduce:animate-none" aria-hidden="true" />
-          <p className="text-sm text-zinc-300">{assistant.name} is getting ready. This takes a few minutes; set it up meanwhile.</p>
+          <p className="text-sm text-zinc-300">{assistant.name} is getting ready. This takes a few minutes.</p>
         </div>
       )}
     </>

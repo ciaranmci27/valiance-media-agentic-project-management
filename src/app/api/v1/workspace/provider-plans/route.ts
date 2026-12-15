@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 const COLUMNS = PROVIDER_PLAN_COLUMNS;
 
 /**
- * AI provider plans (AI Agents > Company AI > Analytics): what a provider's
+ * AI provider plans (AI Agents > Analytics): what a provider's
  * subscription costs a month, per seat. That report shows it beside measured
  * model cost as an estimate, never added to it. Any member but a guest
  * reads them; only an Owner saves, on a key that carries settings.manage.

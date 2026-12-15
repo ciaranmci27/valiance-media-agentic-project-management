@@ -1575,7 +1575,8 @@ export function myAssistantRead(isDemo: boolean): Read<MyAssistantView> {
 export function myAssistantActivityRead(isDemo = false): Read<AssistantActivity> {
   return {
     key: `my-assistant-activity${isDemo ? ':demo' : ''}`,
-    tables: ['tasks', 'task_events', 'agent_runs', 'agent_activities', 'communications.plans', 'communications.reply_drafts'],
+    tables: ['tasks', 'task_events', 'agent_runs', 'agent_activities', 'communications.plans', 'communications.reply_drafts',
+      'communications.inboxes', 'communications.inbox_access', 'communications.messages'],
     ttlMs: 60_000,
     load: async () => (isDemo ? DEMO_MY_ASSISTANT_ACTIVITY : workspaceApi<AssistantActivity>('/api/workspace/assistant/activity')),
   };

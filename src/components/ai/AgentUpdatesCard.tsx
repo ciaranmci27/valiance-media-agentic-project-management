@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Bell, CheckCheck } from 'lucide-react';
+import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -48,9 +49,21 @@ export function AgentUpdatesCard() {
     toast('success', 'Marked done', { action: { label: 'Undo', onClick: () => void updates.setDone(n.id, false) } });
   };
 
-  // Nothing to show, or nothing yet while it loads: no card at all (DESIGN.md Rule 5: never an empty
-  // card for a list that only fills on its own), so the page never shows a card that then vanishes.
-  if (!updates.failed && listed === 0) return null;
+  if (!listed && !updates.failed) {
+    return (
+      <div id="agent-updates">
+        {updates.loading ? (
+          <Skeleton label="Loading agent updates" className="space-y-3">
+            <Bone className="h-5 w-36" />
+            <Bone className="h-16 w-full" />
+            <Bone className="h-16 w-full" />
+          </Skeleton>
+        ) : (
+          <EmptyState framed icon={<Bell />} title="No agent updates" description="New drafts, suggestions and changes to your agents will appear here." />
+        )}
+      </div>
+    );
+  }
 
   const showMore = async () => {
     const next = shown + STEP;
@@ -82,7 +95,7 @@ export function AgentUpdatesCard() {
               </li>
             ))}
           </ul>
-          <ShowMore shown={Math.min(shown, listed)} total={total} step={STEP} onMore={() => void showMore()} noun="agent updates" className="border-t border-white/[0.06]" />
+          <ShowMore shown={Math.min(shown, listed)} total={total} step={STEP} busy={updates.loadingMore} onMore={() => void showMore()} noun="agent updates" className="border-t border-white/[0.06]" />
         </>
       )}
     </Card>

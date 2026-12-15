@@ -26,7 +26,7 @@ The rules:
 - **Setup tools only**: `pm_guide`, `list_agent_templates`, `list_agent_profiles`, `list_projects`, `list_team`, `list_groups`, `list_agents`, `get_agent_setup`, `get_agent_context`, `hire_agent`, `create_agent`, `apply_agent_template`, `update_agent`, `set_agent_projects`, `set_project_agent`, `remove_project_agent`, `create_api_key`, `list_webhook_endpoints`, `create_webhook_endpoint` (the list is `AI_SETUP_TOOLS` in `src/lib/ai-setup.ts`).
 - **Agents only**: a key or a webhook it makes names an agent (`member_id`), never a person or the Owner; every agent a call names must be an agent (`403 ai_setup_agents_only`).
 - **Never more than the Owner**: every call goes through the same routes and checks as the screens (`hireAgent`, the scope grants, the key rules), against the Owner's live access. Only an Owner starts one; someone who stops being one loses it at once.
-- **It ends on its own** after an hour. **End now** on the same page or in AI > Your assistant > Connect AI stops it at once (a setup key is disabled). The agents and keys it made stay.
+- **It ends on its own** after an hour. **End now** on the same page or in AI > Your assistant > Connections stops it at once (a setup key is disabled). The agents and keys it made stay.
 - **Audited**: starting and ending are recorded as the Owner (`entity_type: ai_setup_session`); each change it makes is recorded with the tool's key (`api_key_id`), the Owner as `team_member_id` and `principal_id`, and `via` `mcp_oauth` (a connected tool) or `mcp` / `rest` (a setup key).
 
 Session routes (signed in): `GET /api/workspace/ai-setup` (connected tools, live and recent sessions, the agents each made), `POST /api/workspace/ai-setup` (`{ kind: "connection", grant_id }` or `{ kind: "key" }`), `DELETE /api/workspace/ai-setup/{id}`.
@@ -137,11 +137,11 @@ Use these to copy a setup from a staging install to production.
 
 Anyone can connect Claude, ChatGPT, Cursor, Claude Code or Codex to their own work. No key changes hands.
 
-For a person:
-
-1. Open AI > Your assistant > Connect AI.
-2. Copy the MCP address and paste it into the AI tool.
-3. Sign in to the app when the tool asks, and choose Allow.
+1. Open AI > Your assistant > Connections.
+2. Choose **Connect a tool**.
+3. Copy the MCP address into your AI tool.
+4. Sign in to the app when the tool asks.
+5. Choose **Allow**.
 
 A personal key is offered for tools that cannot sign in.
 

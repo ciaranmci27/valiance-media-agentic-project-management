@@ -133,13 +133,14 @@ When the person's assistant will not answer right now, the app says so itself, u
 
 ## What employees see
 
-Their own part of AI (`/ai`, Your assistant), under the name you chose. It shows:
+In AI Agents, people see **Your assistant** under the name you chose. During setup, Home opens the next step. After setup they can use four views.
 
-- **What needs them**: the assistant's questions, approvals and reply drafts.
-- **What it did**, with Undo for tasks it created or finished and inbox sorts.
-- **Chat**: connect Slack, Telegram or Discord to their account.
-- **What it remembers**, when they turned that on. They see every entry and delete any of them.
-- **Settings**: its name, tone (warm, brief or formal), a note on how they like to work, and the switches.
+- **Home** opens chat and shows the assistant's status, inbox sorting, questions, approvals and reply drafts. Each draft opens the original message.
+- **Activity** lists recent actions, with Undo for tasks the assistant created or finished and for inbox sorts.
+- **Settings** controls the name, tone, work preferences and switches. People can review and remove their assistant's memories here.
+- **Connections** groups chat accounts, connected AI tools and personal keys. Keys are available to team members only.
+
+**Updates** is a separate tab for notices from agents. People who manage agents can open **Analytics** directly from the AI Agents tabs.
 
 ### The switches
 

@@ -1,85 +1,80 @@
 'use client';
 
+import { useState } from 'react';
 import { NeedsYouView } from '@/components/agent/NeedsYouView';
-import { AssistantHome } from './assistant/AssistantHome';
+import { AssistantChatCard } from '@/components/assistant/AssistantChatCard';
+import { AssistantHome, AssistantSections, type AssistantNavigation } from './assistant/AssistantHome';
 import { AssistantRequestCard } from './assistant/AssistantRequestCard';
+import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ICONS } from '@/lib/icons';
-import { AgentUpdatesCard } from './AgentUpdatesCard';
-import { agentUpdatesTab } from '@/lib/ai-home';
 import { ApiKeysSection } from '@/components/settings/ApiKeysSection';
 import { ConnectAiSection } from '@/components/settings/ConnectAiSection';
-import { LinkedAccountsSection } from '@/components/settings/LinkedAccountsSection';
 import { SectionsAsCards } from '@/components/settings/SettingsSectionHeader';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
+import { useRead } from '@/lib/query-cache';
+import { myAssistantRead } from '@/lib/reads';
 import type { AiHub } from '@/lib/use-ai-hub';
 
-/**
- * AI > Your assistant, for every person: what agents wait on you for (your
- * own asks, answered in place) and agents' notices to you (Agent updates,
- * on Company AI instead for people who manage agents), your assistant while
- * assistants are on (set up step by step, then How to use it, what it did
- * and what it knows about you; without one, an Owner makes theirs here and
- * anyone else asks an Owner for one), the
- * AI tools you connect yourself (Claude, ChatGPT and others) and the chat
- * accounts your assistant knows you by, and your own API keys. With assistants off, nothing here
- * mentions an assistant but, for an Owner, where to turn them on: it is your asks and your AI tools. A guest gets one
- * clear empty state while nothing waits on them, and Connect AI only when
- * they can use it (never a key path).
- */
-export function YourAssistantTab({ hub, onOpenTask, onOpenSetup }: {
+export function YourAssistantTab({ hub, anchor, onOpenTask, onOpenSetup, ...navigation }: AssistantNavigation & {
   hub: AiHub;
+  anchor: string;
   onOpenTask: (taskId: string) => void;
   onOpenSetup?: () => void;
 }) {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
+  const read = useRead(myAssistantRead(isDemoMode));
   const view = hub.access.assistantContent ? hub.assistant : null;
-  const showAssistant = !!view?.assistant;
   const AiIcon = ICONS.ai;
-  // Assistants off: only an Owner hears of it here, with the way to turn them on.
   const offForOwner = !hub.access.assistantContent && access?.role === 'owner' && !!hub.assistant?.agents_on && !!onOpenSetup;
   const isGuest = access?.role === 'guest';
   const canMakeKeys = !isDemoMode && !isGuest;
-  // A guest with nothing waiting: one framed empty state, not an empty card among others.
-  const bareNeeds = isGuest && hub.mine.items.length === 0;
-
-  // What agents wait on you for, and their notices to you. While your assistant is
-  // being set up, or you have none yet, the page leads with that instead and these
-  // show only when something is actually waiting: no empty "Needs you" before setup.
-  const hasNeeds = hub.mine.items.length > 0 || (hub.mine.drafts?.length ?? 0) > 0;
-  const needs = <NeedsYouView scope="mine" needs={hub.mine.needs} items={hub.mine.items} drafts={hub.mine.drafts} onOpenTask={onOpenTask} bare={bareNeeds || undefined} />;
-  const updates = agentUpdatesTab(hub.access) === 'assistant' ? <AgentUpdatesCard /> : null;
-  const hasUpdates = !!updates && hub.updates > 0;
-  // Your own AI tools and keys: below the setup while it runs, at the end once it is done.
+  const hasNeeds = hub.mine.items.length > 0;
+  const needs = <NeedsYouView scope="mine" needs={hub.mine.needs} items={hub.mine.items} drafts={hub.mine.drafts}
+    onOpenTask={onOpenTask} bare={isGuest && !hasNeeds} />;
+  // A bookmarked section expands its instructions, even when Connections was already visited.
+  const [previousAnchor, setPreviousAnchor] = useState(anchor);
+  const [showGuide, setShowGuide] = useState(anchor === 'connect-ai');
+  const [showKeys, setShowKeys] = useState(anchor === 'my-keys');
+  if (previousAnchor !== anchor) {
+    setPreviousAnchor(anchor);
+    if (anchor === 'connect-ai') setShowGuide(true);
+    if (anchor === 'my-keys') setShowKeys(true);
+  }
   const tools = (
-    <SectionsAsCards>
-      {/* Your own AI tools: anyone who signs in; keys are not made in the demo or by guests. */}
-      <ConnectAiSection canMakeKeys={canMakeKeys} onlyWhenUsable={isGuest} />
-      {/* Your own API keys, for a tool that cannot sign in with Connect AI (also in Settings > Developers, with everyone else's for key managers). */}
-      {canMakeKeys && <ApiKeysSection scope="mine" />}
-      {showAssistant && <LinkedAccountsSection />}
-    </SectionsAsCards>
+    <div className="space-y-6">
+      <SectionsAsCards>
+        {view?.assistant && <AssistantChatCard connections={view.connections} assistantName={view.assistant.name} isDemo={isDemoMode} />}
+        <ConnectAiSection canMakeKeys={canMakeKeys} onlyWhenUsable={isGuest} showGuide={showGuide} onToggleGuide={() => setShowGuide(!showGuide)} />
+        {canMakeKeys && <ApiKeysSection scope="mine" expanded={showKeys} onToggle={() => setShowKeys(!showKeys)} />}
+      </SectionsAsCards>
+    </div>
   );
 
+  if (!hub.assistant && !read.failed) {
+    return (
+      <Skeleton label="Loading your assistant" className="space-y-6">
+        <Bone className="h-9 w-64" />
+        <Bone className="h-40 w-full" />
+      </Skeleton>
+    );
+  }
   if (view?.assistant) {
-    return <AssistantHome view={view} assistant={view.assistant} needs={needs} hasNeeds={hasNeeds} updates={updates} hasUpdates={hasUpdates} tools={tools} />;
+    return <AssistantHome key={view.assistant.id} {...navigation} view={view} assistant={view.assistant}
+      needs={needs} hasNeeds={hasNeeds} tools={tools} />;
   }
 
-  return (
+  // Even while assistants are off, people can answer questions and manage their own tools.
+  const overview = (
     <div className="space-y-6">
-      {/* No assistant yet: a team member may ask an Owner for one; a guest (a client) is never offered one. */}
-      {view && !isGuest ? (
-        <>
-          {hasNeeds && needs}
-          <AssistantRequestCard label={view.label || 'Assistant'} />
-        </>
-      ) : needs}
-      {/* Agents' own notices live in AI Agents, never in Notifications: here for someone who does not manage agents, on Company AI for someone who does. */}
-      {updates}
-      {offForOwner && (
+      {!hub.assistant && read.failed ? (
+        <EmptyState framed variant="error" title="Could not load your assistant" description="Check your connection and try again." onRetry={read.reload} />
+      ) : view && !isGuest ? (
+        <AssistantRequestCard label={view.label || 'Assistant'} />
+      ) : offForOwner && (
         <EmptyState
           framed
           icon={<AiIcon />}
@@ -88,7 +83,11 @@ export function YourAssistantTab({ hub, onOpenTask, onOpenSetup }: {
           action={<Button size="sm" variant="secondary" onClick={onOpenSetup}>Open Setup</Button>}
         />
       )}
-      {tools}
+      {hasNeeds && needs}
+      {!hasNeeds && !offForOwner && !read.failed && (!view || isGuest) && needs}
+      {isGuest && tools}
     </div>
   );
+  // Guest tools can be unavailable. Never send a guest to an empty Connections view.
+  return isGuest ? overview : <AssistantSections {...navigation} overview={overview} connections={tools} />;
 }

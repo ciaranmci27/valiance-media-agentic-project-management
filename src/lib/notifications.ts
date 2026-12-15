@@ -232,7 +232,8 @@ export function notificationsView(value: string | null | undefined): Notificatio
  */
 export function notificationsNeedsHref(params: URLSearchParams, access: { entry: boolean; companyAgents: boolean }): string | null {
   if (params.get('view') !== 'needs' || !access.entry) return null;
-  return aiHomeHref(access.companyAgents ? 'company' : 'assistant', { task: params.get('task') });
+  const task = params.get('task');
+  return access.companyAgents ? aiHomeHref('company', { view: 'needs', task }) : aiHomeHref('assistant', { task });
 }
 
 /** The page's one line: "2 unread", "You are all caught up". */

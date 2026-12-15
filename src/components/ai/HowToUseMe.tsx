@@ -64,12 +64,10 @@ export interface HowToUseMeProps {
 export function HowToUseMe({
   agent, kind = 'assistant', does, doesNot = [], examples, channels = [], inAppChat = true, onTry, title, afterTitle, action, id,
 }: HowToUseMeProps) {
-  const { teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const chatWorks = inAppChat && !isDemoMode;
   const Icon = kind === 'assistant' ? ICONS.ai : ICONS.agent;
   const ChatIcon = ICONS.chats;
-  const tries = examples.slice(0, 3);
 
   return (
     <Card
@@ -150,32 +148,44 @@ export function HowToUseMe({
             </ul>
           </div>
 
-          {tries.length > 0 && (
-            <div>
-              <h3 className="text-xs font-medium text-zinc-400">Try asking</h3>
-              <ul className="mt-2 space-y-2">
-                {tries.map((example) => (
-                  <li key={example}>
-                    {chatWorks ? (
-                      <button
-                        type="button"
-                        onClick={() => { askWithText(agent.id, example, teamMemberId); onTry?.(example); }}
-                        className="group flex w-full items-center gap-3 rounded-lg bg-white/[0.04] px-3 py-2.5 text-left text-sm text-zinc-200 transition-colors hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-                      >
-                        <span className="min-w-0 flex-1 basis-20">&ldquo;{example}&rdquo;</span>
-                        <Send size={14} className="flex-shrink-0 text-zinc-500 transition-colors group-hover:text-brand-300" aria-hidden="true" />
-                        <span className="sr-only">Opens the chat with this typed in</span>
-                      </button>
-                    ) : (
-                      <p className="rounded-lg bg-white/[0.04] px-3 py-2.5 text-sm text-zinc-300">&ldquo;{example}&rdquo;</p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <ExamplePrompts agentId={agent.id} examples={examples} chatWorks={chatWorks} onTry={onTry} />
         </div>
       </div>
     </Card>
+  );
+}
+
+export function ExamplePrompts({ agentId, examples, chatWorks, onTry }: {
+  agentId: string;
+  examples: string[];
+  chatWorks: boolean;
+  onTry?: (example: string) => void;
+}) {
+  const { teamMemberId } = useAuth();
+  const tries = examples.slice(0, 3);
+  if (!tries.length) return null;
+  return (
+    <div>
+      <h3 className="text-xs font-medium text-zinc-400">Try asking</h3>
+      <ul className="mt-2 space-y-2">
+        {tries.map((example) => (
+          <li key={example}>
+            {chatWorks ? (
+              <button
+                type="button"
+                onClick={() => { askWithText(agentId, example, teamMemberId); onTry?.(example); }}
+                className="group flex w-full items-center gap-3 rounded-lg bg-white/[0.04] px-3 py-2.5 text-left text-sm text-zinc-200 transition-colors hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              >
+                <span className="min-w-0 flex-1 basis-20">&ldquo;{example}&rdquo;</span>
+                <Send size={14} className="flex-shrink-0 text-zinc-500 transition-colors group-hover:text-brand-300" aria-hidden="true" />
+                <span className="sr-only">Opens the chat with this typed in</span>
+              </button>
+            ) : (
+              <p className="rounded-lg bg-white/[0.04] px-3 py-2.5 text-sm text-zinc-300">&ldquo;{example}&rdquo;</p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

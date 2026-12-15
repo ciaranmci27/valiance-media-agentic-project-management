@@ -7,16 +7,17 @@ import type { Comment, Task, TeamMember } from '@/lib/types';
 import { BLOCKED_COMMENT_PREFIX, type BlockedCommentSignal, type NeedsYouItem } from '@/lib/autonomy';
 
 /**
- * The AI home (/ai): one place for everything AI, in three parts.
+ * The AI home (/ai): one place for everything AI.
  *
  *  - Your assistant (?tab=assistant): every person's own assistant, the AI
  *    tools they connect (Claude, ChatGPT) and their chat accounts, plus what
  *    agents are waiting on them for.
  *  - Company AI (?tab=company): the company agents as an org chart, what they
- *    need from people (Needs you), their runs and analytics, for people who
+ *    need from people (Needs you), their runs, for people who
  *    manage agents; and company knowledge (?view=knowledge), what every
  *    person and agent here should know, which every member but a guest
  *    reads (the only view for those who do not manage agents).
+ *  - Updates for every person, Analytics for people who manage agents.
  *  - Budgets (?tab=budgets): monthly AI budgets for roles, people and
  *    agents, and this month's standing, for whoever manages AI budgets.
  *  - Setup (?tab=setup): assistants on or off and who gets one, the agent
@@ -30,20 +31,20 @@ import { BLOCKED_COMMENT_PREFIX, type BlockedCommentSignal, type NeedsYouItem } 
 export const AI_HOME = '/ai';
 export const HIRE_HREF = '/ai/agents/new';
 
-export const AI_TABS = ['assistant', 'company', 'budgets', 'setup'] as const;
+export const AI_TABS = ['assistant', 'company', 'updates', 'analytics', 'budgets', 'setup'] as const;
 export type AiTab = (typeof AI_TABS)[number];
 
-export const COMPANY_VIEWS = ['agents', 'runs', 'analytics', 'knowledge'] as const;
+export const COMPANY_VIEWS = ['agents', 'needs', 'runs', 'knowledge'] as const;
 export type CompanyView = (typeof COMPANY_VIEWS)[number];
 export const DEFAULT_COMPANY_VIEW: CompanyView = 'agents';
 
-export const COMPANY_VIEW_LABELS: Record<CompanyView, string> = { agents: 'Agents', runs: 'Runs', analytics: 'Analytics', knowledge: 'Knowledge' };
+export const COMPANY_VIEW_LABELS: Record<CompanyView, string> = { agents: 'Agents', needs: 'Needs you', runs: 'Runs', knowledge: 'Knowledge' };
 
 /** The query params each Company AI view owns (Runs keeps its filters in the URL). */
 export const COMPANY_VIEW_PARAMS: Record<CompanyView, string[]> = {
   agents: [],
+  needs: [],
   runs: ['agent', 'status', 'project', 'from', 'to', 'page'],
-  analytics: [],
   knowledge: [],
 };
 
@@ -55,10 +56,10 @@ export const COMPANY_VIEW_PARAMS: Record<CompanyView, string[]> = {
 export const COMPANY_KNOWLEDGE_HREF = aiHomeHref('company', { view: 'knowledge' });
 
 /**
- * AI provider plans (Owners only), on Company AI > Analytics beside the
+ * AI provider plans (Owners only), on Analytics beside the
  * subscription estimate they feed. Was Settings > Workspace > AI provider plans.
  */
-export const PROVIDER_PLANS_HREF = aiHomeHref('company', { view: 'analytics' }, 'provider-plans');
+export const PROVIDER_PLANS_HREF = aiHomeHref('analytics', {}, 'provider-plans');
 
 /** A link into the AI home: a tab, its params, and an optional section anchor. */
 export function aiHomeHref(tab?: AiTab, params: Record<string, string | null | undefined> = {}, hash?: string): string {
@@ -120,6 +121,8 @@ export interface AiHomeAccess {
   company: boolean;
   /** Company AI's agents, Needs you, runs and analytics: people who manage agents. */
   companyAgents: boolean;
+  updates: boolean;
+  analytics: boolean;
   /** Budgets: monthly AI budgets and this month's standing, for whoever manages AI budgets. */
   budgets: boolean;
   setup: boolean;
@@ -136,13 +139,13 @@ export interface AiHomeAccess {
  */
 export function aiHomeAccess(viewer: AiHomeViewer): AiHomeAccess {
   const person = !!viewer.role && viewer.role !== 'agent';
-  if (!viewer.agentsOn || !person) return { entry: false, assistant: false, assistantContent: false, company: false, companyAgents: false, budgets: false, setup: false };
+  if (!viewer.agentsOn || !person) return { entry: false, assistant: false, assistantContent: false, company: false, companyAgents: false, updates: false, analytics: false, budgets: false, setup: false };
   const assistant = true;
   const company = viewer.role !== 'guest';
   const companyAgents = company && viewer.manageAgents;
   const budgets = viewer.manageBudgets === true;
   const setup = viewer.role === 'owner';
-  return { entry: assistant || company || setup, assistant, assistantContent: viewer.assistantsOn, company, companyAgents, budgets, setup };
+  return { entry: assistant || company || setup, assistant, assistantContent: viewer.assistantsOn, company, companyAgents, updates: true, analytics: companyAgents, budgets, setup };
 }
 
 // ── Where this person stands with AI ────────────────────────────────────
@@ -336,17 +339,10 @@ export function companyRunByLine(ownerNames: readonly string[], viewer: { manage
     : `${who} ${ownerNames.length === 1 ? 'runs' : 'run'} the company's agents. To get help from one, or to change what one does, ask ${them}.`;
 }
 
-/**
- * Company AI's health in a few words, once it is set up: the AI server,
- * how many agents run (or wait, while the AI server is down), and the chat
- * apps people reach them on.
- */
-export function companyHealthParts(input: { serverLive: boolean | null; activeAgents: number; agentsPaused: boolean; chatApps: readonly string[] }): string[] {
-  const parts: string[] = [];
-  parts.push(input.serverLive === false ? 'AI server not connected' : 'AI server connected');
-  // With the AI server down nothing runs: the agents wait for it.
-  const doing = input.serverLive === false ? 'waiting' : 'running';
-  parts.push(input.agentsPaused ? 'Every agent paused' : `${input.activeAgents} ${input.activeAgents === 1 ? 'agent' : 'agents'} ${doing}`);
+// Only the heartbeat confirms a connection. An active account can still be idle or paused.
+export function companyHealthParts(input: { serverLive: boolean | null; agentsPaused: boolean; chatApps: readonly string[] }): string[] {
+  const parts = [input.serverLive === null ? 'Server status unknown' : input.serverLive ? 'AI server connected' : 'AI server not connected'];
+  if (input.agentsPaused) parts.push('Every agent paused');
   parts.push(input.chatApps.length ? `${namesInWords([...new Set(input.chatApps)])} connected` : 'No chat app');
   return parts;
 }
@@ -406,19 +402,38 @@ export function aiNavEntry(viewer: AiHomeViewer, mine: { hasAssistant: boolean; 
 }
 
 /** The tab a ?tab= opens: the one asked for when this person sees it, else the first they do (null: none). */
-export function aiTabFrom(value: string | null | undefined, access: AiHomeAccess): AiTab | null {
+export function aiTabFrom(value: string | null | undefined, access: AiHomeAccess, view?: string | null, anchor?: string): AiTab | null {
+  // Preserve links from the old combined pages, subject to the same access as the new tabs.
+  if (anchor === 'agent-updates' && access.updates) return 'updates';
+  if (anchor === 'needs-you-company' && access.companyAgents) return 'company';
+  if (value === 'company' && view === 'analytics' && access.analytics) return 'analytics';
   const visible = AI_TABS.filter((tab) => access[tab]);
   if (value && (visible as readonly string[]).includes(value)) return value as AiTab;
   return visible[0] ?? null;
 }
 
-/** The Company AI views this person sees: all four for people who manage agents, Knowledge alone for everyone else. */
+export const ASSISTANT_VIEWS = ['overview', 'activity', 'settings', 'connections'] as const;
+export type AssistantView = (typeof ASSISTANT_VIEWS)[number];
+export const ASSISTANT_VIEW_LABELS: Record<AssistantView, string> = {
+  overview: 'Home', activity: 'Activity', settings: 'Settings', connections: 'Connections',
+};
+
+/** Existing Inbox, Settings and guide links name the destination control by its anchor. */
+export function assistantViewFrom(view: string | null, anchor = ''): AssistantView {
+  if (['connect-ai', 'chat-accounts', 'linked-accounts', 'my-keys'].includes(anchor)) return 'connections';
+  if (['sort-inbox', 'draft-replies', 'assistant-memory'].includes(anchor)) return 'settings';
+  if (anchor === 'needs-you-mine') return 'overview';
+  return ASSISTANT_VIEWS.find((key) => key === view) ?? 'overview';
+}
+
+/** Managers get the roster, their decision queue, runs and knowledge. Other members get knowledge. */
 export function companyViewsFor(access: Pick<AiHomeAccess, 'companyAgents'>): readonly CompanyView[] {
   return access.companyAgents ? COMPANY_VIEWS : ['knowledge'];
 }
 
 /** The view a ?view= opens: the one asked for when this person sees it, else their first (Agents for managers). */
-export function companyViewFrom(value: string | null | undefined, access: Pick<AiHomeAccess, 'companyAgents'> = { companyAgents: true }): CompanyView {
+export function companyViewFrom(value: string | null | undefined, access: Pick<AiHomeAccess, 'companyAgents'> = { companyAgents: true }, anchor = ''): CompanyView {
+  if (anchor === 'needs-you-company' && access.companyAgents) return 'needs';
   const views = companyViewsFor(access);
   return (views as readonly string[]).includes(value ?? '') ? value as CompanyView : views[0];
 }
@@ -442,8 +457,8 @@ const copy = (params: URLSearchParams, keys: string[]): Record<string, string | 
   Object.fromEntries(keys.map((key) => [key, params.get(key)]));
 
 /**
- * /agent?… (the old Agents page) to its home. Needs you and the roster are
- * Company AI's first view, Runs keeps its filters, Analytics (and its old
+ * /agent?… (the old Agents page) to its home. The roster opens first.
+ * Needs you has its own view, Runs keeps its filters, Analytics (and its old
  * name, usage) its own view; an old ?agent=<id> on the roster opens that
  * agent's page. The open task (?task=) comes along.
  */
@@ -452,7 +467,8 @@ export function legacyAgentsRedirect(params: URLSearchParams): string {
   const task = params.get('task');
   if ((tab === 'agents' || !tab) && params.get('agent') && !params.get('status')) return agentPageHref(params.get('agent')!);
   if (tab === 'runs') return aiHomeHref('company', { view: 'runs', ...copy(params, COMPANY_VIEW_PARAMS.runs), task });
-  if (tab === 'analytics' || tab === 'usage') return aiHomeHref('company', { view: 'analytics', task });
+  if (tab === 'needs') return aiHomeHref('company', { view: 'needs', task });
+  if (tab === 'analytics' || tab === 'usage') return aiHomeHref('analytics', { task });
   return aiHomeHref('company', { task });
 }
 
@@ -631,7 +647,7 @@ export function myHubItems(input: {
 }
 
 /**
- * Needs you in one line, for the strip on Company AI > Agents: what kinds
+ * Needs you in one line for the company decision queue. What kinds
  * wait, most pressing first ("2 stuck, 1 decision, 3 to check"); null when
  * nothing waits.
  */
@@ -669,14 +685,6 @@ export function hubCount(company: HubItem[], mine: HubItem[]): number {
 /** The count in words, for the sidebar badge and the tabs. */
 export function hubCountLabel(count: number): string {
   return `${count} ${count === 1 ? 'thing needs' : 'things need'} you from AI: questions, approvals, stuck work and reviews`;
-}
-
-/**
- * The AI tab that lists agents' own notices (Agent updates): Company AI for
- * someone who manages agents, Your assistant for everyone else.
- */
-export function agentUpdatesTab(access: Pick<AiHomeAccess, 'companyAgents'>): AiTab {
-  return access.companyAgents ? 'company' : 'assistant';
 }
 
 /**

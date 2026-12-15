@@ -3015,7 +3015,7 @@ export const ACT_FOR_DOC = {
  */
 export const CONNECT_AI_DOC = {
   summary:
-    'People connect Claude, ChatGPT, Cursor, Claude Code or Codex to their own work from AI > Your assistant > Connect AI: they paste the MCP address into the tool, sign in here and choose Allow. No key changes hands.',
+    'People connect Claude, ChatGPT, Cursor, Claude Code or Codex to their own work from AI > Your assistant > Connections > Connect a tool. They paste the MCP address into the tool, sign in here and choose Allow. No key changes hands.',
   rules: [
     'The MCP server is an OAuth 2.1 resource server. A request without credentials gets 401 with WWW-Authenticate: Bearer resource_metadata="<app>/.well-known/oauth-protected-resource/api/mcp", scope="connect".',
     'Discovery: /.well-known/oauth-protected-resource (RFC 9728, also with /api/mcp after it) and /.well-known/oauth-authorization-server (RFC 8414). The app is its own authorization server.',

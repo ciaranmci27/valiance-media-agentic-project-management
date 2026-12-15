@@ -20,7 +20,7 @@ Who an agent is, what it may do, and how every action is traced back to a key an
 
 Make a key:
 
-- In the app: your own keys in Settings > Developers (API keys, Mine) or AI > Your assistant (Your keys); an agent's on its profile in AI Agents, under Access. Owners and whoever manages every key also see other people's and agents' keys in Settings > Developers, grouped by person and by agent.
+- In the app: your own keys in Settings > Developers (API keys, Mine) or AI > Your assistant > Connections > Show keys; an agent's on its profile in AI Agents, under Access. Owners and whoever manages every key also see other people's and agents' keys in Settings > Developers, grouped by person and by agent.
 - From a chat: `create_api_key` (MCP).
 - Over REST: `POST /api/v1/api-keys`.
 
@@ -157,6 +157,10 @@ Minting a pass is REST only. There is no MCP tool for it.
 ## Orchestrators and who can use an agent
 
 Company agents can form an org chart, and each one says who may use it. Nothing changes until someone sets it: an agent with no orchestrator and no audience works exactly as before.
+
+In **AI Agents > Company AI > Agents**, switch between **Canvas view** for reporting lines and **List view** for access and status. Canvas opens first on larger screens and List opens first on phones. This browser remembers your choice.
+
+Drag the background to pan. Drag an agent to arrange the chart, or press Tab to focus an agent and use the arrow keys to move it. **Fit all agents** brings everyone into view. **Reset agent positions** restores the automatic layout. Positions are personal to this browser and reset when the team changes. Moving a node leaves assignments, reporting lines and permissions intact. Open an agent to change its settings.
 
 ### Orchestrators
 

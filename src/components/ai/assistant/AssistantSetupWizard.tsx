@@ -201,7 +201,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
                 <Pill tone="good" icon={<Check size={11} aria-hidden="true" />}>On</Pill>
               </div>
               {personal.length > 0 ? (
-                <AssistantChatCard connections={personal} assistantName={assistant.name} isDemo={isDemo} />
+                <AssistantChatCard setup connections={personal} assistantName={assistant.name} isDemo={isDemo} />
               ) : isOwner ? (
                 <div className="rounded-lg bg-white/[0.04] px-3 py-3">
                   <p className="text-sm font-medium text-zinc-100">Connect a chat app</p>

@@ -7,7 +7,7 @@ import { providerPlanSchema, saveProviderPlan } from '@/lib/api/provider-plans';
 export const dynamic = 'force-dynamic';
 
 /**
- * Saves a provider's plan from AI Agents > Company AI > Analytics, as
+ * Saves a provider's plan from AI Agents > Analytics, as
  * PUT /api/v1/workspace/provider-plans: an Owner, with the AI agents module
  * on; a provider already listed has its plan changed. Audited. Answers the
  * plan with created.

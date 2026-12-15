@@ -350,6 +350,28 @@ export interface ChatConnectionCard {
   enabled: boolean;
 }
 
+/** The person's linked account for a chat app, if they linked one (the sidebar's AI nudge reads it too). */
+export function linkedFor<T extends { provider: string; workspace_id: string | null; verified: boolean }>(connection: ChatConnectionCard, identities: T[]): T | undefined {
+  return identities.find((identity) => identity.provider === connection.provider && identity.verified
+    && (connection.workspace_id === null || identity.workspace_id === connection.workspace_id));
+}
+
+/** One unlink action per identity, even when it reaches more than one bot. */
+export function chatAccountGroups<T extends { id: string; provider: string; workspace_id: string | null; verified: boolean }>(
+  connections: ChatConnectionCard[], identities: T[], setup = false,
+) {
+  const byAccount = new Map<string, ChatConnectionCard[]>();
+  const available: ChatConnectionCard[] = [];
+  for (const connection of connections) {
+    const linked = linkedFor(connection, identities);
+    if (!linked) available.push(connection);
+    else byAccount.set(linked.id, [...(byAccount.get(linked.id) ?? []), connection]);
+  }
+  const accounts = identities.filter((identity) => !setup || byAccount.has(identity.id))
+    .map((identity) => ({ identity, connections: byAccount.get(identity.id) ?? [] }));
+  return { accounts, available };
+}
+
 export interface MyAssistantView {
   enabled: boolean;
   label: string;
@@ -395,6 +417,7 @@ export interface AssistantActivityItem {
 
 export interface AssistantDraft {
   id: string;
+  message_id?: string;
   thread_id: string;
   subject: string | null;
   completed_at: string | null;

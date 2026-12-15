@@ -15,7 +15,7 @@ import { useSettingsAccess } from '@/components/settings/settings-groups';
  * settings people come back to) and its region (Owners only). Company
  * knowledge lives in AI Agents > Company AI > Knowledge and shows here only
  * while the AI agents module is off. Sign-in methods and the encryption key
- * are in Security; AI provider plans in AI Agents > Company AI > Analytics.
+ * are in Security; AI provider plans in AI Agents > Analytics.
  */
 export default function WorkspaceSettingsPage() {
   const { show } = useSettingsAccess();

@@ -64,7 +64,7 @@ export function ConnectAiSettingSection() {
         icon={ICONS.ai}
         headingId="connect-ai-setting-heading"
         title="Agents and AI tools"
-        description="Each person can connect Claude, ChatGPT or another AI tool to their own work from AI > Your assistant. A tool signs in as them, can do only what they can, and never manages settings, people or keys."
+        description="Each person can connect Claude, ChatGPT or another AI tool to their own work from AI > Your assistant > Connections. A tool signs in as them, can do only what they can, and never manages settings, people or keys."
       />
       {!data ? (
         <p className="text-sm text-zinc-400" role="status">{read.failed ? 'Could not load the switches.' : 'Loading'}</p>

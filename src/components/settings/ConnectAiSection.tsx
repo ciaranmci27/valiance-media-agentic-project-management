@@ -29,14 +29,16 @@ const timeOf = (iso: string) => formatTime(iso);
 const connectedOn = (iso: string) => new Date(iso).toLocaleDateString(appLocale(), { month: 'short', day: 'numeric', year: 'numeric' });
 
 /**
- * AI > Your assistant > Connect AI: use Claude, ChatGPT, Cursor, Claude Code
+ * AI > Your assistant > Connections > Connect AI: use Claude, ChatGPT, Cursor, Claude Code
  * or Codex with your own work. One address to paste, two or three steps per
  * tool, the tool signs in as you (OAuth) and you choose Allow. Below, the
  * apps connected now, each with Disconnect. A tool that cannot sign in gets
  * a personal key instead, with the same access ticked. Plain words only:
  * no scopes, headers or tokens unless the person opens the key fallback.
  */
-export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false }: {
+export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false, showGuide, onToggleGuide }: {
+  showGuide: boolean;
+  onToggleGuide: () => void;
   canMakeKeys: boolean;
   /** Show nothing unless this person can connect a tool now (a guest never sees a path they cannot use). */
   onlyWhenUsable?: boolean;
@@ -104,7 +106,12 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false }: {
         icon={ICONS.ai}
         headingId="connect-ai-heading"
         title="Connect AI"
-        description="Use Claude, ChatGPT or another AI tool with your projects and tasks. It signs in as you and can only do what you can do here."
+        description="Give Claude, ChatGPT or another AI tool access to your work with your permissions."
+        action={view && !blocked && (
+          <Button variant="secondary" size="sm" aria-expanded={showGuide} aria-controls="connect-ai-steps" onClick={onToggleGuide}>
+            {showGuide ? 'Hide instructions' : 'Connect a tool'}
+          </Button>
+        )}
       />
 
       {read.loading && !view ? (
@@ -134,8 +141,10 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false }: {
           )}
 
           {!blocked && (
-            <>
-              <div>
+            <div id="connect-ai-steps" hidden={!showGuide} className="space-y-4">
+              {isDemoMode ? (
+                <p className="text-sm text-zinc-400">This is a preview. Use the address in your own workspace to connect a tool.</p>
+              ) : <div>
                 <p className="mb-2 text-xs font-medium text-zinc-400">Your address for AI tools</p>
                 <div className="flex flex-col gap-2 rounded-lg border border-white/[0.08] px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
                   <code className="min-w-0 flex-1 break-all font-mono text-xs text-zinc-200">{view.mcp_url}</code>
@@ -143,9 +152,9 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false }: {
                     <CopyButton text={view.mcp_url} what="Address" label="Copy address" />
                   </div>
                 </div>
-              </div>
+              </div>}
 
-              {guide && (
+              {guide && !isDemoMode && (
                 <div>
                   <Tabs
                     label="Your AI tool"
@@ -174,13 +183,13 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false }: {
                 <p className="text-xs font-medium text-zinc-400">What a connected tool can do</p>
                 <p className="mt-1 text-sm text-zinc-300">{connectAbilities(view.scopes).join('. ')}. Never settings, people, agents or keys.</p>
               </div>
-            </>
+            </div>
           )}
 
           <div>
             <p className="mb-2 text-xs font-medium text-zinc-400">Connected apps</p>
             {view.connections.length === 0 ? (
-              <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">No AI tools connected yet. Once you choose Allow in a tool, it shows here.</p>
+              <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">No AI tools connected yet.</p>
             ) : (
               <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]" aria-label="Connected apps">
                 {view.connections.map((connection) => (
@@ -233,7 +242,7 @@ export function ConnectAiSection({ canMakeKeys, onlyWhenUsable = false }: {
             </div>
           )}
 
-          {canMakeKeys && !blocked && (
+          {showGuide && canMakeKeys && !blocked && (
             <div className="flex flex-col gap-3 border-t border-white/[0.06] pt-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm text-zinc-400">Tool cannot sign in? Give it a personal key with the same access.</p>
               <Button variant="secondary" size="sm" icon={<KeyRound size={13} aria-hidden="true" />} onClick={() => setKeyOpen(true)} disabled={isDemoMode}>

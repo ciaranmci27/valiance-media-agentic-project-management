@@ -2,8 +2,13 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { CheckCircle2, History, Inbox, ListPlus, Loader2, Workflow } from 'lucide-react';
+import { CheckCircle2, History, Inbox, ListPlus, Workflow } from 'lucide-react';
 import { ICONS } from '@/lib/icons';
+import { Bone, Skeleton } from '@/components/projects/TabLayout';
+import { Card } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ShowMore } from '@/components/ui/ShowMore';
+import { Pill } from '@/components/ui/Pill';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
@@ -83,69 +88,58 @@ export function AssistantActivityBand({ assistantName, isDemo = false }: { assis
     }
   };
 
+  if (!read.data && read.loading) {
+    return (
+      <Skeleton label="Loading activity" className="space-y-3">
+        <Bone className="h-4 w-40" />
+        <Bone className="h-16 w-full" />
+        <Bone className="h-16 w-full" />
+      </Skeleton>
+    );
+  }
+  if (!read.data && read.failed) {
+    return <EmptyState framed variant="error" title="Could not load activity" description="Check your connection and try again." onRetry={read.reload} />;
+  }
+  if (!items.length) {
+    return <EmptyState framed icon={<History />} title="No recent activity" description={`Work ${assistantName} does for you in the last 30 days will appear here.`} />;
+  }
   return (
-    <section className="glass-card rounded-xl overflow-hidden" aria-labelledby="assistant-did-heading">
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-white/[0.08]">
-        <History size={15} className="text-zinc-400" aria-hidden="true" />
-        <h2 id="assistant-did-heading" className="text-sm font-semibold text-white">What it did</h2>
-        <span className="text-xs tabular-nums px-1.5 py-0.5 rounded-full bg-white/[0.06] text-zinc-400">{items.length}</span>
-        <span className="text-xs text-zinc-500 ml-auto hidden sm:block truncate pl-3">last 30 days</span>
-      </div>
-      {read.loading && !read.data ? (
-        <div className="flex items-center gap-2 px-4 py-6 text-sm text-zinc-400" role="status">
-          <Loader2 size={14} className="animate-spin" aria-hidden="true" />Loading activity
-        </div>
-      ) : read.failed && !read.data ? (
-        <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-4 text-sm text-zinc-300">
-          Could not load what it did.
-          <Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button>
-        </div>
-      ) : items.length === 0 ? (
-        <p className="px-4 py-6 text-sm text-zinc-400">Nothing yet. What {assistantName} does for you shows up here, with a way to undo it.</p>
-      ) : (
-        <ul className="divide-y divide-white/[0.04]">
-          {items.slice(0, shown).map((item) => {
-            const Icon = KIND_ICON[item.kind];
-            const doneWords = undone[item.id] ?? (item.undone ? (item.kind === 'task_created' ? 'In Trash' : 'Undone') : null);
-            const canRestore = !!item.restore && !restored[item.id];
-            const line = <span className="text-sm text-zinc-200 break-words">{item.text}</span>;
-            return (
-              <li key={item.id} className="flex items-start gap-3 px-4 py-2.5">
-                <Icon size={15} className="mt-0.5 flex-shrink-0 text-zinc-500" aria-hidden="true" />
-                <div className="min-w-0 flex-1">
-                  {item.href && !doneWords ? (
-                    <Link href={item.href} className="rounded hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{line}</Link>
-                  ) : line}
-                  <p className="text-[11px] text-zinc-500 tabular-nums">{timeAgo(item.at)}</p>
-                </div>
-                {doneWords ? (
-                  <span className="flex flex-shrink-0 items-center gap-1.5">
-                    <span className="rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] text-zinc-400">{doneWords}</span>
-                    {canRestore && item.restore && (
-                      <Button size="sm" variant="ghost" disabled={undoing === item.id} onClick={() => void restore(item, item.restore!)}>
-                        {undoing === item.id ? 'Restoring' : 'Restore'}
-                      </Button>
-                    )}
-                  </span>
-                ) : item.undo ? (
-                  <Button size="sm" variant="ghost" disabled={undoing === item.id} onClick={() => void undo(item)}>
-                    {undoing === item.id ? 'Undoing' : 'Undo'}
-                  </Button>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {items.length > shown && (
-        <button
-          type="button"
-          onClick={() => setShown((count) => count + WINDOW)}
-          className="w-full border-t border-white/[0.04] px-4 py-2.5 text-xs text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
-        >
-          Show {Math.min(WINDOW, items.length - shown)} more of {items.length - shown}
-        </button>
-      )}
-    </section>
+    <Card id="assistant-did-heading" title="Recent activity" icon={<History />} description={`The latest actions by ${assistantName} in the last 30 days.`} bodyClassName="">
+      <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+        {items.slice(0, shown).map((item) => {
+          const Icon = KIND_ICON[item.kind];
+          const doneWords = undone[item.id] ?? (item.undone ? (item.kind === 'task_created' ? 'In Trash' : 'Undone') : null);
+          const canRestore = !!item.restore && !restored[item.id];
+          const line = <span className="text-sm text-zinc-200 break-words">{item.text}</span>;
+          return (
+            <li key={item.id} className="flex items-start gap-3 px-4 py-3 lg:px-5">
+              <Icon size={15} className="mt-0.5 flex-shrink-0 text-zinc-500" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                {item.href && !doneWords ? (
+                  <Link href={item.href} className="rounded hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{line}</Link>
+                ) : line}
+                <p className="text-[11px] text-zinc-500 tabular-nums">{timeAgo(item.at)}</p>
+              </div>
+              {doneWords ? (
+                <span className="flex flex-shrink-0 items-center gap-1.5">
+                  <Pill>{doneWords}</Pill>
+                  {canRestore && item.restore && (
+                    <Button size="sm" variant="ghost" disabled={undoing === item.id} onClick={() => void restore(item, item.restore!)}>
+                      {undoing === item.id ? 'Restoring' : 'Restore'}
+                    </Button>
+                  )}
+                </span>
+              ) : item.undo ? (
+                <Button size="sm" variant="ghost" disabled={undoing === item.id} onClick={() => void undo(item)}>
+                  {undoing === item.id ? 'Undoing' : 'Undo'}
+                </Button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <ShowMore shown={Math.min(items.length, shown)} total={items.length} step={WINDOW} onMore={() => setShown((count) => count + WINDOW)}
+        noun="actions" className="border-t border-white/[0.06]" />
+    </Card>
   );
 }

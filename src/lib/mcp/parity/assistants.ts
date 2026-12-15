@@ -164,7 +164,7 @@ export const ASSISTANTS_TOOLS: PmTool[] = [
     name: 'list_my_assistant_activity',
     lead: 'List what your assistant did in the last 30 days.',
     progressLabel: 'Listing my assistant activity',
-    detail: 'For your own key or connected AI tool. items, newest first (at most 30): kind task_created, task_completed, inbox_sorted, run or event, with text, at, href and undo (pass it to undo_assistant_action) or null; drafts: its reply drafts ready for you (id, thread_id, subject, completed_at). 404 when you have no assistant.',
+    detail: 'For your own key or connected AI tool. items, newest first (at most 30): kind task_created, task_completed, inbox_sorted, run or event, with text, at, href and undo (pass it to undo_assistant_action) or null. With inbound_email.read, drafts includes ready replies in inboxes you can read (id, thread_id, message_id, subject, completed_at). 404 when you have no assistant.',
     input: z.object({}).strict(),
     permission: 'tasks.read',
     peopleOnly: true,

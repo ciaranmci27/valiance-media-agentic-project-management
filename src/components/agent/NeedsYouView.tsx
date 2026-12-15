@@ -1,8 +1,9 @@
 'use client';
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Check, CheckCircle2, Clock, Eye, GitMerge, Lightbulb, Mail, MessageSquareWarning, MoreHorizontal, Send, Server, X, Zap } from 'lucide-react';
+import { Check, CheckCircle2, ChevronRight, Clock, Eye, GitMerge, Lightbulb, Mail, MessageSquareWarning, MoreHorizontal, Send, Server, X, Zap } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -22,7 +23,7 @@ import { agentWriteRow } from '@/lib/autonomy-levels';
 import { getReviewProfile } from '@/lib/autonomy';
 import type { AgentNeedsYou } from '@/lib/agents-tab';
 import { windowOf, showMoreLabel } from '@/lib/agents-ui';
-import { companyHubItems, waitedWords, type HubItem } from '@/lib/ai-home';
+import { companyHubItems, needsSummary, waitedWords, type HubItem } from '@/lib/ai-home';
 import { Textarea } from '@/components/ui/inputs/Textarea';
 import type { AssistantDraft } from '@/lib/assistant';
 import { timeAgo } from '@/lib/task-times';
@@ -34,7 +35,6 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ShowMore } from '@/components/ui/ShowMore';
-import { SubNav } from '@/components/ui/Tabs';
 import { QuestionCard } from '@/components/questions/QuestionCard';
 import { ReviewQueue } from '@/components/agent/ReviewQueue';
 import { ApproveModal } from '@/components/agent/ApproveModal';
@@ -133,7 +133,7 @@ const NO_BUDGETS: AiBudgetUsage[] = [];
 const FIRST = 5;
 const STEP = 10;
 
-export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false, dense = false, limit, items: givenItems, drafts = [], scope = 'company', onSeeAgents, onCollapse }: {
+export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false, dense = false, limit, items: givenItems, drafts = [], scope = 'company', onSeeAgents }: {
   needs: AgentNeedsYou;
   onOpenTask: (taskId: string) => void;
   /** One agent's slice on its page: rows only, a short empty line. */
@@ -152,8 +152,6 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
   scope?: 'company' | 'mine';
   /** The empty state's way on, when there is one. */
   onSeeAgents?: () => void;
-  /** Folds the card back into its one-line strip (Company AI > Agents): a Hide in its header. */
-  onCollapse?: () => void;
 }) {
   const { tasks, taskSuggestions, projects, team, timeEntries, updateSuggestion } = useApp();
   const actions = useNeedsYouActions();
@@ -463,12 +461,24 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
       }
       case 'draft': {
         const draft = row.payload.draft;
-        return decisionRow(row, {
-          icon: <Mail size={16} className="text-sky-300" aria-hidden="true" />,
-          title: draft.subject ? `Reply draft: ${draft.subject}` : 'Reply draft ready',
-          context: 'Wrote a reply for you',
-          action: <Button size="sm" variant="secondary" href={`/inbox?thread=${encodeURIComponent(draft.thread_id)}`}>Open</Button>,
-        });
+        const target = new URLSearchParams({ thread: draft.thread_id });
+        if (draft.message_id) target.set('message', draft.message_id);
+        return (
+          <Link href={`/inbox?${target}`} prefetch={false}
+            className={`group flex items-center gap-3 transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${pad}`}>
+            <Mail size={16} className="mx-1.5 shrink-0 text-zinc-400" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-zinc-100" title={draft.subject ?? undefined}>{draft.subject || 'No subject'}</p>
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-zinc-400">
+                Reply draft
+                {row.at && <><span aria-hidden="true">·</span><time dateTime={row.at} title={formatFull(row.at)}>{timeAgo(row.at)}</time></>}
+              </p>
+            </div>
+            <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-zinc-400 group-hover:text-zinc-100">
+              <span className="sr-only sm:not-sr-only">Review</span><ChevronRight size={15} aria-hidden="true" />
+            </span>
+          </Link>
+        );
       }
     }
   };
@@ -557,29 +567,26 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
   }
 
   const company = scope === 'company';
-  const headerAction = (
+  const headerAction = company && (
     <>
-      {company && needs.suggestions > 0 && view === 'open' && (
+      {needs.suggestions > 0 && view === 'open' && (
         <Button size="sm" variant="ghost" aria-expanded={queueOpen} onClick={() => setQueueOpen(!queueOpen)}>
           {queueOpen ? 'Hide suggestions' : 'All suggestions'}
         </Button>
       )}
-      {company && (
-        <SubNav label="Show" active={view} onChange={setView}
-          items={[{ key: 'open', label: 'Waiting', count: rows.length }, { key: 'decided', label: 'Decided' }]} />
-      )}
-      {onCollapse && (
-        <Button size="sm" variant="ghost" aria-expanded="true" data-collapse="" onClick={onCollapse}>Hide</Button>
-      )}
+      <Button size="sm" variant="secondary" onClick={() => setView(view === 'open' ? 'decided' : 'open')}>
+        {view === 'open' ? 'Decided' : 'Back to waiting'}
+      </Button>
     </>
   );
 
   return (
     <Card
-      title="Needs you"
-      icon={<Zap />}
+      title={view === 'decided' ? 'Decided' : 'Needs you'}
+      icon={view === 'decided' ? <Clock /> : <Zap />}
+      description={company && view === 'open' ? needsSummary(items) : undefined}
       id={`needs-you-${scope}`}
-      afterTitle={view === 'open' && rows.length > 0 ? <span className="text-xs font-normal tabular-nums text-zinc-500">{rows.length}</span> : undefined}
+      afterTitle={!company && rows.length > 0 ? <span className="text-xs font-normal tabular-nums text-zinc-500">{rows.length}</span> : undefined}
       action={headerAction}
       bodyClassName="pb-1"
     >

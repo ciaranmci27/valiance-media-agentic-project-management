@@ -9,6 +9,15 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.133 (2026-12-15)
+
+### Changed
+
+- Your assistant opens on chat, inbox sorting and work waiting for you. Find recent actions in Activity, preferences and memory in Settings, and chat accounts, AI tools and keys in Connections.
+- Company AI opens on your agents. Switch between a canvas with reporting lines and a list with access and status. Drag agents to arrange your own view. This browser remembers your choice.
+- Open Needs you beside Agents to review team decisions. Updates and Analytics have their own tabs in AI Agents. Existing links still work.
+- Reply drafts show the subject and open the original message. The assistant activity API and MCP tool include drafts only for readable inboxes when the key has `inbound_email.read`.
+
 ## 2.0.132 (2026-12-15)
 
 ### Changed

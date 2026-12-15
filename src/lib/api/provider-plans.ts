@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { notFound } from './errors';
 
 /**
- * AI provider plans (AI Agents > Company AI > Analytics): one writer for the
+ * AI provider plans (AI Agents > Analytics): one writer for the
  * screen's session route and the API (v1, MCP). Who may write (an Owner,
  * with the AI agents module on) is checked by each route before this.
  */

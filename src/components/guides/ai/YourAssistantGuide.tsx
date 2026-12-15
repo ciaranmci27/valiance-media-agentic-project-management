@@ -38,8 +38,8 @@ export default function YourAssistantGuide() {
   const connections = (data.hub.assistant?.connections ?? []).filter((connection) => connection.enabled);
   // Example prompts open the chat with the words typed, to the assistant itself when it is reachable.
   const pick = data.canChat && data.assistantChat ? (text: string) => ask(text, data.assistantChat!.id) : undefined;
-  const openPage = (label: string, variant: 'primary' | 'secondary' = 'secondary') => (
-    <Button href={GUIDE_SETUP_HREFS.assistant} variant={variant} size="sm">{label}</Button>
+  const openPage = (label: string, anchor: 'draft-replies' | 'assistant-memory') => (
+    <Button href={`${GUIDE_SETUP_HREFS.assistant}#${anchor}`} variant="secondary" size="sm">{label}</Button>
   );
   const switchPill = (on: boolean | undefined) => (switches ? <Pill tone={on ? 'good' : 'neutral'} dot>{on ? 'On' : 'Off'}</Pill> : null);
 
@@ -82,7 +82,7 @@ export default function YourAssistantGuide() {
       id: 'what-it-does',
       title: 'What it can do for you',
       icon: <ICONS.ai />,
-      action: assistant ? openPage('Change what it does') : undefined,
+      action: assistant ? openPage('Change what it does', 'draft-replies') : undefined,
       children: (
         <div className="space-y-5">
           <GuideRows
@@ -156,7 +156,7 @@ export default function YourAssistantGuide() {
       id: 'memory',
       title: 'What it remembers',
       icon: <BookHeart />,
-      action: assistant ? openPage('See what it remembers') : undefined,
+      action: assistant ? openPage('See what it remembers', 'assistant-memory') : undefined,
       children: (
         <div className="space-y-4">
           <GuideRows

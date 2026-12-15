@@ -5,7 +5,7 @@ import { Check, ChevronRight, Server } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { agentTreeRead, aiServerRead, chatConnectionsReadFor } from '@/lib/reads';
+import { aiServerRead, chatConnectionsReadFor } from '@/lib/reads';
 import { workingHostKeys, nextHostKeyName } from '@/lib/host-keys-ui';
 import { ICONS } from '@/lib/icons';
 import {
@@ -36,7 +36,7 @@ const SERVER_HREF = aiHomeHref('setup', {}, 'ai-server');
  */
 export function useAiServerLive(enabled: boolean) {
   const server = useRead(enabled ? aiServerRead : null);
-  const health = server.data ? aiServerHealth(server.data) : null;
+  const health = !server.failed && server.data ? aiServerHealth(server.data) : null;
   return { server, health, live: health ? health.status === 'connected' : null };
 }
 
@@ -46,7 +46,7 @@ export function useAiServerLive(enabled: boolean) {
  * happens. Set up the AI server (inline: the same guided setup as the AI
  * server card, done once its heartbeat is live), Hire your first agent, and
  * Connect a chat app (a company bot on Telegram, Slack or Discord). Once all
- * three are done it is one health line (AI server, agents running, chat
+ * three are done it is one health line (AI server, pause state and chat
  * apps) that opens to the same three rows.
  */
 export function CompanySetupCard({ setup, state, server }: {
@@ -55,40 +55,43 @@ export function CompanySetupCard({ setup, state, server }: {
   server: ReturnType<typeof useAiServerLive>;
 }) {
   const { isDemoMode } = useDemo();
-  const tree = useRead(agentTreeRead(isDemoMode)).data;
   const connections = useRead(chatConnectionsReadFor(isDemoMode)).data;
   const { apiKeys, team } = useApp();
   const [settingUp, setSettingUp] = useState(false);
   const [hostKey, setHostKey] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
 
-  const activeAgents = useMemo(() => (tree?.agents ?? []).filter((a) => !a.retired_at && a.status === 'active').length, [tree]);
   const chatApps = useMemo(() => (connections ?? []).filter((c) => c.kind === 'company' && c.enabled), [connections]);
   const serverKeyed = (server.server.data?.keys.length ?? 0) > 0;
 
-  if (setup.mode !== 'checklist' && setup.mode !== 'health') return null;
+  if (isDemoMode || (setup.mode !== 'checklist' && setup.mode !== 'health')) return null;
 
   const counted = (key: CompanySetupStepKey) => setup.steps.find((s) => s.key === key)?.done === true;
   // The AI server step can count as done from a used key while the server itself is down: it then reads
   // from the live health (its line, a pill, Check), never a green Done that disagrees with the health line.
-  const serverDown = server.live === false && !!server.health;
-  const doneOf = (key: CompanySetupStepKey) => counted(key) && !(key === 'server' && serverDown);
+  const serverDown = server.live === false;
+  const serverUnknown = counted('server') && server.live === null;
+  const doneOf = (key: CompanySetupStepKey) => counted(key) && (key !== 'server' || server.live === true);
   const isNext = (key: CompanySetupStepKey) => setup.next === key;
 
-  const serverLine = server.health && (serverKeyed || serverDown)
+  const serverLine = server.health && (serverKeyed || serverDown || doneOf('server'))
     ? server.health.line
     : 'The program that runs your agents, on a computer you control. About ten minutes with the standard runtime.';
   const rows: { key: CompanySetupStepKey; title: string; line: ReactNode; action: ReactNode; extra?: ReactNode }[] = [
     {
       key: 'server',
       title: 'Set up the AI server',
-      line: doneOf('server') ? (server.health?.status === 'connected' ? server.health.line : 'Connected.') : serverLine,
-      action: doneOf('server')
-        ? <Button size="sm" variant="ghost" href={SERVER_HREF}>Manage</Button>
-        : settingUp ? null : (
-          <Button size="sm" variant={isNext('server') || serverDown ? 'primary' : 'secondary'} onClick={() => setSettingUp(true)}>{serverKeyed ? 'Check' : 'Set up'}</Button>
-        ),
-      extra: settingUp && !doneOf('server') && (
+      line: serverUnknown
+        ? server.server.failed ? 'Could not check the AI server.' : 'Checking the AI server…'
+        : serverLine,
+      action: serverUnknown
+        ? server.server.failed && <Button size="sm" variant="secondary" onClick={server.server.reload}>Try again</Button>
+        : doneOf('server')
+          ? <Button size="sm" variant="ghost" href={SERVER_HREF}>Manage</Button>
+          : settingUp ? null : (
+            <Button size="sm" variant={isNext('server') || serverDown ? 'primary' : 'secondary'} onClick={() => setSettingUp(true)}>{serverKeyed ? 'Check' : 'Set up'}</Button>
+          ),
+      extra: settingUp && !serverUnknown && !doneOf('server') && (
         <div className="mt-4">
           <AiServerSetup view={server.server.data ?? null} reload={server.server.reload} startAt={serverKeyed ? 4 : 0}
             onHostKey={() => setHostKey(nextHostKeyName(workingHostKeys(apiKeys, team)))}
@@ -163,29 +166,25 @@ export function CompanySetupCard({ setup, state, server }: {
     <AgentServerDialog isOpen={!!hostKey} onClose={() => setHostKey(null)} title="Set up AI server" keyName={hostKey ?? ''} />
   );
 
-  if (setup.mode === 'health') {
-    const serverLive = server.live ?? state.aiServer.agents;
-    const parts = companyHealthParts({ serverLive, activeAgents, agentsPaused: state.agentsPaused, chatApps: chatApps.map((c) => c.provider_label) });
-    const status = serverLive === false
-      ? { label: 'Needs a fix', tone: 'problem' as const }
-      : state.agentsPaused ? { label: 'Paused', tone: 'neutral' as const } : { label: 'Running', tone: 'good' as const };
+  // Chat is optional. Once the server and first agent are ready it can wait behind the health line.
+  if (setup.mode === 'health' || (setup.next === 'chat' && server.live === true)) {
+    const parts = companyHealthParts({ serverLive: server.live, agentsPaused: state.agentsPaused, chatApps: chatApps.map((c) => c.provider_label) });
     return (
       <section className="glass-card overflow-hidden rounded-xl" aria-label="Company AI health">
         <button type="button" aria-expanded={open} aria-controls="company-ai-health" onClick={() => setOpen(!open)}
           className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 lg:px-5">
           <Server size={16} className="flex-shrink-0 text-zinc-500" aria-hidden="true" />
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-zinc-300">
-            <Pill tone={status.tone} dot>{status.label}</Pill>
             {parts.map((part, i) => (
               <span key={part} className="flex items-center gap-2">
                 {i > 0 && <span aria-hidden="true" className="text-zinc-600">·</span>}
-                {part}
+                {i === 0 ? <Pill tone={server.live === null ? 'neutral' : server.live ? 'good' : 'problem'} dot>{part}</Pill> : part}
               </span>
             ))}
           </span>
           <ChevronRight size={15} aria-hidden="true" className={`flex-shrink-0 text-zinc-500 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
         </button>
-        {open && <div id="company-ai-health">{list}</div>}
+        <div id="company-ai-health" hidden={!open}>{list}</div>
         {dialog}
       </section>
     );
@@ -198,7 +197,7 @@ export function CompanySetupCard({ setup, state, server }: {
       icon={<Bot />}
       id="company-ai-setup"
       afterTitle={<span className="text-xs font-normal tabular-nums text-zinc-500">{setup.steps.filter((s) => doneOf(s.key)).length} of {setup.total} done</span>}
-      description="Three steps, and your agents start taking on work. Each one ticks itself off as it happens."
+      description="Connect your server and hire an agent to get started. A chat app is optional."
       bodyClassName="pb-1"
     >
       {list}

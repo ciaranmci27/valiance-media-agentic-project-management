@@ -56,7 +56,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   // Workspace-wide: the modules, the home project, the sidebar, the brand and the region (Owners only).
   // Company knowledge lives in AI Agents > Company AI > Knowledge; it shows here only while the AI agents module is off
   // (useSettingsAccess), and an old #company-knowledge link moves on to the AI home while it is on (SettingsFrame).
-  // AI provider plans moved to AI Agents > Company AI > Analytics, beside the estimate they feed; sign-in methods and
+  // AI provider plans moved to AI Agents > Analytics, beside the estimate they feed; sign-in methods and
   // the encryption key moved to Security. Old /settings/workspace#<id> links move on (movedSections).
   { key: 'workspace', href: '/settings/workspace', label: 'Workspace', icon: LayoutGrid, sectionIds: ['features', 'projects-mode', 'project-experience', 'sidebar', 'brand', 'region', 'company-knowledge'] },
   // Playbooks for repeat work: company-wide ones and every project's own. Anyone who uses or writes templates.

@@ -63,7 +63,11 @@ function stateCounts(keys: readonly ApiKey[], now: number): Record<KeyTab, numbe
  * revoking them. While workspace API access is off, a banner says every key
  * is refused.
  */
-export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
+export function ApiKeysSection({ scope, expanded = true, onToggle }: {
+  scope: KeyListScope;
+  expanded?: boolean;
+  onToggle?: () => void;
+}) {
   const { team, apiKeys: allKeys, revokeApiKey, setApiKeyPaused } = useApp();
   const { teamMemberId, access } = useAuth();
   const { isDemoMode } = useDemo();
@@ -282,85 +286,92 @@ export function ApiKeysSection({ scope }: { scope: KeyListScope }) {
           )}
           action={(
             <div className="flex flex-wrap items-center gap-2">
-              {showRevokeUnused && counts.active + counts.paused > 0 && (
+              {onToggle && (
+                <Button size="sm" variant="secondary" onClick={onToggle} aria-expanded={expanded} aria-controls="personal-key-list">
+                  {expanded ? 'Hide keys' : 'Show keys'}
+                </Button>
+              )}
+              {expanded && showRevokeUnused && counts.active + counts.paused > 0 && (
                 <Button size="sm" variant="secondary" onClick={() => setRevokingUnused(true)} icon={<Ban size={14} aria-hidden="true" />}>
                   Revoke unused
                 </Button>
               )}
-              <Button size="sm" onClick={() => setCreating(true)} icon={<Plus size={14} aria-hidden="true" />}>
+              {expanded && <Button size="sm" onClick={() => setCreating(true)} icon={<Plus size={14} aria-hidden="true" />}>
                 New key
-              </Button>
+              </Button>}
             </div>
           )}
         />
 
         {apiOffBanner}
 
-        {/* Mine, People, Agents for whoever sees everyone's keys; the state tabs sit beside them on Mine. */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          {browse.groups.length > 1 && (
-            <SubNav
-              label="Whose keys"
-              items={browse.groups.map((key) => ({ key, label: GROUP_LABELS[key], count: browse.counts[key], icon: key === 'mine' ? KeyRound : key === 'people' ? Users : Bot }))}
-              active={shownGroup}
-              onChange={pickGroup}
-            />
-          )}
-          {shownGroup === 'mine' && mineView.tabs}
-        </div>
-
-        {shownGroup === 'mine' && mineView.list}
-
-        {shownGroup !== 'mine' && (
-          <>
-            {shownGroup === 'agents' && agentNote}
-            {holders.length === 0 ? (
-              shownGroup === 'agents'
-                ? <EmptyState compact icon={<Bot />} title="No agent keys" description="Keys made for agents show here." />
-                : <EmptyState compact icon={<Users />} title="No one else has a key" description="Keys other people make show here, grouped by person." />
-            ) : (
-              <div className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-                <div className={pickedHere ? 'hidden lg:block' : undefined}>
-                  <KeyHolderList
-                    label={shownGroup === 'agents' ? 'Agents with keys' : 'People with keys'}
-                    holders={holders}
-                    selectedId={detail?.memberId}
-                    avatarOf={(id) => memberOf(id)?.avatar}
-                    onSelect={pickHolder}
-                  />
-                </div>
-                {detail && holderView && (
-                  <div className={`min-w-0 ${pickedHere ? '' : 'hidden lg:block'}`}>
-                    <nav aria-label="Breadcrumb" className="mb-3 lg:hidden">
-                      <button
-                        type="button"
-                        onClick={() => setPicked(null)}
-                        className="inline-flex items-center gap-1 rounded-md py-0.5 pr-1 text-sm text-zinc-400 transition-colors hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-                      >
-                        <ChevronLeft size={16} aria-hidden="true" />
-                        {groupNoun}
-                      </button>
-                    </nav>
-                    <div className="mb-3 flex flex-wrap items-center gap-3">
-                      <Avatar name={detail.name} src={memberOf(detail.memberId)?.avatar} id={detail.memberId ?? undefined} size="md" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-white">{detail.name}</p>
-                        <p className="truncate text-xs text-zinc-400">{holderSummary(detail)}</p>
-                      </div>
-                      {shownGroup === 'agents' && agentRow.openConnect && detail.memberId && (
-                        <Button size="sm" variant="secondary" href={`/ai/agents/${detail.memberId}?tab=access`}>
-                          Open Access
-                        </Button>
-                      )}
-                    </div>
-                    <div className="mb-3">{holderView.tabs}</div>
-                    {holderView.list}
-                  </div>
-                )}
-              </div>
+        <div id={onToggle ? 'personal-key-list' : undefined} hidden={!expanded}>
+          {/* Mine, People, Agents for whoever sees everyone's keys; the state tabs sit beside them on Mine. */}
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            {browse.groups.length > 1 && (
+              <SubNav
+                label="Whose keys"
+                items={browse.groups.map((key) => ({ key, label: GROUP_LABELS[key], count: browse.counts[key], icon: key === 'mine' ? KeyRound : key === 'people' ? Users : Bot }))}
+                active={shownGroup}
+                onChange={pickGroup}
+              />
             )}
-          </>
-        )}
+            {shownGroup === 'mine' && mineView.tabs}
+          </div>
+
+          {shownGroup === 'mine' && mineView.list}
+
+          {shownGroup !== 'mine' && (
+            <>
+              {shownGroup === 'agents' && agentNote}
+              {holders.length === 0 ? (
+                shownGroup === 'agents'
+                  ? <EmptyState compact icon={<Bot />} title="No agent keys" description="Keys made for agents show here." />
+                  : <EmptyState compact icon={<Users />} title="No one else has a key" description="Keys other people make show here, grouped by person." />
+              ) : (
+                <div className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+                  <div className={pickedHere ? 'hidden lg:block' : undefined}>
+                    <KeyHolderList
+                      label={shownGroup === 'agents' ? 'Agents with keys' : 'People with keys'}
+                      holders={holders}
+                      selectedId={detail?.memberId}
+                      avatarOf={(id) => memberOf(id)?.avatar}
+                      onSelect={pickHolder}
+                    />
+                  </div>
+                  {detail && holderView && (
+                    <div className={`min-w-0 ${pickedHere ? '' : 'hidden lg:block'}`}>
+                      <nav aria-label="Breadcrumb" className="mb-3 lg:hidden">
+                        <button
+                          type="button"
+                          onClick={() => setPicked(null)}
+                          className="inline-flex items-center gap-1 rounded-md py-0.5 pr-1 text-sm text-zinc-400 transition-colors hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                        >
+                          <ChevronLeft size={16} aria-hidden="true" />
+                          {groupNoun}
+                        </button>
+                      </nav>
+                      <div className="mb-3 flex flex-wrap items-center gap-3">
+                        <Avatar name={detail.name} src={memberOf(detail.memberId)?.avatar} id={detail.memberId ?? undefined} size="md" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-white">{detail.name}</p>
+                          <p className="truncate text-xs text-zinc-400">{holderSummary(detail)}</p>
+                        </div>
+                        {shownGroup === 'agents' && agentRow.openConnect && detail.memberId && (
+                          <Button size="sm" variant="secondary" href={`/ai/agents/${detail.memberId}?tab=access`}>
+                            Open Access
+                          </Button>
+                        )}
+                      </div>
+                      <div className="mb-3">{holderView.tabs}</div>
+                      {holderView.list}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </section>
 
       <NewApiKeyDialog isOpen={creating} onClose={() => setCreating(false)} />

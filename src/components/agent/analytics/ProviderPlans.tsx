@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * AI Agents > Company AI > Analytics, under the report: AI provider plans
+ * AI Agents > Analytics, under the report: AI provider plans
  * (Owners only, not in demo mode), what a provider's subscription costs a
  * month, per seat. Agents on a subscription report tokens with no price, so
  * their cost reads as unpriced; with a plan set, the AI cost stat and the

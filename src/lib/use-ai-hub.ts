@@ -109,14 +109,14 @@ export function useAiHub(): AiHub {
  * agents). Every screen reads the same cache entries, so nothing is fetched
  * twice. Not for the sidebar: it needs only useAiHub.
  */
-export function useAiHomeState(hub: AiHub): AiHomeState {
+export function useAiHomeState(hub: AiHub, enabled = true): AiHomeState {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const role = access?.role ?? null;
   const owner = role === 'owner';
-  const agentsOn = hub.access.entry;
+  const agentsOn = enabled && hub.access.entry;
   const manageAgents = hasPermission(access, 'agents.manage');
-  const hasAssistant = hub.access.assistantContent && !!hub.assistant?.assistant;
+  const hasAssistant = agentsOn && hub.access.assistantContent && !!hub.assistant?.assistant;
   const identities = useRead(hasAssistant ? myIdentitiesRead(isDemoMode) : null).data ?? null;
   const connections = useRead(agentsOn && owner ? chatConnectionsReadFor(isDemoMode) : null).data ?? null;
   const tree = useRead(agentsOn && hub.access.companyAgents ? agentTreeRead(isDemoMode) : null).data ?? null;

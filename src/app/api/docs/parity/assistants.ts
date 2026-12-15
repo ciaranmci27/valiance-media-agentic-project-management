@@ -64,7 +64,7 @@ export const ASSISTANTS_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/me/assistant/activity', group: 'Personal Agents', scopes: OWN_READ,
-    description: "What the person's own assistant did in the last 30 days, newest first: items (kind, text, at, href, undo or null) and drafts (its reply drafts ready for the person). 404 when they have no assistant. An agent's key is refused (403 people_only). MCP: list_my_assistant_activity.",
+    description: "What the person's own assistant did in the last 30 days, newest first: items (kind, text, at, href, undo or null) and drafts (ready replies with message_id and subject, only for readable inboxes with inbound_email.read). 404 when they have no assistant. An agent's key is refused (403 people_only). MCP: list_my_assistant_activity.",
   },
   {
     method: 'GET', path: '/api/v1/me/assistant/request', group: 'Personal Agents', scopes: OWN_READ,

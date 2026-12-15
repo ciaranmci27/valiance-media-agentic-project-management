@@ -17,7 +17,7 @@ import { TELEMETRY_EVENT_TYPES } from '@/lib/agent-events';
 import { assistantSorting } from '@/lib/communications/inbox-sorting-status';
 import { comms } from '@/lib/communications/db';
 import { moveToTrash, restoreFromTrash } from '@/lib/supabase/trash';
-import { accessAllows } from './access';
+import { accessAllows, apiKeyAllows } from './access';
 import { agentTemplateRegistry } from './agent-registries';
 import { insertApiKey } from './agent-setup';
 import { ApiError, forbidden, notFound } from './errors';
@@ -506,7 +506,7 @@ const ACTIVITY_LIMIT = 30;
  * the Inbox's own undo), its runs and its events (telemetry left out), and
  * its reply drafts ready for the person.
  */
-export async function myAssistantActivity(service: SupabaseClient, memberId: string, access: AccessContext): Promise<AssistantActivity> {
+export async function myAssistantActivity(service: SupabaseClient, memberId: string, access: AccessContext, scopes?: string[]): Promise<AssistantActivity> {
   const agent = await requireMyAssistant(service, memberId, access);
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
   const [created, finished, plans, runs, events, drafts] = await Promise.all([
@@ -520,7 +520,7 @@ export async function myAssistantActivity(service: SupabaseClient, memberId: str
       .order('started_at', { ascending: false }).limit(ACTIVITY_LIMIT),
     service.from('agent_activities').select('id, title, activity_type, created_at, reference_type, reference_id').eq('agent_id', agent.id).gte('created_at', since)
       .not('activity_type', 'in', `(${TELEMETRY_EVENT_TYPES.join(',')})`).order('created_at', { ascending: false }).limit(ACTIVITY_LIMIT),
-    comms(service).from('reply_drafts').select('id, thread_id, status, completed_at, copied_at').eq('drafted_by', agent.id).eq('status', 'ready').is('copied_at', null)
+    comms(service).from('reply_drafts').select('id, thread_id, message_id, completed_at').eq('drafted_by', agent.id).eq('status', 'ready').is('copied_at', null)
       .order('completed_at', { ascending: false }).limit(20),
   ]);
   const items: AssistantActivityItem[] = [];
@@ -565,17 +565,30 @@ export async function myAssistantActivity(service: SupabaseClient, memberId: str
   }
   items.sort((a, b) => b.at.localeCompare(a.at));
 
-  const draftRows = (drafts.error ? [] : (drafts.data ?? [])) as Row[];
-  const threadIds = [...new Set(draftRows.map((row) => row.thread_id as string))];
-  const subjects = new Map<string, string | null>();
-  if (threadIds.length) {
-    const { data: threads } = await comms(service).from('conversations').select('id, subject').in('id', threadIds);
-    for (const thread of (threads ?? []) as Row[]) subjects.set(thread.id, thread.subject ?? null);
-  }
   return {
     items: items.slice(0, ACTIVITY_LIMIT),
-    drafts: draftRows.map((row) => ({ id: row.id, thread_id: row.thread_id, subject: subjects.get(row.thread_id) ?? null, completed_at: row.completed_at ?? null })),
+    drafts: await readableDrafts(service, memberId, access, scopes, drafts.data ?? []),
   };
+}
+
+/** A ready draft can outlive access to its inbox. Check the person and the key before naming the email. */
+async function readableDrafts(service: SupabaseClient, memberId: string, access: AccessContext, scopes: string[] | undefined, rows: Row[]): Promise<AssistantActivity['drafts']> {
+  if (!rows.length || access.role === 'guest' || (scopes && !apiKeyAllows(access, scopes, 'inbound_email.read'))) return [];
+  const { canReadInbox, readableInboxIds } = await import('@/lib/communications/inbox-service');
+  const ctx = { service, memberId, access, scopes };
+  if (!canReadInbox(ctx)) return [];
+  const inboxIds = await readableInboxIds(ctx);
+  if (!inboxIds.length) return [];
+
+  const { data, error } = await comms(service).from('messages').select('id, thread_id, subject')
+    .in('id', rows.map((row) => row.message_id)).in('inbox_id', inboxIds).neq('status', 'receiving');
+  if (error) throw error;
+  const messages = new Map(((data ?? []) as Row[]).map((message) => [message.id, message]));
+  return rows.flatMap((row) => {
+    const message = messages.get(row.message_id);
+    if (!message || message.thread_id !== row.thread_id) return [];
+    return [{ id: row.id, thread_id: row.thread_id, message_id: message.id, subject: message.subject?.trim() || null, completed_at: row.completed_at ?? null }];
+  });
 }
 
 /**

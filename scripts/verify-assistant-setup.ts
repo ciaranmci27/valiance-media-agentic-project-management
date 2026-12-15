@@ -411,12 +411,11 @@ async function main() {
     // The page by state: while setup is unfinished the wizard is the page. No state
     // line, no empty Needs you, no activity, memory, settings or other AI tools.
     const home = readFileSync(join(process.cwd(), 'src/components/ai/assistant/AssistantHome.tsx'), 'utf8');
-    const setupBranch = home.slice(home.indexOf('if (!progress.finished) {'), home.indexOf('return (', home.indexOf('if (!progress.finished) {') + 40));
     const setupView = home.slice(home.indexOf('if (!progress.finished) {'), home.indexOf('\n  }\n', home.indexOf('if (!progress.finished) {')));
     check('setup: the wizard leads the page until setup is finished', setupView.includes('<AssistantSetupWizard') && setupView.includes('{hasNeeds && needs}')
-      && setupView.includes('{hasUpdates && updates}') && setupView.includes('problemsOnly')
-      && setupView.indexOf('<AssistantSetupWizard') < setupView.indexOf('{tools}')
-      && !/AssistantActivityBand|AssistantMemoryCard|AssistantSettingsCard|AssistantChatCard|HowToUseMe/.test(setupView), setupBranch.length);
+      && !setupView.includes('updates') && setupView.includes('problemsOnly')
+      && setupView.includes('overview={setup} connections={tools}') && setupView.indexOf('<AssistantSetupWizard') < setupView.indexOf('{hasNeeds && needs}')
+      && !/AssistantActivityBand|AssistantMemoryCard|AssistantSettingsCard|AssistantChatCard|HowToUseMe/.test(setupView), setupView.length);
     const wizard = readFileSync(join(process.cwd(), 'src/components/ai/assistant/AssistantSetupWizard.tsx'), 'utf8');
     check('setup: the inbox step\'s guide comes back to AI > Your assistant', wizard.includes('guideLink={EMAIL_GUIDES.myInboxFromAssistant}')
       && guideBack(GUIDES.find((g) => g.slug === 'my-inbox')!, FROM_ASSISTANT_VALUE).href === '/ai?tab=assistant' && EMAIL_GUIDES.myInboxFromAssistant === '/guides/my-inbox?from=assistant');

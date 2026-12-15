@@ -36,7 +36,7 @@ import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } fro
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
 import { computeNeedsYou, type BlockedCommentSignal } from '../src/lib/autonomy';
-import { agentUpdatesTab, aiBadgeLabel, blockedCommentSignals, unreadAgentUpdates, waitedWords } from '../src/lib/ai-home';
+import { aiBadgeLabel, blockedCommentSignals, unreadAgentUpdates, waitedWords } from '../src/lib/ai-home';
 import { approvalDetailRows, approvalReady, APPROVAL_DETAIL_ROWS_MAX } from '../src/lib/questions';
 import {
   AGENT_NOTICE_CATEGORIES, bellCountLabel, groupKeyOf, groupLabel, inNotificationScope, isAgentCategory, NO_UPDATE_FILTERS, noticeHubKey, notificationScopeFrom, notificationsNeedsHref,
@@ -198,7 +198,7 @@ function pureChecks() {
   // Agent notices live in AI Agents.
   const needsAt = (search: string, access: { entry: boolean; companyAgents: boolean }) => notificationsNeedsHref(new URLSearchParams(search), access);
   check('needs view: an old ?view=needs link forwards to the AI home\'s Needs you (Company AI for a manager, Your assistant otherwise), the task kept; without AI Agents it stays on Updates',
-    needsAt('view=needs&task=t-1', { entry: true, companyAgents: true }) === '/ai?tab=company&task=t-1'
+    needsAt('view=needs&task=t-1', { entry: true, companyAgents: true }) === '/ai?tab=company&view=needs&task=t-1'
       && needsAt('view=needs', { entry: true, companyAgents: false }) === '/ai?tab=assistant'
       && needsAt('view=needs', { entry: false, companyAgents: false }) === null && needsAt('view=updates', { entry: true, companyAgents: true }) === null,
     [needsAt('view=needs&task=t-1', { entry: true, companyAgents: true }), needsAt('view=needs', { entry: true, companyAgents: false })]);
@@ -247,14 +247,13 @@ function pureChecks() {
   const home = read('components/ai/AiHomePage.tsx');
   const mineTab = read('components/ai/YourAssistantTab.tsx');
   const hub = read('lib/use-ai-hub.ts');
-  check('agent updates: the AI home lists agent notices once (Company AI for a manager, Your assistant otherwise)',
-    read('components/ai/AgentUpdatesCard.tsx').includes("useUpdates('updates', 'agents')") && home.includes('<AgentUpdatesCard />')
-      && mineTab.includes("agentUpdatesTab(hub.access) === 'assistant' ? <AgentUpdatesCard /> : null")
-      && agentUpdatesTab({ companyAgents: true }) === 'company' && agentUpdatesTab({ companyAgents: false }) === 'assistant');
+  check('agent updates: one feed in its own tab, for both members and managers',
+    read('components/ai/AgentUpdatesCard.tsx').includes("useUpdates('updates', 'agents')") && home.includes("panel('updates', <AgentUpdatesCard />)")
+      && home.split('<AgentUpdatesCard').length === 2 && !mineTab.includes('AgentUpdatesCard'));
   check('agent updates: their unread count joins the AI entry\'s badge and the tab that lists them, never the bell',
     hub.includes("unreadNotificationsRead(isDemoMode, 'agents')") && hub.includes('badge: hubCount(companyItems, mineItems) + unread')
       && sidebar.includes('count: { value: aiHub.badge, label: aiBadgeLabel(aiHub.count, aiHub.updates)')
-      && home.includes('const updates = key === agentUpdatesTab(hub.access) ? hub.updates : 0;') && !bell.includes("'agents'"));
+      && home.includes("key === 'updates' ? hub.updates : 0") && !bell.includes("'agents'"));
   const needsKeys = new Set(['d:draft-1', 's:sug-1', 'q:q-1']);
   check('one count: a reply draft or suggestion notice whose item waits in Needs you is that item (counted once); other notices, and ones whose item has left, stay unread updates',
     noticeHubKey({ category: 'reply_draft', entity_id: 'draft-1' }) === 'd:draft-1' && noticeHubKey({ category: 'agent_suggestions', entity_id: 'sug-1' }) === 's:sug-1'
