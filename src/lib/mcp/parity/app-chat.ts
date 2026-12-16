@@ -40,7 +40,7 @@ export const APP_CHAT_TOOLS: PmTool[] = [
     name: 'send_app_chat_message',
     lead: 'Write to your assistant or a company agent, as in the app.',
     progressLabel: 'Sending app chat message',
-    detail: `agent_id from list_app_chats. The agent hears it as any chat message and answers in the app. context names a task (task_id) or project (project_id) you can open that it is about; refs (at most ${APP_CHAT_REFS_MAX}, from list_app_chat_refs) what it points at, each one you can open; quotes (at most ${APP_CHAT_QUOTES_MAX}) parts of messages of this conversation it quotes, each { message_id, excerpt (the quoted words, plain text), note (your reply to it) }, and text is then the general message (422 quote_not_found for words not in that message's text or a reply under one of its own quotes); quote_of (deprecated: use quotes) quotes one whole message. client_id makes a retry the same message. Answers the message and its delivery: sent, held (your assistant is paused), awaiting_approval (its managers were asked first) or not_sent. At most ${APP_CHAT_TEXT_MAX} characters with the replies under quotes; text may be empty when a quote has a reply. ${PEOPLE}`,
+    detail: `agent_id from list_app_chats. The agent hears it as any chat message and answers in the app. context names a task (task_id) or project (project_id) you can open that it is about; refs (at most ${APP_CHAT_REFS_MAX}, from list_app_chat_refs) what it points at, each one you can open; quotes (at most ${APP_CHAT_QUOTES_MAX}) parts of messages of this conversation it quotes, each { message_id, excerpt (the quoted words, plain text), note (your reply to it) }, and text is then the general message (422 quote_not_found for words not in that message's text or a reply under one of its own quotes); quote_of (deprecated: use quotes) quotes one whole message. client_id makes a retry the same message. With client_id, interrupt_of restarts your latest open app request with this addition for one reply, or after_reply_to sends only after that request has a saved, uninterrupted reply. Both take the earlier request id. A changed conversation returns 409. Answers the message and its delivery: sent, held (your assistant is paused), awaiting_approval (its managers were asked first) or not_sent. At most ${APP_CHAT_TEXT_MAX} characters with the replies under quotes; text may be empty when a quote has a reply. ${PEOPLE}`,
     input: z.object({
       agent_id: z.uuid(),
       text: z.string().max(APP_CHAT_TEXT_MAX).default(''),
@@ -48,6 +48,8 @@ export const APP_CHAT_TOOLS: PmTool[] = [
       refs: z.array(z.object({ kind: z.enum(APP_CHAT_REF_KINDS), id: z.uuid() }).strict()).max(APP_CHAT_REFS_MAX).optional(),
       quotes: z.array(z.object({ message_id: z.uuid(), excerpt: z.string().min(1).max(APP_CHAT_QUOTE_MAX), note: z.string().max(APP_CHAT_TEXT_MAX).default('') }).strict()).max(APP_CHAT_QUOTES_MAX).optional(),
       quote_of: z.uuid().optional(),
+      interrupt_of: z.uuid().optional(),
+      after_reply_to: z.uuid().optional(),
       client_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
     }).strict(),
     permission: 'notifications.manage_own',

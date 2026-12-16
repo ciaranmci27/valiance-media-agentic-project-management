@@ -745,6 +745,72 @@ async function main() {
     { failed13: failed13.body, deleted13, draft: await draftOf(thirteen) });
     chatHttp.fetch = plainStub;
 
+    // Send now and an ordinary queued follow-up both name the exact inbound request.
+    const guardSql = readFileSync(new URL('../supabase/migrations/20261216184000_chat_turn_guard.sql', import.meta.url), 'utf8');
+    await db.exec(guardSql);
+    await db.exec(guardSql);
+    const guarded = (fields: Loose) => call(sendRoute.POST, '/api/v1/chat/app/messages', s.keys.ana,
+      { agent_id: s.nova, text: 'Include Tuesday', client_id: randomUUID(), ...fields });
+    const addition = { interrupt_of: toNova, client_id: randomUUID(), quotes: [{ message_id: toNova, excerpt: 'yesterday', note: 'And today' }] };
+    check('send now: an approval gate leaves the request untouched', (await guarded(addition)).status === 409);
+    await s.q("UPDATE pm.team_members SET autonomy = 'autonomous' WHERE id = $1", [s.nova]);
+    check('send now: other conversations are refused', (await guarded({ interrupt_of: running })).status === 404);
+    check('send now: the full prompt must fit before interrupting', (await guarded({ interrupt_of: toNova, text: 'x'.repeat(7999) })).status === 422);
+    check('queue: a still-running request has no saved answer', (await guarded({ after_reply_to: toNova })).status === 409);
+    const refId = randomUUID();
+    await s.q('UPDATE pm.chat_messages SET app_context=$1, attachments=$2 WHERE id=$3', [
+      JSON.stringify({ refs: [{ kind: 'task', id: refId, name: 'Private task', agent_can_open: false }] }),
+      JSON.stringify([{ kind: 'document', name: 'report.txt', ref: 'fixture-file' }]), toNova,
+    ]);
+    const sentNow = await guarded(addition);
+    const replaced = sentNow.body?.data?.message;
+    const retryNow = await guarded(addition);
+    const replacedOld = (await s.q("SELECT status, stop_requested_at, (SELECT count(*)::int FROM pm.event_feed WHERE subject_id=$1 AND event_type='chat.stop') AS stops FROM pm.chat_messages WHERE id=$1", [toNova]))[0];
+    check('send now: raw text, one saved copy, one stop and the old request closed',
+      sentNow.status === 201 && replaced?.interrupt_of === toNova && replaced.text === 'Include Tuesday'
+      && retryNow.body?.data?.message?.id === replaced.id && replacedOld.status === 'handled' && replacedOld.stop_requested_at && replacedOld.stops === 1, { sentNow, replacedOld });
+    if (replaced?.id) {
+      const changed = await guarded({ ...addition, text: 'A different message' });
+      check('send now: reusing the key for a different request fails', changed.status === 409 && reason(changed) === 'client_id_used', changed);
+      const stillBusy = await dispatch(s.keys.nova, replaced.id);
+      check('send now: the worker must release its conversation before the next turn', reason(stillBusy) === 'earlier_request', stillBusy);
+      const stopFallback = await progress(s.keys.nova, toNova, { instance: 'n1', attempt: novaStart.body.data.attempt, seq: 3, kind: 'delta', offset: 0, delta: 'x' });
+      check('send now: even if the event was missed, progress confirms stop', stopFallback.body?.error?.details?.why === 'stopped', stopFallback);
+      const refused = await s.q("SELECT pm.chat_record_app_reply($1, $2, 'n1', 'Late reply')", [toNova, s.nova])
+        .then(() => false, (error) => error.code === 'PCT01');
+      check('send now: SQL refuses an answer that passed the lease check before the stop', refused);
+      const partial = await finish(s.keys.nova, toNova, { instance: 'n1', text: 'Half an answer' });
+      check('send now: a late partial is never posted', partial.status === 409 && reason(partial) === 'message_done'
+        && !(await s.q('SELECT id FROM pm.chat_messages WHERE reply_to_id=$1', [toNova])).length, partial);
+      const convId = novaStart.body.data.conversation.id;
+      await call(conversationReleaseRoute.POST, `/api/v1/chat/conversations/${convId}/release`, s.keys.nova, { instance_id: 'n1' }, convId);
+      const againNow = await guarded({ interrupt_of: replaced.id, text: 'Use a table' });
+      const newest = againNow.body?.data?.message?.id;
+      const oldStart = await dispatch(s.keys.nova, replaced.id);
+      check('send now: pre-claim interruption closes the previous request', oldStart.status === 409 && reason(oldStart) === 'message_done', oldStart);
+      const combined = await dispatch(s.keys.nova, newest);
+      const words = combined.body?.data?.message?.text ?? '';
+      check('send now: one request includes original text, quoted reply and both additions',
+        ['Remind me what I asked yesterday', 'And today', 'Include Tuesday', 'Use a table'].every((part) => words.includes(part)), combined);
+      check('send now: protected refs stay redacted, files reach the agent once and stay on the original bubble',
+        words.includes(refId) && !words.includes('Private task') && combined.body?.data?.message?.attachments?.length === 1
+        && combined.body.data.message.attachments[0].download.path.includes(newest) && !replaced.attachments.length, combined.status);
+      check('send now: history retains the link and separate words', (await thread(s.nova)).messages.some((m: Loose) => m.id === newest && m.interrupt_of === replaced.id && m.text === 'Use a table'));
+      const oneAnswer = await finish(s.keys.nova, newest, { instance: 'w1', text: 'One reply' });
+      check('send now: if the answer won, nothing else is sent', oneAnswer.status === 201 && (await guarded({ interrupt_of: newest })).status === 409);
+      const duplicate = await finish(s.keys.nova, newest, { instance: 'w1', text: 'A repeated response' });
+      check('send now: a retry cannot add a second combined answer', duplicate.status === 409 && reason(duplicate) === 'message_done', duplicate);
+      await s.q("UPDATE pm.team_members SET autonomy = 'ask_all' WHERE id = $1", [s.nova]);
+      const afterSaved = await guarded({ after_reply_to: newest });
+      check('queue: an agent that requires approval can take a follow-up after a saved reply', afterSaved.status === 201, afterSaved);
+      check('queue: a matching saved answer allows only the next request', (await guarded({ after_reply_to: newest })).status === 409);
+      const followUp = await start(s.keys.nova, afterSaved.body?.data?.message?.id, 'w1');
+      check('queue: the new reply still requires approval', followUp.body?.data?.stream === false && followUp.body.data.stream_reason === 'held', followUp.body?.data);
+      await s.q("UPDATE pm.team_members SET autonomy = 'autonomous' WHERE id = $1", [s.nova]);
+      await s.q('UPDATE pm.chat_timelines SET context_reset_at=now() WHERE member_id=$1 AND agent_id=$2', [s.ana, s.nova]);
+      check('send now: a new topic invalidates the target', (await guarded({ interrupt_of: afterSaved.body?.data?.message?.id })).status === 409);
+    }
+
     // ── The private topic policy (last, once nothing else uses the database) ──
     await sleep(500);
     // What Realtime does when someone joins a private topic: reads realtime.messages as them with the topic set.

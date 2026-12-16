@@ -223,14 +223,14 @@ async function seed(db: PGlite) {
   const task = (await q<{ id: string }>("INSERT INTO pm.tasks (project_id, title) VALUES ($1, 'Hero copy') RETURNING id", [project]))[0].id;
   const secret = `pk_live_${randomUUID().replace(/-/g, '')}`;
   await q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, created_by, scopes, permissions)
-    VALUES ('Key', 'pk_live', $1, $2, $2, $3, 'scoped')`, [createHash('sha256').update(secret).digest('hex'), olivia, ['notifications.manage_own']]);
+    VALUES ('Key', 'pk_live', $1, $2, $2, $3, 'scoped')`, [createHash('sha256').update(secret).digest('hex'), olivia, ['notifications.manage_own', 'notifications.send']]);
   await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
-    VALUES ($1, 'notifications.manage_own', 'api', 'allow') ON CONFLICT DO NOTHING`, [olivia]);
+    VALUES ($1, 'notifications.manage_own', 'api', 'allow'), ($1, 'notifications.send', 'api', 'allow') ON CONFLICT DO NOTHING`, [olivia]);
   const agentSecret = `pk_live_${randomUUID().replace(/-/g, '')}`;
   await q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, created_by, scopes, permissions)
-    VALUES ('Agent key', 'pk_live', $1, $2, $3, $4, 'scoped')`, [createHash('sha256').update(agentSecret).digest('hex'), scout, olivia, ['notifications.send']]);
+    VALUES ('Agent key', 'pk_live', $1, $2, $3, $4, 'scoped')`, [createHash('sha256').update(agentSecret).digest('hex'), scout, olivia, ['notifications.send', 'agents.act_for']]);
   await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
-    VALUES ($1, 'notifications.send', 'api', 'allow') ON CONFLICT DO NOTHING`, [scout]);
+    VALUES ($1, 'notifications.send', 'api', 'allow'), ($1, 'agents.act_for', 'api', 'allow') ON CONFLICT DO NOTHING`, [scout]);
   return { q, olivia, mia, scout, project, task, key: secret, agentKey: agentSecret };
 }
 
@@ -314,8 +314,8 @@ async function main() {
     check('API: without view every notification is listed as before, now with category and done_at', allRows.status === 200 && allRows.body.meta?.total === 6
       && allRows.body.data.every((n: Loose) => typeof n.category === 'string' && 'done_at' in n), allRows.body?.meta);
     // An agent's escalation through the API is free text: an update the person reads, whatever it says.
-    const send = async (body: unknown) => read(await v1List.POST(new NextRequest('http://localhost/api/v1/notifications', {
-      method: 'POST', headers: { 'x-api-key': s.agentKey, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    const send = async (body: unknown, key = s.agentKey, actFor?: string) => read(await v1List.POST(new NextRequest('http://localhost/api/v1/notifications', {
+      method: 'POST', headers: { 'x-api-key': key, 'content-type': 'application/json', ...(actFor ? { 'x-act-for': actFor } : {}) }, body: JSON.stringify(body),
     }), { params: Promise.resolve({}) } as never));
     const sentQuestion = await send({ title: 'Question from Jeff: can I deploy?', message: 'Staging is green.' });
     const sentDecision = await send({ title: 'Jeff needs you on "Renewal"', message: 'Two replies owed.' });
@@ -330,8 +330,29 @@ async function main() {
     { status: [sentQuestion.status, sentDecision.status], feed: titles(afterSend), unread: afterSend.unread, sentRows });
     check('API: the findings nudge convention is the one agent notice that is a receipt', sentNudge.status === 201
       && !titles(afterSend).includes("Scout's findings are waiting on you") && sentRows.some((row) => row.category === 'findings_nudge'), sentRows);
+    // An owner's script and an agent acting for that owner reach different lists, even with the same default entity type.
+    const actFor = `pd_${randomUUID().replace(/-/g, '')}`;
+    await s.q("INSERT INTO pm.delegation_tokens (token_hash, agent_id, principal_id, minted_via, expires_at) VALUES ($1, $2, $3, 'session', now() + interval '15 minutes')",
+      [createHash('sha256').update(actFor).digest('hex'), s.scout, s.olivia]);
+    const recap = await send({ title: 'Daily recap', message: 'Two hours recorded.' }, s.key);
+    const delegated = await send({ title: 'Delegated alert', message: 'Review the timeline.' }, s.agentKey, actFor);
+    const team = await session(feedRoute.GET, 'GET', '/api/workspace/notifications?view=unread&scope=team');
+    const agents = await session(feedRoute.GET, 'GET', '/api/workspace/notifications?view=updates&scope=agents');
+    const badge = await session(feedRoute.GET, 'GET', '/api/workspace/notifications?count=1&scope=team');
+    const page = await session(groupsRoute.GET, 'GET', '/api/workspace/notifications/groups?scope=team');
+    const item = team.body.data.items.find((n: Loose) => n.title === 'Daily recap');
+    const group = page.body.data.groups.find((g: Loose) => g.latest.title === 'Daily recap');
+    check('API: an owner key reaches the bell and its own Notifications group, without an agent update',
+      recap.status === 201 && item?.category === 'api_message' && item.actor_id === s.olivia && item.entity_type === 'question'
+        && group?.group_key === `question:${item.entity_id}` && group.group_count === 1 && group.unread_count === 1
+        && badge.body.data.unread === 3 && !titles(agents.body.data).includes('Daily recap'), { status: recap.status, item, group, badge: badge.body.data });
+    const agentItems = agents.body.data.items as Loose[];
+    check('API: an agent acting for the owner stays in AI updates beside direct agent alerts, both outside the bell',
+      delegated.status === 201 && agentItems.length === 3 && agentItems.some((n) => n.title === 'Delegated alert')
+        && agentItems.every((n) => n.category === 'agent_message' && n.actor_id === s.scout)
+        && !agentItems.some((n) => titles(team.body.data).includes(n.title)), { status: delegated.status, agents: titles(agents.body.data), team: titles(team.body.data) });
     // Out of the way of the checks below.
-    await s.q("DELETE FROM pm.team_member_notifications WHERE user_id = $1 AND category = 'agent_message'", [s.olivia]);
+    await s.q("DELETE FROM pm.team_member_notifications WHERE user_id = $1 AND category IN ('agent_message', 'api_message')", [s.olivia]);
 
     // A receipt and an unread update about the same thing: two rows, neither takes the other's place.
     const swallowed = (await one<{ id: string }>("INSERT INTO pm.questions (asked_by, asked_to, question) VALUES ($1, $2, 'Hero or carousel?') RETURNING id", [s.scout, s.olivia])).id;

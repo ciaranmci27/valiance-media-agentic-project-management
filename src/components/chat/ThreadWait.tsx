@@ -13,11 +13,8 @@ import { chatPresence } from './chat-ui';
 import type { ThreadItem } from './MessageBubble';
 
 /**
- * Under your newest message, how it stands: the agent's typing dots from
- * Send until it picks the message up, a line when it could not answer, or
- * Extend for a used-up AI budget. Once the agent holds it (its claim is
- * live) the thread's live row says Thinking instead (LiveReply): this tells
- * the thread (onThinking) and shows nothing. Away says nothing here: the
+ * Under your newest message, how it stands: a line when it could not answer, or
+ * Extend for a used-up AI budget. LiveReply owns all progress, starting at Send. Away says nothing here: the
  * composer says it once. Owns the clock, so its ticks never redraw the
  * thread; tells the thread the kind (onKind), so it keeps the bottom in
  * view as the row changes.
@@ -59,36 +56,7 @@ export function ThreadWait({ agent, items, workingUntil: until, onKind, onThinki
   useLayoutEffect(() => { report.current(kind); }, [kind]);
   useLayoutEffect(() => { reportThinking.current(thinking); }, [thinking]);
   useEffect(() => () => { report.current(null); reportThinking.current(false); }, []);
-  // When the dots go (the answer landed), they fade out for a moment rather than vanish (Thinking goes with its row).
-  const [leaving, setLeaving] = useState(false);
-  const shownDots = kind === 'typing' && !thinking ? 'dots' : kind;
-  const [lastKind, setLastKind] = useState(shownDots);
-  if (shownDots !== lastKind) {
-    setLastKind(shownDots);
-    if (lastKind === 'dots' && !kind) setLeaving(true);
-  }
-  useEffect(() => {
-    if (!leaving) return;
-    const timer = window.setTimeout(() => setLeaving(false), 160);
-    return () => window.clearTimeout(timer);
-  }, [leaving]);
-  if (wait) return <WaitRow agent={agent} wait={wait} onRetry={onRetry} />;
-  return leaving ? <TypingBubble agent={agent} claimed={false} leaving /> : null;
-}
-
-/** The agent's typing dots beside its avatar, where its answer will start: fade and grow in, and fade out when they go. */
-function TypingBubble({ agent, claimed, leaving = false }: { agent: AppChatAgent; claimed: boolean; leaving?: boolean }) {
-  return (
-    <div className={`${leaving ? 'chat-typing-out' : 'chat-typing-in'} mt-2 flex items-center gap-3`}>
-      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" />
-      <div className="inline-flex h-7 items-center gap-[5px]" aria-hidden="true">
-        <span className="chat-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-        <span className="chat-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-        <span className="chat-dot h-1.5 w-1.5 rounded-full bg-zinc-400" />
-      </div>
-      <span className="sr-only" role="status" aria-live="polite">{leaving ? '' : claimed ? `${agent.name} is working on it` : `${agent.name} has your message`}</span>
-    </div>
-  );
+  return wait && wait.kind !== 'typing' ? <WaitRow agent={agent} wait={wait} onRetry={onRetry} /> : null;
 }
 
 function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatWait; onRetry: () => void }) {
@@ -118,9 +86,5 @@ function WaitRow({ agent, wait, onRetry }: { agent: AppChatAgent; wait: AppChatW
       </div>
     );
   }
-  // Away: the line above the message box says it once (Composer); nothing here repeats it.
-  if (wait.kind === 'away') return null;
-  // Picked up: the live row under the thread says Thinking (LiveReply).
-  if (wait.claimed) return null;
-  return <TypingBubble agent={agent} claimed={false} />;
+  return null;
 }

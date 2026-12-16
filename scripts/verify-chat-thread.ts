@@ -24,11 +24,17 @@
  *
  *   npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-chat-thread.ts
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { QueuedMessages } from '../src/components/chat/QueuedMessages';
 import type { AppChatAgent, AppChatMessageView, AppChatRefItem, AppChatThread, AppChatThreadSince } from '../src/lib/chat/app-chat';
 import {
   findMatches, findQuoteRange, firstUnreadId, foldForSearch, joinPages, mergeHits, mergeSince, recordOfHref, searchLoaded, searchStatus, sendFailure, singleRecord, splitQuote, unreadOpenTop,
 } from '../src/lib/chat/chat-ui';
 import { wholeMessageExcerpt } from '../src/lib/chat/compose';
+import { activeRequest, queueDecision } from '../src/lib/chat/chat-queue';
 import { awayLine } from '../src/components/chat/chat-ui';
 import { chatPlainText, excerptInMessage, excerptInMessageWords, ownWords } from '../src/lib/chat/plain-text';
 
@@ -69,6 +75,57 @@ function since(over: Partial<AppChatThreadSince> = {}): AppChatThreadSince {
 const mine = msg('m1', '2026-12-04T10:00:00.000Z', { from: 'me', text: 'hello', status: 'waiting' });
 const answer = msg('m2', '2026-12-04T10:00:05.000Z', { attachments: [{ kind: 'file', name: 'a.pdf', mime_type: 'application/pdf', size: 10, url: 'https://x/a?sig=1' } as AppChatMessageView['attachments'][number]] });
 const cached = page([mine, answer]);
+
+{
+  const noop = () => {};
+  const renderQueue = (count: number, paused: string | null = null) => renderToStaticMarkup(createElement(QueuedMessages, {
+    items: Array.from({ length: count }, (_, i) => ({ clientId: String(i), text: 'Keep this change', refs: [] })),
+    paused, busy: null, canInterrupt: true, onInterrupt: noop, onEdit: noop, onRemove: noop, onResume: noop,
+  }));
+  const html = renderQueue(1);
+  check('one queued message shows the draft itself without a disclosure',
+    html.includes('Keep this change') && !html.includes('1 queued') && !/<ol[^>]* hidden/.test(html));
+  const two = renderQueue(2);
+  const listId = two.match(/<ol[^>]* id="([^"]+)"/)?.[1];
+  check('multiple drafts start collapsed under a count linked to the hidden list',
+    !!listId && two.includes('2 queued') && two.includes('aria-expanded="false"') &&
+    two.includes(`aria-controls="${listId}"`) && /<ol[^>]* hidden/.test(two));
+  for (const count of [1, 2]) {
+    const controls = renderQueue(count, 'Paused after Stop').split('<ol')[0];
+    check(`pause reason and Resume are outside the list with ${count} queued`,
+      controls.includes('Paused after Stop') && controls.includes('Resume'));
+  }
+  const immediate = html.match(/<button[^>]*aria-label="Send now"[^>]*>(.*?)<\/button>/)?.[1];
+  check('the queue uses a labelled icon beside the menu without repeating Send now as text',
+    !!immediate?.includes('<svg') && !immediate.replace(/<[^>]+>/g, '').trim() && html.includes('Actions for queued message 1'));
+}
+
+// A reply, not a send acknowledgement, advances the queue. The client id
+// bridges the time before the first trip to the server finishes.
+{
+  const sent = { ...mine, client_id: 'first' };
+  const pending = { clientId: 'first', state: 'sending' as const };
+  const done = { ...sent, status: 'answered' as const };
+  const reply = { ...answer, reply_to: mine.id };
+  check('a quick second Enter sees the pending first request', activeRequest([], [pending])?.key === 'first');
+  check('an unsaved request cannot be interrupted', !activeRequest([], [pending])?.interrupt);
+  check('acknowledgement gives Send now the server id', activeRequest([sent], [])?.interrupt === sent.id);
+  check('an approval or hold cannot be interrupted', !activeRequest([{ ...sent, hold: 'held' }], [])?.interrupt);
+  check('a saved answer supersedes stale waiting and sending states', !activeRequest([sent, reply], [pending]));
+  check('approval and other channels do not block new app chats', !activeRequest([{ ...sent, status: 'not_sent', hold: 'approval' }, { ...sent, provider: 'telegram' }], []));
+  check('a new topic starts clean', !activeRequest([sent, { ...answer, from: 'app', topic: true }], []));
+  check('a pending outbox entry holds the next message', queueDecision('first', [], [pending]).kind === 'wait');
+  check('a failed send pauses the queue', queueDecision('first', [], [{ ...pending, state: 'failed' }]).kind === 'pause');
+  check('an unrelated reply cannot release a follow-up', queueDecision('first', [sent, answer], []).kind === 'wait');
+  check('status alone cannot release a follow-up', queueDecision('first', [done], []).kind === 'wait');
+  check('a handled request without a reply pauses', queueDecision('first', [{ ...sent, status: 'handled' }], []).kind === 'pause');
+  check('another tab without the sender’s outbox needs a fresh read before pausing', queueDecision('first', [answer], []).kind === 'missing');
+  check('a stopped partial answer pauses', queueDecision('first', [done, { ...reply, stopped: true }], []).kind === 'pause');
+  check('a topic change pauses', queueDecision('first', [done, reply, { ...answer, topic: true, from: 'app' }], []).kind === 'pause');
+  check('a different active app request pauses', queueDecision('first', [done, reply, { ...mine, id: 'other' }], []).kind === 'pause');
+  const next = queueDecision('first', [done, reply], []);
+  check('only a matching answer releases the next request with its server guard', next.kind === 'send' && next.after === sent.id);
+}
 
 // The agent types: the newest message comes back (since is inclusive) with a freshly signed file link, and working_until moves.
 const typing = mergeSince(cached, since({
@@ -259,8 +316,6 @@ check('a refused message (4xx) is edited or removed, never retried as is', sendF
 // ── The New divider waits for the current answer ───────────────────
 
 {
-  const { readFileSync } = require('node:fs') as typeof import('node:fs');
-  const { join } = require('node:path') as typeof import('node:path');
   const src = (file: string) => readFileSync(join(__dirname, '..', 'src', 'components', 'chat', file), 'utf8');
   const thread = src('ChatThread.tsx');
   const scroll = src('useThreadScroll.ts');
@@ -271,8 +326,6 @@ check('a refused message (4xx) is edited or removed, never retried as is', sendF
 // ── The away setting lives in the More menu of both conversation headers ──
 
 {
-  const { readFileSync } = require('node:fs') as typeof import('node:fs');
-  const { join } = require('node:path') as typeof import('node:path');
   const read = (...parts: string[]) => readFileSync(join(__dirname, '..', 'src', 'components', ...parts), 'utf8');
   const page = read('chat', 'ChatsPage.tsx');
   const panel = read('chat', 'AskPanel.tsx');

@@ -9,6 +9,24 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.136 (2026-12-16)
+
+### Added
+
+- In chat, follow-ups wait above the message box on this browser. One appears directly. Tap the count to see two or more. You have five seconds to undo a removal. Edit a queued message in the main input. Save or Cancel brings back your unsent draft with its files, mentions and quotes. Each answer sends the next one. Stop pauses the queue until you choose Resume.
+- While the agent works, Enter queues your next message. Press Ctrl+Enter (Command+Enter on Mac) on your draft, or choose the return arrow (Send now) on a queued message, to interrupt the current reply and get one answer to both messages. This does not undo actions the agent already took. Other queued messages keep their order. The hint below the input changes as you hold a shortcut key. Hover over or tap the question mark to see the controls.
+
+### Changed
+
+- Alerts sent with a personal API key now appear in Notifications and the bell. Agent alerts stay in AI Agents > Updates, including when the agent acts for you.
+- One activity indicator shows progress from the moment you send. Stop takes the place of Send. Open the timing below a reply to see the steps.
+- Clicking a chat message no longer leaves its controls visible after the mouse moves away. On phones, press and hold a message for Copy and Quote.
+- On phones, the page background and menu extend around the camera cutout. Chat keeps its controls clear of the keyboard and the home indicator.
+
+### Database
+
+- `20261216184000_chat_turn_guard.sql`
+
 ## 2.0.135 (2026-12-15)
 
 ### Changed

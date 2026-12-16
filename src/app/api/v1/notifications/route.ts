@@ -13,7 +13,7 @@ import { requireAgentsEnabled } from '@/lib/api/agents';
 import { logAudit } from '@/lib/api/audit';
 import { z } from 'zod';
 import { NextResponse } from 'next/server';
-import { RECEIPT_CATEGORIES, agentNoticeCategory, decodeCursor, encodeCursor, withCategory, type NotificationFeedView, type NotificationView } from '@/lib/notifications';
+import { RECEIPT_CATEGORIES, apiNoticeCategory, decodeCursor, encodeCursor, withCategory, type NotificationFeedView, type NotificationView } from '@/lib/notifications';
 import { apiNotificationScope, missingFoundation, notificationFeed, notificationGroupRows, notificationsNotReady, scopeQuery, upsertNotification } from '@/lib/api/notifications';
 import type { NotificationScope } from '@/lib/notifications';
 import { isRelativeAppPath } from '@/lib/security/safe-url';
@@ -175,12 +175,10 @@ async function namedInbox(supabase: SupabaseClient, memberId: string | null, acc
   return (await memberInboxIds(supabase, memberId, access)).includes(target) ? target : null;
 }
 
-// Agent-to-owner channel: blocking questions and escalations land in the
-// in-app inbox. Recipients are resolved server-side by role; the caller can
-// never target an arbitrary member. About one inbox, "owner" means that
-// inbox's decision recipient when it has one.
+// Recipients are resolved server-side by role. For a specific inbox, "owner"
+// means that inbox's decision recipient when it has one.
 export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, access }) => {
-  // The agent-to-owner channel belongs to the AI agents module.
+  // The send endpoint still belongs to the AI agents module.
   requireAgentsEnabled(access);
   const notification = body as z.infer<typeof createNotificationSchema>;
   const roles = notification.audience === 'owner_and_admins' ? ['owner', 'admin'] : ['owner'];
@@ -200,10 +198,8 @@ export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, acc
   // distinct questions; passing entity_id (e.g. a comment id) opts into dedup.
   const entityId = notification.entity_id || randomUUID();
 
-  // Named here, never worked out from the free-text title: an agent's
-  // escalation is an update the person reads (agent_message), not a receipt
-  // for a question nobody asked. Only the findings nudge convention is one.
-  const category = agentNoticeCategory(notification.entity_type, notification.title);
+  // access.role stays with the key's member even when an agent acts for someone.
+  const category = apiNoticeCategory(access.role, notification.entity_type, notification.title);
   // A link stays inside the app (a path, never another site or //host): any other is dropped, so a key never puts
   // someone else's address behind a notice.
   const link = notification.link && isRelativeAppPath(notification.link.trim()) ? notification.link.trim() : null;

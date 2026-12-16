@@ -364,7 +364,12 @@ export async function startChatMessage(service: SupabaseClient, caller: ChatStar
   const claim = (data ?? {}) as Row;
   switch (claim.outcome) {
     case 'not_found': throw notFound('Chat message');
-    case 'held': throw heldError(claim.subject === 'conversation' ? 'conversation' : 'message', claim.holder);
+    case 'held':
+      // Dispatch retries an earlier request once the stopping worker releases its conversation.
+      if (input.dispatch && message.turn_guard?.interrupt_of && claim.subject === 'conversation') {
+        throw new ApiError(409, 'CONFLICT', 'The previous turn is still stopping.', { reason: 'earlier_request' });
+      }
+      throw heldError(claim.subject === 'conversation' ? 'conversation' : 'message', claim.holder);
     case 'done':
       throw new ApiError(409, 'CONFLICT', `This message was already ${claim.status}: there is nothing left to claim.`, { reason: 'message_done', status: claim.status });
     case 'stopped':
@@ -382,6 +387,12 @@ export async function startChatMessage(service: SupabaseClient, caller: ChatStar
     liveChatReady(service),
     wantsEdit ? agentStreamSettings(service, agentId) : Promise.resolve({ streamReplies: null, me: null }),
   ]);
+  // The replacement already carries each earlier message. Do not repeat those
+  // requests as standalone instructions in the model's history.
+  if (conversation && message.turn_guard?.prior?.length) {
+    const combined = new Set<string>(message.turn_guard.prior);
+    conversation.messages = conversation.messages.filter((item) => !combined.has(item.id));
+  }
   const provider = String(connection?.provider ?? '');
   const company = connection?.kind === 'company';
   const personalAgent = !!caller.access.principal_id;
@@ -657,6 +668,7 @@ export async function postChatProgress(service: SupabaseClient, agentId: string,
   }
   const state = await streamState(service, agentId, messageId);
   if (!state) throw notFound('Chat message');
+  if (state.stopRequested && state.instance === input.instance && attemptOf(state.claimedAt) === input.attempt) throw notStreaming('stopped');
   if (!OPEN.has(state.status)) throw new ApiError(409, 'CONFLICT', `This message was already ${state.status}: there is nothing left to stream.`, { reason: 'message_done', status: state.status });
   const live = !!state.expiresAt && Date.parse(state.expiresAt) > Date.now();
   if (!live) throw new ApiError(409, 'CONFLICT', 'Your lease ran out. Start it again.', { reason: 'claim_expired' });
@@ -836,20 +848,24 @@ export async function stopChatMessage(service: SupabaseClient, person: ChatStopP
     if (updateError.code === '42703' || updateError.code === 'PGRST204') throw pendingLive();
     throw updateError;
   }
-  states.delete(messageId);
   if (running && !row.stop_requested_at) {
     const { error: feedError } = await service.from('event_feed').insert({
       event_type: 'chat.stop', member_id: row.agent_id, agent_id: row.agent_id, subject_type: 'chat_message', subject_id: messageId,
       data: { message: { id: messageId, conversation_id: row.chat_conversation_id ?? null, instance_id: row.claim_instance ?? null }, stop_requested_at: at },
     });
     if (feedError) console.error('[chat] chat.stop could not be added to the feed', feedError.code ?? 'error');
-    // A worker waiting on its feed hears it now, not at the next probe.
-    probeNow(row.agent_id);
   }
-  const topic = chatTopic(person.id, row.agent_id);
-  const payload = { message_id: messageId, conversation_id: row.chat_conversation_id ?? null, attempt: attemptOf(row.claimed_at), kind: 'stop', at };
+  notifyChatStop(person.id, row.agent_id, messageId, row.chat_conversation_id, row.claimed_at, at);
+  return { id: messageId, stopped: true, status: running ? row.status as string : 'handled', running, stop_requested_at: at };
+}
+
+/** Tell open screens and the feed listener about a committed stop. */
+export function notifyChatStop(personId: string, agentId: string, messageId: string, conversationId: string | null, claimedAt: string | null, at: string) {
+  states.delete(messageId);
+  probeNow(agentId);
+  const topic = chatTopic(personId, agentId);
+  const payload = { message_id: messageId, conversation_id: conversationId ?? null, attempt: attemptOf(claimedAt), kind: 'stop', at };
   afterResponse('live chat stop', async () => {
     if (await liveChatReady(getServiceClient())) await broadcastChat(topic, 'progress', payload);
   });
-  return { id: messageId, stopped: true, status: running ? row.status as string : 'handled', running, stop_requested_at: at };
 }

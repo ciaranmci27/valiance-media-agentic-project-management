@@ -1,12 +1,12 @@
 'use client';
 
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Square } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { memo, useId, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppChatAgent } from '@/lib/chat/app-chat';
 import { observeAnswer } from '@/lib/chat/chat-timings';
 import { liveView, type LiveEntry } from '@/lib/chat/live-stream';
 import { stopLiveAnswer, type LiveStore } from '@/lib/chat/live-subscribe';
-import { formatWorked } from '@/lib/chat/live-steps';
+import { formatWorked, stepWords } from '@/lib/chat/live-steps';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { toast } from '@/components/ui/Toast';
 import { ChatMarkdown } from './ChatMarkdown';
@@ -15,8 +15,8 @@ import type { ThreadItem } from './MessageBubble';
 
 /**
  * The agent's answer while it is being written, as the last row of the
- * thread, laid out exactly like a saved answer (avatar, words, a 28px row
- * under them), so the saved reply takes its place without a jump.
+ * thread. Like a saved answer, the words sit beside the avatar and any
+ * steps follow them. While thinking, only the active line needs space.
  *
  * - Thinking: from the database's claim (thinking, so a late joiner sees it
  *   too), pulsing, with the seconds since the claim when the thread knows
@@ -26,7 +26,7 @@ import type { ThreadItem } from './MessageBubble';
  *   before it as its note.
  * - Words: the answer as it arrives, as Markdown (an unclosed code block or
  *   table draws safely: the sanitizer and parser take any prefix).
- * - Stop while it streams; Stopping once asked.
+ * - The composer offers Stop while it streams and shows Stopping once asked.
  * - Interrupted (the claim ended with no final): the words stay, greyed,
  *   with "Stopped. <Agent> is trying again." when the request went back in
  *   the queue, "Stopped" otherwise (an error row under it says when it
@@ -40,7 +40,7 @@ import type { ThreadItem } from './MessageBubble';
 /** The claim may end a moment before the final reaches us (the finish call does both): wait this long before calling it interrupted. */
 const INTERRUPTED_AFTER_MS = 1500;
 
-const META_ACTION = 'inline-flex items-center gap-1 rounded px-1 font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
+export type LiveStop = { key: string; stopping: boolean; stop: () => Promise<void> };
 
 /** The entry to show: the newest one whose saved reply is not in the thread yet. */
 export function liveEntryToShow(entries: Readonly<Record<string, LiveEntry>>, saved: { ids: ReadonlySet<string>; answered: ReadonlySet<string> }): LiveEntry | null {
@@ -60,6 +60,7 @@ export function savedOf(items: readonly ThreadItem[]): { ids: ReadonlySet<string
   for (const item of items) {
     if (item.delivery) continue;
     ids.add(item.id);
+    if (item.interrupt_of) answered.add(item.interrupt_of);
     if (item.from === 'agent' && item.reply_to) answered.add(item.reply_to);
   }
   return { ids, answered };
@@ -77,16 +78,17 @@ function useSecondsSince(since: string | null, on: boolean): number | null {
   return Number.isFinite(at) ? Math.max(0, now - at) : null;
 }
 
-export const LiveReply = memo(function LiveReply({ agent, store, thinking, workingSince, items, onFinal }: {
+export const LiveReply = memo(function LiveReply({ agent, store, waiting, thinking, workingSince, items, onStopChange }: {
   agent: AppChatAgent;
   store: LiveStore;
+  waiting: boolean;
   /** The database says the agent holds one of your messages now (its claim is live). */
   thinking: boolean;
   /** When that claim was taken, when the thread knows it. */
   workingSince: string | null;
   items: readonly ThreadItem[];
-  /** A final arrived: read the thread now, so the saved reply replaces these words at once. */
-  onFinal: () => void;
+  /** Expose just the current attempt to the composer. */
+  onStopChange: (control: LiveStop | null) => void;
 }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const answerRef = useRef<HTMLDivElement>(null);
@@ -113,14 +115,6 @@ export const LiveReply = memo(function LiveReply({ agent, store, thinking, worki
     if (entry.replyId) streamedHere.add(entry.replyId);
   }
 
-  const finals = useRef(new Set<string>());
-  const finalKey = entry?.phase === 'final' ? `${entry.messageId}:${entry.attempt}` : null;
-  useEffect(() => {
-    if (!finalKey || finals.current.has(finalKey)) return;
-    finals.current.add(finalKey);
-    onFinal();
-  }, [finalKey, onFinal]);
-
   // Interrupted: no claim and no final for a moment.
   const key = entry ? `${entry.messageId}:${entry.attempt}` : null;
   const gone = !!entry && entry.phase !== 'final' && !thinking;
@@ -142,78 +136,84 @@ export const LiveReply = memo(function LiveReply({ agent, store, thinking, worki
     if (entry && lost === key && (thinking || wroteSince)) store.dispatch({ type: 'clear', messageId: entry.messageId });
   }, [entry, lost, key, thinking, wroteSince, store]);
 
-  const [stopping, setStopping] = useState<string | null>(null);
-  const stop = async (messageId: string) => {
-    setStopping(messageId);
-    try {
-      await stopLiveAnswer(messageId);
-      store.dispatch({ type: 'stopping', messageId });
-    } catch (error) {
-      setStopping(null);
-      toast('error', error instanceof Error && error.message ? error.message : 'Could not stop it. Try again.');
-    }
-  };
+  // Share just the active attempt with the composer. New words never redraw
+  // it, and a typing indicator alone cannot identify a request to cancel.
+  const attempt = entry?.attempt;
+  const phase = interrupted ? null : entry?.phase;
+  useLayoutEffect(() => {
+    if (!key || !requestId || attempt === undefined || !phase || phase === 'final') return;
+    onStopChange({
+      key, stopping: phase === 'stopping',
+      async stop() {
+        const current = store.getSnapshot().entries[requestId];
+        if (current?.attempt !== attempt || current.phase !== 'live') return;
+        try {
+          await stopLiveAnswer(requestId);
+          // Like a remote stop, a delayed response belongs only to this attempt.
+          store.dispatch({ type: 'event', payload: { kind: 'stop', message_id: requestId, attempt } });
+        } catch (error) {
+          toast('error', error instanceof Error && error.message ? error.message : 'Could not stop it. Try again.');
+        }
+      },
+    });
+    return () => onStopChange(null);
+  }, [key, requestId, attempt, phase, store, onStopChange]);
 
-  if (!entry) return thinking ? <ThinkingRow agent={agent} since={workingSince} withAvatar /> : null;
+  if (!entry && !waiting) return null;
 
-  const view = liveView(entry);
-  const running = view.steps.some((s) => s.step.status === 'running');
-  const live = entry.phase === 'live' && !interrupted;
-  const asked = entry.phase === 'stopping' || stopping === entry.messageId;
-  const between = live && !running && !view.answer;
-  const request = items.find((item) => item.id === entry.messageId);
+  const view = entry ? liveView(entry) : null;
+  const request = interrupted && items.find((item) => item.id === requestId);
   const line = interrupted
-    ? (request?.status === 'waiting' && entry.phase !== 'stopping' ? `Stopped. ${agent.name} is trying again.` : 'Stopped')
-    : asked && entry.phase !== 'final' ? 'Stopping' : null;
-  const dim = interrupted ? 'opacity-60' : '';
+    ? (request && request.status === 'waiting' && entry?.phase !== 'stopping' ? `Stopped. ${agent.name} is trying again.` : 'Stopped')
+    : phase === 'stopping' ? 'Stopping' : null;
+  const active = !line && phase !== 'final';
   return (
-    <div className="chat-typing-in flex justify-start gap-3" data-live-reply={entry.messageId} aria-busy={entry.phase !== 'final' && !interrupted}>
+    <div className="flex justify-start gap-3" data-live-reply={requestId ?? ''} aria-busy={active}>
       <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" className="-mt-0.5" />
-      <div className="flex min-w-0 flex-1 flex-col items-stretch">
-        <div className="flex min-w-0 max-w-full flex-col items-stretch gap-1.5">
-          {view.steps.length > 0 && (
-            entry.phase === 'final'
-              ? <StepsFold steps={entry.steps} />
-              : <div className={dim}><StepItems steps={entry.steps} notes={view.steps.map((s) => s.note)} /></div>
-          )}
-          {view.answer && (
-            <div ref={answerRef} className={`min-w-0 max-w-full select-text rounded-md text-sm leading-relaxed text-zinc-200 ${dim}`}>
-              <ChatMarkdown text={view.answer} streaming />
-            </div>
-          )}
-          {between && <ThinkingLine key={workingSince} since={view.steps.length ? null : workingSince} />}
-          <div className="flex h-7 min-w-0 items-center gap-2 text-[11px] text-zinc-500">
-            {line && <span role="status">{line}</span>}
-            {live && !asked && (
-              <button type="button" onClick={() => void stop(entry.messageId)} className={META_ACTION} aria-label={`Stop ${agent.name}'s answer`}>
-                <Square size={10} className="fill-current" aria-hidden="true" /> Stop
-              </button>
-            )}
+      <div className="flex min-w-0 flex-1 flex-col items-stretch gap-1.5">
+        {view?.answer && (
+          <div ref={answerRef} className={`min-w-0 max-w-full select-text rounded-md text-sm leading-relaxed text-zinc-200 ${interrupted ? 'opacity-60' : ''}`}>
+            <ChatMarkdown text={view.answer} streaming />
           </div>
-        </div>
+        )}
+        {active && (!view?.answer || view.steps.length > 0)
+          ? <ActivityLine entry={entry} thinking={thinking} since={workingSince} />
+          : entry && <StepsFold steps={entry.steps} />}
+        {line && <span className="flex min-h-6 items-center text-xs text-zinc-500" role="status">{line}</span>}
       </div>
     </div>
   );
 });
 
-/** "Thinking", pulsing (steady under reduced motion), and the seconds since the claim when known. */
-function ThinkingLine({ since }: { since: string | null }) {
-  const ms = useSecondsSince(since, true);
+/** Keep one indicator in place. A claim or progress confirms work. Until
+ * then the dots acknowledge the send without starting a fictional clock. */
+function ActivityLine({ entry, thinking, since }: { entry: LiveEntry | null; thinking: boolean; since: string | null }) {
+  const [open, setOpen] = useState(false);
+  const list = useId();
+  const steps = entry?.steps ?? [];
+  const current = steps.findLast(step => step.status === 'running');
+  const started = thinking || !!entry;
+  const elapsed = useSecondsSince(since, started);
+  const words = current ? stepWords(current) : started ? 'Thinking' : '';
+  const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <span className="flex h-6 items-center gap-1.5 text-sm text-zinc-400">
-      <span className="motion-safe:animate-pulse">Thinking</span>
-      {ms !== null && ms >= 1000 && <span className="tabular-nums text-xs text-zinc-500" aria-hidden="true">{formatWorked(ms)}</span>}
-    </span>
-  );
-}
-
-/** Thinking on its own, from the claim, before anything streams (or for an agent that does not stream). */
-function ThinkingRow({ agent, since, withAvatar }: { agent: AppChatAgent; since: string | null; withAvatar: boolean }) {
-  return (
-    <div className="chat-typing-in flex items-center gap-3" aria-busy="true">
-      {withAvatar && <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" />}
-      <span className="flex h-7 items-center"><ThinkingLine key={since} since={since} /></span>
-      <span className="sr-only" role="status" aria-live="polite">{agent.name} is thinking</span>
+    <div data-chat-activity="" className="min-w-0 text-sm text-zinc-400">
+      <div className="flex h-6 items-center gap-2">
+        <span className="inline-flex shrink-0 gap-1" aria-hidden="true">
+          {[0, 1, 2].map(i => <span key={i} className="chat-dot h-1.5 w-1.5 rounded-full bg-brand-300" />)}
+        </span>
+        <span role="status" className={words ? 'truncate' : 'sr-only'}>{words || 'Sending'}</span>
+        {elapsed !== null && elapsed >= 1000 && <span className="shrink-0 text-xs tabular-nums text-zinc-500" aria-hidden="true">{formatWorked(elapsed)}</span>}
+        {steps.length > 0 && (
+          <button type="button" aria-expanded={open} aria-controls={list} onClick={() => setOpen(value => !value)}
+            className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded text-xs text-zinc-400 hover:text-zinc-200 focus-visible:ring-2 focus-visible:ring-brand-500">
+            {steps.length} {steps.length === 1 ? 'step' : 'steps'}<Chevron size={12} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {open && entry && steps.length > 0 && (
+        <div id={list} className="pt-1.5"><StepItems steps={steps} notes={liveView(entry).steps.map(step => step.note)} /></div>
+      )}
     </div>
   );
 }

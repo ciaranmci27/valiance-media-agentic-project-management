@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { useRead } from '@/lib/query-cache';
 import { appChatThreadRead, useOpenQuestions } from '@/lib/reads';
@@ -14,13 +14,15 @@ import {
   APP_CHAT_SEEN_EVERY_MS, groupChatMessages,
   type AppChatAgent, type AppChatAroundPage, type AppChatContext, type AppChatMessageView, type AppChatQuoteView, type AppChatRef, type AppChatRefItem, type AppChatThread, type AppChatWait,
 } from '@/lib/chat/app-chat';
-import { markAppChatRead, sendAppChat, takeBackAppChat, useOutbox } from '@/lib/chat/app-chat-client';
+import { markAppChatRead, makeChatMessage, postChatMessage, takeBackAppChat, useOutbox } from '@/lib/chat/app-chat-client';
 import { findQuoteRange, firstUnreadId, joinPages, refsOfMessage, sortMessages } from '@/lib/chat/chat-ui';
 import { ownWords } from '@/lib/chat/plain-text';
 import { Button } from '@/components/ui/Button';
+import { toast } from '@/components/ui/Toast';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { IconButton } from '@/components/ui/IconButton';
+import { useChatQueue } from './ChatQueue';
 import { Composer, type ChatPrefill, type ComposerHandle } from './Composer';
 import { copyText } from './ChatMarkdown';
 import { AttachInput, AttachTray, ChatDropZone } from './Attachments';
@@ -34,7 +36,7 @@ import { AgentIntro, AppLine, DayLabel, NewDivider, ThreadSkeleton, UnavailableB
 import { unavailableWords } from './chat-ui';
 import { ThreadWait } from './ThreadWait';
 import { NewTopicChip, TopicDivider, useNewTopic } from './Topics';
-import { LiveReply } from './LiveReply';
+import { LiveReply, type LiveStop } from './LiveReply';
 import './chat.css';
 
 /**
@@ -67,7 +69,7 @@ import './chat.css';
  *   person's private progress topic with this agent (lib/chat/live-subscribe.ts);
  *   the answer's steps and words draw in the last row, which alone redraws
  *   as they arrive. A final reads the thread at once and the saved reply
- *   takes the row's place. A message sent meanwhile reads Queued.
+ *   takes the row's place.
  */
 
 const NO_REFS: ReadonlyMap<string, Readonly<Record<string, AppChatRefItem>>> = new Map();
@@ -143,7 +145,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     for (const m of loadedMessages) { known.add(m.id); if (m.client_id) known.add(m.client_id); }
     const pending: ThreadItem[] = [];
     for (const item of outbox) {
-      if (known.has(item.clientId)) continue;
+      if (known.has(item.clientId) || (item.interruptOf && item.state === 'sending')) continue;
       pending.push({
         id: item.clientId, from: 'me', text: item.text, at: item.at, provider: 'app', status: null, hold: null, context: item.context,
         refs: item.refs, quote_of: item.quoteOf, quotes: item.quotes ?? [], reply_to: null, client_id: item.clientId, attachments: item.previews ?? [], delivery: item.state, error: item.error, sendStatus: item.status,
@@ -360,6 +362,10 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
       return true;
     },
     editFailed: (message) => {
+      if (composer.current?.editingQueue) {
+        toast('info', 'Save or cancel your queued edit first.');
+        return;
+      }
       const back = takeBackAppChat(itemKey(message));
       if (!back) return;
       // Uploads it carried go back in the tray (unclaimed: the server refused before taking them); files stored
@@ -401,15 +407,19 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   useEffect(() => {
     // Read acknowledges the whole conversation. Wait for the newest answer to enter the viewport.
     if (!newestUnread || !onScreen || !settled) return;
-    const answer = scroller.current?.querySelector(`[data-message-id="${CSS.escape(newestUnread)}"]`);
-    if (!answer || typeof IntersectionObserver === 'undefined') return;
+    const log = scroller.current;
+    const answer = log?.querySelector(`[data-message-id="${CSS.escape(newestUnread)}"]`);
+    if (!log || !answer || typeof IntersectionObserver === 'undefined') return;
+    // The bottom of the log fades under the composer. Use the same visible
+    // edge as keyboard navigation before acknowledging a new answer.
+    const inset = parseFloat(getComputedStyle(log).scrollPaddingBottom) || 0;
     let active = true;
     const observer = new IntersectionObserver(([entry]) => {
       if (!active || !entry.isIntersecting || document.visibilityState !== 'visible') return;
       active = false;
       observer.disconnect();
       void markAppChatRead(agentId);
-    });
+    }, inset ? { root: log, rootMargin: `0px 0px -${inset}px` } : undefined);
     // A tab returning to the foreground does not necessarily cause a new intersection.
     const observe = () => {
       observer.disconnect();
@@ -423,45 +433,28 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   // ── Working: the clock lives in ThreadWait; the thread hears only the kind, and whether the agent holds a message (thinking).
   const [waitKind, setWaitKind] = useState<AppChatWait['kind'] | null>(null);
   const [thinking, setThinking] = useState(false);
+  const [liveStop, setLiveStop] = useState<LiveStop | null>(null);
   useLayoutEffect(() => { if (waitKind && atBottom.current) scrollToBottom(true); }, [waitKind, scrollToBottom, atBottom]);
 
   // ── The live answer: the thread hears only whether there is one; its words redraw the live row alone.
-  const live = useLiveChat({ memberId: teamMemberId, agentId, enabled: onScreen && !isDemoMode && !!agent && !unavailableWords(agent), onReconnect: reload });
+  const live = useLiveChat({ memberId: teamMemberId, agentId, enabled: onScreen && !isDemoMode && !!agent && !unavailableWords(agent), onRefresh: reload });
   const hasLive = useSyncExternalStore(live.subscribe, () => Object.keys(live.getSnapshot().entries).length > 0, () => false);
   const workingSince = thread?.working_since ?? null;
-  // Your message sent while the agent still answers an earlier one: it reads Queued until its turn,
-  // and the live answer sits under the message it answers, above the follow-up.
-  const { queuedId, answeringId } = useMemo(() => {
-    const none = { queuedId: null as string | null, answeringId: null as string | null };
-    if (!hasLive && !thinking) return none;
-    let answering: number | null = null;
-    for (let i = items.length - 1; i >= 0; i--) {
-      const item = items[i];
-      if (item.from === 'agent') break;
-      if (item.from === 'me' && !item.delivery && item.status === 'waiting' && !item.hold) answering = i;
-    }
-    if (answering === null || answering === items.length - 1) return none;
-    for (let i = items.length - 1; i > answering; i--) {
-      const item = items[i];
-      if (item.from === 'me' && (item.delivery === 'sending' || (item.status === 'waiting' && !item.hold))) return { queuedId: item.id, answeringId: items[answering].id };
-    }
-    return none;
-  }, [items, hasLive, thinking]);
-
+  const queue = useChatQueue(teamMemberId, agentId, thread?.messages ?? [], outbox, liveStop, reload, () => composer.current?.holdDraft());
   const retry = useCallback(() => {
     const list = itemsRef.current;
     let mine: ThreadItem | undefined;
     for (let i = list.length - 1; i >= 0; i--) if (list[i].from === 'me') { mine = list[i]; break; }
-    if (!mine) return;
+    if (!mine || !teamMemberId) return;
     // A new try: the greyed words of the one that stopped go.
     for (const id of Object.keys(live.getSnapshot().entries)) live.dispatch({ type: 'clear', messageId: id });
     // The same words, quotes and what they were about, as a new request; with files, the same stored files (the server says when one is gone).
-    sendAppChat(agentId, mine.text, mine.context ?? null, {
+    postChatMessage(teamMemberId, makeChatMessage(agentId, mine.text, mine.context ?? null, {
       refs: mine.refs, quotes: mine.quotes?.length ? mine.quotes : undefined, quoteOf: mine.quote_of,
       ...(mine.attachments.length ? { retryOf: mine.id, previews: mine.attachments } : {}),
-    });
+    }));
     requestAnimationFrame(() => scrollToBottom(true));
-  }, [agentId, scrollToBottom, live]);
+  }, [agentId, scrollToBottom, live, teamMemberId]);
 
   // ── Keyboard: the list is one tab stop.
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -511,7 +504,8 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   // ── The composer.
   const { canStart: canStartTopic, start: startTopic } = useNewTopic(agentId);
   const [composerRefs, setComposerRefs] = useState<AppChatRef[]>([]);
-  const trayFiles = useChatTray(agentId);
+  const draftFiles = useChatTray(agentId);
+  const trayFiles = useChatTray(queue.trayKey);
   const trayState = trayStatus(trayFiles);
   const empty = !loading && !failed && items.length === 0;
   const pageRef = useMemo<AppChatRef | null>(() => (pageContext ? { ...pageContext, agent_can_open: true } : null), [pageContext]);
@@ -534,15 +528,15 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     wasHidden.current = hideHistory;
   }, [hideHistory, searching, scrollToBottom]);
 
-  // The answer being written: the last row, or under the message it answers when you wrote again, so the saved reply lands in its place.
-  const liveRow = !windowed && agent && !down && (hasLive || thinking) ? (
+  // One row from the local send through the claim, live steps and first words.
+  const liveRow = !windowed && agent && !down && (hasLive || waitKind === 'typing') ? (
     <li key="live" className="chat-group empty:hidden">
-      <LiveReply agent={agent} store={live} thinking={thinking} workingSince={workingSince} items={items} onFinal={reload} />
+      <LiveReply agent={agent} store={live} waiting={waitKind === 'typing'} thinking={thinking} workingSince={workingSince} items={items} onStopChange={setLiveStop} />
     </li>
   ) : null;
 
   return (
-    <ChatDropZone agentId={down ? null : agent?.id ?? null} agentName={agentName} className="relative flex h-full min-h-0 flex-col">
+    <ChatDropZone agentId={down || !agent ? null : queue.trayKey} agentName={agentName} className="relative flex h-full min-h-0 flex-col">
       <div
         ref={root}
         data-chat-thread=""
@@ -586,7 +580,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
           )}
           <ol
             ref={content}
-            className="space-y-2"
+            className="@container flex flex-col"
             aria-label="Messages"
             onKeyDown={onListKey}
             onFocus={(event) => {
@@ -594,41 +588,29 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
               if (id) setFocusId(id);
             }}
           >
-            {groups.map((group) => {
-              // The group holding the message being answered splits after it: the live answer goes between.
-              const at = answeringId ? group.messages.findIndex((m) => m.id === answeringId) : -1;
-              const parts = at >= 0 && at < group.messages.length - 1
-                ? [{ key: group.key, messages: group.messages.slice(0, at + 1), day: group.day }, { key: `${group.key}:after`, messages: group.messages.slice(at + 1), day: null }]
-                : [{ key: group.key, messages: group.messages, day: group.day }];
-              const liveAfter = at >= 0 ? parts[0].key : null;
-              return parts.map((part) => (
-                <Fragment key={part.key}>
-                  <li className="chat-group">
-                    {part.day && <DayLabel day={part.day} />}
-                    {newId && part.messages[0]?.id === newId && <NewDivider />}
-                    {group.from === 'app'
-                      ? part.messages[0].topic ? <TopicDivider message={part.messages[0]} agentName={agentName} /> : <AppLine message={part.messages[0]} />
-                      : (
-                        <MessageGroup
-                          from={group.from}
-                          messages={part.messages}
-                          agent={agent}
-                          refs={messageRefs}
-                          questions={questions}
-                          actions={actions}
-                          tabbable={part.messages.some((m) => m.id === tabbable) ? tabbable : null}
-                          current={part.messages.some((m) => m.id === current) ? current : null}
-                          flash={part.messages.some((m) => m.id === flash) ? flash : null}
-                          pinned={part.messages.some((m) => m.id === newestAnswer) ? newestAnswer : null}
-                          queued={part.messages.some((m) => m.id === queuedId) ? queuedId : null}
-                        />
-                      )}
-                  </li>
-                  {liveAfter === part.key && liveRow}
-                </Fragment>
-              ));
-            })}
-            {!answeringId && liveRow}
+            {groups.map((group) => (
+              <li key={group.key} className="chat-group">
+                {group.day && <DayLabel day={group.day} />}
+                {newId && group.messages[0]?.id === newId && <NewDivider />}
+                {group.from === 'app'
+                  ? group.messages[0].topic ? <TopicDivider message={group.messages[0]} agentName={agentName} /> : <AppLine message={group.messages[0]} />
+                  : (
+                    <MessageGroup
+                      from={group.from}
+                      messages={group.messages}
+                      agent={agent}
+                      refs={messageRefs}
+                      questions={questions}
+                      actions={actions}
+                      tabbable={group.messages.some((m) => m.id === tabbable) ? tabbable : null}
+                      current={group.messages.some((m) => m.id === current) ? current : null}
+                      flash={group.messages.some((m) => m.id === flash) ? flash : null}
+                      pinned={group.messages.some((m) => m.id === newestAnswer) ? newestAnswer : null}
+                    />
+                  )}
+              </li>
+            ))}
+            {liveRow}
           </ol>
           {!windowed && agent && !down && (
             <ThreadWait agent={agent} items={items} workingUntil={thread?.working_until ?? null} onKind={setWaitKind} onThinking={setThinking} onRetry={retry} />
@@ -666,7 +648,13 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
             {!windowed && !loading && <NewTopicChip agentId={agentId} items={items} />}
             <Composer
               ref={composer}
-              onNewTopic={canStartTopic ? () => { if (windowed) jumpToLatest(); void startTopic(); requestAnimationFrame(() => scrollToBottom(true)); } : undefined}
+              liveStop={queue.stop}
+              queue={queue.list}
+              edit={queue.edit}
+              draftFileCount={draftFiles.length}
+              queueing={queue.queueing}
+              canInterrupt={queue.canInterrupt}
+              onNewTopic={canStartTopic && !queue.edit ? () => { if (windowed) jumpToLatest(); void startTopic(); requestAnimationFrame(() => scrollToBottom(true)); } : undefined}
               agent={agent}
               memberId={teamMemberId}
               initialRef={initialRef}
@@ -683,18 +671,22 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
                 last.scrollIntoView({ block: 'nearest' });
               }}
               autoFocus={autoFocus}
-              tray={<AttachTray agentId={agent?.id ?? null} />}
-              attach={<AttachInput ref={attachInput} agentId={agent?.id ?? null} />}
+              tray={<AttachTray agentId={agent ? queue.trayKey : null} />}
+              attach={<AttachInput ref={attachInput} agentId={agent ? queue.trayKey : null} />}
               onAttach={agent ? () => attachInput.current?.click() : undefined}
               files={{ count: trayFiles.length, ready: trayState.ready, blocked: trayState.uploading || trayState.failed }}
-              onFiles={(files) => { if (agent) addChatFiles(agent.id, files, { pasted: true }); }}
-              onSend={({ text, refs, quotes }) => {
+              onFiles={(files) => { if (agent) addChatFiles(queue.trayKey, files, { pasted: true }); }}
+              onSend={({ text, refs, quotes }, interrupt) => {
                 // Every file is uploaded (Send waits otherwise): they go with this message and leave the tray.
-                const attached = takeChatFiles(agentId);
-                if (!attached) return;
+                const accepted = queue.submit(() => {
+                  const attached = takeChatFiles(queue.trayKey);
+                  return attached && makeChatMessage(agentId, text, null, { refs, quotes, ...attached });
+                }, interrupt);
+                if (!accepted) return false;
+                if (queue.edit) return true;
                 if (windowed) jumpToLatest();
-                sendAppChat(agentId, text, null, { refs, quotes, ...attached });
                 requestAnimationFrame(() => scrollToBottom(true));
+                return true;
               }}
             />
           </>

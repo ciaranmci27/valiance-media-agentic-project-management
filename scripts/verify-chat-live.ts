@@ -254,13 +254,15 @@ const step = (id: string, tool: string, status: LiveStep['status'], extra: Parti
 
 // ── How long it worked.
 {
-  check('seconds', formatWorked(14_200) === '14 s');
-  check('under a second reads 1 s', formatWorked(300) === '1 s');
-  check('minutes and seconds', formatWorked(125_000) === '2 min 5 s', formatWorked(125_000));
-  check('whole minutes', formatWorked(120_000) === '2 min');
-  check('hours', formatWorked(3_780_000) === '1 h 3 min', formatWorked(3_780_000));
-  check('the folded line', workedSummary([1, 2, 3], 14_000) === 'Worked for 14 s · 3 steps');
-  check('one step', workedSummary([1], 2_000) === 'Worked for 2 s · 1 step');
+  check('seconds', formatWorked(14_200) === '14s');
+  check('under a second reads 1s', formatWorked(300) === '1s');
+  check('round up into a minute', formatWorked(59_750) === '1m');
+  check('minutes and seconds', formatWorked(80_000) === '1m 20s', formatWorked(80_000));
+  check('whole minutes', formatWorked(120_000) === '2m');
+  check('hours', formatWorked(3_780_000) === '1h 3m', formatWorked(3_780_000));
+  check('whole hours', formatWorked(3_600_000) === '1h');
+  check('the folded line', workedSummary([1, 2, 3], 20_000) === 'Worked for 20s · 3 steps');
+  check('one step', workedSummary([1], 2_000) === 'Worked for 2s · 1 step');
   check('without a stored time', workedSummary([1, 2], null) === 'Worked through 2 steps');
 }
 

@@ -11,7 +11,7 @@ import { plainPreview } from '@/lib/chat/app-chat';
  * - In the quiet row under the message (MessageBubble's MetaRow), shown on
  *   hover or keyboard focus: Copy (its Markdown as written) and Quote (the
  *   whole message). Part of it: select the words (SelectionQuote). On a touch
- *   screen the row shows on the newest answer, and on any other when tapped.
+ *   screen the newest answer keeps the row.
  * - On a touch screen, a long press on the message opens an action sheet from
  *   the bottom with the same actions, then Quote part (the message in a
  *   reader sheet where the phone's own selection works), and Cancel.
@@ -51,14 +51,19 @@ const MOVE_CANCELS_PX = 10;
 export function useLongPress(onPress: () => void) {
   const timer = useRef<number | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
+  const opened = useRef(false);
   const cancel = () => { if (timer.current) window.clearTimeout(timer.current); timer.current = null; start.current = null; };
   useEffect(() => cancel, []);
   return {
     onTouchStart: (event: React.TouchEvent) => {
+      cancel();
+      if (event.touches.length !== 1) return;
+      opened.current = false;
       const touch = event.touches[0];
       start.current = { x: touch.clientX, y: touch.clientY };
       timer.current = window.setTimeout(() => {
         timer.current = null;
+        opened.current = true;
         navigator.vibrate?.(10);
         onPress();
       }, LONG_PRESS_MS);
@@ -67,7 +72,12 @@ export function useLongPress(onPress: () => void) {
       const touch = event.touches[0];
       if (start.current && Math.hypot(touch.clientX - start.current.x, touch.clientY - start.current.y) > MOVE_CANCELS_PX) cancel();
     },
-    onTouchEnd: cancel,
+    onTouchEnd: (event: React.TouchEvent) => {
+      // Lifting after a long press can synthesize a click on the sheet under the finger.
+      if (opened.current && event.cancelable) event.preventDefault();
+      opened.current = false;
+      cancel();
+    },
     onTouchCancel: cancel,
     // The browser's own long-press menu would cover the sheet.
     onContextMenu: (event: React.MouseEvent) => { if (window.matchMedia('(hover: none)').matches) event.preventDefault(); },
@@ -77,12 +87,6 @@ export function useLongPress(onPress: () => void) {
 /** The long-press action sheet: the message's first words, its actions, Cancel. Escape or a tap outside closes it. */
 export function ActionSheet({ text, actions, onClose }: { text: string; actions: MessageAction[]; onClose: () => void }) {
   const sheet = useRef<HTMLDivElement>(null);
-  // The finger that opened it lifts over the sheet: that lift's click must not pick or close anything.
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setReady(true), 350);
-    return () => window.clearTimeout(timer);
-  }, []);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     sheet.current?.querySelector<HTMLButtonElement>('button')?.focus();
@@ -101,7 +105,7 @@ export function ActionSheet({ text, actions, onClose }: { text: string; actions:
   }, [onClose]);
   return createPortal(
     <div className="fixed inset-0 z-(--z-sheet) flex items-end justify-center" role="presentation">
-      <div className="absolute inset-0 animate-fadeIn bg-black/40" onClick={() => { if (ready) onClose(); }} aria-hidden="true" />
+      <div className="absolute inset-0 animate-fadeIn bg-black/40" onClick={onClose} aria-hidden="true" />
       <div ref={sheet} role="dialog" aria-modal="true" aria-label="Message actions" className="chat-sheet-in relative max-h-[85dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-2xl bg-surface-overlay px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[var(--shadow-overlay)]">
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-white/[0.16]" aria-hidden="true" />
         <p className="mb-2 line-clamp-2 px-2 text-xs text-zinc-400">{plainPreview(text)}</p>
@@ -110,7 +114,7 @@ export function ActionSheet({ text, actions, onClose }: { text: string; actions:
             <button
               key={action.id}
               type="button"
-              onClick={() => { if (!ready) return; onClose(); action.run(); }}
+              onClick={() => { onClose(); action.run(); }}
               className="flex w-full items-center gap-3 border-b border-white/[0.05] px-4 py-3.5 text-left text-sm text-zinc-100 last:border-b-0 active:bg-white/[0.06] focus:outline-none focus-visible:bg-white/[0.06]"
             >
               <span className="text-zinc-400 [&>svg]:h-4 [&>svg]:w-4" aria-hidden="true">{action.icon}</span>
@@ -118,7 +122,7 @@ export function ActionSheet({ text, actions, onClose }: { text: string; actions:
             </button>
           ))}
         </div>
-        <button type="button" onClick={() => { if (ready) onClose(); }} className="mt-2 w-full rounded-xl bg-white/[0.04] px-4 py-3.5 text-sm font-medium text-zinc-200 ring-1 ring-inset ring-white/[0.06] active:bg-white/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+        <button type="button" onClick={onClose} className="mt-2 w-full rounded-xl bg-white/[0.04] px-4 py-3.5 text-sm font-medium text-zinc-200 ring-1 ring-inset ring-white/[0.06] active:bg-white/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
           Cancel
         </button>
       </div>

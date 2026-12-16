@@ -18,7 +18,7 @@ import { LIVE_EMPTY, liveReduce, liveReduceAll, type LiveAction, type LivePayloa
  *   one channel; a quick leave and join (React's dev double mount, a panel
  *   re-render) reuses it instead of tearing it down.
  * - Reconnected after a drop: the saved state is read again once
- *   (onReconnect), since a final may have landed meanwhile.
+ *   (onRefresh), since a final may have landed meanwhile.
  * - Refused (no private policy on this install, or Realtime off): left at
  *   once and not tried again this session; the thread works as before.
  */
@@ -39,7 +39,7 @@ interface TopicRecord {
   queue: LiveAction[];
   frame: number | null;
   listeners: Set<Listener>;
-  reconnects: Set<() => void>;
+  refreshers: Set<() => void>;
   channel: RealtimeChannel | null;
   users: number;
   leaveTimer: number | null;
@@ -56,7 +56,7 @@ const LEAVE_AFTER_MS = 1500;
 function recordFor(topic: string): TopicRecord {
   let record = topics.get(topic);
   if (!record) {
-    record = { state: LIVE_EMPTY, queue: [], frame: null, listeners: new Set(), reconnects: new Set(), channel: null, users: 0, leaveTimer: null, joinedOnce: false, dropped: false };
+    record = { state: LIVE_EMPTY, queue: [], frame: null, listeners: new Set(), refreshers: new Set(), channel: null, users: 0, leaveTimer: null, joinedOnce: false, dropped: false };
     topics.set(topic, record);
   }
   return record;
@@ -70,10 +70,14 @@ function flush(record: TopicRecord) {
   record.frame = null;
   if (!record.queue.length) return;
   const next = liveReduceAll(record.state, record.queue);
+  // A final can arrive without any streamed words, including after Stop.
+  // Refresh once per frame even if there is no live row on screen.
+  const finished = record.queue.some(action => action.type === 'event' && action.payload.kind === 'final');
   record.queue = [];
   if (next === record.state) return;
   record.state = next;
   notify(record);
+  if (finished) for (const refresh of record.refreshers) refresh();
 }
 
 function enqueue(record: TopicRecord, action: LiveAction) {
@@ -116,7 +120,7 @@ function join(topic: string, client: SupabaseClient, record: TopicRecord) {
     .subscribe((status, error) => {
       if (status === 'SUBSCRIBED') {
         // Back after a drop: what was missed is in the saved state (a final is a DB write).
-        if (record.joinedOnce && record.dropped) for (const reconnect of record.reconnects) reconnect();
+        if (record.joinedOnce && record.dropped) for (const reconnect of record.refreshers) reconnect();
         record.joinedOnce = true;
         record.dropped = false;
         return;
@@ -147,17 +151,17 @@ function leaveNow(topic: string, client: SupabaseClient, record: TopicRecord) {
 
 /**
  * The live store for one conversation, joined while `enabled` (the thread is
- * on screen, not the demo). onReconnect runs once after each reconnect.
+ * on screen, not the demo). onRefresh runs on completion or reconnection.
  */
-export function useLiveChat({ memberId, agentId, enabled, onReconnect }: {
+export function useLiveChat({ memberId, agentId, enabled, onRefresh }: {
   memberId: string | null | undefined;
   agentId: string;
   enabled: boolean;
-  onReconnect: () => void;
+  onRefresh: () => void;
 }): LiveStore {
   const topic = memberId && agentId ? liveTopic(memberId, agentId) : null;
-  const reconnect = useRef(onReconnect);
-  useEffect(() => { reconnect.current = onReconnect; }, [onReconnect]);
+  const reconnect = useRef(onRefresh);
+  useEffect(() => { reconnect.current = onRefresh; }, [onRefresh]);
   const store = useMemo(() => (topic ? storeOf(recordFor(topic)) : EMPTY_STORE), [topic]);
   useEffect(() => {
     if (!topic || !enabled) return;
@@ -166,11 +170,11 @@ export function useLiveChat({ memberId, agentId, enabled, onReconnect }: {
     record.users++;
     if (record.leaveTimer !== null) { window.clearTimeout(record.leaveTimer); record.leaveTimer = null; }
     const onBack = () => reconnect.current();
-    record.reconnects.add(onBack);
+    record.refreshers.add(onBack);
     join(topic, client, record);
     return () => {
       record.users--;
-      record.reconnects.delete(onBack);
+      record.refreshers.delete(onBack);
       if (record.users > 0) return;
       record.leaveTimer = window.setTimeout(() => {
         record.leaveTimer = null;

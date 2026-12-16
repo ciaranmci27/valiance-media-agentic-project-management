@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useId, useState } from 'react';
+import { memo, useId, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronRight, Loader2, X } from 'lucide-react';
 import type { LiveStep } from '@/lib/chat/live-stream';
 import { formatWorked, stepLine, workedSummary } from '@/lib/chat/live-steps';
@@ -11,7 +11,7 @@ import { formatWorked, stepLine, workedSummary } from '@/lib/chat/live-steps';
  * muted cross when it failed; the words from the step map (live-steps.ts),
  * the thing it read when the person may see its name, and the words the
  * agent wrote before the call as a note under it. Live under the answer as
- * it works; on a saved reply folded to "Worked for 14 s · 3 steps".
+ * it works; on a saved reply folded to "Worked for 14s · 3 steps".
  */
 
 /** Saved replies that streamed on this screen: drawn without the arrival motion and unfolded, so the swap from the live row never moves. */
@@ -49,24 +49,27 @@ export function StepItems({ steps, notes }: { steps: readonly LiveStep[]; notes?
   );
 }
 
-/** The steps of a finished answer, folded to one muted line that opens them ("Stopped · Worked for 5 s · 1 step" when the person stopped it). */
-export function StepsFold({ steps, workedMs, stopped }: { steps: readonly LiveStep[]; workedMs?: number | null; stopped?: boolean }) {
+/** Keep message actions beside the summary, above the steps even when expanded. */
+export function StepsFold({ steps, workedMs, stopped, children }: { steps: readonly LiveStep[]; workedMs?: number | null; stopped?: boolean; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   if (!steps.length) return null;
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-        aria-controls={listId}
-        className="inline-flex h-5 items-center gap-1 self-start rounded px-1 -mx-1 text-xs text-zinc-500 hover:text-zinc-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-      >
-        <span className="tabular-nums">{stopped ? 'Stopped · ' : ''}{workedSummary(steps, workedMs)}</span>
-        <Chevron size={12} aria-hidden="true" />
-      </button>
+    <div className="chat-reply-meta chat-work -mt-1 flex min-w-0 flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-x-3">
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+          aria-controls={listId}
+          className="inline-flex min-h-6 items-center gap-1 rounded px-1 -mx-1 text-left text-xs text-zinc-500 hover:text-zinc-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        >
+          <span className="tabular-nums">{stopped ? 'Stopped · ' : ''}{workedSummary(steps, workedMs)}</span>
+          <Chevron size={12} aria-hidden="true" />
+        </button>
+        {children}
+      </div>
       {open && <div id={listId} className="animate-fadeIn"><StepItems steps={steps} /></div>}
     </div>
   );

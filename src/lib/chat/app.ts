@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { hasPermission, type AccessContext } from '@/lib/access-control';
 import { accessAllows, accessAllowsEntity, accessAllowsProject, resolveMemberAccess } from '@/lib/api/access';
+import { autonomyStatus } from '@/lib/api/autonomy';
 import { afterResponse } from '@/lib/api/after-response';
-import { gateAgentWork, loadAgentAccess, memberManagesAgent, memberMayUseAgent, missingHierarchy } from '@/lib/api/agent-access';
+import { gateAgentWork, loadAgentAccess, mayGiveAgentWork, memberManagesAgent, memberMayUseAgent, missingHierarchy } from '@/lib/api/agent-access';
 import { agentColors } from '@/lib/api/agent-colors';
 import { alertOf, assistantFixer, findPersonalAgent, missingAssistantSchema, notifyAssistantBroken, readAssistantSettings, statesOf } from '@/lib/api/assistant';
 import { ASSISTANT_SERVICE_HREF, type AssistantStatus } from '@/lib/assistant';
@@ -12,6 +14,7 @@ import { ApiError, forbidden, notFound } from '@/lib/api/errors';
 import { enabledModuleSet } from '@/lib/modules/server';
 import { assertPersonCaller } from '@/lib/api/people-only';
 import { budgetHoldWords, budgetSpell, companyQuietWords, deliver, deliverHeldChat, heldChatOf, quietWords } from './inbound';
+import { checkInterrupt } from './messages';
 import { chatAdapter } from './providers';
 import { notRespondingAgents } from './unanswered';
 import { appChatFileViews, claimAppChatFiles, reuseAppChatFiles, signAppChatFiles } from './app-files';
@@ -114,17 +117,27 @@ async function hasTranscript(service: SupabaseClient): Promise<boolean> {
   return transcriptColumn.ok;
 }
 
+let turnColumn: { ok: boolean; at: number } | null = null;
+async function hasTurnGuard(service: SupabaseClient): Promise<boolean> {
+  if (turnColumn && (turnColumn.ok || Date.now() - turnColumn.at < 60_000)) return turnColumn.ok;
+  const { error } = await service.from('chat_messages').select('turn_guard').limit(1);
+  if (error && !missingColumn(error)) fail(error);
+  turnColumn = { ok: !error, at: Date.now() };
+  return turnColumn.ok;
+}
+
 /** For tests: check the database's chat columns again on the next read. */
 export function resetAppChatColumnChecks(): void {
   quotesColumn = null;
   liveColumns = null;
   transcriptColumn = null;
+  turnColumn = null;
 }
 
 /** The columns a message is read with: with quotes, steps, worked_ms, stop_requested_at and transcript once the database has them. */
 const rowColumns = async (service: SupabaseClient) => {
-  const [quotes, live, transcript] = await Promise.all([hasQuotes(service), hasLiveColumns(service), hasTranscript(service)]);
-  return `${ROW_COLUMNS}${quotes ? ', quotes' : ''}${live ? ', steps, worked_ms, stop_requested_at' : ''}${transcript ? ', transcript' : ''}`;
+  const [quotes, live, transcript, turns] = await Promise.all([hasQuotes(service), hasLiveColumns(service), hasTranscript(service), hasTurnGuard(service)]);
+  return `${ROW_COLUMNS}${quotes ? ', quotes' : ''}${live ? ', steps, worked_ms, stop_requested_at' : ''}${transcript ? ', transcript' : ''}${turns ? ', turn_guard' : ''}`;
 };
 
 function fail(error: { code?: string; message?: string } | null | undefined): never {
@@ -522,7 +535,8 @@ function presentMessage(row: Row, connections: Map<string, { provider: string; k
     quotes,
     reply_to: !mine ? row.reply_to_id ?? null : null,
     client_id: clientId,
-    attachments: appChatFileViews(row),
+    ...(row.turn_guard?.interrupt_of ? { interrupt_of: row.turn_guard.interrupt_of } : {}),
+    attachments: appChatFileViews(row).slice(0, row.turn_guard?.own_files),
     // What your voice notes said, as the agent heard them (null when none, or before the update).
     transcript: typeof row.transcript === 'string' ? row.transcript : null,
     // An agent's saved answer: the steps it took, how long it worked and whether the person stopped it part way (live chat), once the database has them.
@@ -1396,14 +1410,16 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
     if (found.kind !== 'assistant') await assertCanActFor(service, found.row);
     return found;
   });
-  const [target, quotesReady, modules, connections, context, refs, legacyQuoteOf, held] = await inOrder([
+  const [target, quotesReady, modules, connections, context, refs, legacyQuoteOf, held, guardReady] = await inOrder([
     agentChecked, hasQuotes(service), enabledModuleSet(service), allConnections(service),
     resolveContext(service, person, input.context), resolveRefs(service, person, input.refs, input.agent_id),
-    resolveQuote(service, person, input.agent_id, input.quote_of), heldChatOf(service, input.agent_id),
+    resolveQuote(service, person, input.agent_id, input.quote_of), heldChatOf(service, input.agent_id), hasTurnGuard(service),
   ] as const);
   const kind: ChatConnectionKind = target.kind === 'assistant' ? 'personal' : 'company';
   if (input.quotes?.length && !quotesReady) throw quotesPending();
-  const columns = quotesReady ? `${ROW_COLUMNS}, quotes` : ROW_COLUMNS;
+  const guarded = !!(input.interrupt_of || input.after_reply_to);
+  if (guarded && !guardReady) throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Queued messages need the chat database update.', { reason: 'migration_pending' });
+  const columns = `${ROW_COLUMNS}${quotesReady ? ', quotes' : ''}${guardReady ? ', turn_guard' : ''}`;
   // Everything that needs the agent, together. Its state decides below; the
   // assistant's settings only word a quiet line; the context's check is the
   // same as each ref's (a ref of the same record already says).
@@ -1428,15 +1444,36 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   const conversationId = appConversationId(kind, person.id, target.row.id);
   const dedupe = input.client_id ? `app:c:${person.id}:${input.client_id}` : null;
 
+  const digest = guarded ? createHash('sha256').update(JSON.stringify(input)).digest('hex') : null;
+  const verifyRetry = (row: Row) => {
+    if (row.member_id !== person.id || row.agent_id !== target.row.id || (row.turn_guard?.digest ?? null) !== digest) {
+      throw new ApiError(409, 'CONFLICT', 'That message id was already used. Review the conversation before sending again.', { reason: 'client_id_used' });
+    }
+    return row;
+  };
+
   if (dedupe) {
-    const { data: seen } = await service.from('chat_messages').select(columns).eq('connection_id', connection.id).eq('dedupe_key', dedupe).maybeSingle();
+    const { data: seen, error: readError } = await service.from('chat_messages').select(columns).eq('connection_id', connection.id).eq('dedupe_key', dedupe).maybeSingle();
+    if (readError) fail(readError);
     if (seen) {
-      const again = seen as Row;
+      const again = verifyRetry(seen as Row);
       const { data: notice } = again.status === 'unrouted' && again.handled_at
         ? await service.from('chat_messages').select('id').eq('connection_id', connection.id).eq('dedupe_key', `${ASK_NOTICE}${again.id}`).maybeSingle()
         : { data: null };
       const asked = notice ? new Set([again.id as string]) : new Set<string>();
       return { message: presentMessage(again, connections, asked), delivery: asked.size ? 'awaiting_approval' : again.status === 'unrouted' ? (again.handled_at ? 'not_sent' : 'held') : 'sent', notice: null };
+    }
+  }
+
+  if (guarded) {
+    const [autonomy, allowed] = await Promise.all([
+      // Only an interruption would replace work awaiting approval. A follow-up
+      // needs a saved answer and its own reply still goes through approval.
+      input.interrupt_of ? autonomyStatus(service, target.row.id) : null,
+      kind === 'company' ? mayGiveAgentWork(service, target.row.id, { personId: person.id, byAgentId: null }) : true,
+    ]);
+    if (!allowed || autonomy?.asks_for.includes(2) || connection.enabled === false || status.budget || status.state === 'paused' || status.state === 'on_hold' || target.row.status === 'suspended') {
+      throw new ApiError(409, 'CONFLICT', 'This agent cannot answer now. Your message was not sent.', { reason: 'turn_unavailable' });
     }
   }
 
@@ -1446,7 +1483,7 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   if (!text && files.length === 0 && !quotes?.some((quote) => quote.note)) throw new ApiError(422, 'VALIDATION_ERROR', 'Write a message or attach a file', { reason: 'empty' });
   // A company agent: the same check as every other door (403 agent_not_available), with ask
   // first. Only for a message that will be recorded: asking its managers is a side effect.
-  const asked = kind === 'company'
+  const asked = !guarded && kind === 'company'
     ? await gateAgentWork(service, {
       agentId: target.row.id, personId: person.id, byAgentId: null, entry: 'chat',
       target: `chat:${connection.id}:${conversationId}`,
@@ -1454,18 +1491,25 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
     })
     : null;
   const base: Row = {
+    ...(guarded ? { turn_guard: { interrupt_of: input.interrupt_of, after_reply_to: input.after_reply_to, digest } } : {}),
     ...(files.length ? { attachments: files } : {}),
     connection_id: connection.id, direction: 'inbound', conversation_id: conversationId, thread_id: null,
     external_user_id: person.id, member_id: person.id, agent_id: target.row.id, is_direct: true, is_request: true,
     route: kind === 'company' ? 'direct' : null, text, dedupe_key: dedupe, ...(appContext ? { app_context: appContext } : {}),
     ...(quotes?.length ? { quotes } : {}),
   };
+  if (input.interrupt_of) await checkInterrupt(service, base, input.interrupt_of);
+  let replay = false;
   const record = async (fields: Row): Promise<Row> => {
     const { data, error } = await service.from('chat_messages').insert({ ...base, ...fields }).select(columns).single();
-    if (error?.code === '23505' && dedupe) {
-      const { data: raced } = await service.from('chat_messages').select(columns).eq('connection_id', connection.id).eq('dedupe_key', dedupe).single();
-      return raced as Row;
+    if ((error?.code === '23505' || error?.code === 'PCT03') && dedupe) {
+      const { data: raced, error: retryError } = await service.from('chat_messages').select(columns).eq('connection_id', connection.id).eq('dedupe_key', dedupe).maybeSingle();
+      if (retryError) fail(retryError);
+      if (raced) { replay = true; return verifyRetry(raced as Row); }
     }
+    if (error?.code === 'PCT02') throw notFound('Message');
+    if (error?.code === 'PCT03') throw new ApiError(409, 'CONFLICT', 'The conversation changed. Check the latest reply before sending your message.', { reason: 'turn_changed' });
+    if (error?.code === 'PCT04') throw new ApiError(422, 'VALIDATION_ERROR', 'Send separately after 20 additions or 10 files.', { reason: 'combined_too_long' });
     // Checked before files were claimed; the database's own check answers the same, never a 500.
     if (error?.code === '23514' && /quotes/.test(`${error.message ?? ''} ${(error as { details?: string }).details ?? ''}`)) throw quotesTooLong();
     if (error) fail(error);
@@ -1513,6 +1557,11 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   // Can't connect (agent.unavailable): the conversation already says so in one place, so no line joins the history.
   if (unavailableReason(status)) quiet = null;
   const row = await record({ status: 'pending' });
+  if (replay) return { message: presentMessage(row, connections), delivery: 'sent', notice: null };
+  if (row.turn_guard?.interrupt_of) {
+    const { notifyChatStop } = await import('./stream');
+    notifyChatStop(person.id, target.row.id, row.turn_guard.interrupt_of, row.turn_guard.conversation, row.turn_guard.attempt_at, row.turn_guard.stopped_at);
+  }
   const delivered = await deliver(service, row.id, target.row.id, modules.has('webhooks'), { legacy: kind === 'personal', request: true });
   if (quiet) await appNotice(service, at(row), quiet, `quiet:${person.id}:${target.row.id}:${spell}`);
   // Sent to its webhook: the request now reads notified (deliver moved it from pending), as a fresh read would say.

@@ -22,6 +22,8 @@ export const APP_CHAT_AWAY_MS = 60_000;
 /** Answers forwarded to a person's chat app while away, at most this many an hour: their own budget, apart from question and approval notices. */
 export const APP_CHAT_AWAY_HOURLY_LIMIT = 30;
 
+export const isMacPlatform = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
 /**
  * The Ask panel's shortcut: Cmd+J on a Mac; Alt+J elsewhere, since Ctrl+J
  * opens the browser's Downloads on Windows and Linux. The app's own keys
@@ -108,11 +110,16 @@ export const appChatSendSchema = z.object({
   quote_of: z.uuid('quote_of is a message id').optional(),
   /** The sender's own id for this message: a retry with the same id is the same message, never a second one. */
   client_id: z.string().trim().regex(/^[A-Za-z0-9_-]{8,64}$/, 'client_id is 8 to 64 letters, digits, _ or -').optional(),
+  /** Restart an open request with this addition, or send only after a saved reply. */
+  interrupt_of: z.uuid().optional(),
+  after_reply_to: z.uuid().optional(),
   /** Files uploaded to links from POST /chat/app/uploads, at most 10: text may be empty with them. */
   files: appChatFilesSchema.optional(),
   /** Try again: your earlier message to this agent whose files go again with this one (still stored, or 409 files_gone). */
   retry_of: z.uuid('retry_of is a message id').optional(),
 }).strict()
+  .refine((body) => !(body.interrupt_of && body.after_reply_to), { message: 'Choose one request to continue', path: ['interrupt_of'] })
+  .refine((body) => !(body.interrupt_of || body.after_reply_to) || !!body.client_id, { message: 'A queued message needs a client_id', path: ['client_id'] })
   .refine((body) => body.text.length > 0 || (body.files?.length ?? 0) > 0 || !!body.retry_of || !!body.quotes?.some((quote) => quote.note.length > 0), { message: 'Write a message or attach a file', path: ['text'] })
   .refine((body) => !(body.quotes?.length && body.quote_of), { message: 'Send quotes or quote_of, not both', path: ['quote_of'] })
   .refine((body) => body.text.length + (body.quotes ?? []).reduce((sum, quote) => sum + quote.note.length, 0) <= APP_CHAT_TEXT_MAX, { message: `At most ${APP_CHAT_TEXT_MAX} characters with the replies to quotes`, path: ['text'] })
@@ -283,6 +290,8 @@ export interface AppChatMessageView {
   link?: { label: string; path: string } | null;
   /** For a line the app said: true when it is a new topic's divider (the agent starts fresh from here). */
   topic?: boolean;
+  /** The earlier request that this message interrupted. */
+  interrupt_of?: string;
   /** For an answer: the message it answers. */
   reply_to: string | null;
   /** The sender's own id, when it sent one: an optimistic message is matched to its saved copy by it. */

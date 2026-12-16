@@ -9,7 +9,7 @@ import type { ChatAdapter, ChatCredentials, OutboundMessage, SendResult, StreamD
 import { CHAT_ATTACHMENT_KINDS, type AssistantChatMessage, type ChatActFor, type ChatAttachmentView, type ChatChannelInfo, type ChatConnectionKind, type ChatReplyInput } from './types';
 import { assertChatLease, ensureConversation, messageLease } from './claims';
 import { clearWorkingAfter } from './working';
-import { APP_CHAT_PROVIDER } from './app-chat';
+import { APP_CHAT_PROVIDER, APP_CHAT_TEXT_MAX } from './app-chat';
 import { composeQuotedText, readStoredQuotes } from './plain-text';
 import { topicContext } from './topics';
 import type { ChatStep } from './steps';
@@ -70,7 +70,8 @@ const missingColumn = (error: { code?: string } | null | undefined) => !!error &
  * message then reads as a request).
  */
 async function selectMessages(build: (columns: string) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>): Promise<Row[]> {
-  let { data, error } = await build(TRANSCRIPT_COLUMNS);
+  let { data, error } = await build(`${TRANSCRIPT_COLUMNS}, turn_guard`);
+  if (missingColumn(error)) ({ data, error } = await build(TRANSCRIPT_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(STREAM_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(QUOTE_COLUMNS));
   if (missingColumn(error)) ({ data, error } = await build(APP_COLUMNS));
@@ -113,7 +114,25 @@ async function identitiesOf(service: SupabaseClient, ids: string[]): Promise<Map
   return new Map(((data ?? []) as Row[]).map((row) => [row.id as string, row]));
 }
 
+// Read the original words from the retained messages, never from a copy in metadata.
+const priorIds = (row: Row): string[] => row.turn_guard?.prior ?? [];
+
+async function interruptedMessages(service: SupabaseClient, rows: Row[]): Promise<Map<string, Row>> {
+  const ids = [...new Set(rows.flatMap(priorIds))];
+  if (!ids.length) return new Map();
+  const found = new Map<string, Row>();
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data, error } = await service.from('chat_messages')
+      .select('id, agent_id, member_id, connection_id, conversation_id, text, quotes, app_context')
+      .eq('direction', 'inbound').in('id', ids.slice(i, i + 150));
+    if (error) fail(error);
+    for (const row of (data ?? []) as Row[]) found.set(row.id, row);
+  }
+  return found;
+}
+
 interface Lookups {
+  interrupted: Map<string, Row>;
   connections: Map<string, { provider: string; kind: ChatConnectionKind }>;
   people: Map<string, string>;
   channels: Map<string, Row>;
@@ -140,14 +159,15 @@ async function lookupsWithThreads(service: SupabaseClient, rows: Row[], threads:
     return value && typeof value === 'object' && typeof value.agent_can_open !== 'boolean' && (value.kind === 'task' || value.kind === 'project')
       && typeof value.id === 'string' && typeof row.agent_id === 'string' ? [{ agentId: row.agent_id as string, kind: value.kind as 'task' | 'project', id: value.id as string }] : [];
   });
-  const [people, channels, identities, threadList, openContexts] = await Promise.all([
+  const [people, channels, identities, threadList, openContexts, interrupted] = await Promise.all([
     peopleOf(service, [...new Set(rows.map((row) => row.member_id).filter(Boolean) as string[])]),
     channelsOf(service, rows, connections),
     identitiesOf(service, [...new Set(actFor.map((row) => row.identity_id as string))]),
     threads ? Promise.all(rows.map((row) => threadBefore(service, row, connections.get(row.connection_id)?.kind ?? 'personal'))) : Promise.resolve([]),
     unflagged.length ? import('./app').then(({ agentOpensRecords }) => agentOpensRecords(service, unflagged)) : Promise.resolve(new Set<string>()),
+    interruptedMessages(service, rows),
   ]);
-  return { found: { connections, people, channels, identities, openContexts }, threads: threadList };
+  return { found: { connections, people, channels, identities, openContexts, interrupted }, threads: threadList };
 }
 
 function channelInfo(row: Row, kind: ChatConnectionKind, channels: Map<string, Row>): ChatChannelInfo {
@@ -186,20 +206,50 @@ export function attachmentViews(row: Row): ChatAttachmentView[] {
   }));
 }
 
+function agentWords(row: Row, open: Set<string>, interrupted: Map<string, Row>): string {
+  const words = (part: Row) => {
+    const line = appContextOf(part, open)?.line;
+    const text = composeQuotedText(part);
+    return line ? `${text}\n\n[${line}]` : text;
+  };
+  const prior = priorIds(row);
+  if (!prior.length) return words(row);
+  const parts = prior.map((id) => {
+    const old = interrupted.get(id);
+    if (!old || old.member_id !== row.member_id || old.agent_id !== row.agent_id
+      || old.connection_id !== row.connection_id || old.conversation_id !== row.conversation_id) return '';
+    return words(old);
+  });
+  return ['Answer these messages together in one reply. The previous turn was interrupted. Check what already happened before repeating any actions.', ...parts, words(row)].join('\n\n');
+}
+
+/** Validate the exact combined prompt before the database stops the earlier request. */
+export async function checkInterrupt(service: SupabaseClient, row: Row, id: string) {
+  const { data, error } = await service.from('chat_messages').select('id, turn_guard')
+    .eq('id', id).eq('direction', 'inbound').eq('member_id', row.member_id).eq('agent_id', row.agent_id)
+    .eq('connection_id', row.connection_id).eq('conversation_id', row.conversation_id).maybeSingle();
+  if (error) fail(error);
+  if (!data) throw notFound('Message');
+  const next = { ...row, turn_guard: { prior: [...priorIds(data), data.id] } };
+  if (agentWords(next, new Set(), await interruptedMessages(service, [next])).length > APP_CHAT_TEXT_MAX) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'These messages are too long to combine. Shorten the addition or send it separately.', { reason: 'combined_too_long' });
+  }
+}
+
 function present(row: Row, found: Lookups): AssistantChatMessage {
   const connection = found.connections.get(row.connection_id);
   const kind = connection?.kind ?? 'personal';
   const context = appContextOf(row, found.openContexts);
   const quotes = readStoredQuotes(row.quotes);
   // What it quotes goes with its words too (composeQuotedText), so a harness that reads only text reads the quotes and the replies to them.
-  const words = composeQuotedText(row);
+  const words = agentWords(row, found.openContexts, found.interrupted);
   // The first quoted message, for harnesses that read quote_of (deprecated: read quotes).
   const quoteOf = context?.quoteOf ?? quotes[0]?.message_id ?? null;
   return {
     id: row.id,
     status: row.status,
     // What an in-app message is about goes with its words, so a harness that reads only text knows it too.
-    text: context?.line ? `${words}\n\n[${context.line}]` : words,
+    text: words,
     created_at: row.created_at,
     provider: connection?.provider ?? 'unknown',
     connection_id: row.connection_id,
@@ -476,6 +526,7 @@ export async function loadOwn(service: SupabaseClient, agentId: string, messageI
   return row;
 }
 
+const superseded = () => new ApiError(409, 'CONFLICT', 'This request has already been handled.', { reason: 'message_done' });
 const notARequest = () => new ApiError(409, 'CONFLICT', 'This message is context from a channel you listen to, not a request: it is never answered', { reason: 'not_a_request' });
 
 /** An https image the provider can fetch, or null. */
@@ -531,6 +582,7 @@ export async function recordChatReply(
   await requireCaller(service, caller);
   const message = await loadOwn(service, caller.memberId, messageId);
   if (message.is_request === false) throw notARequest();
+  if (message.turn_guard?.superseded_by || (message.turn_guard?.interrupt_of && ['replied', 'handled'].includes(message.status))) throw superseded();
   // Leased by someone else (another agent, or another worker of this one): theirs to answer.
   // The lease, the connection and the agent's name are read together; the lease answers first.
   const [lease, loaded, named] = await Promise.allSettled([
@@ -920,11 +972,13 @@ async function replyInApp(service: SupabaseClient, agentId: string, message: Row
   });
   let id = replyId as string | null;
   if (rpcError) {
+    if (rpcError.code === 'PCT01') throw superseded();
     if (!['PGRST202', '42883'].includes(rpcError.code ?? '')) fail(rpcError);
     const { data, error } = await service.from('chat_messages').insert({
       connection_id: message.connection_id, direction: 'outbound', status: 'sent', conversation_id: message.conversation_id, thread_id: null, is_direct: true,
       member_id: message.member_id, agent_id: agentId, reply_to_id: message.id, text,
     }).select('id').single();
+    if (error?.code === 'PCT01') throw superseded();
     if (error) fail(error);
     id = (data as Row).id as string;
     const { appTypingDone } = await import('./app');

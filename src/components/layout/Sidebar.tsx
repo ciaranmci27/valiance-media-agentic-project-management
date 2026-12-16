@@ -411,7 +411,7 @@ export function Sidebar() {
       <aside
         data-theme="dark"
         className={`
-        fixed top-0 left-0 h-full w-60 glass-sidebar flex flex-col z-(--z-nav)
+        fixed inset-y-0 left-0 app-sidebar glass-sidebar flex flex-col z-(--z-nav)
         transform duration-200 ease-out lg:translate-x-0
         ${isOpen ? 'translate-x-0 transition-transform' : '-translate-x-full invisible transition-[transform,translate,visibility] lg:visible'}
       `}>

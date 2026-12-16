@@ -49,7 +49,7 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
   const panel = usePanel({ kind, labelledBy, name, onClose, enabled: mode === 'overlay' });
   const dialogRef = useRef<HTMLDivElement>(null);
   const [small, setSmall] = useState(false);
-  const [viewport, setViewport] = useState<{ height: number; top: number } | null>(null);
+  const [viewport, setViewport] = useState<{ height: number; top: number; coveredBottom: number } | null>(null);
   const [drag, setDrag] = useState(0);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   useEffect(() => {
@@ -58,7 +58,11 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
     const vv = window.visualViewport;
     const update = () => {
       setSmall(media.matches);
-      setViewport(media.matches && vv ? { height: vv.height, top: vv.offsetTop } : null);
+      setViewport(vv && (media.matches || vv.height < window.innerHeight) ? {
+        height: vv.height,
+        top: vv.offsetTop,
+        coveredBottom: Math.max(0, window.innerHeight - vv.offsetTop - vv.height),
+      } : null);
     };
     update();
     media.addEventListener('change', update);
@@ -118,7 +122,16 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
 
   const asSheet = sheet && small;
   const width = panel.paired && kind === 'chat' ? 'sm:w-[420px]' : 'sm:w-(--panel-width)';
-  const sheetFrame = asSheet && viewport ? { position: 'fixed' as const, left: 0, right: 0, top: viewport.top + 8, height: viewport.height - 8 } : undefined;
+  // Measure the sheet from the visible viewport, including when the keyboard pans it.
+  // The handle clears the sensor housing. The composer owns the bottom inset.
+  const sheetFrame = asSheet && viewport ? {
+    position: 'fixed' as const, left: 0, right: 0, top: `calc(${viewport.top + 8}px + env(safe-area-inset-top, 0px))`,
+    height: `calc(${viewport.height - 8}px - env(safe-area-inset-top, 0px))`,
+    '--sheet-covered-bottom': `${viewport.coveredBottom}px`,
+  } : viewport ? {
+    top: viewport.top, height: viewport.height,
+    '--sheet-covered-bottom': `${viewport.coveredBottom}px`,
+  } : undefined;
   const back = panel.back ? (
     <button
       type="button"
@@ -135,7 +148,7 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
     <>
       <div
         ref={dialogRef}
-        className={`relative flex w-full flex-col overflow-hidden bg-surface-raised shadow-2xl sm:border-l sm:border-white/[0.08] ${width} ${asSheet ? 'animate-sheetIn mt-2 rounded-t-2xl' : 'h-full panel-in'}`}
+        className={`relative flex w-full flex-col overflow-hidden bg-surface-raised shadow-2xl sm:border-l sm:border-white/[0.08] ${width} ${asSheet ? 'animate-sheetIn rounded-t-2xl' : 'h-full panel-in'} ${asSheet ? sheetFrame ? '' : 'mt-[calc(0.5rem+env(safe-area-inset-top,0px))]' : 'pt-[env(safe-area-inset-top,0px)]'} ${sheet ? '' : 'pb-[env(safe-area-inset-bottom,0px)]'} max-sm:pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)]`}
         style={{ ...sheetFrame, ...(drag ? { transform: `translateY(${drag}px)`, transition: 'none' } : asSheet ? { transition: 'transform 0.2s ease-out' } : null) }}
       >
         {grab ? (

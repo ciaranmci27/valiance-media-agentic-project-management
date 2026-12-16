@@ -41,7 +41,7 @@ export function SelectionBar({ count, total, onSelectAll, onExit, offline = fals
       ref={ref}
       role="toolbar"
       aria-label={label}
-      className="sticky bottom-3 z-(--z-sticky) mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-white/10 bg-surface-overlay px-3 py-2 shadow-overlay motion-safe:animate-fadeIn"
+      className="sticky bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] z-(--z-sticky) mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-white/10 bg-surface-overlay px-3 py-2 shadow-overlay motion-safe:animate-fadeIn"
     >
       <Checkbox
         size="sm"

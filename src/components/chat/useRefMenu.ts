@@ -91,8 +91,9 @@ export function useRefMenu({ text, caret, composing, refs, agentId, box, holder,
     const wrapRect = wrap.getBoundingClientRect();
     const width = Math.min(MENU_WIDTH, wrapRect.width - 16);
     const left = Math.max(8, Math.min(boxRect.left - wrapRect.left + at.left, wrapRect.width - width - 8));
-    point.style.left = `${left}px`;
-    point.style.top = `${boxRect.top - wrapRect.top + Math.max(0, at.top)}px`;
+    // A queue or keyboard can resize the composer while the picker is open.
+    point.style.left = `min(${left}px, 100% - 1px)`;
+    point.style.top = `min(${boxRect.top - wrapRect.top + Math.max(0, at.top)}px, 100% - ${at.height}px)`;
     point.style.height = `${at.height}px`;
     // Measured from the layout just drawn, before paint: the menu opens at its width at once.
     // eslint-disable-next-line react-hooks/set-state-in-effect

@@ -158,6 +158,12 @@ export function removeChatFile(id: string): void {
   emit();
 }
 
+/** Discard only the temporary tray created for a queue edit. Never abort
+ * an upload still running in the person's normal draft. */
+export function discardQueueFiles(trayKey: string) {
+  for (const item of tray.filter(file => file.agentId === trayKey)) removeChatFile(item.id);
+}
+
 /** Uploads a failed file again. */
 export function retryChatFile(id: string): void {
   const item = tray.find((entry) => entry.id === id);

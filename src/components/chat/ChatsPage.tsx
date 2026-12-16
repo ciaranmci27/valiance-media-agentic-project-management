@@ -179,7 +179,7 @@ function WorkspaceChats() {
   }, [term]);
 
   return (
-    <div className="animate-fadeIn flex h-[100dvh] min-h-0 flex-col">
+    <div className="animate-fadeIn flex h-dvh min-h-0 flex-col">
       <Header title="Chats" subtitle={<span className="hidden sm:inline">Talk to your assistant and company AI. What you say in Telegram, Slack or Discord shows here too.</span>} />
       <div className="flex min-h-0 flex-1 flex-col p-4 lg:p-6">
         <div className="glass-card flex min-h-0 flex-1 overflow-hidden rounded-xl">

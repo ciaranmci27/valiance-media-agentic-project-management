@@ -747,6 +747,13 @@ body::after {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-brand-500) 28%, transparent);
 }
 
+/* Keep the glass and scrim full bleed. Only the controls move away from
+   the cutout. Preserve the same usable width in either orientation. */
+.app-sidebar {
+  width: calc(60 * var(--spacing) + env(safe-area-inset-left, 0px));
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
 /* Sidebar glass ; the SAME fill as .glass-card (var(--glass-bg)), but composited over a
    solid var(--color-surface) base. The sidebar is fixed chrome over the page, so using
    the translucent fill alone would let the light-mode page bleed through and wash it out
@@ -1360,7 +1367,7 @@ a.bg-brand-500 {
    --fab-clear, its size plus a gap, while it shows), never under them. */
 .toast-stack {
   /* Left of the docked Ask panel while it is open (--ask-dock, set by AskPanel). */
-  right: calc(1rem + var(--ask-dock, 0px));
+  right: calc(1rem + var(--ask-dock, 0px) + env(safe-area-inset-right, 0px));
   bottom: calc(1rem + var(--bottom-inset, 0px) + var(--fab-clear, 0px) + env(safe-area-inset-bottom));
 }
 
@@ -1401,7 +1408,19 @@ a.bg-brand-500 {
    page's right edge travels with the panel instead of jumping; on close the
    attribute goes with the width, so the page takes its room straight back. */
 .app-main {
-  padding-right: var(--ask-dock, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  padding: var(--safe-top) calc(var(--ask-dock, 0px) + env(safe-area-inset-right, 0px))
+    var(--safe-bottom) env(safe-area-inset-left, 0px);
+}
+/* Inbox and Chats fill the remaining viewport. Their scroll areas stay
+   inside the page, even when the browser's toolbar appears. */
+.app-main > .h-dvh {
+  height: calc(100dvh - var(--safe-top) - var(--safe-bottom));
+  --sheet-covered-bottom: var(--safe-bottom);
+}
+.app-main > .min-h-screen {
+  min-height: calc(100dvh - var(--safe-top) - var(--safe-bottom));
 }
 /* Keep the viewport as the page scroller for history, anchors and scroll
    locks. While docked, show its vertical scrollbar at the divider instead. */
@@ -1413,7 +1432,7 @@ html[data-ask-docked]::-webkit-scrollbar {
   width: 0;
 }
 html[data-ask-docked] .app-main {
-  padding-right: calc(var(--ask-dock) + var(--page-gutter));
+  padding-right: calc(var(--ask-dock) + var(--page-gutter) + env(safe-area-inset-right, 0px));
   transition: padding-right var(--panel-motion);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1422,9 +1441,8 @@ html[data-ask-docked] .app-main {
   }
 }
 
-/* In-app chat: the agent's typing bubble, as in iMessage: three even dots
-   that brighten and swell a little in turn, never bounce. Reduced motion
-   keeps them still with a slow, gentle fade. */
+/* Shared by the chat launcher and the live answer. The dots brighten
+   in turn and stay still when the person prefers reduced motion. */
 @keyframes chat-dot {
   0%,
   70%,
@@ -1445,41 +1463,6 @@ html[data-ask-docked] .app-main {
 }
 .chat-dot:nth-child(3) {
   animation-delay: 0.36s;
-}
-@keyframes chat-dot-calm {
-  0%,
-  100% {
-    opacity: 0.4;
-  }
-  50% {
-    opacity: 0.8;
-  }
-}
-@keyframes chat-typing-out {
-  to {
-    opacity: 0;
-    transform: scale(0.94);
-  }
-}
-.chat-typing-out {
-  transform-origin: bottom left;
-  animation: chat-typing-out 0.16s ease-in both;
-}
-
-/* In-app chat: the typing bubble grows in from its avatar, as in a messaging app. */
-@keyframes chat-typing-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.92);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.chat-typing-in {
-  transform-origin: bottom left;
-  animation: chat-typing-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* In-app chat: the long-press action sheet rises from the bottom; a message jumped to from search glows once. */
@@ -1530,12 +1513,8 @@ html[data-ask-docked] .app-main {
 @media (prefers-reduced-motion: reduce) {
   .presence-breathe,
   .typing-dot,
-  .chat-typing-in,
-  .chat-typing-out {
-    animation: none !important;
-  }
   .chat-dot {
-    animation: chat-dot-calm 2.4s ease-in-out infinite !important;
+    animation: none !important;
     transform: none !important;
   }
   .update-sweep {

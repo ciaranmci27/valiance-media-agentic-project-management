@@ -206,7 +206,7 @@ function pureChecks() {
     notificationsScopeFor(true) === 'team' && notificationsScopeFor(false) === 'all' && notificationScopeFrom('agents') === 'agents' && notificationScopeFrom('x') === 'all');
   check('scope: agent categories are agents\' (offline, back, budget, suggestions, goals, messages, assistant alerts), team work is the team\'s',
     ['agent_offline', 'agent_back', 'agent_budget', 'agent_suggestions', 'agent_goals', 'agent_autonomous', 'agent_message', 'assistant_alert', 'question_expired', 'reply_draft'].every((c) => isAgentCategory(c) && inNotificationScope(c, 'agents') && !inNotificationScope(c, 'team'))
-      && ['task_comments', 'task_assignments', 'project_updates', 'general', 'invoice_drafts', 'reminder'].every((c) => !isAgentCategory(c) && inNotificationScope(c, 'team') && !inNotificationScope(c, 'agents'))
+      && ['task_comments', 'task_assignments', 'project_updates', 'general', 'invoice_drafts', 'reminder', 'api_message'].every((c) => !isAgentCategory(c) && inNotificationScope(c, 'team') && !inNotificationScope(c, 'agents'))
       && inNotificationScope('agent_offline', 'all') && inNotificationScope('task_comments', 'all'));
 
   // Snooze choices, in the viewer's own time.

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { X, CheckCircle, AlertCircle, Info, AlertTriangle, Undo2 } from 'lucide-react';
 
 /**
@@ -61,6 +61,27 @@ export function toast(type: Toast['type'], message: string, options: ToastOption
 
 export function ToastContainer() {
   const [visible, setVisible] = useState<Toast[]>([]);
+  const stack = useRef<HTMLDivElement>(null);
+  const showing = visible.length > 0;
+
+  // A chat sheet can put notices above the input. Follow the keyboard's pan
+  // only while there is a notice on screen, without re-rendering on scroll.
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const el = stack.current;
+    if (!showing || !viewport || !el) return;
+    const update = () => {
+      el.style.setProperty('--toast-visible-top', `${viewport.offsetTop}px`);
+      el.style.setProperty('--toast-visible-height', `${viewport.height}px`);
+    };
+    update();
+    viewport.addEventListener('scroll', update);
+    viewport.addEventListener('resize', update);
+    return () => {
+      viewport.removeEventListener('scroll', update);
+      viewport.removeEventListener('resize', update);
+    };
+  }, [showing]);
 
   useEffect(() => {
     toastListeners.push(setVisible);
@@ -84,7 +105,7 @@ export function ToastContainer() {
   };
 
   return (
-    <div className="toast-stack fixed right-4 left-4 z-(--z-toast) flex flex-col items-end gap-2 pointer-events-none sm:left-auto" role="status" aria-live="polite">
+    <div ref={stack} className="toast-stack fixed right-4 left-4 z-(--z-toast) flex flex-col items-end gap-2 pointer-events-none sm:left-auto" role="status" aria-live="polite">
       {visible.map((t) => (
         <div
           key={t.id}

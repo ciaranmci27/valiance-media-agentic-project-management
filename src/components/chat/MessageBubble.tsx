@@ -26,24 +26,25 @@ import { openRefRecord, RefPreview } from './RefPreview';
 import { RefIcon } from './RefPicker';
 import { StepsFold, streamedHere } from './StepList';
 import type { LiveStep } from '@/lib/chat/live-stream';
+import './message-bubble.css';
 
 /**
  * One sender's run of messages in a conversation, and each message in it:
  * yours in a bubble on the right in the brand tint; the agent's as plain
  * text across the thread, its avatar once beside the first line of the run.
- * An answer that streamed its steps shows them first, folded to "Worked
- * for 14 s · 3 steps" (StepsFold). A saved reply that streamed on this
+ * An answer with steps shows them below its words, folded to "Worked
+ * for 14s · 3 steps" (StepsFold). A saved reply that streamed on this
  * screen (streamedHere) arrives unfolded and without motion, in the live
- * row's place. Your message sent while the agent still answers an earlier
- * one reads Queued.
+ * row's place.
  * A message shows the files, the quotes it makes (MessageQuotes) with the
  * reply under each, then the general text (an answer as Markdown with ref
  * links), an open question it points at as its card, and, when the answer
  * names exactly one record, one compact row for it. Under each message, a
- * quiet row (MetaRow) shows who, when, Copy and Quote on hover or focus; its
+ * quiet row (MetaRow) shows when, Copy and Quote on hover or keyboard focus. The
+ * agent's name appears above the answer at the same time. Each label's
  * height is always kept, so nothing moves when it shows. On a touch screen
- * the newest answer shows it always and a tap shows it on any other; a long
- * press opens the action sheet with Quote part too.
+ * the newest answer keeps its row and a long press on any message opens
+ * the action sheet with Quote part too.
  *
  * Both are memoized: a refresh that keeps a message's object (mergeSince)
  * never draws it again. Callbacks come in one stable object (BubbleActions).
@@ -71,7 +72,7 @@ const BUBBLE_MINE = 'bg-brand-500/[0.22] text-zinc-100 ring-1 ring-inset ring-br
 /** Whether a message's words can be quoted: saved, not a line the app said, with words of its own (its text or a reply under one of its quotes). */
 export const quotable = (message: ThreadItem) => message.from !== 'app' && !message.delivery && quotePlainText(ownWords(message)).length > 0;
 
-export const MessageGroup = memo(function MessageGroup({ from, messages, agent, refs, questions, actions, tabbable, current, flash, pinned, queued = null }: {
+export const MessageGroup = memo(function MessageGroup({ from, messages, agent, refs, questions, actions, tabbable, current, flash, pinned }: {
   from: 'me' | 'agent';
   messages: readonly ThreadItem[];
   agent: AppChatAgent | null;
@@ -87,15 +88,11 @@ export const MessageGroup = memo(function MessageGroup({ from, messages, agent, 
   flash: string | null;
   /** The newest answer, if it is in this group: its row stays shown on a touch screen. */
   pinned: string | null;
-  /** Your message sent while the agent was still answering an earlier one, if it is in this group: it reads Queued. */
-  queued?: string | null;
 }) {
   const mine = from === 'me';
   return (
-    <div className={`flex gap-3 ${mine ? 'justify-end' : 'justify-start'}`}>
-      {/* Once per run, level with the first line of text (a 28px avatar beside a 23px line). */}
-      {!mine && agent && <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" className="-mt-0.5" />}
-      <div className={`flex min-w-0 flex-col ${mine ? 'max-w-[min(85%,44rem)] items-end' : 'flex-1 items-stretch'}`}>
+    <div className={`flex gap-3 ${mine ? 'chat-mine justify-end' : 'chat-reply justify-start'}`}>
+      <div className={`flex min-w-0 flex-col ${mine ? 'max-w-[min(85%,44rem)] items-end' : 'flex-1 items-stretch pl-10'}`}>
         {messages.map((message, index) => (
           <MessageBubble
             key={itemKey(message)}
@@ -103,7 +100,7 @@ export const MessageGroup = memo(function MessageGroup({ from, messages, agent, 
             mine={mine}
             first={index === 0}
             last={index === messages.length - 1}
-            agentName={agent?.name ?? 'Agent'}
+            agent={agent}
             refs={refs.get(message.id) ?? null}
             questions={questions}
             actions={actions}
@@ -111,14 +108,13 @@ export const MessageGroup = memo(function MessageGroup({ from, messages, agent, 
             current={current === message.id}
             flash={flash === message.id}
             pinned={pinned === message.id}
-            queued={queued === message.id}
           />
         ))}
       </div>
     </div>
   );
 }, (a, b) => a.from === b.from && a.agent === b.agent && a.questions === b.questions && a.actions === b.actions
-  && a.tabbable === b.tabbable && a.current === b.current && a.flash === b.flash && a.pinned === b.pinned && a.queued === b.queued
+  && a.tabbable === b.tabbable && a.current === b.current && a.flash === b.flash && a.pinned === b.pinned
   && a.messages.length === b.messages.length && a.messages.every((m, i) => m === b.messages[i])
   && a.messages.every((m) => a.refs.get(m.id) === b.refs.get(m.id)));
 
@@ -141,12 +137,12 @@ const Dot = () => <span aria-hidden="true">·</span>;
 const META_ACTION = 'inline-flex items-center gap-1 rounded px-1 font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
 /**
- * Under your newest message, how it stands, shown at rest (who and when are
- * in the hover row). Sending shows nothing for the first second, then a small
+ * Under your newest message, how it stands, shown at rest. Sending shows
+ * nothing for the first second, then a small
  * clock; not sent reads "Not sent · Retry · Remove" (Edit instead of Retry
  * when the server refused what it says).
  */
-function SendState({ last, onEdit, queued }: { last: ThreadItem; onEdit: (message: ThreadItem) => void; queued: boolean }) {
+function SendState({ last, onEdit }: { last: ThreadItem; onEdit: (message: ThreadItem) => void }) {
   const slow = useSlowSend(last.delivery === 'sending' ? last.at : null);
   // Refused for what it says (a quote no longer there, too long): the reason, and Edit instead of a Retry that would fail the same way.
   const refused = last.delivery === 'failed' && last.error !== APP_CHAT_FILES_GONE && sendFailure(last.sendStatus) === 'edit';
@@ -154,11 +150,11 @@ function SendState({ last, onEdit, queued }: { last: ThreadItem; onEdit: (messag
     : last.delivery === 'failed' ? (last.error === APP_CHAT_FILES_GONE ? `Not sent. ${APP_CHAT_FILES_GONE}.` : refused && last.error ? `Not sent: ${last.error}` : 'Not sent')
       : last.hold === 'approval' ? 'Needs approval'
         : last.status === 'not_sent' ? 'Not sent'
-          : last.status === 'waiting' ? (queued ? 'Queued' : 'Sent')
+          : last.status === 'waiting' ? 'Sent'
             : null;
   if (!slow && !state) return null;
   return (
-    <span className="inline-flex flex-row-reverse items-center gap-1.5">
+    <span className="inline-flex min-w-0 flex-row-reverse items-center gap-1.5">
       {slow && (
         <span className="inline-flex items-center" role="img" aria-label="Sending">
           <Clock size={11} aria-hidden="true" />
@@ -167,8 +163,8 @@ function SendState({ last, onEdit, queued }: { last: ThreadItem; onEdit: (messag
       {state && last.delivery !== 'failed' && <span className={state === 'Not sent' ? 'text-red-300' : ''}>{state}</span>}
       {last.delivery === 'failed' && (
         // One run in reading order (the row itself runs right to left): Not sent · Retry · Remove.
-        <span className="inline-flex items-center gap-1.5">
-          <span className="text-red-300">{state}</span>
+        <span className="inline-flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+          <span className="text-red-300 [overflow-wrap:anywhere]">{state}</span>
           <Dot />
           {refused ? (
             <button type="button" onClick={() => onEdit(last)} className={META_ACTION}>
@@ -193,12 +189,12 @@ const NO_SKIP: ReadonlySet<string> = new Set();
 /** A message this new when it is first drawn arrived while the conversation was open. */
 const FRESH_MS = 15_000;
 
-const MessageBubble = memo(function MessageBubble({ message, mine, first, last, agentName, refs, questions, actions, tabbable, current, flash, pinned, queued }: {
+const MessageBubble = memo(function MessageBubble({ message, mine, first, last, agent, refs, questions, actions, tabbable, current, flash, pinned }: {
   message: ThreadItem;
   mine: boolean;
   first: boolean;
   last: boolean;
-  agentName: string;
+  agent: AppChatAgent | null;
   refs: Readonly<Record<string, AppChatRefItem>> | null;
   questions: readonly QuestionView[];
   actions: BubbleActions;
@@ -206,7 +202,6 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
   current: boolean;
   flash: boolean;
   pinned: boolean;
-  queued: boolean;
 }) {
   const answerRef = useRef<HTMLDivElement>(null);
   const answered = !mine && message.from === 'agent' ? message.reply_to : null;
@@ -224,8 +219,6 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
   const [streamed] = useState(() => !mine && (streamedHere.has(message.id) || (!!message.reply_to && streamedHere.has(message.reply_to))));
   // Just sent or just arrived (not history on opening): it fades and rises in.
   const [fresh] = useState(() => !streamed && Date.now() - Date.parse(message.at) < FRESH_MS);
-  // Touch screens: a tap on the message shows or hides its row (a tap on a link, a button or a selection does what it did).
-  const [tapped, setTapped] = useState(false);
   const canQuote = quotable(message);
   const menu = useMemo(() => messageActions({
     onCopy: () => void copyText(message.text, 'Message copied'),
@@ -239,26 +232,26 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
   // A tight stack: the corners between your bubbles of one group are small.
   const shape = `rounded-2xl rounded-br-md ${first ? '' : 'rounded-tr-md'}`;
   const tags: AppChatRef[] = message.refs?.length ? message.refs : message.context ? [{ ...message.context, agent_can_open: true }] : [];
-  const author = mine ? 'You' : agentName;
+  const author = mine ? 'You' : agent?.name ?? 'Agent';
+  // Clicks focus the bubble too. Only keyboard focus should keep the controls visible after the pointer leaves.
+  const reveal = `motion-safe:transition-opacity duration-150 opacity-0 pointer-events-none group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto group-has-[:focus-visible]/msg:opacity-100 group-has-[:focus-visible]/msg:pointer-events-auto ${pinned ? '[@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto' : ''}`;
   const quotes = message.quotes ?? [];
   const showText = !!legacy.rest.trim() || (!quotes.length && !message.attachments.length && !legacy.quote);
-  const onTap = (event: React.MouseEvent) => {
-    if (!window.matchMedia('(hover: none)').matches) return;
-    if ((event.target as HTMLElement).closest('a, button, input, textarea, [role="button"]')) return;
-    if (document.getSelection()?.isCollapsed === false) return;
-    setTapped((value) => !value);
-  };
   return (
     <div
-      className={`${fresh ? 'chat-msg-new' : ''} group/msg flex min-w-0 max-w-full flex-col gap-1.5 ${mine ? 'items-end' : 'items-stretch'}`}
+      className={`${fresh ? 'chat-msg-new' : ''} group/msg relative flex min-w-0 max-w-full flex-col gap-1.5 ${mine ? 'items-end' : 'items-stretch mt-6'}`}
       data-message-id={message.id}
       data-from={message.from}
       data-pending={message.delivery ? '' : undefined}
-      onClick={onTap}
     >
+      {!mine && <span aria-hidden="true" className={`chat-author absolute inset-x-0 -top-5 truncate text-[11px] font-medium leading-4 text-zinc-400 ${reveal}`}>{author}</span>}
+      {/* Center the 28px face on the first line of text below the name. */}
+      {!mine && first && agent && (
+        <span className="absolute -left-10 -top-0.5 flex">
+          <AgentAvatar id={agent.id} name={author} src={agent.avatar} tone={agent.avatar_tone} size="sm" />
+        </span>
+      )}
       {tags.length > 0 && first && <RefTags refs={tags} mine={mine} />}
-      {!mine && message.steps && message.steps.length > 0 && <StepsFold steps={message.steps} workedMs={message.worked_ms} stopped={message.stopped} />}
-      {!mine && message.stopped && !message.steps?.length && <span className="text-xs text-zinc-500">Stopped</span>}
       <MessageFiles messageId={message.delivery ? null : message.id} files={message.attachments} mine={mine} />
       {message.transcript && <MessageTranscript transcript={message.transcript} mine={mine} />}
       {(message.text || quotes.length > 0 || !message.attachments.length) && (
@@ -293,10 +286,9 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
       <MetaRow
         message={message}
         mine={mine}
-        name={mine ? null : agentName}
-        shown={pinned || tapped}
+        reveal={reveal}
         actions={message.delivery ? null : menu}
-        state={mine && last ? <SendState last={message} onEdit={actions.editFailed} queued={queued} /> : null}
+        state={mine && last ? <SendState last={message} onEdit={actions.editFailed} /> : null}
       />
       {preview && <RefPreview item={preview.item} anchor={preview.anchor} onClose={() => setPreview(null)} />}
       {sheet.open && <ActionSheet text={message.text} actions={menu} onClose={sheet.close} />}
@@ -312,28 +304,30 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
 });
 
 /**
- * The quiet row under a message: the agent's name, the time (the full date
- * for screen readers), the channel when it was not the app, then Copy and
- * Quote. Its height is always kept and it only fades in (hover or focus in
- * the message; on a touch screen when shown), so nothing moves or overlaps.
- * How your newest message stands (Sent, Not sent with Retry) shows at rest.
+ * Work details and delivery status stay visible. Reserve the space for the
+ * timestamp, channel and actions so revealing them never shifts the reply.
  */
-function MetaRow({ message, mine, name, shown, actions, state }: { message: ThreadItem; mine: boolean; name: string | null; shown: boolean; actions: MessageAction[] | null; state: ReactNode }) {
-  const reveal = `transition-opacity duration-150 opacity-0 pointer-events-none group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto group-focus-within/msg:opacity-100 group-focus-within/msg:pointer-events-auto ${shown ? '[@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto' : ''}`;
+function MetaRow({ message, mine, reveal, actions, state }: { message: ThreadItem; mine: boolean; reveal: string; actions: MessageAction[] | null; state: ReactNode }) {
+  const details = (
+    <div className={`flex min-h-6 min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-500 ${mine ? 'flex-row-reverse' : ''} ${reveal}`}>
+      <time dateTime={message.at} className="flex-shrink-0 tabular-nums" aria-label={formatFull(message.at)}>{formatTime(message.at)}</time>
+      {message.provider !== 'app' && (
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <ProviderLogo provider={message.provider} size="xs" decorative />
+          <span>via {chatProviderLabel(message.provider)}</span>
+        </span>
+      )}
+      {actions && <HoverActions actions={actions} />}
+    </div>
+  );
+  if (!mine && message.steps?.length) {
+    return <StepsFold steps={message.steps} workedMs={message.worked_ms} stopped={message.stopped}>{details}</StepsFold>;
+  }
   return (
-    <div className={`flex h-7 min-w-0 items-center gap-2 text-[11px] text-zinc-500 ${mine ? 'flex-row-reverse self-end' : ''}`}>
+    <div className={`flex min-h-6 min-w-0 max-w-full flex-wrap items-center gap-x-2 text-[11px] text-zinc-500 ${mine ? 'chat-sent-meta -mt-1.5 flex-row-reverse self-end' : 'chat-reply-meta -mt-1.5'}`}>
       {state}
-      <div className={`flex min-w-0 items-center gap-1.5 ${mine ? 'flex-row-reverse' : ''} ${reveal}`}>
-        {name && <span className="truncate font-medium text-zinc-400">{name}</span>}
-        <time dateTime={message.at} className="flex-shrink-0 tabular-nums" aria-label={formatFull(message.at)}>{formatTime(message.at)}</time>
-        {message.provider !== 'app' && (
-          <span className="inline-flex flex-shrink-0 items-center gap-1">
-            <ProviderLogo provider={message.provider} size="xs" decorative />
-            <span>via {chatProviderLabel(message.provider)}</span>
-          </span>
-        )}
-        {actions && <HoverActions actions={actions} />}
-      </div>
+      {!mine && message.stopped && <span className="text-xs">Stopped</span>}
+      {details}
     </div>
   );
 }

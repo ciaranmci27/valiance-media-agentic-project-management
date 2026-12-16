@@ -144,12 +144,12 @@ function StoreGate({ children }: { children: React.ReactNode }) {
       <TimeZoneSync />
       <ToastContainer />
       {/* First-run setup: the wizard has the whole screen, no sidebar. */}
-      {ready && isWelcomePath(pathname) && <main className="min-h-screen">{children}</main>}
+      {ready && isWelcomePath(pathname) && <main className="app-main min-h-dvh">{children}</main>}
       {/* The sidebar and the page mount together, once, so nothing shifts. */}
       {ready && !isWelcomePath(pathname) && (
         <>
           <Sidebar />
-          <main className="app-main lg:ml-60 min-h-screen">
+          <main className="app-main lg:ml-60 min-h-dvh">
             <DemoBanner />
             <LoadErrorBanner />
             <UpdateNotice />

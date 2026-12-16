@@ -2,7 +2,7 @@ import type { LiveStep } from './live-stream';
 
 /**
  * A step's words, as the person reads them under a live answer and in
- * "Worked for 14 s · 3 steps". The runtime stores the tool's name and, when
+ * "Worked for 14s · 3 steps". The runtime stores the tool's name and, when
  * the tool's MCP definition has one, its progress_label: that label wins.
  * Without one, a fixed map of known tools, then the tool name's own verb
  * (list, get, create...). Anything else reads "Using <tool in words>", and a
@@ -100,17 +100,17 @@ export function stepLine(step: Pick<LiveStep, 'tool' | 'label' | 'object'>): { w
   return { words: stepWords(step), object };
 }
 
-/** How long an answer took: "14 s", "2 min 5 s", "1 h 3 min". */
+/** How long an answer took, e.g. 14s, 1m 20s or 1h 3m. */
 export function formatWorked(ms: number): string {
   const seconds = Math.max(1, Math.round(ms / 1000));
-  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return seconds % 60 ? `${minutes} min ${seconds % 60} s` : `${minutes} min`;
+  if (minutes < 60) return seconds % 60 ? `${minutes}m ${seconds % 60}s` : `${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+  return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
 }
 
-/** The folded line on a saved reply with steps: "Worked for 14 s · 3 steps" (without a time when none was stored). */
+/** The folded line on a saved reply with steps, omitting the time when none was stored. */
 export function workedSummary(steps: readonly unknown[], workedMs: number | null | undefined): string {
   const count = `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`;
   return workedMs && workedMs > 0 ? `Worked for ${formatWorked(workedMs)} · ${count}` : `Worked through ${count}`;

@@ -27,6 +27,78 @@
   content-visibility: visible;
 }
 
+/* The thread knows how much room remains after the sheet header and
+ * keyboard. Keep the controls in view even with a queue and a long draft. */
+[data-chat-thread] {
+  container: chat-thread / size;
+}
+
+/* Let history pass just under the rounded edge. Equal extra padding and
+ * overlap preserve the last message's clearance as the composer grows.
+ * The narrow strip on the right leaves the native scrollbar intact. */
+@supports (mask-image: linear-gradient(currentColor, transparent)) {
+  [data-chat-thread] > [role="log"]:has(~ .chat-composer):not(:has(~ .chat-chip-in)) {
+    --overlap: 1.5rem;
+    margin-bottom: calc(-1 * var(--overlap));
+    padding-bottom: calc(var(--overlap) + 0.5rem);
+    scroll-padding-bottom: calc(var(--overlap) + 0.5rem);
+    mask-image:
+      linear-gradient(currentColor calc(100% - var(--overlap)), transparent 100%),
+      linear-gradient(to right, transparent calc(100% - 0.5rem), currentColor calc(100% - 0.5rem));
+  }
+}
+
+.chat-composer {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - min(12%, 3rem));
+  /* The keyboard may already cover the home indicator. */
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px) + 0.5rem - var(--sheet-covered-bottom, 0px));
+}
+.chat-composer > form,
+.chat-queue {
+  background: linear-gradient(var(--color-input-bg), var(--color-input-bg)), var(--color-surface-raised);
+}
+.chat-composer > form {
+  flex-shrink: 0;
+}
+.chat-composer > form textarea {
+  max-height: clamp(2.5rem, 24cqh, 11rem);
+  overflow-y: auto !important;
+}
+.chat-queue-list {
+  max-height: 11rem;
+}
+@container chat-thread (max-height: 30rem) {
+  .chat-queue-list { max-height: 4.625rem; }
+}
+@container chat-thread (max-height: 16rem) {
+  .chat-queue-list { max-height: 2.375rem; }
+}
+.chat-composer [data-chat-context] {
+  max-height: max(2rem, 16cqh);
+  overflow-y: auto;
+}
+/* Spend the existing bottom inset on desktop shortcuts. A touch keyboard
+ * gets just the help control in the input, keeping the full safe area. */
+.chat-composer:has(> .chat-shortcuts) {
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom, 0px) - var(--sheet-covered-bottom, 0px));
+}
+.chat-composer > .chat-shortcuts {
+  align-self: flex-start;
+  margin: 0.125rem 0 0 0.25rem;
+}
+.chat-composer form .chat-shortcuts {
+  min-height: 2rem;
+}
+
+/* The dock has its own gutter. A sheet or full-page conversation has
+ * controls at the bottom right, directly under the ordinary toast stack. */
+html:not([data-ask-docked]):has([data-panel-slot="chat"]:not([inert]) .chat-composer, .app-main > .h-dvh .chat-composer) .toast-stack {
+  bottom: auto;
+  top: calc(var(--toast-visible-top, 0px) + env(safe-area-inset-top, 0px) + min(5rem, var(--toast-visible-height, 100dvh) * 0.16));
+}
+
 /* A name not known yet: a quiet bar the width of a short name, never the raw id. */
 .chat-ref-pending {
   display: inline-block;

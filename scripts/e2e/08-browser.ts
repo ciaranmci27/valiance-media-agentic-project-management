@@ -1,3 +1,5 @@
+import { chatReply } from './chat-reply';
+import { mobileEdges } from './mobile-edges';
 import { chatScroll } from './chat-scroll';
 import type { Page } from 'playwright-core';
 import type { Scenario } from './run';
@@ -25,12 +27,15 @@ export async function runBrowserFlows(ctx: Ctx, found: BrowserFound = findBrowse
     check(!new URL(page.url()).pathname.startsWith('/login'), 'Signing in through the login page left the login page', page.url());
     step(`Browser (${found.source}): the Owner signed in through the login page`);
 
+    await gotoReady(page, '/dashboard');
+    await mobileEdges(page);
     await answerInNeedsYou(ctx, page);
     await hireStepByStep(ctx, page);
     await editAccess(ctx, page);
     await trashAndUndo(ctx, page);
     await panelKeepsFocus(ctx, page);
     await chatScroll(page);
+    await chatReply(page);
   } finally {
     await session.close();
   }

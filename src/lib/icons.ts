@@ -6,7 +6,7 @@
  * means something else.
  */
 import {
-  ArrowDownToLine, Bell, BookOpen, Bot, CalendarClock, CheckSquare, CircleArrowUp, Clock, CornerUpLeft, FileText, FolderKanban, Gift,
+  ArrowDownToLine, Bell, BookOpen, Bot, CalendarClock, CheckSquare, CircleArrowUp, Clock, CornerDownLeft, CornerUpLeft, FileText, FolderKanban, Gift,
   Hand, Inbox, KeyRound, LayoutTemplate, Mail, Megaphone, MessagesSquare, MoreHorizontal, Paperclip, Receipt, RefreshCw, Repeat,
   RotateCcw, Settings, Target, Trash2, Undo2, Unplug, UserCircle, Users, Video, Webhook, Zap,
   type LucideIcon,
@@ -62,6 +62,8 @@ export const ICONS = {
   retry: RefreshCw,
   /** Hand something back to the agent that sent it. */
   sendBack: CornerUpLeft,
+  /** Add a queued message to the current request. */
+  sendNow: CornerDownLeft,
   /** Move to Trash. */
   trash: Trash2,
   /** The one row menu trigger (RowActionsMenu). */
@@ -109,6 +111,7 @@ export const ICON_MEANINGS: Record<IconMeaning, string> = {
   restore: 'Restore or reopen',
   retry: 'Try again',
   sendBack: 'Send back',
+  sendNow: 'Send now',
   trash: 'Move to Trash',
   more: 'More actions',
   importData: 'Import data',

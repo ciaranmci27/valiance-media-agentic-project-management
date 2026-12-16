@@ -1,3 +1,4 @@
+import type { TeamRole } from '@/lib/access-control';
 import type { NeedsYouItem } from '@/lib/autonomy';
 import type { AgentNeedsYou } from '@/lib/agents-tab';
 import type { Notification } from '@/lib/types';
@@ -128,14 +129,11 @@ export function notificationCategoryOf(entityType: string | null | undefined, ti
   }
 }
 
-/**
- * The category of a notice an agent sends through POST /api/v1/notifications
- * (free text): always an update the person reads, never a receipt, except
- * the findings nudge on a project, whose title is the convention
- * sync_findings_notification clears it by.
- */
-export function agentNoticeCategory(entityType: string | null | undefined, title: string): 'findings_nudge' | 'agent_message' {
-  return entityType === 'project' && title.endsWith('findings are waiting on you') ? 'findings_nudge' : 'agent_message';
+/** Always give API messages a category. The default entity type, question, would otherwise put personal alerts in AI Agents. */
+export function apiNoticeCategory(senderRole: TeamRole, entityType: string | null | undefined, title: string): 'findings_nudge' | 'agent_message' | 'api_message' {
+  // sync_findings_notification clears this receipt by the same title convention.
+  if (entityType === 'project' && title.endsWith('findings are waiting on you')) return 'findings_nudge';
+  return senderRole === 'agent' ? 'agent_message' : 'api_message';
 }
 
 /** Who sent a notification, as the Notifications page shows them. */

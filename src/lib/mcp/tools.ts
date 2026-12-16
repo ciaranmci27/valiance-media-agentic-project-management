@@ -1549,7 +1549,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Send the owner a notification, such as a question.',
     progressLabel: 'Notifying the owner',
     detail:
-      "Goes to the workspace owner. About one inbox (name inbox_id, message_id or conversation_id, one you read), it goes to that inbox's decision recipient when it has one, else the owner. Pass the entity_id of what it is about to avoid duplicate unread notifications for the same thing. For a question you need answered, use ask_human instead: the answer comes back to you.",
+      "An agent's key sends alerts to AI Agents > Updates, even when acting for someone else. Other keys send alerts to Notifications and the bell. A project alert whose title ends in 'findings are waiting on you' remains a findings nudge. For an inbox you read, pass inbox_id, message_id or conversation_id to reach its decision recipient if it has one. Pass entity_id to avoid duplicate unread alerts. Use ask_human when you need an answer.",
     input: z.object({
       title: z.string().min(1).max(200),
       message: z.string().min(1).max(5000),

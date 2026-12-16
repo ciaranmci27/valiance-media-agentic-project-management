@@ -7,6 +7,8 @@ interface PopoverProps {
   /** Ref to the trigger element the menu anchors to. Read inside effects, never during render. */
   anchorRef: { readonly current: HTMLElement | null };
   open: boolean;
+  /** Read-only help can use the same placement and dismissal as a menu. */
+  role?: 'menu' | 'tooltip';
   onClose: () => void;
   /** Horizontal alignment relative to the anchor. */
   align?: 'start' | 'end';
@@ -38,6 +40,7 @@ interface Pos { top?: number; bottom?: number; left: number; width: number; maxH
 export function Popover({
   anchorRef,
   open,
+  role = 'menu',
   onClose,
   align = 'end',
   width = 256,
@@ -59,8 +62,10 @@ export function Popover({
     const w = Math.min(matchAnchorWidth ? rect.width : width, vw - 16);
     let left = align === 'end' ? rect.right - w : rect.left;
     left = Math.max(8, Math.min(left, vw - w - 8));
-    const spaceBelow = vh - rect.bottom - gap - 8;
-    const spaceAbove = rect.top - gap - 8;
+    const visible = role === 'tooltip' ? window.visualViewport : null;
+    const top = visible?.offsetTop ?? 0;
+    const spaceBelow = top + (visible?.height ?? vh) - rect.bottom - gap - 8;
+    const spaceAbove = rect.top - top - gap - 8;
     // The menu's natural height is only known once it has rendered; the first
     // pass places it below and the pass right after mount (still before paint)
     // flips it up when it would be cut off and there is more room above.
@@ -70,7 +75,7 @@ export function Popover({
     } else {
       setPos({ top: rect.bottom + gap, left, width: w, maxHeight: Math.max(120, spaceBelow) });
     }
-  }, [anchorRef, align, width, matchAnchorWidth, gap]);
+  }, [anchorRef, align, width, matchAnchorWidth, gap, role]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -78,11 +83,16 @@ export function Popover({
     place();
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
+    const visible = role === 'tooltip' ? window.visualViewport : null;
+    visible?.addEventListener('resize', place);
+    visible?.addEventListener('scroll', place);
     return () => {
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
+      visible?.removeEventListener('resize', place);
+      visible?.removeEventListener('scroll', place);
     };
-  }, [open, place]);
+  }, [open, place, role]);
 
   // Second pass: the menu now exists, so its height can decide the direction.
   const mounted = open && pos !== null;
@@ -121,7 +131,7 @@ export function Popover({
   return createPortal(
     <div
       ref={menuRef}
-      role="menu"
+      role={role}
       className={`fixed z-(--z-popover) overflow-y-auto animate-scaleIn ${className}`}
       style={{
         top: pos.top,

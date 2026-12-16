@@ -1,0 +1,33 @@
+/* Each message keeps a 24px row even while Copy and Quote are hidden. */
+:is(.chat-sent-meta, .chat-reply-meta) [data-message-actions] button {
+  height: 1.5rem;
+}
+
+/* A visible timing line belongs to its answer. Leave room before the
+ * next request without adding space to hover-only rows or dividers. */
+.chat-group:has(+ .chat-group > .chat-mine:first-child) [data-message-id]:last-child .chat-work {
+  margin-bottom: 0.75rem;
+}
+
+/* A direct reply can put its name to the left of the preceding actions.
+ * Both rows stay inside their own paint containment. Keep separate rows
+ * across dividers and when the thread is too narrow to share the space. */
+@container (min-width: 16rem) {
+  .chat-group:has(> .chat-mine) + .chat-group:has(> .chat-reply:first-child) {
+    margin-top: calc(-4px - 1.5rem);
+    pointer-events: none;
+  }
+
+  .chat-reply [data-message-id] {
+    pointer-events: auto;
+  }
+
+  .chat-group:has(> .chat-mine) + .chat-group > .chat-reply:first-child .chat-author {
+    max-width: calc(40cqi - 3rem);
+    pointer-events: none;
+  }
+
+  .chat-group:has(+ .chat-group > .chat-reply:first-child) .chat-sent-meta {
+    max-width: min(100%, 60cqi);
+  }
+}

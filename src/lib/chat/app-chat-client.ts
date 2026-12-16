@@ -5,6 +5,7 @@ import { setReadData, peekRead } from '@/lib/query-cache';
 import { cancel, dismissFailure, enqueue, outboxEntries, registerOutboxKind, retry, useOutboxKind, type OutboxEntry } from '@/lib/action-outbox';
 import { appChatThreadRead, appChatUnreadRead, appChatsRead, APP_CHAT_TABLES } from '@/lib/reads';
 import { workspaceApi } from '@/lib/agent-workspace';
+import { returnToQueue } from './chat-queue-store';
 import { chatTimings } from './chat-timings';
 import { excerptInMessageWords } from './plain-text';
 import type { AppChatContext, AppChatMessageView, AppChatQuoteView, AppChatRef, AppChatRefItem, AppChatSendInput, AppChatThread, AppChatTopicStart, AppChatTopics } from './app-chat';
@@ -68,11 +69,16 @@ export interface OutboxItem {
   previews?: AppChatFileView[];
   /** Try again on a message with files: that message, whose stored files go again. */
   retryOf?: string;
+  /** An explicit Send now is being applied to this request. */
+  interruptOf?: string;
+  /** Keep an interrupted follow-up in its original position until accepted. */
+  queueIndex?: number;
+  memberId?: string;
 }
 
 const CHAT_KIND = 'app-chat';
 const CHAT_URL = '/api/workspace/app-chat/messages';
-type ChatMeta = Omit<OutboxItem, 'state' | 'error' | 'status'>;
+export type ChatMeta = Omit<OutboxItem, 'state' | 'error' | 'status'>;
 
 const metaOf = (entry: OutboxEntry) => entry.meta as unknown as ChatMeta;
 
@@ -83,6 +89,12 @@ export function useOutbox(agentId: string | null): OutboxItem[] {
     .filter((entry) => metaOf(entry)?.agentId === agentId)
     .map((entry): OutboxItem => ({ ...metaOf(entry), state: entry.state === 'failed' ? 'failed' : 'sending', ...(entry.error ? { error: entry.error } : {}), ...(entry.state === 'failed' ? { status: entry.status ?? 0 } : {}) }))
     : []), [entries, agentId]);
+}
+
+/** Included synchronously, even before React has painted the first Enter. */
+export function pendingChat(agentId: string) {
+  return outboxEntries().filter(entry => entry.kind === CHAT_KIND && metaOf(entry)?.agentId === agentId)
+    .map(entry => ({ clientId: metaOf(entry).clientId, state: entry.state === 'failed' ? 'failed' as const : 'sending' as const }));
 }
 
 const newClientId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID().replace(/-/g, '') : `${Date.now()}${Math.random().toString(36).slice(2)}`);
@@ -97,6 +109,10 @@ function placeSaved(agentId: string, message: AppChatMessageView) {
 }
 
 registerOutboxKind(CHAT_KIND, {
+  handled(entry, message) {
+    const item = metaOf(entry);
+    if (item?.memberId) returnToQueue(item.memberId, { ...item, interruptOf: undefined }, message || 'Conversation changed');
+  },
   done: (entry, data) => {
     const item = metaOf(entry);
     const sent = data as { message?: AppChatMessageView } | null;
@@ -122,19 +138,23 @@ function bodyOf(item: ChatMeta): AppChatSendInput {
   };
 }
 
-/** Sends a message: it shows at once (Sending), then as saved, or Not sent with Retry. */
-export function sendAppChat(agentId: string, text: string, context: AppChatContext | null, extra: { refs?: AppChatRef[]; quoteOf?: string | null; quotes?: AppChatQuoteView[]; files?: AppChatFileInput[]; previews?: AppChatFileView[]; retryOf?: string } = {}): void {
+/** Freeze the text, selected sources and uploads together, even when waiting. */
+export function makeChatMessage(agentId: string, text: string, context: AppChatContext | null, extra: { refs?: AppChatRef[]; quoteOf?: string | null; quotes?: AppChatQuoteView[]; files?: AppChatFileInput[]; previews?: AppChatFileView[]; retryOf?: string } = {}): ChatMeta {
   const refs = extra.refs ?? [];
   // The context shown on it at once: the first task or project it points at, else the one given.
   const first = refs.find((ref) => ref.kind === 'task' || ref.kind === 'project');
   const shown: AppChatContext | null = first ? { kind: first.kind as 'task' | 'project', id: first.id, name: first.name, path: first.path } : context;
-  const item: ChatMeta = { clientId: newClientId(), agentId, text, context: shown, refs, quoteOf: extra.quotes?.length ? null : extra.quoteOf ?? null, at: new Date().toISOString(),
+  return { clientId: newClientId(), agentId, text, context: shown, refs, quoteOf: extra.quotes?.length ? null : extra.quoteOf ?? null, at: new Date().toISOString(),
     ...(extra.quotes?.length ? { quotes: extra.quotes.map((quote) => ({ ...quote, note: quote.note.trim() })) } : {}),
     ...(extra.files?.length ? { files: extra.files, previews: extra.previews ?? [] } : {}),
     ...(extra.retryOf ? { retryOf: extra.retryOf, previews: extra.previews ?? [] } : {}) };
+}
+
+export function postChatMessage(member: string, draft: ChatMeta, guard: Pick<AppChatSendInput, 'interrupt_of' | 'after_reply_to'> = {}) {
+  const item = { ...draft, memberId: member, interruptOf: guard.interrupt_of, at: new Date().toISOString() };
   // Shown inline as Not sent when refused, so no toast while this screen waits on it.
   if (!document.hidden) chatTimings.send(item.clientId, performance.now());
-  enqueue({ kind: CHAT_KIND, action: 'send', targets: [item.clientId], url: CHAT_URL, body: bodyOf(item), tables: [...APP_CHAT_TABLES], label: 'Message', silent: true, meta: item as unknown as Record<string, unknown> });
+  enqueue({ kind: CHAT_KIND, action: 'send', targets: [item.clientId], url: CHAT_URL, body: { ...bodyOf(item), ...guard }, tables: [...APP_CHAT_TABLES], label: 'Message', silent: true, meta: item as unknown as Record<string, unknown> });
 }
 
 const entryOf = (clientId: string) => outboxEntries().find((entry) => entry.kind === CHAT_KIND && metaOf(entry)?.clientId === clientId);

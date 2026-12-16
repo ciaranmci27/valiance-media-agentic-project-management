@@ -87,11 +87,11 @@ async function migrationChecks() {
   const grants = (await fresh.query<{ grantee: string }>(`SELECT DISTINCT grantee FROM information_schema.role_table_grants
     WHERE table_schema = 'pm' AND table_name = 'notification_deliveries' AND grantee IN ('anon', 'authenticated')`)).rows;
   check('database: members and anon hold nothing on the delivery queue', grants.length === 0, grants);
-  const samples = [...NOTIFICATION_CATEGORY_KEYS, ...RECEIPT_CATEGORIES, 'agent_message', 'reminder', 'webhook_failing', 'question_expired', 'general'];
+  const samples = [...NOTIFICATION_CATEGORY_KEYS, ...RECEIPT_CATEGORIES, 'agent_message', 'api_message', 'reminder', 'webhook_failing', 'question_expired', 'general'];
   const sql = (await fresh.query<{ c: string; k: string | null }>('SELECT c, pm.notification_pref_key(c) AS k FROM unnest($1::text[]) AS c', [samples])).rows;
   const mismatched = sql.filter((row) => row.k !== deliveryKeyOf(row.c));
   check('kinds: pm.notification_pref_key and deliveryKeyOf agree; a Needs you notice is needs_you; others go only to the app', mismatched.length === 0
-    && deliveryKeyOf('question_asked') === 'needs_you' && deliveryKeyOf('agent_message') === null && DELIVERY_KEYS[0] === 'needs_you', mismatched);
+    && deliveryKeyOf('question_asked') === 'needs_you' && deliveryKeyOf('agent_message') === null && deliveryKeyOf('api_message') === null && DELIVERY_KEYS[0] === 'needs_you', mismatched);
   await fresh.close();
 }
 

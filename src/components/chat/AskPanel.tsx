@@ -12,8 +12,9 @@ import { isModuleEnabled } from '@/lib/access-control';
 import { useRead } from '@/lib/query-cache';
 import { appChatsRead } from '@/lib/reads';
 import type { AppChatContext } from '@/lib/chat/app-chat';
+import { ChatQueueHost } from './ChatQueue';
 import { OPEN_ASK_EVENT, type OpenAskDetail } from '@/lib/chat/app-chat-client';
-import { isAskShortcut } from '@/lib/chat/app-chat';
+import { isAskShortcut, isMacPlatform } from '@/lib/chat/app-chat';
 import {
   ASK_DOCK_DEFAULT, ASK_DOCK_MAX, ASK_DOCK_MIN, ASK_DOCK_PX, askDockKeyWidth, clampAskDock, parseAskDock, setAskTaskRoute, taskIdFromHref,
 } from '@/lib/panels';
@@ -40,8 +41,7 @@ const writeLast = (id: string) => {
   try { window.localStorage.setItem(LAST_AGENT_KEY, id); window.sessionStorage.setItem(SESSION_AGENT_KEY, id); } catch { /* private mode */ }
 };
 
-/** A Mac (Cmd+J) or not (Alt+J). */
-export const isMacPlatform = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export { isMacPlatform };
 
 /** The page on screen, with its query (where Exit full screen comes back to). */
 const currentPath = () => `${window.location.pathname}${window.location.search}`;
@@ -83,7 +83,7 @@ export const ASK_STATE_EVENT = 'pm:ask-state';
  * box, and pressed again from there closes it.
  */
 export function AskHost() {
-  const { access } = useAuth();
+  const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -210,26 +210,29 @@ export function AskHost() {
 
   useEffect(() => { window.dispatchEvent(new CustomEvent(ASK_STATE_EVENT, { detail: { open } })); }, [open]);
 
-  if (!enabled || (!open && !parked)) return null;
+  if (!enabled) return null;
   // On AI > Chats the page is the chat: the panel stays put away there.
   const mode: AskMode = !open || onChatsPage ? 'parked' : wide ? 'docked' : 'overlay';
   return (
-    <AskPanel
-      mode={mode}
-      dockWidth={dockWidth}
-      onResize={resize}
-      restored={restored}
-      agentId={agentId}
-      choosing={choosing}
-      onChoose={() => setChoosing(true)}
-      onAgent={(id) => { setAgentId(id); writeLast(id); setChoosing(false); }}
-      context={context}
-      pageContext={pageContext}
-      onClearContext={() => setContext(null)}
-      prefill={prefill}
-      onPrefillUsed={() => setPrefill(null)}
-      onClose={close}
-    />
+    <>
+      {teamMemberId && <ChatQueueHost member={teamMemberId} />}
+      {(open || parked) && <AskPanel
+        mode={mode}
+        dockWidth={dockWidth}
+        onResize={resize}
+        restored={restored}
+        agentId={agentId}
+        choosing={choosing}
+        onChoose={() => setChoosing(true)}
+        onAgent={(id) => { setAgentId(id); writeLast(id); setChoosing(false); }}
+        context={context}
+        pageContext={pageContext}
+        onClearContext={() => setContext(null)}
+        prefill={prefill}
+        onPrefillUsed={() => setPrefill(null)}
+        onClose={close}
+      />}
+    </>
   );
 }
 

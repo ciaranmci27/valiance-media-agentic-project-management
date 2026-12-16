@@ -1,8 +1,8 @@
 'use client';
 
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ArrowUp, AtSign, Paperclip, Plus, Slash } from 'lucide-react';
-import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, type AppChatAgent, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
+import { ArrowUp, AtSign, Loader2, Paperclip, Plus, Slash, Square } from 'lucide-react';
+import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, isMacPlatform, type AppChatAgent, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
 import { chatMessageFrom, checkChatRefs, goneChatQuotes } from '@/lib/chat/app-chat-client';
 import {
   DRAFT_SAVE_MS, addQuoteDraft, quoteDraftKey, arrowMove, clearDraft, draftKey, enterAction, isNewTopicCommand, readDraft, sendCheck, wholeMessageExcerpt, withoutTrigger, writeDraft,
@@ -13,9 +13,14 @@ import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { fieldChrome } from '@/components/ui/inputs/_shared';
 import { Popover } from '@/components/ui/Popover';
 import { Textarea } from '@/components/ui/inputs/Textarea';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { RefChip, RefPicker, SlashList, SuggestedChip } from './RefPicker';
 import { QuoteDrafts } from './QuoteDrafts';
+import { ComposerShortcuts } from './ComposerShortcuts';
+import { useMedia } from '@/lib/use-media';
+import type { QueueEdit } from './ChatQueue';
+import type { LiveStop } from './LiveReply';
 import { awayLine } from './chat-ui';
 import { CompositionWatcher, sameRef, useRefMenu } from './useRefMenu';
 
@@ -34,7 +39,8 @@ import { CompositionWatcher, sameRef, useRefMenu } from './useRefMenu';
  *
  * One rounded box: the text field on top, and a row inside it with + (Attach
  * a file, Mention, Quick action), what the message is about (its chips and
- * the page's Add chip), and Send on the right. The field grows with the text
+ * the page's Add chip), and Send on the right. During a live reply this
+ * becomes Stop. Enter or Queue adds a follow-up. The field grows
  * up to 176px. When the agent cannot answer now, one quiet line above the
  * box says how it is (awayLine: Paused, On hold, Offline...), the only place
  * the conversation says it.
@@ -70,6 +76,8 @@ export interface ComposerHandle {
   quote: (message: { id: string; text: string; from?: 'me' | 'agent'; author?: string }) => void;
   sendNow: (text: string) => void;
   focus: () => void;
+  editingQueue: boolean;
+  holdDraft: () => void;
   /** A refused message back in the box: its words, quotes with their replies, and chips (what is there now is kept ahead of it). */
   restore: (draft: { text: string; quotes: QuoteDraft[]; refs: AppChatRef[]; lostFiles?: string[] }) => void;
 }
@@ -94,8 +102,6 @@ const toRef = (item: AppChatRefItem | AppChatRef): AppChatRef => ({
   kind: item.kind, id: item.id, name: item.name, path: item.path, agent_can_open: item.agent_can_open !== false,
 });
 const storage = () => { try { return window.localStorage; } catch { return null; } };
-/** A touch screen (no hover, a finger): Enter starts a line there. */
-const touchScreen = () => typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
 const QUOTE_UNDO_MS = 5000;
 
 const FULL_LINE = `Up to ${APP_CHAT_QUOTES_MAX} quotes per message`;
@@ -112,8 +118,27 @@ const narrowSubscribe = (change: () => void) => {
 const isNarrow = () => window.matchMedia(NARROW).matches;
 const notNarrow = () => false;
 
+// One set of controls, separate state for a queued edit. In particular a
+// late quote or reference check must still update the draft it checked.
+function useFields(initialRef: AppChatRef | null) {
+  return {
+    text: useState(''),
+    refs: useState<AppChatRef[]>(() => initialRef ? [initialRef] : []),
+    quotes: useState<QuoteDraft[]>([]),
+    removed: useState<{ quote: QuoteDraft; index: number } | null>(null),
+    line: useState<string | null>(null),
+    caret: useState(0),
+  };
+}
+
 export const Composer = forwardRef<ComposerHandle, {
   agent: AppChatAgent | null;
+  liveStop: LiveStop | null;
+  queue: ReactNode;
+  queueing: boolean;
+  canInterrupt: boolean;
+  edit: QueueEdit | null;
+  draftFileCount: number;
   /** The signed-in person, for the draft's key. */
   memberId: string | null;
   /** Added with the next message from the start (the conversation was opened from it: Ask AI). */
@@ -125,7 +150,7 @@ export const Composer = forwardRef<ComposerHandle, {
   /** Words to put in the box once, over any saved draft's words, for the person to change or send. */
   prefill?: ChatPrefill | null;
   onPrefillUsed?: () => void;
-  onSend: (message: ComposerSend) => void;
+  onSend: (message: ComposerSend, interrupt?: boolean) => boolean;
   /** The chips set now (the empty state's page-aware example). */
   onRefsChange?: (refs: AppChatRef[]) => void;
   autoFocus: boolean;
@@ -142,26 +167,57 @@ export const Composer = forwardRef<ComposerHandle, {
   onArrowUpEmpty?: () => void;
   /** Starts a new topic (/new, or New topic in the / menu); left out while the topic is still empty, so /new does nothing. */
   onNewTopic?: () => void;
-}>(function Composer({ agent, memberId, initialRef = null, pageRef = null, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, onAttach, files, onArrowUpEmpty, onNewTopic }, handle) {
+}>(function Composer({ agent, liveStop, queue, queueing, canInterrupt, edit, draftFileCount, memberId, initialRef = null, pageRef = null, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, onAttach, files, onArrowUpEmpty, onNewTopic }, handle) {
+  const [pendingStop, setPendingStop] = useState<string | null>(null);
+  const stopping = liveStop && (liveStop.stopping || pendingStop === liveStop.key);
+  const stopLabel = stopping ? 'Stopping' : `Stop ${agent?.name ?? 'the agent'}'s answer`;
+  const touch = useMedia('(hover: none) and (pointer: coarse)');
   const narrow = useSyncExternalStore(narrowSubscribe, isNarrow, notNarrow);
   const agentId = agent?.id ?? null;
   const key = memberId && agentId ? draftKey(memberId, agentId) : null;
-  const [text, setText] = useState('');
-  const [refs, setRefs] = useState<AppChatRef[]>(() => (initialRef ? [initialRef] : []));
-  const [quotes, setQuotes] = useState<QuoteDraft[]>([]);
+  const draft = useFields(initialRef);
+  const queued = useFields(null);
+  const { text: [text, setText], refs: [refs, setRefs], quotes: [quotes, setQuotes],
+    removed: [removed, setRemoved], line: [quoteLine, setQuoteLine], caret: [caret, setCaret] } = edit ? queued : draft;
+  const [draftText] = draft.text;
+  const [draftRefs, setDraftRefs] = draft.refs;
+  const [draftQuotes, setDraftQuotes] = draft.quotes;
   const [dropped, setDropped] = useState<AppChatRef[]>([]);
-  // Quotes of a restored draft whose words are gone from the conversation, with Undo.
   const [droppedQuotes, setDroppedQuotes] = useState<QuoteDraft[]>([]);
-  // A quote just removed, for its Undo line (5 seconds).
-  const [removed, setRemoved] = useState<{ quote: QuoteDraft; index: number } | null>(null);
-  // One line under the quotes: a sixth refused, or a quote waiting for its reply.
-  const [quoteLine, setQuoteLine] = useState<string | null>(null);
+  const editId = edit?.item.clientId ?? null;
+  const [loadedEdit, setLoadedEdit] = useState<string | null>(null);
+  if (editId !== loadedEdit) {
+    setLoadedEdit(editId);
+    if (edit) {
+      setText(edit.item.text);
+      setCaret(edit.item.text.length);
+      setRefs(edit.item.refs);
+      setQuotes(edit.item.quotes ?? []);
+      setRemoved(null);
+      setQuoteLine(null);
+    }
+  }
   const quoteFields = useRef<(HTMLTextAreaElement | null)[]>([]);
   const quoteCount = useRef(0);
   useLayoutEffect(() => { quoteCount.current = quotes.length; });
   const box = useRef<HTMLTextAreaElement>(null);
   const holder = useRef<HTMLDivElement>(null);
+  const selection = useRef<{ start: number; end: number; direction: 'forward' | 'backward' | 'none'; scroll: number } | null>(null);
+  useLayoutEffect(() => {
+    const field = box.current;
+    if (!field || !selection.current) return;
+    field.focus({ preventScroll: true });
+    if (editId) {
+      field.setSelectionRange(field.value.length, field.value.length);
+    } else {
+      const { start, end, direction, scroll } = selection.current;
+      field.setSelectionRange(start, end, direction);
+      field.scrollTop = scroll;
+      selection.current = null;
+    }
+  }, [editId]);
   const listId = useId();
+  const hintId = useId();
   const trimmed = text.trim();
 
   // ── The draft: restored once per agent, saved a moment after each change, gone on send.
@@ -172,8 +228,8 @@ export const Composer = forwardRef<ComposerHandle, {
   const [lostFiles, setLostFiles] = useState(0);
   // Files a refused message had that could not go back in the tray, by name, until files are attached or it is sent.
   const [lostNames, setLostNames] = useState<string[]>([]);
-  const [filesSeen, setFilesSeen] = useState(files?.count ?? 0);
-  const fileCount = files?.count ?? 0;
+  const [filesSeen, setFilesSeen] = useState(draftFileCount);
+  const fileCount = draftFileCount;
   if (key && restoredKey !== key) {
     setRestoredKey(key);
     const draft = readDraft(storage(), key);
@@ -198,14 +254,14 @@ export const Composer = forwardRef<ComposerHandle, {
     checkChatRefs(toCheck.map((ref) => ref.id), agentId).then((found) => {
       if (!live) return;
       const gone = toCheck.filter((ref) => !found.some((item) => sameRef(item, ref)));
-      setRefs((current) => current
+      setDraftRefs((current) => current
         .filter((ref) => !gone.some((g) => sameRef(g, ref)))
         .map((ref) => { const fresh = found.find((item) => sameRef(item, ref)); return fresh ? toRef(fresh) : ref; }));
       if (gone.length) setDropped(gone);
       setToCheck([]);
     }).catch(() => { /* kept as saved; sending says if one is gone */ });
     return () => { live = false; };
-  }, [toCheck, agentId]);
+  }, [toCheck, agentId, setDraftRefs]);
   useEffect(() => {
     // A restored quote whose words are no longer in the conversation: taken off quietly, with Undo.
     if (!quotesToCheck.length || !agentId) return;
@@ -215,21 +271,21 @@ export const Composer = forwardRef<ComposerHandle, {
       setQuotesToCheck([]);
       if (!gone.length) return;
       const goneKeys = new Set(gone.map(quoteDraftKey));
-      setQuotes((current) => current.filter((quote) => !goneKeys.has(quoteDraftKey(quote))));
+      setDraftQuotes((current) => current.filter((quote) => !goneKeys.has(quoteDraftKey(quote))));
       setDroppedQuotes(gone);
     }).catch(() => { if (live) setQuotesToCheck([]); });
     return () => { live = false; };
-  }, [quotesToCheck, agentId]);
+  }, [quotesToCheck, agentId, setDraftQuotes]);
   useEffect(() => {
     if (!key || restoredKey !== key) return;
-    const timer = window.setTimeout(() => writeDraft(storage(), key, { text, refs, quotes, files: fileCount || lostFiles }), DRAFT_SAVE_MS);
+    const timer = window.setTimeout(() => writeDraft(storage(), key, { text: draftText, refs: draftRefs, quotes: draftQuotes, files: fileCount || lostFiles }), DRAFT_SAVE_MS);
     return () => window.clearTimeout(timer);
-  }, [key, restoredKey, text, refs, quotes, fileCount, lostFiles]);
+  }, [key, restoredKey, draftText, draftRefs, draftQuotes, fileCount, lostFiles]);
   useEffect(() => {
     if (!removed) return;
     const timer = window.setTimeout(() => setRemoved(null), QUOTE_UNDO_MS);
     return () => window.clearTimeout(timer);
-  }, [removed]);
+  }, [removed, setRemoved]);
   if (lostFiles && fileCount > 0) setLostFiles(0);
   if (fileCount !== filesSeen) {
     setFilesSeen(fileCount);
@@ -245,16 +301,15 @@ export const Composer = forwardRef<ComposerHandle, {
     if (!agentId || !unchecked.length) return;
     unchecked.forEach((ref) => checked.current.add(`${agentId}:${ref.id}`));
     checkChatRefs(unchecked.map((ref) => ref.id), agentId).then((live) => {
-      setRefs((current) => current.map((ref) => { const fresh = live.find((item) => sameRef(item, ref)); return fresh ? toRef(fresh) : ref; }));
+      setDraftRefs((current) => current.map((ref) => { const fresh = live.find((item) => sameRef(item, ref)); return fresh ? toRef(fresh) : ref; }));
       setPageAccess((current) => ({ ...current, ...Object.fromEntries(live.map((item) => [item.id, item.agent_can_open !== false])) }));
     }).catch(() => { /* the chip shows as it is */ });
-  }, [agentId, initialRef, pageRef]);
+  }, [agentId, initialRef, pageRef, setDraftRefs]);
   const suggestion = pageRef && !refs.some((ref) => sameRef(ref, pageRef)) && refs.length < APP_CHAT_REFS_MAX
     ? { ...pageRef, agent_can_open: pageAccess[pageRef.id] ?? pageRef.agent_can_open }
     : null;
 
   // ── The @ picker and the / menu.
-  const [caret, setCaret] = useState(0);
   const [composing, setComposing] = useState(false);
   const { anchor, mention, slash, triggerStart, menu, active, setActive, setDismissedAt, query, found, options, actions, count, full, menuWidth } = useRefMenu({
     text, caret, composing, refs, agentId, box, holder, newTopic: !!onNewTopic,
@@ -272,7 +327,7 @@ export const Composer = forwardRef<ComposerHandle, {
   };
   const addRef = useCallback((ref: AppChatRef) => {
     setRefs((current) => (current.some((r) => sameRef(r, ref)) || current.length >= APP_CHAT_REFS_MAX ? current : [...current, ref]));
-  }, []);
+  }, [setRefs]);
   const pickRef = (item: AppChatRefItem) => {
     if (!mention) return;
     addRef(toRef(item));
@@ -315,10 +370,10 @@ export const Composer = forwardRef<ComposerHandle, {
     });
   };
 
-  const send = () => {
+  const send = (interrupt = false) => {
     if (!agent || files?.blocked) return;
     // /new sent alone starts a new topic (with nothing said since the last one, nothing happens); it is never a message.
-    if (isNewTopicCommand(trimmed) && !quotes.length && !(files?.count ?? 0)) {
+    if (!edit && isNewTopicCommand(trimmed) && !quotes.length && !(files?.count ?? 0)) {
       onNewTopic?.();
       setText('');
       setCaret(0);
@@ -334,7 +389,8 @@ export const Composer = forwardRef<ComposerHandle, {
       }
       return;
     }
-    onSend({ text: trimmed, refs, quoteOf: null, quotes: quotes.map((quote) => ({ ...quote, note: quote.note.trim() })) });
+    if (!onSend({ text: trimmed, refs, quoteOf: null, quotes: quotes.map((quote) => ({ ...quote, note: quote.note.trim() })) }, interrupt)) return;
+    if (edit) return;
     setText('');
     setCaret(0);
     setQuotes([]);
@@ -352,7 +408,7 @@ export const Composer = forwardRef<ComposerHandle, {
   /** An example prompt: these words alone, with the chips set; the draft stays. */
   const sendNow = (words: string) => {
     const clean = words.trim();
-    if (!clean || clean.length > APP_CHAT_TEXT_MAX || !agent || files?.blocked) return;
+    if (edit || !clean || clean.length > APP_CHAT_TEXT_MAX || !agent || files?.blocked) return;
     onSend({ text: clean, refs, quoteOf: null, quotes: [] });
     box.current?.focus();
   };
@@ -375,6 +431,12 @@ export const Composer = forwardRef<ComposerHandle, {
 
   useImperativeHandle(handle, () => ({
     addQuote,
+    editingQueue: !!edit,
+    holdDraft() {
+      const field = box.current;
+      if (field) selection.current = { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection, scroll: field.scrollTop };
+      if (key) writeDraft(storage(), key, { text, refs, quotes, files: fileCount || lostFiles });
+    },
     restore: (draft) => {
       setText((current) => (current.trim() ? `${current.trimEnd()}\n${draft.text}` : draft.text));
       setRefs((current) => [...current, ...draft.refs.filter((ref) => !current.some((r) => sameRef(r, ref)))].slice(0, APP_CHAT_REFS_MAX));
@@ -399,7 +461,7 @@ export const Composer = forwardRef<ComposerHandle, {
   // Words put in from outside: once the draft is restored (so it does not overwrite them), caret at the end.
   const usedPrefill = useRef<number | null>(null);
   useEffect(() => {
-    if (!prefill || usedPrefill.current === prefill.n || !key || restoredKey !== key) return;
+    if (edit || !prefill || usedPrefill.current === prefill.n || !key || restoredKey !== key) return;
     usedPrefill.current = prefill.n;
     // Never replace what the person already wrote: an unsent draft keeps its words and the prompt goes after it.
     const kept = text.trimEnd();
@@ -415,7 +477,7 @@ export const Composer = forwardRef<ComposerHandle, {
     onPrefillUsed?.();
   // text is read once, when this prefill is used, not tracked.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefill, key, restoredKey, onPrefillUsed]);
+  }, [prefill, key, restoredKey, onPrefillUsed, edit]);
   // The "New messages" button sits just above the composer, whatever its height.
   useLayoutEffect(() => {
     const el = holder.current;
@@ -428,12 +490,13 @@ export const Composer = forwardRef<ComposerHandle, {
 
   const removeRef = (ref: AppChatRef) => {
     setRefs((current) => current.filter((r) => !sameRef(r, ref)));
-    if (initialRef && sameRef(ref, initialRef)) onClearContext?.();
+    if (!edit && initialRef && sameRef(ref, initialRef)) onClearContext?.();
   };
 
+  const picking = !!menu && count > 0 && !(menu === 'mention' && full);
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || composing) return;
-    if (menu && count > 0 && !(menu === 'mention' && full)) {
+    if (picking) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         setActive((index) => (index + (event.key === 'ArrowDown' ? 1 : count - 1)) % count);
@@ -467,8 +530,13 @@ export const Composer = forwardRef<ComposerHandle, {
   /** Keys every field shares: Enter, Tab and the arrows between fields. */
   const fieldKeys = (index: number, event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const el = event.currentTarget;
-    const enter = enterAction({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing }, touchScreen());
-    if (enter === 'send') { event.preventDefault(); send(); return; }
+    const interrupt = (event.metaKey || event.ctrlKey) && !event.altKey;
+    const enter = enterAction({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing }, touch && !interrupt);
+    if (enter === 'send') {
+      event.preventDefault();
+      if (!event.repeat) send(interrupt);
+      return;
+    }
     if (enter) return;
     if (!quotes.length) return;
     if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -504,13 +572,15 @@ export const Composer = forwardRef<ComposerHandle, {
     const insert = `${needsSpace ? ' ' : ''}@`;
     place(text.slice(0, at) + insert + text.slice(at), at + insert.length);
   };
+  const shortcuts = <ComposerShortcuts holder={holder} hintId={hintId} touch={touch} picking={picking} editing={!!edit} queueing={queueing} canInterrupt={canInterrupt} />;
+  const queueHint = canInterrupt ? `Enter to queue · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter to send now` : 'Enter to queue';
+  const canSend = !(check.problem === 'empty' || tooLong || !agent || !!files?.blocked);
   const more: RowAction[] = [
     ...(onAttach ? [{ label: 'Attach a file', icon: <Paperclip size={14} aria-hidden="true" className="text-zinc-400" />, onClick: onAttach }] : []),
     ...(full ? [] : [{ label: 'Mention', icon: <AtSign size={14} aria-hidden="true" className="text-zinc-400" />, onClick: insertMention }]),
     // A quick action starts the message: / goes first and its menu opens (what is written stays after the action's words).
     ...(text.startsWith('/') ? [] : [{ label: 'Quick action', icon: <Slash size={14} aria-hidden="true" className="text-zinc-400" />, onClick: () => place(`/${text}`, 1) }]),
   ];
-  const canSend = !(check.problem === 'empty' || tooLong || !agent || !!files?.blocked);
   const takeFiles = (list: FileList | null | undefined) => {
     const files = list ? [...list] : [];
     if (!onFiles || !files.length) return false;
@@ -521,56 +591,67 @@ export const Composer = forwardRef<ComposerHandle, {
   return (
     <div
       ref={holder}
-      className="relative flex-shrink-0 border-t border-white/[0.06] px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-5"
+      onKeyDown={event => {
+        if (edit && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          edit.cancel();
+        }
+      }}
+      className="chat-composer relative flex-shrink-0 px-4 pt-3 sm:px-5"
       onDragOver={onFiles ? (event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); } : undefined}
       onDrop={onFiles ? (event) => { if (takeFiles(event.dataTransfer.files)) event.preventDefault(); } : undefined}
     >
-      <span ref={anchor} aria-hidden="true" className="pointer-events-none absolute w-px" />
-      {removed && (
-        <UndoLine
-          className="mb-2 text-xs"
-          onUndo={() => {
-            const at = Math.min(removed.index, quotes.length);
-            if (quotes.length < APP_CHAT_QUOTES_MAX) {
-              setQuotes((current) => [...current.slice(0, at), removed.quote, ...current.slice(at)]);
-              focusField(at, 'end');
-            }
-            setRemoved(null);
-          }}
-        >
-          Quote removed.
-        </UndoLine>
-      )}
-      {droppedQuotes.length > 0 && (
-        <UndoLine className="mb-2 text-xs" onUndo={() => { setQuotes((current) => droppedQuotes.reduce((list, quote) => addQuoteDraft(list, quote).list, current)); setDroppedQuotes([]); }}>
-          {droppedQuotes.length === 1 ? 'Took off a quote: its words are no longer in this conversation.' : `Took off ${droppedQuotes.length} quotes whose words are no longer in this conversation.`}
-        </UndoLine>
-      )}
-      {dropped.length > 0 && (
-        <UndoLine className="mb-2 text-xs" onUndo={() => { dropped.forEach(addRef); setDropped([]); }}>
-          {dropped.length === 1 ? `Took off "${dropped[0].name}": you can't open it any more.` : `Took off ${dropped.length} things you can't open any more.`}
-        </UndoLine>
-      )}
-      {lostNames.length > 0 && (
-        <p className="mb-2 text-xs text-zinc-400" role="status">
-          {lostNames.length === 1 ? `${lostNames[0]} was` : `${lostNames.slice(0, -1).join(', ')} and ${lostNames[lostNames.length - 1]} were`} not kept with your message. Attach {lostNames.length === 1 ? 'it' : 'them'} again to send.
-        </p>
-      )}
-      {lostFiles > 0 && (
-        <p className="mb-2 text-xs text-zinc-400" role="status">
-          {lostFiles === 1 ? 'The file you attached was' : `The ${lostFiles} files you attached were`} not kept with your draft. Attach {lostFiles === 1 ? 'it' : 'them'} again to send.
-        </p>
-      )}
-      {tray}
-      {quiet && agent && <p className="mb-2 px-1 text-xs text-zinc-400">{awayLine(agent)}</p>}
-      <QuoteDrafts
-        quotes={quotes}
-        onNote={(index, note) => setQuotes((current) => current.map((quote, i) => (i === index ? { ...quote, note } : quote)))}
-        onRemove={(index) => removeQuote(index, 'above')}
-        onKeyDown={onQuoteKeyDown}
-        fieldRef={(index, el) => { quoteFields.current[index] = el; }}
-      />
-      {quoteLine && <p className="mb-2 text-xs text-zinc-400" role="status">{quoteLine}</p>}
+      {/* The old caret position can sit below the input after the queue shrinks. */}
+      {menu && <span ref={anchor} aria-hidden="true" className="pointer-events-none absolute w-px" />}
+      <div className="min-h-0 overflow-y-auto overscroll-contain">
+        {queue && <div hidden={!!edit} className="mb-2">{queue}</div>}
+        {removed && (
+          <UndoLine
+            className="mb-2 text-xs"
+            onUndo={() => {
+              const at = Math.min(removed.index, quotes.length);
+              if (quotes.length < APP_CHAT_QUOTES_MAX) {
+                setQuotes((current) => [...current.slice(0, at), removed.quote, ...current.slice(at)]);
+                focusField(at, 'end');
+              }
+              setRemoved(null);
+            }}
+          >
+            Quote removed.
+          </UndoLine>
+        )}
+        {!edit && droppedQuotes.length > 0 && (
+          <UndoLine className="mb-2 text-xs" onUndo={() => { setQuotes((current) => droppedQuotes.reduce((list, quote) => addQuoteDraft(list, quote).list, current)); setDroppedQuotes([]); }}>
+            {droppedQuotes.length === 1 ? 'Took off a quote: its words are no longer in this conversation.' : `Took off ${droppedQuotes.length} quotes whose words are no longer in this conversation.`}
+          </UndoLine>
+        )}
+        {!edit && dropped.length > 0 && (
+          <UndoLine className="mb-2 text-xs" onUndo={() => { dropped.forEach(addRef); setDropped([]); }}>
+            {dropped.length === 1 ? `Took off "${dropped[0].name}": you can't open it any more.` : `Took off ${dropped.length} things you can't open any more.`}
+          </UndoLine>
+        )}
+        {!edit && lostNames.length > 0 && (
+          <p className="mb-2 text-xs text-zinc-400" role="status">
+            {lostNames.length === 1 ? `${lostNames[0]} was` : `${lostNames.slice(0, -1).join(', ')} and ${lostNames[lostNames.length - 1]} were`} not kept with your message. Attach {lostNames.length === 1 ? 'it' : 'them'} again to send.
+          </p>
+        )}
+        {!edit && lostFiles > 0 && (
+          <p className="mb-2 text-xs text-zinc-400" role="status">
+            {lostFiles === 1 ? 'The file you attached was' : `The ${lostFiles} files you attached were`} not kept with your draft. Attach {lostFiles === 1 ? 'it' : 'them'} again to send.
+          </p>
+        )}
+        {tray}
+        {quiet && agent && <p className="mb-2 px-1 text-xs text-zinc-400">{awayLine(agent)}</p>}
+        <QuoteDrafts
+          quotes={quotes}
+          onNote={(index, note) => setQuotes((current) => current.map((quote, i) => (i === index ? { ...quote, note } : quote)))}
+          onRemove={(index) => removeQuote(index, 'above')}
+          onKeyDown={onQuoteKeyDown}
+          fieldRef={(index, el) => { quoteFields.current[index] = el; }}
+        />
+        {quoteLine && <p className="mb-2 text-xs text-zinc-400" role="status">{quoteLine}</p>}
+      </div>
       <form
         className={`flex cursor-text flex-col ${fieldChrome(tooLong ? "too long" : undefined)} rounded-2xl!`}
         onSubmit={(event) => { event.preventDefault(); send(); }}
@@ -578,16 +659,23 @@ export const Composer = forwardRef<ComposerHandle, {
         // message, at the end; clicks on its controls and fields keep doing their own thing.
         onClick={(event) => {
           const field = box.current;
-          if (!field || (event.target as HTMLElement).closest('button, a, input, textarea, select, [role="button"], [role="menuitem"], [contenteditable="true"]')) return;
+          if (!field || (event.target as HTMLElement).closest('button, a, input, textarea, select, [role="button"], [role="menuitem"], [role="tooltip"], [contenteditable="true"]')) return;
           if (window.getSelection()?.toString()) return;
           field.focus();
           field.setSelectionRange(field.value.length, field.value.length);
         }}
       >
+        {edit && (
+          <div className="flex items-center justify-between gap-2 pl-3.5 pr-2 pt-1 text-xs text-zinc-400">
+            <span role="status">Editing queued message {edit.index + 1} of {edit.count}</span>
+            <Button type="button" variant="ghost" size="sm" onClick={edit.cancel}>Cancel</Button>
+          </div>
+        )}
         {attach}
         <Textarea
+          aria-describedby={hintId}
           ref={box}
-          aria-label={agent ? `Message ${agent.name}` : 'Message'}
+          aria-label={edit ? 'Edit queued message' : agent ? `Message ${agent.name}` : 'Message'}
           placeholder={narrow ? SHORT_PLACEHOLDER : PLACEHOLDER}
           role="combobox"
           aria-expanded={!!menu}
@@ -610,24 +698,48 @@ export const Composer = forwardRef<ComposerHandle, {
         />
         <div className="flex min-w-0 items-end gap-1.5 px-2 pb-2">
           <RowActionsMenu actions={more} label="Add to your message" icon={<Plus size={16} aria-hidden="true" />} triggerClassName="flex-shrink-0" />
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-0.5" aria-label="What your message is about">
+          {touch && shortcuts}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-0.5" data-chat-context="" aria-label="What your message is about">
             {refs.map((ref) => <RefChip key={`${ref.kind}:${ref.id}`} item={ref} agentName={agent?.name ?? null} onRemove={() => removeRef(ref)} />)}
             {suggestion && <SuggestedChip item={suggestion} onAdd={() => addRef(suggestion)} />}
           </div>
-          <Button
-            type="submit"
-            variant="primary"
-            aria-label="Send"
-            disabled={!canSend}
-            className="h-8 w-8 flex-shrink-0 rounded-full! px-0! transition-[opacity,background-color,box-shadow] duration-200 ease-out"
-            // Pressing Send never takes focus from the field, so a phone keeps its keyboard up between messages.
-            onPointerDown={(event) => event.preventDefault()}
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            <ArrowUp size={16} aria-hidden="true" />
-          </Button>
+          {edit && (
+            <Button type="submit" size="sm" disabled={!canSend} onPointerDown={event => event.preventDefault()}>Save</Button>
+          )}
+          {!edit && liveStop && canSend && (
+            <Tooltip content={queueHint} className="shrink-0">
+              <Button type="submit" variant="secondary" size="sm" className="shrink-0 rounded-full!" onPointerDown={event => event.preventDefault()}>
+                Queue
+              </Button>
+            </Tooltip>
+          )}
+          {(!edit || liveStop) && (
+            <Tooltip content={stopLabel} disabled={!liveStop || !!stopping} className="shrink-0">
+              <Button
+                key={liveStop?.key ?? 'send'}
+                type={liveStop ? 'button' : 'submit'}
+                variant="primary"
+                aria-label={liveStop ? stopLabel : queueing ? 'Queue' : 'Send'}
+                disabled={liveStop ? !!stopping : !canSend}
+                onClick={liveStop ? async () => {
+                  setPendingStop(liveStop.key);
+                  try { await liveStop.stop(); }
+                  finally { setPendingStop(key => key === liveStop.key ? null : key); }
+                } : undefined}
+                className="h-8 w-8 flex-shrink-0 rounded-full! px-0! transition-[opacity,background-color,box-shadow] duration-200 ease-out"
+                // Pressing Send never takes focus from the field, so a phone keeps its keyboard up between messages.
+                onPointerDown={(event) => event.preventDefault()}
+                onMouseDown={(event) => event.preventDefault()}
+              >
+                {stopping ? <Loader2 size={16} className="motion-safe:animate-spin" aria-hidden="true" />
+                  : liveStop ? <Square size={14} className="fill-current" aria-hidden="true" />
+                    : <ArrowUp size={16} aria-hidden="true" />}
+              </Button>
+            </Tooltip>
+          )}
         </div>
       </form>
+      {!touch && shortcuts}
       <CompositionWatcher target={box} onChange={setComposing} onSelect={syncCaret} />
       <Popover
         anchorRef={anchor}
