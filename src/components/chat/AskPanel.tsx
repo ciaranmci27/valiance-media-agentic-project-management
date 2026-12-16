@@ -433,13 +433,10 @@ function AskDock({ width, onResize, onClose, animate: animateIn, children }: {
   // Where a press on the handle started: it becomes a drag only once it moves, so a click or double-click never resizes.
   const pressX = useRef<number | null>(null);
 
-  // The page makes room for the panel (and again after a resize), easing over in step with the slide
-  // (data-ask-docked turns the ease on); on close both go at once, so the page takes its width straight back.
   useLayoutEffect(() => {
     const html = document.documentElement;
     html.style.setProperty('--ask-dock', `${width}px`);
-    html.setAttribute('data-ask-docked', '');
-    return () => { html.style.removeProperty('--ask-dock'); html.removeAttribute('data-ask-docked'); };
+    return () => { html.style.removeProperty('--ask-dock'); };
   }, [width]);
 
   // Escape closes it only while focus is inside; anything inside that handled Escape first (a menu, search) wins.
@@ -512,6 +509,7 @@ function AskDock({ width, onResize, onClose, animate: animateIn, children }: {
       className={`fixed inset-y-0 right-0 z-(--z-dock) flex ${animate ? 'panel-in' : ''}`}
       style={{ width: shown }}
     >
+      <PageScrollbar />
       <div
         role="separator"
         aria-orientation="vertical"
@@ -522,14 +520,81 @@ function AskDock({ width, onResize, onClose, animate: animateIn, children }: {
         aria-valuetext={`${shown} pixels wide`}
         tabIndex={0}
         {...handle}
-        className="group absolute inset-y-0 -left-1 z-[1] w-2 cursor-col-resize touch-none outline-none"
+        className="group absolute inset-y-0 left-0 z-[1] w-2 cursor-col-resize touch-none outline-none"
       >
         <span
           aria-hidden="true"
-          className={`absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 transition-colors group-hover:bg-brand-500/50 group-focus-visible:bg-brand-500 ${dragWidth !== null ? 'bg-brand-500' : ''}`}
+          className={`pointer-events-none absolute inset-y-0 left-0 w-0.5 transition-colors group-hover:bg-brand-500/50 group-focus-visible:bg-brand-500 ${dragWidth !== null ? 'bg-brand-500' : ''}`}
         />
       </div>
       {children}
+    </div>
+  );
+}
+
+/**
+ * The browser always scrolls the page. The dock moves just its scrollbar:
+ * a native track beside the handle, with the same range as the viewport.
+ * No wheel or keyboard handling, second page layout or history management.
+ */
+function PageScrollbar() {
+  const track = useRef<HTMLDivElement>(null);
+  const spacer = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const bar = track.current!;
+    const fill = spacer.current!;
+    const html = document.documentElement;
+    // Use the track's native width. Keep a pixel of content beside the
+    // scrollbar or Chromium discards the spacer's entire scroll range.
+    html.style.setProperty('--page-gutter', `${bar.offsetWidth}px`);
+    html.setAttribute('data-ask-docked', '');
+
+    // Scroll events arrive later. Ignore our own writes in both directions
+    // so a previous frame can't undo the next movement of a fast drag.
+    let lastPage = 0;
+    let lastBar = 0;
+    const align = () => {
+      lastPage = window.scrollY;
+      bar.scrollTop = lastPage;
+      lastBar = bar.scrollTop;
+    };
+    const fromPage = () => {
+      if (window.scrollY !== lastPage) align();
+    };
+    const fromBar = () => {
+      if (bar.hidden || bar.scrollTop === lastBar) return;
+      lastBar = bar.scrollTop;
+      window.scrollTo({ top: lastBar, behavior: 'instant' });
+      lastPage = window.scrollY;
+    };
+    const measure = () => {
+      bar.hidden = document.body.style.overflow === 'hidden' || html.scrollHeight <= html.clientHeight;
+      fill.style.height = `${html.scrollHeight}px`;
+      align();
+    };
+    const size = new ResizeObserver(measure);
+    size.observe(document.body);
+    const lock = new MutationObserver(measure);
+    lock.observe(document.body, { attributes: true, attributeFilter: ['style'] });
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', fromPage, { passive: true });
+    bar.addEventListener('scroll', fromBar, { passive: true });
+    return () => {
+      size.disconnect();
+      lock.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', fromPage);
+      bar.removeEventListener('scroll', fromBar);
+      html.removeAttribute('data-ask-docked');
+      html.style.removeProperty('--page-gutter');
+    };
+  }, []);
+
+  return (
+    <div ref={track} data-page-scrollbar="" aria-hidden="true" tabIndex={-1}
+      className="absolute inset-y-0 right-full w-fit min-w-[5px] overflow-x-hidden overflow-y-scroll overscroll-contain">
+      <div ref={spacer} className="w-px" />
     </div>
   );
 }

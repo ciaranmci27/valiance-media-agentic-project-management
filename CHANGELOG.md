@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.135 (2026-12-15)
+
+### Changed
+
+- In a long chat, the message box stays in place as you scroll. With chat docked, the page scrollbar sits just to the left of chat. Opening and closing chat keeps your place on the page.
+
 ## 2.0.134 (2026-12-15)
 
 ### Added

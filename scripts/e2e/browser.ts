@@ -67,7 +67,11 @@ export interface BrowserSession {
 /** Starts the found browser headless, one context and page, desktop size. playwright-core is loaded only here. */
 export async function launch(path: string, baseUrl: string): Promise<BrowserSession> {
   const { chromium } = await import('playwright-core');
-  const browser = await chromium.launch({ executablePath: path, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const browser = await chromium.launch({
+    executablePath: path, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    // The dock check needs the same scrollbar gutter as a desktop browser.
+    ignoreDefaultArgs: ['--hide-scrollbars'],
+  });
   const context = await browser.newContext({ baseURL: baseUrl, viewport: { width: 1440, height: 1000 } });
   context.setDefaultTimeout(30_000);
   const page = await context.newPage();

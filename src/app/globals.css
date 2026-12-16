@@ -1403,7 +1403,17 @@ a.bg-brand-500 {
 .app-main {
   padding-right: var(--ask-dock, 0px);
 }
+/* Keep the viewport as the page scroller for history, anchors and scroll
+   locks. While docked, show its vertical scrollbar at the divider instead. */
+html[data-ask-docked] {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+html[data-ask-docked]::-webkit-scrollbar {
+  width: 0;
+}
 html[data-ask-docked] .app-main {
+  padding-right: calc(var(--ask-dock) + var(--page-gutter));
   transition: padding-right var(--panel-motion);
 }
 @media (prefers-reduced-motion: reduce) {

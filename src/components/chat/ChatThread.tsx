@@ -564,7 +564,8 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
           role="log"
           aria-live="off"
           aria-label={agent ? `Conversation with ${agent.name}` : 'Conversation'}
-          className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2 pt-3 sm:px-5 ${hideHistory ? 'hidden' : ''}`}
+          // Keep absolute message labels (sr-only) inside the scrolling log.
+          className={`relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2 pt-3 sm:px-5 ${hideHistory ? 'hidden' : ''}`}
         >
           {loading && outbox.length === 0 && <ThreadSkeleton />}
           {failed && !thread && (

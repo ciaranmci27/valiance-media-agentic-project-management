@@ -1,3 +1,4 @@
+import { chatScroll } from './chat-scroll';
 import type { Page } from 'playwright-core';
 import type { Scenario } from './run';
 import { check, dataOf, equal, hire, makeProject, OWNER_SETUP_SCOPES, personalKey, retireAgent, step, tag, waitFor, type Ctx } from './harness';
@@ -29,6 +30,7 @@ export async function runBrowserFlows(ctx: Ctx, found: BrowserFound = findBrowse
     await editAccess(ctx, page);
     await trashAndUndo(ctx, page);
     await panelKeepsFocus(ctx, page);
+    await chatScroll(page);
   } finally {
     await session.close();
   }
