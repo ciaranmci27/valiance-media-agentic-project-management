@@ -19,6 +19,7 @@
  *   npm run -s test:in-app-chat
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import type { PGlite } from '@electric-sql/pglite';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase } from './full-schema-db';
@@ -116,6 +117,14 @@ async function main() {
   });
   const s = await seed(db);
 
+  // Match Next's after() lifecycle. Drain nested callbacks before asserting
+  // both delivery and non-delivery, even when the database is busy.
+  const nextServer = createRequire(__filename)('next/server') as { after: (work: () => unknown) => void };
+  const originalAfter = nextServer.after;
+  const pending: (() => unknown)[] = [];
+  nextServer.after = (work) => { pending.push(work); };
+  const settle = async () => { while (pending.length) await pending.shift()!(); };
+
   const calls: { url: string; body: Loose }[] = [];
   chatHttp.fetch = async (input, init) => {
     const url = String(input);
@@ -148,7 +157,7 @@ async function main() {
         method, headers: { 'x-api-key': apiKey, 'content-type': 'application/json', ...(options.headers ?? {}) },
         ...(method === 'GET' ? {} : { body: JSON.stringify(options.body ?? {}) }),
       }), { params: Promise.resolve({ id: options.id ?? '' }) } as never);
-      await sleep(120);
+      await settle();
       return { status: response.status, body: await response.json() };
     };
     const reason = (answer: Answer) => answer.body?.error?.details?.reason;
@@ -388,7 +397,6 @@ async function main() {
     await s.q("UPDATE pm.app_chat_settings SET seen_at = now() - interval '5 minutes' WHERE member_id = $1", [s.ana]);
     let before = calls.length;
     const novaReply = await call(replyRoute.POST, 'POST', `/api/v1/chat/messages/${ask.body?.data?.message?.id}/reply`, s.keys.nova, { id: ask.body?.data?.message?.id, body: { text: 'Two tasks are due today.' } });
-    await sleep(300);
     const forwarded = calls.slice(before).filter((c) => c.url.includes('/sendMessage'));
     check('away: not on screen for a minute, the answer also goes to her Telegram, never what she typed', novaReply.status === 201 && forwarded.length === 1
       && String(forwarded[0].body.text).includes('Two tasks are due today.') && !String(forwarded[0].body.text).includes('Anything due today?') && forwarded[0].body.chat_id === '5001', { novaReply: novaReply.body, forwarded });
@@ -396,7 +404,6 @@ async function main() {
     await call(readRoute.POST, 'POST', `/api/v1/chat/app/conversations/${s.nova}/read`, s.keys.ana, { id: s.nova, body: { seen_only: true } });
     before = calls.length;
     await call(replyRoute.POST, 'POST', `/api/v1/chat/messages/${ask2.body?.data?.message?.id}/reply`, s.keys.nova, { id: ask2.body?.data?.message?.id, body: { text: 'One task tomorrow.' } });
-    await sleep(300);
     check('away: with the conversation on screen, the answer stays in the app', calls.slice(before).filter((c) => c.url.includes('/sendMessage')).length === 0, calls.slice(before));
     const budgets = (await s.q("SELECT subject FROM pm.chat_rate_limits WHERE subject LIKE '%' || $1", [s.ana])).map((row: Loose) => row.subject);
     check('away: forwarded answers have their own hourly budget, never the one question and approval notices use', budgets.includes(`out:away:member:${s.ana}`)
@@ -828,7 +835,6 @@ async function main() {
     // Ana's own assistant loses its key: her admin fixes it, and is told (the notification), so the words are true.
     await s.q('UPDATE pm.api_keys SET revoked_at = now() WHERE team_member_id = $1', [s.nova]);
     const novaDown = await thread(s.keys.ana, s.nova);
-    await sleep(200);
     const told = await s.q("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_type = 'member' AND entity_id = $1", [s.nova]);
     check('unavailable (own assistant, someone else administers it): key lapsed, fixer admin, and the admin is told',
       JSON.stringify(novaDown.body?.data?.agent?.unavailable) === JSON.stringify({ reason: 'key_lapsed', fixer: 'admin', fix_href: null }) && told[0].n >= 1, { agent: novaDown.body?.data?.agent, told });
@@ -911,6 +917,7 @@ async function main() {
     check('thread: a slow agent status does not delay resolving an authorized task link',
       overlapped && linked.body?.data?.ref_items?.[s.task]?.kind === 'task', { overlapped, refs: linked.body?.data?.ref_items });
   } finally {
+    nextServer.after = originalAfter;
     await server.close();
     await db.close();
   }

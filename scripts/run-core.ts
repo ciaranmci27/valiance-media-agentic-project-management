@@ -10,7 +10,8 @@
  * first, by the expected durations in scripts/core-durations.json.
  *
  * Workers: as many as the machine has cores, at most one per 1.5 GB of
- * memory (each suite holds an in-memory database), at least 1. A private
+ * memory (each suite holds an in-memory database), at least 1. In a
+ * container, leave 20% of its limit free for the runner and other work. A private
  * repo's GitHub runner (2 cores, 7 GB) runs 2. PM_TEST_JOBS=<n> sets the
  * number (PM_TEST_JOBS=1 runs them one at a time).
  * Suites in SERIAL run alone, after the others.
@@ -28,9 +29,9 @@
  *   npm run test:core -- --write-durations
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const ROOT = join(__dirname, '..');
 const LIST_SCRIPT = 'test:core:suites';
@@ -60,10 +61,11 @@ export function suitesOf(script: string): string[] {
 }
 
 /** How many suites run at once: PM_TEST_JOBS, else cores capped by memory (1.5 GB each), at least 1. */
-export function workerCount(env: Record<string, string | undefined> = process.env, cores = os.availableParallelism(), memory = os.totalmem()): number {
+export function workerCount(env: Record<string, string | undefined> = process.env, cores = os.availableParallelism(), memory = os.totalmem(), limit = process.constrainedMemory()): number {
   const asked = Number(env.PM_TEST_JOBS);
   if (Number.isInteger(asked) && asked > 0) return asked;
-  return Math.max(1, Math.min(cores, Math.floor(memory / (1.5 * GB))));
+  const budget = limit > 0 && limit < memory ? limit * 0.8 : memory;
+  return Math.max(1, Math.min(cores, Math.floor(budget / (1.5 * GB))));
 }
 
 export interface Shard {
@@ -141,6 +143,9 @@ interface Outcome {
   output: string;
 }
 
+// Only the CLI owns signal handlers. An imported runner stays in its caller's group.
+const ownGroups = require.main === module && process.platform !== 'win32';
+let interrupted = false;
 const children = new Set<ChildProcess>();
 
 function runSuite(root: string, name: string): Promise<Outcome> {
@@ -148,7 +153,7 @@ function runSuite(root: string, name: string): Promise<Outcome> {
   return new Promise((resolve) => {
     // On Windows npm is npm.cmd, which only a shell finds. Suite names are
     // limited to [\w:.-] by suitesOf, so the shell sees nothing to expand.
-    const child = spawn('npm', ['run', '-s', name], { cwd: root, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
+    const child = spawn('npm', ['run', '-s', name], { cwd: root, detached: ownGroups, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
     children.add(child);
     const chunks: Buffer[] = [];
     child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -219,9 +224,13 @@ export async function runCore(options: RunOptions): Promise<number> {
 
   const queue = [...parallel];
   await Promise.all(Array.from({ length: workers }, async () => {
-    for (let name = queue.shift(); name; name = queue.shift()) record(await runSuite(options.root, name));
+    for (let name = queue.shift(); name && !interrupted; name = queue.shift()) record(await runSuite(options.root, name));
   }));
-  for (const name of serial) record(await runSuite(options.root, name));
+  for (const name of serial) {
+    if (interrupted) break;
+    record(await runSuite(options.root, name));
+  }
+  if (interrupted) return 130;
 
   const failed = outcomes.filter((outcome) => !outcome.ok).map((outcome) => outcome.name);
   const slowest = [...outcomes].sort((a, b) => b.ms - a.ms).slice(0, SLOWEST_SHOWN).map((outcome) => `${outcome.name} ${seconds(outcome.ms)}`);
@@ -258,10 +267,36 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
 }
 
 if (require.main === module) {
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  const runDir = mkdtempSync(resolve(os.tmpdir(), 'pm-core-'));
+  process.once('exit', () => rmSync(runDir, { recursive: true, force: true, maxRetries: 3 }));
+  Object.assign(process.env, { PM_TEST_RUN_DIR: runDir, TMPDIR: runDir, TEMP: runDir, TMP: runDir });
+
+  function stopSuites(signal: NodeJS.Signals) {
+    for (const child of children) {
+      if (!ownGroups) child.kill(signal);
+      else if (child.pid) {
+        // npm starts a shell and the suite. Signal only this suite's group.
+        try {
+          process.kill(-child.pid, signal);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        }
+      }
+    }
+  }
+  // A closing terminal sends SIGHUP to the runner, outside the detached groups.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.on(signal, () => {
-      for (const child of children) child.kill(signal);
-      process.exit(130);
+      if (interrupted) return;
+      interrupted = true;
+      // A closed terminal or pipe can reject the first suite's output before the others stop.
+      process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EIO' && error.code !== 'EPIPE') throw error;
+      });
+      stopSuites(signal);
+      if (!ownGroups) process.exit(130);
+      // Drain output and let suites close. A stuck process must not block cleanup.
+      setTimeout(() => stopSuites('SIGKILL'), 3000).unref();
     });
   }
   Promise.resolve().then(() => runCore({ root: ROOT, ...parseArgs(process.argv.slice(2)) })).then((code) => {

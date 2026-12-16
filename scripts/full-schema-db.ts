@@ -9,10 +9,12 @@
  * then apply the migration on top and compare.
  */
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
-import { emptyDatabase, fromSnapshot, snapshotOf, type Snapshot } from './lib/pglite';
+import { EMPTY_DATA_DIR_FILE, emptyDatabase, fromSnapshot, snapshotOf, type Snapshot } from './lib/pglite';
 
 export const SCHEMA_PATH = join(__dirname, '..', 'supabase', 'schema.sql');
 
@@ -153,6 +155,41 @@ export async function applySchema(db: PGlite, sql: string, options: { strict?: b
   return { skipped };
 }
 
+// Only test:core provides this private directory. Suites in a run share the
+// pristine install, never a writable database. The runner removes it on exit.
+function templateFile(sql: string) {
+  const dir = process.env.PM_TEST_RUN_DIR;
+  if (!dir || process.env.PM_TEST_PGLITE_CACHE) return;
+  const key = createHash('sha256').update(sql).update(EMPTY_DATA_DIR_FILE)
+    .update(readFileSync(__filename)).update(readFileSync(require.resolve('./lib/pglite'))).digest('hex');
+  return join(dir, `schema-${key}.gz`);
+}
+
+function readTemplate(file: string): Snapshot | null {
+  try {
+    const bytes = gunzipSync(readFileSync(file), { maxOutputLength: 128 * 1024 * 1024 });
+    const end = bytes.indexOf(10);
+    const settings = JSON.parse(bytes.toString('utf8', 0, end));
+    return { settings, dataDir: new Blob([bytes.subarray(end + 1)]) };
+  } catch {
+    // Missing, incomplete or damaged: install from SQL as usual.
+    return null;
+  }
+}
+
+async function saveTemplate(file: string, snapshot: Snapshot) {
+  if (existsSync(file)) return;
+  try {
+    const header = Buffer.from(JSON.stringify(snapshot.settings) + NEWLINE);
+    const data = Buffer.from(await snapshot.dataDir.arrayBuffer());
+    const bytes = gzipSync(Buffer.concat([header, data]), { level: 1 });
+    // First writer wins. A concurrent reader only accepts a complete gzip.
+    writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
+  } catch {
+    // Another suite won or the filesystem is full. The in-memory copy still works.
+  }
+}
+
 /** The current schema.sql's database, once built in this process. */
 let currentSnapshot: Promise<Snapshot> | null = null;
 
@@ -167,10 +204,18 @@ export async function createFullSchemaDatabase(options: { schemaSql?: string; ag
   const current = options.schemaSql === undefined && !options.agentSchemaSql;
   const saved = current && currentSnapshot ? await currentSnapshot.catch(() => null) : null;
   if (saved) return fromSnapshot(saved);
+  const sql = options.schemaSql ?? readFileSync(SCHEMA_PATH, 'utf8');
+  const file = current && templateFile(sql);
+  const template = file && readTemplate(file);
+  if (template) {
+    const copy = await fromSnapshot(template);
+    currentSnapshot = Promise.resolve(template);
+    return copy;
+  }
   const db = await emptyDatabase();
   await db.exec(SUPABASE_STANDINS);
   // The file as it ships installs on a fresh database with no error; an older copy may not.
-  await applySchema(db, options.schemaSql ?? readFileSync(SCHEMA_PATH, 'utf8'), { strict: options.schemaSql === undefined });
+  await applySchema(db, sql, { strict: options.schemaSql === undefined });
   if (options.agentSchemaSql) await applySchema(db, options.agentSchemaSql);
   // Seeding: tests insert a login and get a member, as installs before 2.0
   // did. Installs have no trigger on auth.users since 2.0 (the server adds
@@ -189,9 +234,9 @@ export async function createFullSchemaDatabase(options: { schemaSql?: string; ag
   if (current && !currentSnapshot) {
     // Copied before the caller changes anything. A failed copy only loses the speed-up.
     currentSnapshot = snapshotOf(db);
-    await currentSnapshot.catch(() => {
-      currentSnapshot = null;
-    });
+    const snapshot = await currentSnapshot.catch(() => null);
+    if (!snapshot) currentSnapshot = null;
+    else if (file) await saveTemplate(file, snapshot);
   }
   return db;
 }

@@ -11,7 +11,9 @@
  *
  *   npm run -s test:run-core
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DEFAULT_SECONDS, DURATIONS_FILE, longestFirst, mergeDurations, parseArgs, parseShard, readDurations, runCore, shardSuites, suitesOf, workerCount } from './run-core';
@@ -44,14 +46,19 @@ async function main() {
   check('list: an empty step is skipped', JSON.stringify(suitesOf('npm run -s test:a && ')) === JSON.stringify(['test:a']));
 
   // Workers.
-  check('workers: PM_TEST_JOBS wins', workerCount({ PM_TEST_JOBS: '3' }, 16, 64 * GB) === 3);
-  check('workers: a PM_TEST_JOBS that is not a positive whole number is ignored', workerCount({ PM_TEST_JOBS: '0' }, 4, 64 * GB) === 4 && workerCount({ PM_TEST_JOBS: 'x' }, 4, 64 * GB) === 4);
-  check('workers: cores when memory allows', workerCount({}, 4, 64 * GB) === 4);
-  check('workers: one per 1.5 GB of memory', workerCount({}, 8, 7 * GB) === 4, workerCount({}, 8, 7 * GB));
-  check('workers: at least 1', workerCount({}, 8, 1 * GB) === 1);
+  check('workers: PM_TEST_JOBS wins', workerCount({ PM_TEST_JOBS: '3' }, 16, 64 * GB, 0) === 3);
+  check('workers: a PM_TEST_JOBS that is not a positive whole number is ignored', workerCount({ PM_TEST_JOBS: '0' }, 4, 64 * GB, 0) === 4 && workerCount({ PM_TEST_JOBS: 'x' }, 4, 64 * GB, 0) === 4);
+  check('workers: cores when memory allows', workerCount({}, 4, 64 * GB, 0) === 4);
+  check('workers: one per 1.5 GB of memory', workerCount({}, 8, 7 * GB, 0) === 4, workerCount({}, 8, 7 * GB, 0));
+  check('workers: at least 1', workerCount({}, 8, 1 * GB, 0) === 1);
   // GitHub's standard runners: private repos 2 cores and 7 GB, public 4 cores and 16 GB.
-  check('workers: a private repo runner (2 cores, 7 GB) runs 2, never more than its cores', workerCount({}, 2, 7 * GB) === 2, workerCount({}, 2, 7 * GB));
-  check('workers: a public repo runner (4 cores, 16 GB) runs 4', workerCount({}, 4, 16 * GB) === 4, workerCount({}, 4, 16 * GB));
+  check('workers: a private repo runner (2 cores, 7 GB) runs 2, never more than its cores', workerCount({}, 2, 7 * GB, 0) === 2, workerCount({}, 2, 7 * GB, 0));
+  check('workers: a public repo runner (4 cores, 16 GB) runs 4', workerCount({}, 4, 16 * GB, 0) === 4, workerCount({}, 4, 16 * GB, 0));
+
+  check('workers: reserve 20% inside a 10 GB limit on a larger host', workerCount({}, 8, 24 * GB, 10 * GB) === 5);
+  check('workers: small limits still allow one suite', workerCount({}, 8, 24 * GB, GB) === 1);
+  check('workers: unlimited memory never increases the host budget', workerCount({}, 8, 7 * GB, Number.MAX_SAFE_INTEGER) === 4);
+  check('workers: an explicit override wins in a container', workerCount({ PM_TEST_JOBS: '7' }, 8, 24 * GB, 10 * GB) === 7);
 
   // Shards.
   check('shard: "2/4" is part 2 of 4', JSON.stringify(parseShard('2/4')) === JSON.stringify({ index: 2, count: 4 }));
@@ -137,6 +144,68 @@ async function main() {
     await runCore({ root, only: ['test:ok', 'test:bad'], workers: 2, writeDurations: true, write: () => {} });
     const saved = JSON.parse(readFileSync(tableFile, 'utf8')) as Record<string, number>;
     check('run: --write-durations saves passed suites, keeps a failed one\'s old time, drops unlisted ones', typeof saved['test:ok'] === 'number' && saved['test:bad'] === 42 && !('test:gone' in saved), saved);
+
+    // Exercise the CLI in its own fixture. npm starts a shell which starts the probe.
+    const cli = join(root, 'scripts', 'run-core.ts');
+    copyFileSync(join(__dirname, 'run-core.ts'), cli);
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: {
+      'test:core:suites': 'npm run -s test:probe && npm run -s test:stuck',
+      'test:probe': 'node probe.cjs',
+      'test:stuck': 'node stuck.cjs',
+    } }));
+    writeFileSync(join(root, 'probe.cjs'), `
+      const { writeFileSync } = require('node:fs');
+      const signal = process.env.PROBE_SIGNAL;
+      if (signal && signal !== 'failure') {
+        process.on(signal, () => { writeFileSync(signal + '.done', ''); process.exit(0); });
+        setTimeout(() => process.exit(1), 5000);
+      }
+      const temp = require('node:os').tmpdir();
+      writeFileSync(temp + '/probe-' + signal, 'owned');
+      writeFileSync(signal + '.ready', temp);
+      if (process.env.PM_TEST_RUN_DIR !== temp || signal === 'failure') process.exit(1);
+    `);
+    writeFileSync(join(root, 'stuck.cjs'), `
+      const { renameSync, writeFileSync } = require('node:fs');
+      process.on('SIGHUP', () => {});
+      setTimeout(() => { writeFileSync('stuck.timeout', ''); process.exit(1); }, 6000);
+      writeFileSync('stuck.pid', String(process.pid));
+      renameSync('stuck.pid', 'stuck.ready');
+    `);
+    const previous = new Set<string>();
+    for (const signal of process.platform === 'win32' ? ['', 'failure'] : ['', 'failure', 'SIGINT', 'SIGTERM', 'SIGHUP']) {
+      const cancel = signal === 'SIGINT' || signal === 'SIGTERM' || signal === 'SIGHUP';
+      const stuck = signal === 'SIGHUP' ? join(root, 'stuck.ready') : null;
+      const child = spawn(process.execPath, [...process.execArgv, cli, 'test:probe', ...(stuck ? ['test:stuck'] : [])], {
+        cwd: APP, stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000,
+        env: { ...process.env, PM_TEST_JOBS: '2', PM_TEST_SHARD: '', PROBE_SIGNAL: signal, TMPDIR: root, TMP: root, TEMP: root },
+      });
+      child.stdout.resume();
+      const closed = new Promise((resolve) => child.on('close', resolve));
+      const ready = join(root, signal + '.ready');
+      while ((!existsSync(ready) || (stuck && !existsSync(stuck))) && child.exitCode === null && !child.signalCode) await delay(25);
+      // Lose the output reader before the first suite exits, while the other ignores SIGHUP.
+      if (stuck) child.stdout.destroy();
+      if (cancel) child.kill(signal);
+      const code = await closed;
+      if (stuck) {
+        const pid = Number(readFileSync(stuck, 'utf8'));
+        if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error('Invalid stuck suite PID');
+        // Only check liveness. Even on a regression the probe exits on its own backstop.
+        const gone = () => throws(() => process.kill(pid, 0));
+        for (let i = 0; i < 280 && !gone(); i++) await delay(25);
+        check('cli: a lost terminal still stops a suite ignoring SIGHUP', gone() && !existsSync(join(root, 'stuck.timeout')));
+      }
+      const temp = readFileSync(ready, 'utf8');
+      check(`cli: ${signal || 'success'} removes its own unique temp folder`, dirname(temp) === root && !previous.has(temp) && !existsSync(temp) && existsSync(root), temp);
+      previous.add(temp);
+      check(`cli: ${signal || 'success'} exit code`, code === (cancel ? 130 : signal ? 1 : 0), code);
+      if (cancel) {
+        const done = join(root, signal + '.done');
+        for (let i = 0; i < 80 && !existsSync(done); i++) await delay(25);
+        check(`cli: ${signal} reaches npm's descendants`, existsSync(done));
+      }
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

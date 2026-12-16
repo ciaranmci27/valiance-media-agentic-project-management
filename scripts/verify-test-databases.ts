@@ -9,7 +9,7 @@
  *   npm run -s test:test-databases
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFullSchemaDatabase } from './full-schema-db';
@@ -58,7 +58,24 @@ async function main() {
   const exiting = await runChild('--exit-child', {});
   check('loaded databases: a script that ends without process.exit still ends', exiting.code === 0 && exiting.out.includes('child ok') && Date.now() - started < 60_000, { ...exiting, ms: Date.now() - started });
 
-  // Full schema: built once, then copied.
+  // A private run directory also tests a cold install inside the parallel suite.
+  const runDir = mkdtempSync(join(tmpdir(), 'pm-template-'));
+  process.env.PM_TEST_RUN_DIR = runDir;
+  try {
+    await checkCopies(runDir);
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
+
+  if (failures.length) {
+    console.error(`test databases: ${failures.length} failed, ${passed} passed`);
+    for (const failure of failures) console.error(`  x ${failure}`);
+    process.exit(1);
+  }
+  console.log(`test databases: all ${passed} checks passed`);
+}
+
+async function checkCopies(runDir: string) {
   const built = await createFullSchemaDatabase();
   const copy = await createFullSchemaDatabase();
   const path = async (db: typeof built) => (await db.query<{ s: string }>("SELECT current_setting('search_path') AS s")).rows[0].s;
@@ -74,12 +91,27 @@ async function main() {
   check('full schema: unqualified names reach the app tables in a copy', Number((await third.query<{ n: number }>("SELECT count(*)::int AS n FROM projects WHERE name = 'Only in the first'")).rows[0].n) === 0);
   await Promise.all([built.close(), copy.close(), third.close()]);
 
-  if (failures.length) {
-    console.error(`test databases: ${failures.length} failed, ${passed} passed`);
-    for (const failure of failures) console.error(`  x ${failure}`);
-    process.exit(1);
+  const files = readdirSync(runDir);
+  check('full schema: one pristine template per run', files.length === 1, files);
+  if (files.length !== 1) return;
+  for (const mode of ['warm', 'damaged']) {
+    if (mode === 'damaged') writeFileSync(join(runDir, files[0]), 'incomplete');
+    const probe = await runChild('--schema-child', { EXPECT_BUILD: mode });
+    check(`full schema: isolated child (${mode})`, probe.code === 0 && probe.out.includes('child ok'), probe);
   }
-  console.log(`test databases: all ${passed} checks passed`);
+}
+
+async function schemaChild() {
+  // Count the actual schema installs without relying on a timing threshold.
+  const exec = PGlite.prototype.exec;
+  let calls = 0;
+  PGlite.prototype.exec = function (...args) { calls++; return exec.apply(this, args); };
+  const db = await createFullSchemaDatabase();
+  if ((calls > 0) !== (process.env.EXPECT_BUILD === 'damaged')) throw new Error(`unexpected replay: ${calls} calls`);
+  const rows = await db.query("SELECT 1 FROM projects WHERE name = 'Only in the first'");
+  if (rows.rows.length) throw new Error('test writes leaked into the template');
+  await db.close();
+  console.log('child ok');
 }
 
 /** This file again in a child process, stopped after 60 s; its exit code and the end of its output. */
@@ -112,7 +144,7 @@ async function exitChild() {
   console.log('child ok');
 }
 
-const child = process.argv.includes('--damaged-child') ? damagedChild : process.argv.includes('--exit-child') ? exitChild : null;
+const child = process.argv.includes('--schema-child') ? schemaChild : process.argv.includes('--damaged-child') ? damagedChild : process.argv.includes('--exit-child') ? exitChild : null;
 (child ? child() : main()).catch((error) => {
   console.error(error);
   process.exit(1);
