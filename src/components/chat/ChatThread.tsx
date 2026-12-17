@@ -463,7 +463,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
     return null;
   }, [items]);
   const tabbable = focusId && items.some((m) => m.id === focusId) ? focusId : newestSaved;
-  // The newest answer: on a touch screen its row (who, when, Copy, Quote) stays shown.
+  // On a touch screen the newest answer keeps its time and channel visible.
   const newestAnswer = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) if (items[i].from === 'agent') return items[i].id;
     return null;
@@ -648,6 +648,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
             {!windowed && !loading && <NewTopicChip agentId={agentId} items={items} />}
             <Composer
               ref={composer}
+              onScreen={onScreen}
               liveStop={queue.stop}
               queue={queue.list}
               edit={queue.edit}

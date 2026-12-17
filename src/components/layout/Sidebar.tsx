@@ -570,6 +570,7 @@ export function Sidebar() {
           )}
         </div>
       </aside>
+      <div className="app-top-edge lg:hidden" aria-hidden="true" data-menu-open={isOpen ? '' : undefined} />
       <BellPopover anchorRef={bellRef} open={bell.open} onClose={bell.close} onNavigate={closeSidebar} />
     </>
   );

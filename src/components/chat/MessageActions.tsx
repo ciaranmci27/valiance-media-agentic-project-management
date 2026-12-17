@@ -12,7 +12,7 @@ import { plainPreview } from '@/lib/chat/app-chat';
  *   hover or keyboard focus: Copy (its Markdown as written) and Quote (the
  *   whole message). Part of it: select the words (SelectionQuote). On a touch
  *   screen the newest answer keeps the row.
- * - On a touch screen, a long press on the message opens an action sheet from
+ * - On a touch screen, More or a long press on the message opens an action sheet from
  *   the bottom with the same actions, then Quote part (the message in a
  *   reader sheet where the phone's own selection works), and Cancel.
  */
@@ -59,11 +59,15 @@ export function useLongPress(onPress: () => void) {
       cancel();
       if (event.touches.length !== 1) return;
       opened.current = false;
+      const bubble = event.currentTarget;
       const touch = event.touches[0];
       start.current = { x: touch.clientX, y: touch.clientY };
       timer.current = window.setTimeout(() => {
         timer.current = null;
         opened.current = true;
+        // WebKit can begin a range before the long press timer fires.
+        const selection = document.getSelection();
+        if (selection && !selection.isCollapsed && selection.containsNode(bubble, true)) selection.removeAllRanges();
         navigator.vibrate?.(10);
         onPress();
       }, LONG_PRESS_MS);
@@ -104,7 +108,7 @@ export function ActionSheet({ text, actions, onClose }: { text: string; actions:
     return () => { document.removeEventListener('keydown', onKey, true); previous?.focus?.(); };
   }, [onClose]);
   return createPortal(
-    <div className="fixed inset-0 z-(--z-sheet) flex items-end justify-center" role="presentation">
+    <div className="fixed inset-0 z-(--z-sheet) flex select-none items-end justify-center [-webkit-touch-callout:none]" role="presentation">
       <div className="absolute inset-0 animate-fadeIn bg-black/40" onClick={onClose} aria-hidden="true" />
       <div ref={sheet} role="dialog" aria-modal="true" aria-label="Message actions" className="chat-sheet-in relative max-h-[85dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-2xl bg-surface-overlay px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[var(--shadow-overlay)]">
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-white/[0.16]" aria-hidden="true" />

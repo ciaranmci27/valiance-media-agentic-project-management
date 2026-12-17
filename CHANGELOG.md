@@ -9,6 +9,18 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.137 (2026-12-17)
+
+### Added
+
+- On supported browsers, tap the microphone in chat to dictate a message or edit a queued reply. Words appear as you speak. You decide when to send. Your browser may use its own speech service.
+
+### Changed
+
+- In chat, the agent's avatar lines up with the top of the reply. Their name stays in the header. While they work, Queue appears to the left of the microphone.
+- On a phone, tap the three dots under a message or press and hold for Copy, Quote and Quote part. Select individual words in Quote part.
+- The mobile menu and page now blend into the top edge. The chat background extends behind the keyboard toolbar to keep the page underneath out of view.
+
 ## 2.0.136 (2026-12-16)
 
 ### Added

@@ -18,6 +18,7 @@ import { UndoLine } from '@/components/ui/UndoLine';
 import { RefChip, RefPicker, SlashList, SuggestedChip } from './RefPicker';
 import { QuoteDrafts } from './QuoteDrafts';
 import { ComposerShortcuts } from './ComposerShortcuts';
+import { useDictation } from './useDictation';
 import { useMedia } from '@/lib/use-media';
 import type { QueueEdit } from './ChatQueue';
 import type { LiveStop } from './LiveReply';
@@ -39,7 +40,7 @@ import { CompositionWatcher, sameRef, useRefMenu } from './useRefMenu';
  *
  * One rounded box: the text field on top, and a row inside it with + (Attach
  * a file, Mention, Quick action), what the message is about (its chips and
- * the page's Add chip), and Send on the right. During a live reply this
+ * the page's Add chip), voice typing when available, and Send. During a live reply Send
  * becomes Stop. Enter or Queue adds a follow-up. The field grows
  * up to 176px. When the agent cannot answer now, one quiet line above the
  * box says how it is (awayLine: Paused, On hold, Offline...), the only place
@@ -132,6 +133,7 @@ function useFields(initialRef: AppChatRef | null) {
 }
 
 export const Composer = forwardRef<ComposerHandle, {
+  onScreen: boolean;
   agent: AppChatAgent | null;
   liveStop: LiveStop | null;
   queue: ReactNode;
@@ -167,7 +169,7 @@ export const Composer = forwardRef<ComposerHandle, {
   onArrowUpEmpty?: () => void;
   /** Starts a new topic (/new, or New topic in the / menu); left out while the topic is still empty, so /new does nothing. */
   onNewTopic?: () => void;
-}>(function Composer({ agent, liveStop, queue, queueing, canInterrupt, edit, draftFileCount, memberId, initialRef = null, pageRef = null, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, onAttach, files, onArrowUpEmpty, onNewTopic }, handle) {
+}>(function Composer({ onScreen, agent, liveStop, queue, queueing, canInterrupt, edit, draftFileCount, memberId, initialRef = null, pageRef = null, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, onAttach, files, onArrowUpEmpty, onNewTopic }, handle) {
   const [pendingStop, setPendingStop] = useState<string | null>(null);
   const stopping = liveStop && (liveStop.stopping || pendingStop === liveStop.key);
   const stopLabel = stopping ? 'Stopping' : `Stop ${agent?.name ?? 'the agent'}'s answer`;
@@ -201,6 +203,10 @@ export const Composer = forwardRef<ComposerHandle, {
   const quoteCount = useRef(0);
   useLayoutEffect(() => { quoteCount.current = quotes.length; });
   const box = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation({
+    box, memberId, text, setText, setCaret,
+    scope: onScreen && key ? `${key}:${editId ?? 'draft'}` : null,
+  });
   const holder = useRef<HTMLDivElement>(null);
   const selection = useRef<{ start: number; end: number; direction: 'forward' | 'backward' | 'none'; scroll: number } | null>(null);
   useLayoutEffect(() => {
@@ -312,10 +318,11 @@ export const Composer = forwardRef<ComposerHandle, {
   // ── The @ picker and the / menu.
   const [composing, setComposing] = useState(false);
   const { anchor, mention, slash, triggerStart, menu, active, setActive, setDismissedAt, query, found, options, actions, count, full, menuWidth } = useRefMenu({
-    text, caret, composing, refs, agentId, box, holder, newTopic: !!onNewTopic,
+    text, caret, composing: composing || dictation.listening, refs, agentId, box, holder, newTopic: !!onNewTopic,
   });
 
   const place = (next: string, nextCaret: number) => {
+    dictation.close();
     setText(next);
     setCaret(nextCaret);
     requestAnimationFrame(() => {
@@ -372,6 +379,7 @@ export const Composer = forwardRef<ComposerHandle, {
 
   const send = (interrupt = false) => {
     if (!agent || files?.blocked) return;
+    dictation.close();
     // /new sent alone starts a new topic (with nothing said since the last one, nothing happens); it is never a message.
     if (!edit && isNewTopicCommand(trimmed) && !quotes.length && !(files?.count ?? 0)) {
       onNewTopic?.();
@@ -433,11 +441,13 @@ export const Composer = forwardRef<ComposerHandle, {
     addQuote,
     editingQueue: !!edit,
     holdDraft() {
+      dictation.close();
       const field = box.current;
       if (field) selection.current = { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection, scroll: field.scrollTop };
       if (key) writeDraft(storage(), key, { text, refs, quotes, files: fileCount || lostFiles });
     },
     restore: (draft) => {
+      dictation.close();
       setText((current) => (current.trim() ? `${current.trimEnd()}\n${draft.text}` : draft.text));
       setRefs((current) => [...current, ...draft.refs.filter((ref) => !current.some((r) => sameRef(r, ref)))].slice(0, APP_CHAT_REFS_MAX));
       setQuotes((current) => {
@@ -466,6 +476,7 @@ export const Composer = forwardRef<ComposerHandle, {
     // Never replace what the person already wrote: an unsent draft keeps its words and the prompt goes after it.
     const kept = text.trimEnd();
     const next = kept ? `${kept}\n${prefill.text}` : prefill.text;
+    dictation.close();
     setText(next);
     setCaret(next.length);
     requestAnimationFrame(() => {
@@ -575,6 +586,9 @@ export const Composer = forwardRef<ComposerHandle, {
   const shortcuts = <ComposerShortcuts holder={holder} hintId={hintId} touch={touch} picking={picking} editing={!!edit} queueing={queueing} canInterrupt={canInterrupt} />;
   const queueHint = canInterrupt ? `Enter to queue · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter to send now` : 'Enter to queue';
   const canSend = !(check.problem === 'empty' || tooLong || !agent || !!files?.blocked);
+  const saveEdit = edit && (
+    <Button type="submit" size="sm" disabled={!canSend} onPointerDown={event => event.preventDefault()}>Save</Button>
+  );
   const more: RowAction[] = [
     ...(onAttach ? [{ label: 'Attach a file', icon: <Paperclip size={14} aria-hidden="true" className="text-zinc-400" />, onClick: onAttach }] : []),
     ...(full ? [] : [{ label: 'Mention', icon: <AtSign size={14} aria-hidden="true" className="text-zinc-400" />, onClick: insertMention }]),
@@ -592,10 +606,11 @@ export const Composer = forwardRef<ComposerHandle, {
     <div
       ref={holder}
       onKeyDown={event => {
-        if (edit && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        if ((dictation.open || edit) && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault();
           event.stopPropagation();
-          edit.cancel();
+          if (dictation.open) dictation.cancel();
+          else edit?.cancel();
         }
       }}
       className="chat-composer relative flex-shrink-0 px-4 pt-3 sm:px-5"
@@ -672,6 +687,7 @@ export const Composer = forwardRef<ComposerHandle, {
           </div>
         )}
         {attach}
+        {dictation.notice}
         <Textarea
           aria-describedby={hintId}
           ref={box}
@@ -683,7 +699,7 @@ export const Composer = forwardRef<ComposerHandle, {
           aria-autocomplete="list"
           aria-activedescendant={menu && count ? `${listId}-${active}` : undefined}
           value={text}
-          onChange={(value) => { setText(value); requestAnimationFrame(syncCaret); }}
+          onChange={(value) => { dictation.close(); setText(value); requestAnimationFrame(syncCaret); }}
           onClick={syncCaret}
           onKeyDown={onKeyDown}
           onPaste={onFiles ? (event) => { if (!event.clipboardData.getData('text') && takeFiles(event.clipboardData.files)) event.preventDefault(); } : undefined}
@@ -703,9 +719,6 @@ export const Composer = forwardRef<ComposerHandle, {
             {refs.map((ref) => <RefChip key={`${ref.kind}:${ref.id}`} item={ref} agentName={agent?.name ?? null} onRemove={() => removeRef(ref)} />)}
             {suggestion && <SuggestedChip item={suggestion} onAdd={() => addRef(suggestion)} />}
           </div>
-          {edit && (
-            <Button type="submit" size="sm" disabled={!canSend} onPointerDown={event => event.preventDefault()}>Save</Button>
-          )}
           {!edit && liveStop && canSend && (
             <Tooltip content={queueHint} className="shrink-0">
               <Button type="submit" variant="secondary" size="sm" className="shrink-0 rounded-full!" onPointerDown={event => event.preventDefault()}>
@@ -713,6 +726,9 @@ export const Composer = forwardRef<ComposerHandle, {
               </Button>
             </Tooltip>
           )}
+          {liveStop && saveEdit}
+          {dictation.button}
+          {!liveStop && saveEdit}
           {(!edit || liveStop) && (
             <Tooltip content={stopLabel} disabled={!liveStop || !!stopping} className="shrink-0">
               <Button

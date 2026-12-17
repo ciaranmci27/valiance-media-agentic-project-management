@@ -169,7 +169,7 @@ export const LiveReply = memo(function LiveReply({ agent, store, waiting, thinki
   const active = !line && phase !== 'final';
   return (
     <div className="flex justify-start gap-3" data-live-reply={requestId ?? ''} aria-busy={active}>
-      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" className="-mt-0.5" />
+      <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" />
       <div className="flex min-w-0 flex-1 flex-col items-stretch gap-1.5">
         {view?.answer && (
           <div ref={answerRef} className={`min-w-0 max-w-full select-text rounded-md text-sm leading-relaxed text-zinc-200 ${interrupted ? 'opacity-60' : ''}`}>

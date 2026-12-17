@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Clock, Pencil, RefreshCw } from 'lucide-react';
+import { Clock, Ellipsis, Pencil, RefreshCw } from 'lucide-react';
 import type { QuestionView } from '@/lib/questions';
 import { idsIn, type AppChatAgent, type AppChatMessageView, type AppChatQuoteView, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
 import { observeAnswer } from '@/lib/chat/chat-timings';
@@ -13,6 +13,7 @@ import type { AppChatQuoteDraft } from '@/lib/chat/compose';
 import { chatProviderLabel } from '@/lib/chat/types';
 import { formatFull, formatTime } from '@/lib/time-format';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
+import { IconButton } from '@/components/ui/IconButton';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { QuestionCard } from '@/components/questions/QuestionCard';
 import { openTask } from '@/lib/panels';
@@ -40,9 +41,8 @@ import './message-bubble.css';
  * reply under each, then the general text (an answer as Markdown with ref
  * links), an open question it points at as its card, and, when the answer
  * names exactly one record, one compact row for it. Under each message, a
- * quiet row (MetaRow) shows when, Copy and Quote on hover or keyboard focus. The
- * agent's name appears above the answer at the same time. Each label's
- * height is always kept, so nothing moves when it shows. On a touch screen
+ * quiet row (MetaRow) shows when, Copy and Quote on hover or keyboard focus.
+ * The row keeps its height so nothing moves when it shows. On a touch screen
  * the newest answer keeps its row and a long press on any message opens
  * the action sheet with Quote part too.
  *
@@ -92,7 +92,8 @@ export const MessageGroup = memo(function MessageGroup({ from, messages, agent, 
   const mine = from === 'me';
   return (
     <div className={`flex gap-3 ${mine ? 'chat-mine justify-end' : 'chat-reply justify-start'}`}>
-      <div className={`flex min-w-0 flex-col ${mine ? 'max-w-[min(85%,44rem)] items-end' : 'flex-1 items-stretch pl-10'}`}>
+      {!mine && agent && <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar} tone={agent.avatar_tone} size="sm" />}
+      <div className={`flex min-w-0 flex-col ${mine ? 'max-w-[min(85%,44rem)] items-end' : 'flex-1 items-stretch'}`}>
         {messages.map((message, index) => (
           <MessageBubble
             key={itemKey(message)}
@@ -239,18 +240,11 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
   const showText = !!legacy.rest.trim() || (!quotes.length && !message.attachments.length && !legacy.quote);
   return (
     <div
-      className={`${fresh ? 'chat-msg-new' : ''} group/msg relative flex min-w-0 max-w-full flex-col gap-1.5 ${mine ? 'items-end' : 'items-stretch mt-6'}`}
+      className={`${fresh ? 'chat-msg-new' : ''} group/msg relative flex min-w-0 max-w-full flex-col gap-1.5 ${mine ? 'items-end' : 'items-stretch'}`}
       data-message-id={message.id}
       data-from={message.from}
       data-pending={message.delivery ? '' : undefined}
     >
-      {!mine && <span aria-hidden="true" className={`chat-author absolute inset-x-0 -top-5 truncate text-[11px] font-medium leading-4 text-zinc-400 ${reveal}`}>{author}</span>}
-      {/* Center the 28px face on the first line of text below the name. */}
-      {!mine && first && agent && (
-        <span className="absolute -left-10 -top-0.5 flex">
-          <AgentAvatar id={agent.id} name={author} src={agent.avatar} tone={agent.avatar_tone} size="sm" />
-        </span>
-      )}
       {tags.length > 0 && first && <RefTags refs={tags} mine={mine} />}
       <MessageFiles messageId={message.delivery ? null : message.id} files={message.attachments} mine={mine} />
       {message.transcript && <MessageTranscript transcript={message.transcript} mine={mine} />}
@@ -287,6 +281,8 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
         message={message}
         mine={mine}
         reveal={reveal}
+        pinned={pinned}
+        onOpen={sheet.show}
         actions={message.delivery ? null : menu}
         state={mine && last ? <SendState last={message} onEdit={actions.editFailed} /> : null}
       />
@@ -307,9 +303,17 @@ const MessageBubble = memo(function MessageBubble({ message, mine, first, last, 
  * Work details and delivery status stay visible. Reserve the space for the
  * timestamp, channel and actions so revealing them never shifts the reply.
  */
-function MetaRow({ message, mine, reveal, actions, state }: { message: ThreadItem; mine: boolean; reveal: string; actions: MessageAction[] | null; state: ReactNode }) {
-  const details = (
-    <div className={`flex min-h-6 min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-500 ${mine ? 'flex-row-reverse' : ''} ${reveal}`}>
+function MetaRow({ message, mine, reveal, pinned, onOpen, actions, state }: {
+  message: ThreadItem;
+  mine: boolean;
+  reveal: string;
+  pinned: boolean;
+  onOpen: () => void;
+  actions: MessageAction[] | null;
+  state: ReactNode;
+}) {
+  const details = <>
+    <div data-chat-details={pinned ? 'pinned' : 'auto'} className={`flex min-h-6 min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-500 ${mine ? 'flex-row-reverse' : ''} ${reveal}`}>
       <time dateTime={message.at} className="flex-shrink-0 tabular-nums" aria-label={formatFull(message.at)}>{formatTime(message.at)}</time>
       {message.provider !== 'app' && (
         <span className="inline-flex min-w-0 items-center gap-1">
@@ -319,7 +323,11 @@ function MetaRow({ message, mine, reveal, actions, state }: { message: ThreadIte
       )}
       {actions && <HoverActions actions={actions} />}
     </div>
-  );
+    {actions && (
+      <IconButton className="chat-touch-more" size="sm" label="More message actions" icon={<Ellipsis />}
+        aria-haspopup="dialog" tooltip={false} onClick={onOpen} />
+    )}
+  </>;
   if (!mine && message.steps?.length) {
     return <StepsFold steps={message.steps} workedMs={message.worked_ms} stopped={message.stopped}>{details}</StepsFold>;
   }

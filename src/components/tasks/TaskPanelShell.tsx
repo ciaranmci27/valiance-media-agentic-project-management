@@ -66,9 +66,15 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
     };
     update();
     media.addEventListener('change', update);
+    window.addEventListener('resize', update);
     vv?.addEventListener('resize', update);
     vv?.addEventListener('scroll', update);
-    return () => { media.removeEventListener('change', update); vv?.removeEventListener('resize', update); vv?.removeEventListener('scroll', update); };
+    return () => {
+      media.removeEventListener('change', update);
+      window.removeEventListener('resize', update);
+      vv?.removeEventListener('resize', update);
+      vv?.removeEventListener('scroll', update);
+    };
   }, [sheet]);
   // A press on the handle or header becomes a drag once it moves; a drag never also clicks what it started on.
   const [dragged, setDragged] = useState(false);
@@ -122,14 +128,15 @@ export function TaskPanelShell({ labelledBy, header, footer, after, onClose, she
 
   const asSheet = sheet && small;
   const width = panel.paired && kind === 'chat' ? 'sm:w-[420px]' : 'sm:w-(--panel-width)';
-  // Measure the sheet from the visible viewport, including when the keyboard pans it.
-  // The handle clears the sensor housing. The composer owns the bottom inset.
-  const sheetFrame = asSheet && viewport ? {
-    position: 'fixed' as const, left: 0, right: 0, top: `calc(${viewport.top + 8}px + env(safe-area-inset-top, 0px))`,
-    height: `calc(${viewport.height - 8}px - env(safe-area-inset-top, 0px))`,
-    '--sheet-covered-bottom': `${viewport.coveredBottom}px`,
-  } : viewport ? {
-    top: viewport.top, height: viewport.height,
+  // Paint all the way behind the translucent keyboard toolbar. Padding keeps
+  // the usable content inside the visual viewport even while iOS pans it.
+  const sheetFrame = viewport ? {
+    ...(asSheet ? {
+      position: 'fixed' as const, left: 0, right: 0,
+      top: `calc(${viewport.top + 8}px + env(safe-area-inset-top, 0px))`,
+      height: `calc(${viewport.height + viewport.coveredBottom - 8}px - env(safe-area-inset-top, 0px))`,
+    } : { top: viewport.top, height: viewport.height + viewport.coveredBottom }),
+    paddingBottom: viewport.coveredBottom,
     '--sheet-covered-bottom': `${viewport.coveredBottom}px`,
   } : undefined;
   const back = panel.back ? (

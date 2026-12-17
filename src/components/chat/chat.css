@@ -9,20 +9,18 @@
 
 /*
  * A group of messages off screen skips layout and paint; auto keeps its last real size, so scrolling stays steady.
- * Skipping paint also clips the group to its box, and the reply avatar sits 2px above its first line of text:
- * the group reaches 4px further up (padding) and gives it back (margin), so nothing moves and nothing is cut.
  */
 .chat-group {
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
-  padding-top: 4px;
-  margin-top: -4px;
 }
 /*
  * The newest groups are where messages arrive and where a streamed answer is
  * swapped for its saved row: drawn at once, so a new group never shows for a
- * frame at the 120px placeholder (a jump at the swap).
+ * frame at the 120px placeholder (a jump at the swap). Also let focus
+ * rings extend outside earlier groups when navigating with the keyboard.
  */
+.chat-group:focus-within,
 .chat-group:nth-last-child(-n + 3) {
   content-visibility: visible;
 }

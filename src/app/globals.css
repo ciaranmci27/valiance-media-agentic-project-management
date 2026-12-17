@@ -598,8 +598,8 @@ body::before {
   pointer-events: none;
   background:
     radial-gradient(
-      58% 48% at 12% -6%,
-      color-mix(in srgb, var(--color-brand-500) 11%, transparent),
+      58% 48% at 12% var(--glow-top, -6%),
+      color-mix(in srgb, var(--color-brand-500) var(--glow-strength, 11%), transparent),
       transparent 60%
     ),
     radial-gradient(
@@ -764,6 +764,48 @@ body::after {
   background-color: var(--color-surface);
   background-image: linear-gradient(var(--glass-bg), var(--glass-bg));
   border-right: 1px solid var(--color-surface-border);
+}
+
+/* iOS may sample the body or a fixed surface for the status bar. Give both
+   the same solid edge and blend the page artwork into it below the cutout. */
+@media (width < 64rem) {
+  body:has(.app-top-edge) {
+    --mobile-menu-surface: color-mix(in srgb, var(--color-sidebar-active) 40%, var(--color-sidebar));
+    --workspace-edge: color-mix(in srgb, var(--color-brand-500) 7%, var(--color-surface));
+    background-color: var(--workspace-edge);
+    isolation: isolate;
+  }
+  body:has(.app-top-edge)::before {
+    --glow-top: 6%;
+    --glow-strength: 15%;
+    background-color: var(--color-surface);
+    mask-image: linear-gradient(transparent 12px, black 3.5rem);
+  }
+  .app-top-edge {
+    position: fixed;
+    inset: 0 0 auto;
+    height: 12px;
+    pointer-events: none;
+    background-color: var(--workspace-edge);
+    z-index: -1;
+  }
+  body:has(.app-top-edge[data-menu-open]) {
+    --workspace-edge: var(--mobile-menu-surface);
+  }
+  .app-sidebar.glass-sidebar {
+    background: var(--mobile-menu-surface);
+  }
+  .app-top-edge[data-menu-open] {
+    height: max(12px, env(safe-area-inset-top, 0px));
+    z-index: var(--z-nav);
+  }
+  .app-top-edge[data-menu-open]::after {
+    content: '';
+    position: absolute;
+    inset: 100% 0 auto calc(60 * var(--spacing) + env(safe-area-inset-left, 0px));
+    height: 1.5rem;
+    background: linear-gradient(var(--workspace-edge), transparent);
+  }
 }
 
 /* ── Buttons ───────────────────────────────────────────────

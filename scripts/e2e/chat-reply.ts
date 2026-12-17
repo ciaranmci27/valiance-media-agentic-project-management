@@ -1,7 +1,42 @@
 import type { AppChatSendInput } from '../../src/lib/chat/app-chat';
-import type { Page } from 'playwright-core';
+import type { Locator, Page } from 'playwright-core';
 import { gotoReady } from './browser';
+import { checkActiveControls, checkDictation, installSpeech, lateWords, say } from './chat-dictation';
 import { check, equal, step, waitFor } from './harness';
+
+async function checkPhoneMenu(page: Page) {
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  const edge = page.locator('.app-top-edge');
+  await edge.waitFor({ timeout: 3500 });
+  const pageColor = await edge.evaluate(el => {
+    const style = getComputedStyle(el);
+    const glow = getComputedStyle(document.body, '::before');
+    // A stable scrollbar gutter can sit outside the page on desktop Chromium.
+    const page = document.body.getBoundingClientRect();
+    const strip = el.getBoundingClientRect();
+    if (style.backgroundColor !== getComputedStyle(document.body).backgroundColor ||
+      !glow.backgroundImage.includes('radial-gradient') || glow.maskImage === 'none' ||
+      strip.left > page.left || strip.right < page.right || strip.top !== 0 || strip.height < 12) return null;
+    return style.backgroundColor;
+  });
+  check(pageColor, 'A matching mobile edge blends into the page texture');
+  await page.getByRole('button', { name: 'Open menu', exact: true }).first().click();
+  const close = page.getByRole('button', { name: 'Close menu', exact: true }).first();
+  await close.waitFor();
+  await waitFor('the status bar backing matches the open drawer', () => edge.evaluate((el, previous) => {
+    const fill = getComputedStyle(el).backgroundColor;
+    const menu = getComputedStyle(document.querySelector('.app-sidebar')!);
+    return fill !== previous && fill === getComputedStyle(document.body).backgroundColor &&
+      fill === menu.backgroundColor && menu.backgroundImage === 'none';
+  }, pageColor), 2500);
+  await close.click();
+  await waitFor('the page color returns', () => edge.evaluate((el, expected) =>
+    getComputedStyle(el).backgroundColor === expected, pageColor), 2500);
+  await page.setViewportSize(desktop);
+  await edge.waitFor({ state: 'hidden', timeout: 2500 });
+  step('Browser: phone page texture and matching menu edge in both states');
+}
 
 /** Isolate the synthetic chat and its progress socket from other browser flows. */
 export async function chatReply(parent: Page) {
@@ -39,6 +74,7 @@ export async function chatReply(parent: Page) {
     progress!({ message_id: requestId, kind: 'final', seq: 5, outcome: 'answered', reply_id: reply.id });
   }
   try {
+    await installSpeech(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     // Supabase's Realtime v2 frames. Only the chat channel receives progress.
     await page.routeWebSocket(/\/realtime\/v1\/websocket/, socket => {
@@ -93,6 +129,7 @@ export async function chatReply(parent: Page) {
     });
     await gotoReady(page, '/dashboard');
     await page.waitForSelector('main.app-main');
+    await checkPhoneMenu(page);
     await page.evaluate(agentId => window.dispatchEvent(new CustomEvent('pm:open-ask', { detail: { agentId } })), agent.id);
     const dock = page.locator('[data-ask-dock]');
     const log = dock.getByRole('log');
@@ -149,16 +186,20 @@ export async function chatReply(parent: Page) {
 
     const reply = log.locator('[data-from="agent"]');
     const text = reply.locator('[data-bubble]');
-    const top = await text.evaluate(el => el.getBoundingClientRect().top);
+    const topOf = (item: Locator) => item.evaluate(el => el.getBoundingClientRect().top);
+    const avatar = (row: Locator) => row.getByText('AA', { exact: true });
+    const top = await topOf(text);
     await text.hover();
-    const name = reply.getByText(agent.name, { exact: true });
     const summary = reply.getByRole('button', { name: 'Worked for 1m 20s · 1 step' });
-    await waitFor('the name on hover', async () => name.evaluate(el => getComputedStyle(el).opacity === '1'));
-    check(await name.evaluate(el => el.getBoundingClientRect().bottom) <= top, 'Only the name appears above the answer');
-    equal(await text.evaluate(el => el.getBoundingClientRect().top), top, 'Hover leaves the answer in place');
+    equal(await reply.getByText(agent.name, { exact: true }).count(), 0, 'Hover has no separate agent name above the answer');
+    check((await text.locator('.sr-only').first().textContent())?.startsWith(agent.name + ', '), 'Screen readers still hear who replied');
+    equal(await topOf(avatar(log.locator('.chat-reply'))), top, 'The avatar and saved answer start at the same height');
+    equal(await topOf(text), top, 'Hover leaves the answer in place');
+    equal(await text.evaluate(el => getComputedStyle(el).userSelect), 'text', 'Desktop replies can still be selected');
+    check(!await reply.getByRole('button', { name: 'More message actions' }).isVisible(), 'The extra touch action stays off desktop');
     const preceding = log.locator('[data-from="me"] [data-bubble]').first();
     const gapBefore = top - await preceding.evaluate(el => el.getBoundingClientRect().bottom);
-    check(gapBefore >= 20 && gapBefore <= 26, 'The hover controls share one gap', gapBefore);
+    check(gapBefore >= 20 && gapBefore <= 26, 'Only the preceding message actions need space above the answer', gapBefore);
     const bottom = await text.evaluate(el => el.getBoundingClientRect().bottom);
     for (const control of [summary, reply.getByRole('button', { name: 'Copy' }), reply.getByRole('button', { name: 'Quote' })]) {
       check(await control.evaluate(el => el.getBoundingClientRect().top) >= bottom, 'Details and actions stay below the answer');
@@ -169,34 +210,36 @@ export async function chatReply(parent: Page) {
     const gapAfter = await afterWork();
     check(gapAfter >= 12 && gapAfter <= 20, 'Work details leave space before the next request', gapAfter);
     const replyTools = reply.getByRole('toolbar', { name: 'Message actions' });
-    const labelsShown = (visible: boolean) => replyTools.evaluate((el, shown) => {
+    const actionsShown = (visible: boolean) => replyTools.evaluate((el, shown) => {
       const tools = getComputedStyle(el.parentElement!);
-      const author = getComputedStyle(el.closest('[data-message-id]')!.querySelector('.chat-author')!);
-      return tools.opacity === (shown ? '1' : '0') && author.opacity === tools.opacity && tools.pointerEvents === (shown ? 'auto' : 'none');
+      return tools.opacity === (shown ? '1' : '0') && tools.pointerEvents === (shown ? 'auto' : 'none');
     }, visible);
+    await waitFor('hover reveals the reply actions', () => actionsShown(true), 2500);
     await text.click();
     await following.hover();
-    await waitFor('the name and actions hide when the mouse leaves a clicked reply', () => labelsShown(false), 2500);
+    await waitFor('the actions hide when the mouse leaves a clicked reply', () => actionsShown(false), 2500);
     equal(await afterWork(), gapAfter, 'Hiding the reply actions keeps the gap steady');
     await following.click();
     await box.hover();
     await waitFor('a click never pins the sent message actions', () => following.evaluate(el =>
       getComputedStyle(el.closest('[data-message-id]')!.querySelector('time')!.parentElement!).opacity === '0'), 2500);
     await page.keyboard.press('ArrowUp');
-    await waitFor('keyboard focus reveals the reply tools', () => labelsShown(true), 2500);
+    await waitFor('keyboard focus reveals the reply tools', () => actionsShown(true), 2500);
     await page.keyboard.press('Enter');
-    check(await replyTools.evaluate(el => el.contains(document.activeElement)) && await labelsShown(true), 'Keyboard users can reach the visible message actions');
+    check(await replyTools.evaluate(el => el.contains(document.activeElement)) && await actionsShown(true), 'Keyboard users can reach the visible message actions');
     await box.click();
-    await waitFor('leaving keyboard focus hides the actions', () => labelsShown(false), 2500);
+    await waitFor('leaving keyboard focus hides the actions', () => actionsShown(false), 2500);
     await summary.click();
     await reply.getByRole('list', { name: 'Steps' }).getByText('20s', { exact: true }).waitFor();
     await box.hover();
-    await waitFor('opening work details does not pin the hover actions', () => labelsShown(false), 2500);
+    await waitFor('opening work details does not pin the hover actions', () => actionsShown(false), 2500);
     step('Browser: clicking a message does not pin its controls, keyboard focus reveals actions');
     step('Browser: Stop, retry, draft, reply labels and work details');
     await summary.click();
     const queue = dock.getByRole('region', { name: 'Queued messages' });
     await expectHint('Enter to send');
+    await checkDictation(page, dock, box);
+    equal(sends.length, 0, 'Speech never sends on its own');
     const elapsed = await box.evaluate(async input => {
       const field = input as HTMLTextAreaElement;
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'First request');
@@ -218,7 +261,11 @@ export async function chatReply(parent: Page) {
     });
     await attach('queued.txt');
     await dock.getByRole('listitem', { name: 'queued.txt, ready' }).waitFor();
-    await send('Second request');
+    await dock.getByRole('button', { name: 'Dictate message' }).click();
+    await say(page, 'Second request');
+    await dock.getByRole('button', { name: 'Queue', exact: true }).click();
+    await lateWords(page);
+    equal(await box.inputValue(), '', 'Queuing dictated words leaves the new draft empty');
     await queue.getByText('Second request').waitFor();
     const disclosure = queue.getByRole('button', { name: '2 queued', exact: true });
     check(!await queue.locator('button[aria-controls]').count(), 'A single draft has no disclosure');
@@ -239,6 +286,7 @@ export async function chatReply(parent: Page) {
     };
     const undo = dock.getByRole('status').filter({ hasText: 'Removed from queue' }).getByRole('button', { name: 'Undo' });
     await box.fill('Third request');
+    await checkActiveControls(dock.locator('form').last(), 'Queue');
     await page.keyboard.down('Control');
     await expectHint('Ctrl + Enter to send now');
     await page.keyboard.down('Shift');
@@ -293,6 +341,10 @@ export async function chatReply(parent: Page) {
     // Leave a second tab on the last thread it saw, before the first reply.
     // It sees queue changes via storage, but cannot see the first tab's outbox.
     otherTab = await parent.context().newPage();
+    await otherTab.addInitScript(() => {
+      Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: undefined });
+      Object.defineProperty(window, 'webkitSpeechRecognition', { configurable: true, value: undefined });
+    });
     const snapshot = structuredClone(messages);
     await otherTab.routeWebSocket(/\/realtime\/v1\/websocket/, () => {});
     await otherTab.route('**/api/workspace/app-chat/**', route => {
@@ -308,6 +360,7 @@ export async function chatReply(parent: Page) {
     await otherTab.evaluate(agentId => window.dispatchEvent(new CustomEvent('pm:open-ask', { detail: { agentId } })), agent.id);
     const otherQueue = otherTab.getByRole('region', { name: 'Queued messages' });
     await otherTab.getByRole('log').getByText('First request').waitFor();
+    equal(await otherTab.getByRole('button', { name: 'Dictate message' }).count(), 0, 'No unusable mic in a browser without speech input');
     await otherQueue.getByRole('button', { name: '2 queued', exact: true }).waitFor();
     await page.bringToFront();
     await attach('draft.txt');
@@ -384,6 +437,7 @@ export async function chatReply(parent: Page) {
     await disclosure.click();
     push({ message_id: second, kind: 'checkpoint', seq: 1, text: 'Partial answer', segment: 0, steps: [] });
     await log.getByText('Partial answer').waitFor();
+    equal(await topOf(avatar(log.locator('[data-live-reply]'))), await topOf(log.getByText('Partial answer')), 'The avatar also lines up while streaming');
     await queue.getByRole('button', { name: 'Send now' }).last().click();
     await log.getByText('Include Friday too').first().waitFor();
     await log.getByText('Partial answer').waitFor({ state: 'hidden' });
@@ -480,6 +534,9 @@ export async function chatReply(parent: Page) {
     try {
       await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
       await sheet.locator('[data-chat-hint]').waitFor({ state: 'hidden', timeout: 2500 });
+      const lastReply = sheet.locator('.chat-reply').last();
+      equal(await lastReply.getByText(agent.name, { exact: true }).count(), 0, 'Touch controls do not repeat the name');
+      equal(await topOf(avatar(lastReply)), await topOf(lastReply.locator('[data-bubble]').first()), 'The avatar aligns with the first line on a phone');
       const touchGap = await clearance();
       check(touchGap >= 16, 'The touch composer clears the phone edge without a keyboard hint', { touchGap });
       const touchHelp = sheet.getByRole('button', { name: 'Chat shortcuts' });
@@ -517,10 +574,23 @@ export async function chatReply(parent: Page) {
       await lift();
       await actions.getByRole('button', { name: 'Copy', exact: true }).waitFor({ timeout: 2500 });
       await actions.getByRole('button', { name: 'Quote', exact: true }).waitFor({ timeout: 2500 });
+      equal(await message.evaluate(el => getComputedStyle(el).userSelect), 'none', 'Long press does not start native text selection');
+      equal(await actions.evaluate(el => getComputedStyle(el).userSelect), 'none', 'The sheet cannot become part of the selection');
+      check(await page.evaluate(() => !window.getSelection()?.toString()), 'Holding the message selects no chat text');
       await actions.getByRole('button', { name: 'Cancel', exact: true }).click({ timeout: 2500 });
       await actions.waitFor({ state: 'hidden' });
+      await lastReply.getByRole('button', { name: 'More message actions' }).last().click({ timeout: 2500 });
+      await actions.getByRole('button', { name: 'Quote part', exact: true }).click();
+      const reader = page.getByRole('dialog', { name: 'Quote part of a message' });
+      const words = reader.locator('.select-text');
+      equal(await words.evaluate(el => getComputedStyle(el).userSelect), 'text', 'Quote part keeps selection inside the reader');
+      await words.evaluate(el => window.getSelection()?.selectAllChildren(el));
+      await waitFor('the selected words can be quoted', () => reader.getByRole('button', { name: 'Quote selection' }).isEnabled(), 2500);
+      await page.waitForTimeout(400); // The reader ignores the touch that opened it for 350ms.
+      await reader.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await reader.waitFor({ state: 'hidden', timeout: 2500 });
       equal(await clearance(), touchGap, 'Bringing a message into view keeps the touch composer in place');
-      step('Browser: a tap does not pin a message, long press still opens Copy and Quote');
+      step('Browser: touch menu, long press without selection and selectable partial quotes');
     } finally {
       await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await touch.detach();
@@ -536,10 +606,17 @@ export async function chatReply(parent: Page) {
       vv.dispatchEvent(new Event('resize'));
     });
     await waitFor('the composer follows the keyboard', async () => await clearance() === gap);
+    check(await sheet.evaluate(el => {
+      const vv = window.visualViewport!;
+      const bottom = vv.offsetTop + vv.height;
+      return el.getBoundingClientRect().bottom >= window.innerHeight - 1 &&
+        document.elementFromPoint(innerWidth / 2, bottom + 20) === el;
+    }), 'The chat surface covers the page behind the keyboard accessory bar');
     step('Browser: the chat footer clears the bottom of the visible phone screen');
     const phoneBox = sheet.getByRole('combobox', { name: 'Message Alex A.' });
     for (const text of ['Desk review', 'Team review']) {
       await phoneBox.fill(text);
+      await checkActiveControls(form, 'Queue');
       await form.getByRole('button', { name: 'Queue', exact: true }).click();
     }
     await sheet.getByRole('button', { name: '2 queued', exact: true }).click({ timeout: 3000 });
@@ -555,8 +632,13 @@ export async function chatReply(parent: Page) {
     await page.getByText('Edit', { exact: true }).last().click();
     const phoneEdit = sheet.getByRole('combobox', { name: 'Edit queued message' });
     equal(await phoneEdit.inputValue(), 'Team review', 'The phone edits the selected follow-up');
-    await phoneEdit.fill('Changed on mobile');
+    await form.getByRole('button', { name: 'Dictate message' }).click();
+    await say(page, 'on mobile');
+    await waitFor('dictation in a queued edit', async () => await phoneEdit.inputValue() === 'Team review on mobile');
+    await checkActiveControls(form, 'Save');
+    check(await clearance() >= 16, 'Phone dictation stays above the keyboard');
     await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await lateWords(page);
     equal(await phoneBox.inputValue(), 'Review the draft.\n'.repeat(8), 'Cancel restores a long unsent phone draft');
     await sheet.getByText('Team review', { exact: true }).waitFor();
     await waitFor('the restored draft leaves room for the keyboard', async () => await clearance() >= 16, 2500);

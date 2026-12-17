@@ -34,6 +34,7 @@ import {
   findMatches, findQuoteRange, firstUnreadId, foldForSearch, joinPages, mergeHits, mergeSince, recordOfHref, searchLoaded, searchStatus, sendFailure, singleRecord, splitQuote, unreadOpenTop,
 } from '../src/lib/chat/chat-ui';
 import { wholeMessageExcerpt } from '../src/lib/chat/compose';
+import { dictatedDraft, speechText } from '../src/lib/chat/dictation';
 import { activeRequest, queueDecision } from '../src/lib/chat/chat-queue';
 import { awayLine } from '../src/components/chat/chat-ui';
 import { chatPlainText, excerptInMessage, excerptInMessageWords, ownWords } from '../src/lib/chat/plain-text';
@@ -46,6 +47,20 @@ function check(label: string, ok: boolean, detail?: unknown) {
 }
 
 const AGENT = { id: 'a1', name: 'Atlas', avatar: null, avatar_tone: null, kind: 'assistant' as const, role: null, state: 'ready' as const, state_words: null };
+
+// Recognition sends a complete list each time, including revisions of earlier guesses.
+const speech = (...parts: string[]) => speechText(parts.map(transcript => [{ transcript }]));
+check('dictation joins distinct segments', speech('Meet', ' tomorrow', 'at noon', '.') === 'Meet tomorrow at noon.');
+check('dictation preserves intentional repeats', speech('very', 'very good') === 'very very good');
+check('dictation keeps unspaced words together', speech('明天', '见') === '明天见');
+const selectedWords = { text: 'Meet today, please', start: 5, end: 10 };
+check('speech replaces the selection and keeps punctuation', dictatedDraft(selectedWords, 'tomorrow').text === 'Meet tomorrow, please');
+check('a revision replaces interim speech', dictatedDraft(selectedWords, 'on Monday').text === 'Meet on Monday, please');
+check('silence keeps selected words', dictatedDraft(selectedWords, '').text === selectedWords.text);
+check('inserting at the start separates the next word', dictatedDraft({ text: 'tomorrow', start: 0, end: 0 }, 'Meet').text === 'Meet tomorrow');
+check('dictation retains line breaks', dictatedDraft({ text: 'Plan\n', start: 5, end: 5 }, 'Next step').text === 'Plan\nNext step');
+const inserted = dictatedDraft({ text: 'Meet Sam', start: 4, end: 4 }, 'with');
+check('caret stays after the new words', inserted.text === 'Meet with Sam' && inserted.caret === 9);
 const TASK = '11111111-1111-4111-8111-111111111111';
 const TASK2 = '22222222-2222-4222-8222-222222222222';
 const PROJECT = '33333333-3333-4333-8333-333333333333';
