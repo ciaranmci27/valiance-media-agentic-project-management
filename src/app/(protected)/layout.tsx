@@ -12,5 +12,11 @@ export default function ProtectedLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <ProtectedShell>{children}</ProtectedShell>;
+  return (
+    <>
+      <ProtectedShell>{children}</ProtectedShell>
+      {/* Keep the same status bar surface through boot, navigation and drawer transitions. */}
+      <div className="app-top-edge lg:hidden" aria-hidden="true" />
+    </>
+  );
 }

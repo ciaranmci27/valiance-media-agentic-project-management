@@ -401,7 +401,7 @@ export function Sidebar() {
       {/* Overlay */}
       {isOpen && (
         <div
-          className="lg:hidden fixed inset-0 bg-black/50 z-(--z-nav)"
+          className="app-sidebar-shade lg:hidden fixed inset-0 z-(--z-nav)"
           onClick={closeSidebar}
         />
       )}
@@ -570,7 +570,6 @@ export function Sidebar() {
           )}
         </div>
       </aside>
-      <div className="app-top-edge lg:hidden" aria-hidden="true" data-menu-open={isOpen ? '' : undefined} />
       <BellPopover anchorRef={bellRef} open={bell.open} onClose={bell.close} onNavigate={closeSidebar} />
     </>
   );

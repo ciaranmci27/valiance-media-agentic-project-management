@@ -597,6 +597,7 @@ body::before {
   z-index: -2;
   pointer-events: none;
   background:
+    var(--workspace-fade, none),
     radial-gradient(
       58% 48% at 12% var(--glow-top, -6%),
       color-mix(in srgb, var(--color-brand-500) var(--glow-strength, 11%), transparent),
@@ -747,8 +748,7 @@ body::after {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-brand-500) 28%, transparent);
 }
 
-/* Keep the glass and scrim full bleed. Only the controls move away from
-   the cutout. Preserve the same usable width in either orientation. */
+/* Preserve the same usable width in either orientation. */
 .app-sidebar {
   width: calc(60 * var(--spacing) + env(safe-area-inset-left, 0px));
   padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
@@ -766,45 +766,39 @@ body::after {
   border-right: 1px solid var(--color-surface-border);
 }
 
-/* iOS may sample the body or a fixed surface for the status bar. Give both
-   the same solid edge and blend the page artwork into it below the cutout. */
+/* iOS can retain the color it sampled with the drawer open. Keep one
+   page-colored surface above the drawer even when the browser has already
+   reserved the status bar and reports a zero inset. Fade into the artwork
+   on an opaque base so the grain blends the same way across the join. */
 @media (width < 64rem) {
   body:has(.app-top-edge) {
-    --mobile-menu-surface: color-mix(in srgb, var(--color-sidebar-active) 40%, var(--color-sidebar));
+    --workspace-top: calc(env(safe-area-inset-top, 0px) + 12px);
     --workspace-edge: color-mix(in srgb, var(--color-brand-500) 7%, var(--color-surface));
     background-color: var(--workspace-edge);
-    isolation: isolate;
   }
   body:has(.app-top-edge)::before {
+    --workspace-fade: linear-gradient(var(--workspace-edge) var(--workspace-top), transparent calc(var(--workspace-top) + 2.75rem));
     --glow-top: 6%;
     --glow-strength: 15%;
     background-color: var(--color-surface);
-    mask-image: linear-gradient(transparent 12px, black 3.5rem);
   }
   .app-top-edge {
     position: fixed;
     inset: 0 0 auto;
-    height: 12px;
+    height: var(--workspace-top);
     pointer-events: none;
     background-color: var(--workspace-edge);
-    z-index: -1;
-  }
-  body:has(.app-top-edge[data-menu-open]) {
-    --workspace-edge: var(--mobile-menu-surface);
-  }
-  .app-sidebar.glass-sidebar {
-    background: var(--mobile-menu-surface);
-  }
-  .app-top-edge[data-menu-open] {
-    height: max(12px, env(safe-area-inset-top, 0px));
+    /* Keep the very top solid. Let scrolling content fade into it. */
+    mask-image: linear-gradient(black calc(100% - 8px), transparent);
     z-index: var(--z-nav);
   }
-  .app-top-edge[data-menu-open]::after {
-    content: '';
-    position: absolute;
-    inset: 100% 0 auto calc(60 * var(--spacing) + env(safe-area-inset-left, 0px));
-    height: 1.5rem;
-    background: linear-gradient(var(--workspace-edge), transparent);
+  .app-sidebar {
+    top: var(--workspace-top);
+    padding-top: 0;
+    border-top-right-radius: var(--radius-2xl);
+  }
+  .app-sidebar-shade {
+    background: linear-gradient(transparent var(--workspace-top), color-mix(in srgb, var(--color-black) 50%, transparent) calc(var(--workspace-top) + 1.5rem));
   }
 }
 

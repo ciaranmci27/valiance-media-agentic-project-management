@@ -9,6 +9,12 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.138 (2026-12-17)
+
+### Changed
+
+- On phones, the background fades into the status bar. Opening and closing the side menu keeps the same color at the top of the page.
+
 ## 2.0.137 (2026-12-17)
 
 ### Added

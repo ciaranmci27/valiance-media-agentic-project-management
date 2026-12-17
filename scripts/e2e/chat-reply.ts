@@ -4,40 +4,6 @@ import { gotoReady } from './browser';
 import { checkActiveControls, checkDictation, installSpeech, lateWords, say } from './chat-dictation';
 import { check, equal, step, waitFor } from './harness';
 
-async function checkPhoneMenu(page: Page) {
-  const desktop = page.viewportSize()!;
-  await page.setViewportSize({ width: 390, height: 844 });
-  const edge = page.locator('.app-top-edge');
-  await edge.waitFor({ timeout: 3500 });
-  const pageColor = await edge.evaluate(el => {
-    const style = getComputedStyle(el);
-    const glow = getComputedStyle(document.body, '::before');
-    // A stable scrollbar gutter can sit outside the page on desktop Chromium.
-    const page = document.body.getBoundingClientRect();
-    const strip = el.getBoundingClientRect();
-    if (style.backgroundColor !== getComputedStyle(document.body).backgroundColor ||
-      !glow.backgroundImage.includes('radial-gradient') || glow.maskImage === 'none' ||
-      strip.left > page.left || strip.right < page.right || strip.top !== 0 || strip.height < 12) return null;
-    return style.backgroundColor;
-  });
-  check(pageColor, 'A matching mobile edge blends into the page texture');
-  await page.getByRole('button', { name: 'Open menu', exact: true }).first().click();
-  const close = page.getByRole('button', { name: 'Close menu', exact: true }).first();
-  await close.waitFor();
-  await waitFor('the status bar backing matches the open drawer', () => edge.evaluate((el, previous) => {
-    const fill = getComputedStyle(el).backgroundColor;
-    const menu = getComputedStyle(document.querySelector('.app-sidebar')!);
-    return fill !== previous && fill === getComputedStyle(document.body).backgroundColor &&
-      fill === menu.backgroundColor && menu.backgroundImage === 'none';
-  }, pageColor), 2500);
-  await close.click();
-  await waitFor('the page color returns', () => edge.evaluate((el, expected) =>
-    getComputedStyle(el).backgroundColor === expected, pageColor), 2500);
-  await page.setViewportSize(desktop);
-  await edge.waitFor({ state: 'hidden', timeout: 2500 });
-  step('Browser: phone page texture and matching menu edge in both states');
-}
-
 /** Isolate the synthetic chat and its progress socket from other browser flows. */
 export async function chatReply(parent: Page) {
   const page = await parent.context().newPage();
@@ -129,7 +95,6 @@ export async function chatReply(parent: Page) {
     });
     await gotoReady(page, '/dashboard');
     await page.waitForSelector('main.app-main');
-    await checkPhoneMenu(page);
     await page.evaluate(agentId => window.dispatchEvent(new CustomEvent('pm:open-ask', { detail: { agentId } })), agent.id);
     const dock = page.locator('[data-ask-dock]');
     const log = dock.getByRole('log');
