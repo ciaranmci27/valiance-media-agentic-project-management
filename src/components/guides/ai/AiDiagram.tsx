@@ -10,7 +10,7 @@ import { ICONS } from '@/lib/icons';
  * The two kinds of AI in the app, as one picture anyone reads at a glance:
  * your assistant on the left (works for you alone, private to you), company
  * AI on the right (works for the whole team, under company rules), the
- * hand-over between them, and Needs you underneath: the one place both ask
+ * hand-over between them, and My Tasks underneath: the one place both ask
  * you. Shared by the "Your assistant" and "Company AI" guides; `compact`
  * for a narrow space (a setup step, a card).
  *
@@ -55,7 +55,7 @@ export function AiDiagram({ assistantName, leadAgentName, focus, compact = false
   return (
     <figure aria-labelledby={titleId} className={`@container ${className}`}>
       <figcaption id={titleId} className="sr-only">
-        {`Two kinds of AI. ${mine} works for you only and is private to you. Company AI works for the whole team, follows company rules and asks before anything risky. ${mine} can hand company work to company AI. Both ask you for answers and approvals in one place: Needs you.`}
+        {`Two kinds of AI. ${mine} works for you only and is private to you. Company AI works for the whole team, follows company rules and asks before anything risky. ${mine} can hand company work to company AI. Both send questions and approvals to My Tasks.`}
       </figcaption>
       <ol className="flex flex-col @xl:flex-row @xl:items-stretch">
         <Side
@@ -78,7 +78,7 @@ export function AiDiagram({ assistantName, leadAgentName, focus, compact = false
           facts={compact ? companyFacts.slice(0, 2) : companyFacts}
         />
       </ol>
-      <NeedsYouBar compact={compact} />
+      <MyTasksBar compact={compact} />
     </figure>
   );
 }
@@ -164,16 +164,16 @@ function Dots({ axis }: { axis: 'x' | 'y' }) {
 }
 
 /** Underneath both sides: the one place either kind asks you. */
-function NeedsYouBar({ compact }: { compact: boolean }) {
+function MyTasksBar({ compact }: { compact: boolean }) {
   return (
     <div className="mt-3 flex items-start gap-3 rounded-xl bg-amber-500/[0.08] p-3 ring-1 ring-inset ring-amber-500/20 @xl:items-center">
       <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-amber-500/[0.14] text-amber-300" aria-hidden="true">
         <BellRing size={16} />
       </span>
       <div className="min-w-0 text-sm leading-relaxed">
-        <span className="font-medium text-white">Needs you</span>
+        <span className="font-medium text-white">My Tasks</span>
         <span className="text-zinc-300">
-          {compact ? ': where both ask you.' : ': one place where both ask you. Questions and approvals wait there until you answer.'}
+          {compact ? ' holds questions and approvals from both.' : ' shows blockers in Needs you. Other questions and approvals wait in Ready for review.'}
         </span>
       </div>
     </div>

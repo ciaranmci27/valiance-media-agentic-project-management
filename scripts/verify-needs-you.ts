@@ -1,7 +1,7 @@
 /**
- * Needs you now, the list behind the My Tasks badge: a subtask in review is
- * one you only wait on, so it never counts, while a parent in review, a due
- * subtask of yours and an agent subtask holding for your merge still do.
+ * The My Tasks badge counts urgent actions and due reminders. Questions,
+ * approvals and finished work stay accessible in Ready for review unless
+ * there is explicit evidence that an ask is blocking work.
  * A question or approval whose task or project went to Trash leaves every
  * Needs you list and count (the hub, an agent's own list, the badges) and
  * comes back with it. A budget used up this month is one row for whoever
@@ -12,7 +12,8 @@
  *
  *   npm run -s test:needs-you
  */
-import { computeNeedsYou } from '@/lib/autonomy';
+import { attentionRows, myAttention } from '@/lib/my-attention';
+import { computeNeedsYou, type NeedsYouItem } from '@/lib/autonomy';
 import { buildAgentNeedsYou, needsForAgent } from '@/lib/agents-tab';
 import {
   agentWriteRow, askedLine, autonomyChangedLine, autonomyRefusal, autonomyChoices, autonomyPill, isAutonomyLevel, mayChangeAutonomy, riskLabel,
@@ -20,8 +21,7 @@ import {
 import { decisionLine, performedFailure, type QuestionView } from '@/lib/questions';
 import { aiBudgetMonth, type AiBudgetUsage } from '@/lib/ai-budgets';
 import { needsYouWithoutSnoozed, budgetSnoozeKey } from '@/lib/notifications';
-import { budgetHubItems, hubOrder, needsSummary } from '@/lib/ai-home';
-import type { Project, Task, TeamMember } from '@/lib/types';
+import type { Project, Reminder, Task, TeamMember } from '@/lib/types';
 
 const ME = 'member-owner';
 const MATE = 'member-mate';
@@ -81,7 +81,7 @@ check('a subtask in review never counts as a thing to do', !kinds.some(k => k.en
 check('a whole task in review still waits on your review', kinds.includes('review:logo'), kinds);
 check('your due subtask still needs you', kinds.includes('due:dashboard-copy'), kinds);
 check('an agent subtask holding for your merge still needs you', kinds.includes('merge:dashboard-api'), kinds);
-check('the badge counts exactly those three', items.length === 3, kinds);
+check('the two bands together contain those three', items.length === 3, kinds);
 
 // --- Trash: a question or approval goes with its task or project ---------------------
 const AGENT = 'member-agent';
@@ -99,6 +99,100 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     ...fields,
   } as QuestionView;
 }
+// An ask interrupts only with evidence of a live block. Both bands share snoozes.
+{
+  const blocked = task('blocked', { status: 'in_progress' });
+  const finished = task('agent-review', { status: 'in_review', assignee_ids: [AGENT] });
+  const work = [...tasks, blocked, finished, task('visible', { status: 'in_progress', assignee_ids: [MATE] })];
+  const signals = ['blocked', 'visible'].map(id => ({
+    activity_type: 'blocked', reference_type: 'task', reference_id: id,
+    title: 'Blocked', description: '', created_at: blocked.updated_at,
+    metadata: id === 'blocked' ? { question_id: 'stop' } : {},
+  }));
+  const candidate = (oversight: boolean) => computeNeedsYou({
+    tasks: work, suggestions: [], projects: [PROJECT], teamMemberId: ME, includeSuggestions: false, oversight,
+    agentActivity: signals, questions: [
+      question('stop', { task_id: blocked.id }),
+      question('routine', { kind: 'approval', run_id: 'optional' }),
+      question('group', { asked_to: null, asked_to_you: true, asked_by: MATE }),
+      question('theirs', { asked_to: MATE }), question('readonly', { can_answer: false }),
+      question('run', { run_id: 'stuck' }),
+    ],
+    blockedRuns: [
+      { run_id: 'stuck', agent_id: AGENT, agent_name: null, task_id: null, blocked_at: blocked.updated_at, blocked_reason: 'Wait' },
+      { run_id: 'same', agent_id: AGENT, agent_name: null, task_id: blocked.id, blocked_at: blocked.updated_at, blocked_reason: 'Wait' },
+    ],
+  });
+  const reminder = (id: string, owner = ME, status = 'open') =>
+    ({ id, owner_id: owner, status, remind_on: '2026-12-17', remind_at: null } as Reminder);
+  const attention = (oversight: boolean, hidden = new Set<string>()) => {
+    const all = candidate(oversight);
+    const agents = buildAgentNeedsYou({ needsYou: all, tasks: work, team, suggestions: [], projects: [PROJECT] });
+    const result = myAttention({ all, agents, oversight, me: ME, hidden, now: new Date(2026, 11, 17),
+      reminders: [reminder('due'), reminder('other', MATE), reminder('done', ME, 'done')] });
+    const urgentRows = attentionRows(result.items, agents);
+    const reviewRows = attentionRows(result.review, agents);
+    check('rendered action rows plus deadlines and reminders reconcile to the badge',
+      urgentRows.length + result.items.filter(item => item.kind === 'due').length + result.dueReminders.length === result.count);
+    return { ...result, reviewRows };
+  };
+  const mine = attention(false);
+  check('both group and individual questions have inline actions', mine.reviewRows.map(row => row.key).sort().join() === 'q:group,q:routine');
+  check('one row for each live blocker and deadline, plus your open reminder', mine.count === 4
+    && mine.items.map(item => item.openQuestion?.id ?? item.task?.id).join() === 'stop,run,dashboard-copy'
+    && mine.dueReminders.map(r => r.id).join() === 'due', mine.items);
+  check('only actionable routine asks wait below, including a human group question',
+    mine.review.map(item => item.openQuestion?.id).join() === 'routine,group', mine.review);
+  const manager = attention(true);
+  check('finished agent work, merges and manual reviews stay outside the count', manager.count === 5
+    && manager.review.flatMap(item => item.task ? [item.task.id] : []).sort().join() === 'agent-review,dashboard-api,logo');
+  const quiet = attention(true, new Set(['question:stop', 'question:routine', 'task:agent-review', 'task:visible']));
+  check('snoozing removes the ask and its matching block, never an unrelated row', quiet.count === 3
+    && quiet.review.length === 3 && quiet.review.every(item => item.openQuestion?.id !== 'routine' && item.task?.id !== 'agent-review'));
+}
+
+// A manager can see a blocked run even when only a teammate can answer.
+{
+  const work = task('report', { status: 'in_progress' });
+  const base = { tasks: [work], suggestions: [], projects: [PROJECT], teamMemberId: ME, includeSuggestions: false, oversight: true };
+  const run = { run_id: 'report-run', agent_id: AGENT, agent_name: null, task_id: work.id, blocked_at: work.updated_at, blocked_reason: 'Which year?' };
+  const ask = question('year', { run_id: run.run_id, asked_to: MATE, can_answer: false });
+  check('the blocked run does not duplicate a decision assigned to someone else',
+    computeNeedsYou({ ...base, questions: [ask], blockedRuns: [run] }).length === 0);
+  check('a separate run on that task can still need the manager',
+    computeNeedsYou({ ...base, questions: [ask], blockedRuns: [run, { ...run, run_id: 'another-run', blocked_at: '2026-10-31T12:00:00Z' }] })[0]?.runId === 'another-run');
+}
+
+// A task keeps its question milestone even after the question leaves the open feed.
+{
+  const work = task('renewed', { status: 'in_progress' });
+  const now = new Date('2026-12-17T10:00:00Z');
+  const base = {
+    tasks: [work], suggestions: [], projects: [PROJECT], teamMemberId: ME, includeSuggestions: false, oversight: true, now,
+    agentActivity: [{ activity_type: 'blocked', reference_type: 'task', reference_id: work.id, title: 'Blocked',
+      description: '', created_at: '2026-12-10T12:00:00Z', metadata: { question_id: 'prior' } }],
+  };
+  const at = '2026-12-16T12:00:00Z';
+  const run = { run_id: 'resume', agent_id: AGENT, agent_name: null, task_id: work.id, blocked_at: at, blocked_reason: 'Missing file' };
+  const comment = { comment_id: 'follow-up', agent_id: AGENT, agent_name: null, task_id: work.id,
+    task_title: null, project_id: PROJECT.id, created_at: at, text: '[BLOCKED] File required' };
+  for (const [reason, questions] of Object.entries({
+    answered: [question('prior', { status: 'answered' })],
+    cancelled: [question('prior', { status: 'cancelled' })],
+    expired: [question('prior', { expires_at: at, run_id: run.run_id })],
+    absent: [],
+  })) {
+    const current = { ...base, questions };
+    const runs = computeNeedsYou({ ...current, blockedRuns: [run] });
+    const comments = computeNeedsYou({ ...current, blockedComments: [comment] });
+    check(`${reason} question milestone is quiet on its own`, computeNeedsYou(current).length === 0);
+    check(`${reason} question cannot hide a blocked run`, runs.length === 1 && runs[0].runId === run.run_id, runs);
+    check(`${reason} question cannot hide a blocked comment`, comments.length === 1 && comments[0].commentId === comment.comment_id, comments);
+  }
+  const live = computeNeedsYou({ ...base, questions: [question('prior')], blockedComments: [comment], blockedRuns: [run] });
+  check('a live blocking question supersedes the task signals exactly once', live.length === 1 && live[0].blocking === true);
+}
+
 const questions = [
   question('on-nothing'),
   question('on-live-task', { project_id: PROJECT.id, project_name: 'Site', task_id: 'logo', task_title: 'logo' }),
@@ -161,11 +255,15 @@ check('while tasks and projects load, no question is hidden', loading.length ===
   check('snoozed by its subject, it leaves Needs you', needsYouWithoutSnoozed(all, new Set([budgetSnoozeKey('dana')])).every((i) => i.kind !== 'budget'));
   check('a snooze of another subject leaves it', needsYouWithoutSnoozed(all, new Set([budgetSnoozeKey('lee')])).some((i) => i.kind === 'budget'));
 
-  const hub = budgetHubItems(all);
-  check('the hub keys it by its subject (g:<id>), never an agent for a person', hub.length === 1 && hub[0].key === 'g:dana' && hub[0].kind === 'budget' && hub[0].agentId === null, hub);
-  const ordered = hubOrder([{ key: 's:1', kind: 'suggestion', at: '2026-12-01T00:00:00Z', agentId: null, taskId: null }, ...hub, { key: 'b:1', kind: 'blocked', at: '2026-12-04T00:00:00Z', agentId: null, taskId: null }]);
-  check('stuck work first, then the budget, then ideas', ordered.map((i) => i.kind).join(',') === 'blocked,budget,suggestion', ordered.map((i) => i.kind));
-  check('the strip names it', needsSummary(hub) === '1 budget used up', needsSummary(hub));
+  const work = task('blocked', { status: 'in_progress' });
+  const blocked: NeedsYouItem = { kind: 'blocked', task: work, question: 'Which draft?' };
+  const input = [...all, blocked, { kind: 'suggestions', count: 42 } as const];
+  const agents = buildAgentNeedsYou({ needsYou: input, tasks: [work], team, suggestions: [], projects: [PROJECT] });
+  const ordered = attentionRows(input, agents);
+  check('stuck work first, then the budget, no suggestions', ordered.map(i => i.kind).join() === 'blocked,budget', ordered);
+  const row = ordered[1];
+  check('the budget action uses the exact counted record and subject', row?.kind === 'budget' && row.payload.budget === dana
+    && row.key === 'g:dana' && row.agentId === null, row);
 }
 
 // --- A write an agent was held on: an approval row in people's words -------------------
@@ -179,11 +277,39 @@ const heldOther = computeNeedsYou({ tasks: [], suggestions: [], projects: [], te
 check('a held write asked to someone else is not yours', heldOther.length === 0, heldOther.map(i => i.kind));
 const row = agentWriteRow(heldWrite);
 check('the row reads as what the agent wants to do', row?.headline === "Aria wants to email Acme Site's client", row);
-check('its meta line has the preview on one line and the risk', row?.preview === 'Hi Dana, the launch is set.' && row?.risk === 'Risky: outward', row);
+check('its meta line has the preview on one line and the risk', row?.preview === 'Hi Dana, the launch is set.' && row?.risk === 'External action', row);
 check('the screen may name the agent itself', agentWriteRow(heldWrite, 'Nova')?.headline === "Nova wants to email Acme Site's client");
 check('a summary ending in a full stop reads once', agentWriteRow(question('dot', { kind: 'approval', action: { type: 'agent.write', summary: 'pay the March invoice.', details: {} } }), 'Aria')?.headline === 'Aria wants to pay the March invoice');
 check('any other approval keeps its own words', agentWriteRow(question('merge', { kind: 'approval', action: { type: 'merge', summary: 'Merge it', details: {} } })) === null);
-check('risk words by class', riskLabel(2) === 'Internal change' && riskLabel(3) === 'Risky: outward' && riskLabel(4) === 'Risky: money' && riskLabel(5) === 'Risky: delete or access' && riskLabel(1) === null && riskLabel('4') === 'Risky: money' && riskLabel(null) === null);
+check('risk words by class', riskLabel(2) === 'Internal change' && riskLabel(3) === 'External action' && riskLabel(4) === 'Financial change' && riskLabel(5) === 'Deletion or access change' && riskLabel(1) === null && riskLabel('4') === 'Financial change' && riskLabel(null) === null);
+const oldReceipt = (preview: string, path = '/api/v1/billing/draft-notices/relayed') => agentWriteRow(question('receipt', {
+  kind: 'approval', asked_by_name: 'Aria',
+  action: { type: 'agent.write', summary: "change a project's billing", details: { method: 'POST', path, risk_class: 4, preview } },
+}));
+const legacy = oldReceipt(JSON.stringify({ invoice_ids: [AGENT] }));
+check('a held receipt explains the reminder and never implies a billing change', legacy?.risk === 'Internal change'
+  && legacy.headline.includes('1 draft invoice reminder') && legacy.fullPreview?.includes('No invoice') === true
+  && !JSON.stringify(legacy).includes(AGENT), legacy);
+const partial = oldReceipt('{"invoice_ids":["unfinished…');
+check('cut off receipts never guess a count or show raw data', !!partial && !/unfinished|invoice_ids|[0-9]/.test(JSON.stringify(partial)), partial);
+const money = oldReceipt('{"amount":120,"external_id":"hidden"}', '/api/v1/projects/example/invoices/item/payments');
+check('a real payment remains financial and shows its amount', !!money && money.risk === riskLabel(4) && money.fullPreview === 'Amount: 120', money);
+const heldPlan = (preview: string, review?: QuestionView['write_review']) => agentWriteRow({
+  kind: 'approval', asked_by_name: 'Aria', write_review: review,
+  action: { type: 'agent.write', summary: 'change billing', details: { pending_write_id: 'pending', risk_class: 4, preview } },
+});
+const clippedPlan = heldPlan('{"payment_terms_days":30,"cap_mode":…');
+check('a clipped approval with no verified values cannot be approved',
+  clippedPlan?.requiresReview === true && clippedPlan.unavailable && !clippedPlan.fullPreview?.includes('payment_terms'), clippedPlan);
+const currentPlan = heldPlan('Payment terms in days: 30', { rows: [{ label: 'Billing cap', value: 'No cap' }], hidden: ['External reference'] });
+check('verified values replace a partial preview and hidden fields are named before approval',
+  currentPlan?.requiresReview === true && !currentPlan.unavailable && currentPlan.preview === 'Billing cap: No cap'
+    && !!currentPlan.warning?.includes('External reference'), currentPlan);
+const limited = heldPlan('{"new_cap":18}');
+check('an unknown legacy field is named without exposing its value', limited?.requiresReview === true && !!limited.warning?.includes('New cap')
+  && !limited.fullPreview?.includes('18'), limited);
+check('plain money requests still require opening details', heldPlan('Amount: 50', { rows: [{ label: 'Amount', value: '50' }], hidden: [] })?.requiresReview === true);
+check('routine reminder receipts keep their own summary and can still be decided', !!legacy && !legacy.unavailable);
 const longPreview = agentWriteRow(question('long', { kind: 'approval', action: { type: 'agent.write', summary: 'post', details: { preview: 'x'.repeat(400) } } }))?.preview ?? '';
 check('a long preview is cut to fit the meta line', longPreview.length === 140 && longPreview.endsWith('…'), longPreview.length);
 

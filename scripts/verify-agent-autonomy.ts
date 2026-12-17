@@ -31,11 +31,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { z } from 'zod';
+import { previewFieldPolicy, reviewWrite } from '../src/lib/agent-write-preview';
 import { NextRequest } from 'next/server';
 import { createFullSchemaDatabase, SCHEMA_PATH, schemaAt, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import { askedClasses, asksFor, isPeopleOnlyWrite, PEOPLE_ONLY_FIELD_WRITES, PEOPLE_ONLY_WRITES, riskOf, WRITE_RISK } from '../src/lib/api/write-risk';
-import { trustHint } from '../src/lib/api/autonomy';
+import { actionSentence } from '../src/lib/question-actions-text';
+import { agentWriteRow } from '../src/lib/autonomy-levels';
+import { mayPerform } from '../src/lib/api/question-actions';
+import { compatibility, emptyExperience, publishExperience, resolveExperience } from '../src/lib/project-experience';
+import { trustHint, writePreview } from '../src/lib/api/autonomy';
 
 let passed = 0;
 const failures: string[] = [];
@@ -175,8 +181,98 @@ function libRefusals(routeSource: string, handler: string): { all: boolean; fiel
   return { all, fields: [...fields] };
 }
 
+
+// Capture the schemas actually registered by the route modules. Register real
+// handlers without calling them or dispatching any requests.
+function checkApprovalFields(routes: string[]) {
+  const load = createRequire(__filename);
+  const modulePath = load.resolve('../src/lib/api/middleware');
+  const original: typeof import('../src/lib/api/middleware') = load(modulePath);
+  const middleware = load.cache[modulePath]!;
+  const schemas = new Map<unknown, z.ZodType | undefined>();
+  const overlooked = new Set<string>();
+  const inspected = new Set<string>();
+  let schemaCount = 0;
+  function visit(input: z.core.JSONSchema.JSONSchema) {
+    for (const [field, child] of Object.entries(input.properties ?? {})) {
+      if (previewFieldPolicy(field) === 'unknown') overlooked.add(field);
+      if (typeof child === 'object') visit(child);
+    }
+    const items = input.items;
+    if (items && !Array.isArray(items) && typeof items === 'object') visit(items);
+    for (const branch of [...input.anyOf ?? [], ...input.allOf ?? [], ...input.oneOf ?? []]) {
+      if (typeof branch === 'object') visit(branch);
+    }
+  }
+  try {
+    const capture: typeof original.withApi = (handler, options) => {
+      const route = original.withApi(handler, options);
+      schemas.set(route, options.schema);
+      return route;
+    };
+    middleware.exports = { ...original, withApi: capture };
+    for (const route of routes) {
+      const [method, path] = route.split(' ');
+      if (riskOf(method, path).class < 4 || isPeopleOnlyWrite(method, path)) continue;
+      // A multipart logo is read from FormData, not a JSON request schema.
+      if (route === 'POST /api/v1/workspace/brand/logo') continue;
+      const file = join(__dirname, '../src/app', path.replace(/\{([^}]+)\}/g, '[$1]'), 'route.ts');
+      const handler = load(file)[method];
+      if (!schemas.has(handler)) {
+        overlooked.add(route);
+        continue;
+      }
+      inspected.add(route);
+      const schema = schemas.get(handler);
+      if (!schema) continue;
+      schemaCount++;
+      visit(z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }));
+    }
+  } finally {
+    middleware.exports = original;
+  }
+  check('every agent money or access request field has a display or privacy rule',
+    inspected.size > 75 && schemaCount > 50 && overlooked.size === 0,
+    { routes: inspected.size, schemas: schemaCount, missing: [...overlooked] });
+}
+
 function pureRules() {
   const routes = writeRoutesOnDisk();
+  // Exercise the actual registered routes. A new parameter must resolve to a
+  // human name and the absence of any one of those names must stop approval.
+  const missingTargets: string[] = [];
+  for (const route of routes) {
+    const [method, pattern] = route.split(' ');
+    if (riskOf(method, pattern).class < 4 || isPeopleOnlyWrite(method, pattern)) continue;
+    const ids: string[] = [];
+    const path = pattern.replace(/\{[^}]+\}/g, token => {
+      const key = token === '{key}' || token === '{value}' ? 'writer' : pattern.includes('/asana/') ? '123456' : id(ids.length + 1);
+      ids.push(key);
+      return key;
+    });
+    const target = { path, method, query: path.endsWith('/brand/logo') ? '?kind=favicon' : '' };
+    const label = (key: string) => 'Record ' + ids.indexOf(key);
+    const body = path === '/api/v1/project-experience' ? { scope: 'project', revision: 1, projectId: id(9), settings: {} } : {};
+    const full = reviewWrite(body, { ...target, resolve: (_, key) => label(key) });
+    if (full.blocked || !full.action || ids.some(key => !full.rows.some(r => r.value === label(key)))) missingTargets.push(route);
+    for (const absent of ids) {
+      const partial = reviewWrite({}, { ...target, resolve: (_, key) => key === absent ? null : label(key) });
+      if (!partial.blocked) missingTargets.push(route + ' allows a missing target');
+    }
+  }
+  check('every sensitive agent route describes its action and verifies every target', missingTargets.length === 0, missingTargets);
+  const logo = (method: string, query: string) => reviewWrite(null, {
+    method, path: '/api/v1/workspace/brand/logo', query, resolve: () => null,
+  });
+  for (const method of ['POST', 'DELETE']) {
+    check(method + ' shows the logo variant and rejects a missing or ambiguous kind',
+      logo(method, '?kind=favicon').rows.some(r => /favicon/i.test(r.value)) && !!logo(method, '').blocked
+      && !!logo(method, '?kind=unknown').blocked && !!logo(method, '?kind=dark&kind=light').blocked);
+  }
+  check('an unknown sensitive URL cannot be approved', !!reviewWrite({}, {
+    path: '/api/v1/new-setting/' + id(2), method: 'DELETE', resolve: () => 'Anything',
+  }).blocked);
+  checkApprovalFields(routes);
   const untagged = routes.filter((route) => !WRITE_RISK[route] && !route.startsWith('DELETE '));
   check('classes: every v1 write route on disk has its class (tagged, or a DELETE)', routes.length > 300 && untagged.length === 0, { count: routes.length, untagged });
   // People only: every write whose handler refuses agents (assertPersonCaller, in the route or
@@ -216,6 +312,136 @@ function pureRules() {
   check('classes: emailing a client is 3, an invoice 4, a key 5, a comment 2',
     riskOf('POST', `/api/v1/projects/${id(1)}/client-notifications`).class === 3 && riskOf('POST', '/api/v1/api-keys').class === 5
     && riskOf('POST', `/api/v1/tasks/${id(1)}/comments`).class === 2 && Object.entries(WRITE_RISK).some(([key, risk]) => key.includes('/invoices') && risk.class === 4));
+  const receipt = riskOf('POST', '/api/v1/billing/draft-notices/relayed');
+  check('only recording a relayed reminder is internal, still held at Ask me first',
+    receipt.class === 2 && asksFor('ask_all', receipt.class, false) && !asksFor('ask_risky', receipt.class, true));
+  check('invoice, payment, billing, rate and time changes still need financial approval', [
+    ['POST', '/projects/{id}/invoices'], ['PATCH', '/projects/{id}/invoices/{invoiceId}'],
+    ['POST', '/projects/{id}/invoices/{invoiceId}/payments'], ['PATCH', '/projects/{id}/billing-plan'],
+    ['POST', '/projects/{id}/hourly-rates'], ['PATCH', '/billing/invoice-details'], ['PATCH', '/time/hour-approvals'],
+  ].every(([method, path]) => riskOf(method, '/api/v1' + path.replace(/\{[^}]+\}/g, id(1))).class === 4));
+  check('structured previews show the payment facts without internal ids or unrelated data',
+    writePreview({ amount: 120, paid_date: '2026-12-05', external_id: id(1), token: 'hidden' }) === 'Not shown: External reference, Token · Amount: 120 · Paid on: 2026-12-05');
+  const sentence = actionSentence({ type: 'agent.write', on_choice: 'approve', details: {
+    method: 'POST', path: '/api/v1/billing/draft-notices/relayed', risk_class: 4, does: "change a project's billing",
+    agent_name: 'Aria', preview: JSON.stringify({ invoice_ids: [id(1), id(2)] }),
+  } }, { approval: true, projectName: null });
+  check('an existing approval names the actual action above the decision buttons',
+    sentence === 'Approving lets Aria mark 2 draft invoice reminders as passed on.', sentence);
+  for (const scope of ['personal', 'project', 'workspace']) {
+    const path = '/api/v1/project-experience';
+    const risk = riskOf('PUT', path, { scope });
+    const words = actionSentence({ type: 'agent.write', on_choice: 'approve', details: {
+      agent_name: 'Sage', method: 'PUT', path, risk_class: risk.class, does: risk.does,
+    } }, { approval: true, projectName: null });
+    const expected = scope === 'personal' ? 'save a personal project view' : 'change shared project defaults';
+    check(`a held ${scope} view describes who the change affects`, words === `Approving lets Sage ${expected}.`, words);
+  }
+  const viewPath = '/api/v1/project-experience';
+  const canChangeView = (risk: number, scopes: string[]) => mayPerform({
+    type: 'agent.write', on_choice: 'approve', details: { method: 'PUT', path: viewPath, risk_class: risk,
+      permissions: ['projects.read', 'projects.manage', 'settings.manage'] },
+  }, { member_id: id(3), status: 'active', role: 'member', app_permissions: [], api_permissions: ['*'], project_ids: [id(1)] }, 'api', scopes).allowed;
+  check('a reader may confirm a personal layout but a shared change requires project management',
+    canChangeView(2, ['projects.read']) && !canChangeView(5, ['projects.read']) && canChangeView(5, ['projects.manage']));
+  const projectView = { scope: 'project', projectId: id(1), revision: 0, settings: { start: { layout: 'list', showTags: false }, views: [{
+    id: id(2), name: 'Design queue', start: { layout: 'board', group: 'section', scope: 'everyone' },
+    filters: { assigneeIds: [id(3), '__unassigned__'], initiativeIds: [id(4), '__no_initiative__'], tags: ['Design'], status: ['in_review'], priority: ['high'], unread: true },
+  }] } };
+  const viewReview = (body: unknown, projectVisible = true) => reviewWrite(body, {
+    method: 'PUT', path: viewPath, resolve: (kind, key, parent) => {
+      if (kind === 'project' && key === id(1) && projectVisible) return 'Acme Site';
+      if (kind === 'member' && key === id(3)) return 'Ben';
+      if (kind === 'initiative' && key === id(4) && parent === id(1)) return 'Launch';
+      return null;
+    },
+  });
+  const shared = viewReview(projectView);
+  const viewText = shared.rows.map(r => r.value).join(' ');
+  check('a shared view names its project, layout, switches, people and filters', !shared.blocked && !shared.hidden.length
+    && ['Acme Site', 'List', 'No', 'Design queue', 'Board', 'Ben', 'Unassigned', 'Launch', 'No section', 'In review', 'High', 'Yes'].every(v => viewText.includes(v))
+    && !viewText.includes('00000000'), shared);
+  const viewRow = agentWriteRow({ kind: 'approval', asked_by_name: 'Sage', write_review: shared, action: {
+    type: 'agent.write', details: { method: 'PUT', path: viewPath, risk_class: 5 },
+  } });
+  check('the shared layout card identifies a settings change', viewRow?.risk === 'Shared project settings', viewRow);
+  const before = emptyExperience();
+  before.project.settings.start = { landing: 'tasks', scope: 'everyone', showTags: false };
+  const partialView = { scope: 'project', projectId: id(1), revision: 0, settings: { start: { layout: 'list' } } } as const;
+  const saved = resolveExperience(publishExperience(before, partialView, '2026-01-02'), '2026-01-01');
+  const partial = viewReview(partialView);
+  const resetNotice = (row: { label: string; value: string }) =>
+    row.label === 'Other starting settings' && row.value === 'Reset to workspace defaults';
+  check('a one-field project layout discloses the workspace defaults it restores', !partial.blocked
+    && partial.rows.some(r => r.label === 'Layout' && r.value === 'List') && partial.rows.some(resetNotice)
+    && saved.layout === 'list' && saved.landing === 'overview' && saved.scope === 'mine' && saved.showTags, { partial, saved });
+  const reset = viewReview({ ...projectView, settings: {} });
+  check('a shared reset spells out inherited defaults and removal of saved views', !reset.blocked
+    && reset.rows.some(r => /workspace defaults/i.test(r.value)) && reset.rows.some(r => /none/i.test(r.value)), reset);
+  const fullStart: Partial<typeof compatibility> = { ...compatibility };
+  delete fullStart.pins;
+  const complete = viewReview({ ...projectView, settings: { ...projectView.settings, start: fullStart } });
+  check('only partial project defaults carry the extra notice, once even with saved views', !complete.blocked
+    && !complete.rows.some(resetNotice) && !reset.rows.some(resetNotice) && shared.rows.filter(resetNotice).length === 1, complete);
+  const missingProject = viewReview(projectView, false);
+  check('restricted project views stay private and incomplete requests cannot be approved',
+    !!missingProject.blocked && !/Ben|Design queue|Launch/.test(JSON.stringify(missingProject))
+    && !!viewReview({ ...projectView, settings: { start: { internal: 'secret' } } }).blocked
+    && !!viewReview({ ...projectView, settings: { views: [{ ...projectView.settings.views[0], filters: {
+      ...projectView.settings.views[0].filters, initiativeIds: [id(5)],
+    } }] } }).blocked);
+  check('a workspace change that needs a human never asks for agent approval, including older requests',
+    isPeopleOnlyWrite('PUT', viewPath, { scope: 'workspace' }) && !isPeopleOnlyWrite('PUT', viewPath, projectView)
+    && !isPeopleOnlyWrite('PUT', viewPath, { scope: 'personal' })
+    && !!viewReview({ scope: 'workspace', revision: 0, defaults: compatibility, apply: 'new' }).blocked);
+  check('billing changes show the requested setting and a zero rate', writePreview({ auto_approve_human_hours: false }) === 'Automatically approve new hours: No'
+    && writePreview({ hourly_rate: 0 }) === 'Hourly rate: 0');
+  const privateReview = reviewWrite({ password: 'hidden', fields: [{ label: 'Access', value: 'hidden' }], unknown_charge: 450 });
+  check('a hidden or unknown field is named but its contents are private',
+    privateReview.hidden.join(', ') === 'Password, Credential fields, Unknown charge' && !privateReview.rows.length, privateReview);
+  const reviewer = { method: 'POST', path: '/api/v1/webhook-endpoints', resolve: (kind: string, key: string) =>
+    key === id(1) ? ({ member: 'Ana', group: 'Operations', project: 'Acme Site' } as Record<string, string>)[kind] : null };
+  const destinations = {
+    email: 'person@example.org', new_email: 'new@example.org', domain: 'mail.example.org', address: 'hello@example.org',
+    url: 'https://hooks.example.org/actions/payments', project_ids: [id(1)], member_id: id(1),
+  };
+  const review = reviewWrite(destinations, reviewer);
+  const shown = (r: ReturnType<typeof reviewWrite>) => r.rows.map(row => row.value);
+  check('the decision maker sees recipients, domain, full ordinary webhook path, project and member',
+    !review.hidden.length && !review.blocked && ['Ana', 'Acme Site', destinations.email, destinations.new_email, destinations.address,
+      destinations.domain, destinations.url].every(value => shown(review).includes(value)), review);
+  check('the notification omits private destinations and references', !/example\.org|00000000/.test(writePreview(destinations) ?? ''));
+  check('removing a webhook project filter is different from selecting no projects',
+    shown(reviewWrite({ project_ids: null }, reviewer))[0] === 'All projects'
+    && shown(reviewWrite({ project_ids: [] }, reviewer))[0] === 'No projects');
+  check('review names the key overlap period and the setup role',
+    shown(reviewWrite({ overlap_hours: 12, match_role: 'member' }, reviewer)).join() === '12,member');
+  const privateUrl = reviewWrite({ url: 'https://private:sample@hooks.example.org/events?token=hidden#hidden' }, reviewer);
+  check('a webhook never discloses embedded credentials, query or fragment', shown(privateUrl).join().includes('https://hooks.example.org/events')
+    && !/private|sample|hidden/.test(shown(privateUrl).join()), privateUrl);
+  const named = reviewWrite({ agent_ids: [id(1)], owner_group_ids: [id(1)], handlers: [{ member_id: id(1) }],
+    audience: [{ kind: 'group', ref: id(1), effect: 'include' }] }, reviewer);
+  check('agent, owner, handler and audience destinations stay distinct', !named.blocked && !named.hidden.length
+    && shown(named).filter(v => v === 'Operations').length === 2 && shown(named).filter(v => v === 'Ana').length === 2, named);
+  for (const body of [{ member_ids: [id(1), id(2)] }, { url: 'invalid' }, { role: 'admin', secret_scope: 'hidden' },
+    { name: 'x'.repeat(12100) }, { audience: [{ kind: 'member', ref: id(2) }] }]) {
+    const incomplete = reviewWrite(body, reviewer);
+    check('unresolved or incomplete changes stay blocked without showing raw references', !!incomplete.blocked
+      && !/00000000|hidden/.test(shown(incomplete).join()), incomplete.hidden);
+  }
+  const examples: [string, unknown, string[]][] = [
+    ['billing threshold', { trigger_amount: 50000, cap_mode: 'none', min_amount: 9000 }, ['50000', 'No cap', '9000']],
+    ['cap removal alongside payment terms', { payment_terms_days: 30, min_amount: 9000, cap_mode: 'none' }, ['30', '9000', 'No cap']],
+    ['provider price', { provider: 'example', monthly_cost_usd: 5000, seats: 10 }, ['example', 'Monthly cost (USD): 5000', 'Seats: 10']],
+    ['nested agent limit', { limits: { daily_usd: 500, max_run_spend_cents: 8000 } }, ['Daily limit (USD): 500', '8000']],
+    ['invoice lines', { line_items: [{ amount: 50, description: 'Hosting' }, { amount: 20 }] }, ['Hosting', '50', '20']],
+    ['retainer', { period_start: '2027-03-02' }, ['Period start: 2027-03-02']],
+    ['access', { permissions: ['tasks.read', 'projects.manage'] }, ['tasks.read', 'projects.manage']],
+  ];
+  for (const [name, body, expected] of examples) {
+    const preview = writePreview(body);
+    check(`approval preview includes ${name}`, expected.every(value => preview?.includes(value)), preview);
+  }
   // The body decides: a channel post is outward, a direct message internal; a preview reads; limits are money.
   check('body: a chat message to a channel is 3, a direct message 2',
     riskOf('POST', '/api/v1/chat/messages', { channel: 'C1', text: 'hi' }).class === 3 && riskOf('POST', '/api/v1/chat/messages', { person_id: id(2), text: 'hi' }).class === 2);
@@ -372,6 +598,166 @@ async function main() {
     };
 
     // ── The gate ──
+    const notices = await import('../src/app/api/v1/billing/draft-notices/relayed/route');
+    const billingKey = await key(aria, ['projects.read', 'invoices.read']);
+    const outside = (await q<{ id: string }>("INSERT INTO pm.projects (name) VALUES ('Private') RETURNING id"))[0].id;
+    const notice = async (projectId: string, number: string) => {
+      const invoice = (await q<{ id: string }>(`INSERT INTO pm.project_invoices (project_id, invoice_number, date, status)
+        VALUES ($1, $2, current_date, 'draft') RETURNING id`, [projectId, number]))[0].id;
+      await q('INSERT INTO pm.billing_draft_notices (invoice_id, project_id) VALUES ($1, $2)', [invoice, projectId]);
+      return invoice;
+    };
+    const allowed = await notice(project, 'INV-100');
+    const privateId = await notice(outside, 'INV-101');
+    const receipt = (invoice_ids: string[], apiKey = billingKey) => v1(notices.POST, 'POST', '/api/v1/billing/draft-notices/relayed', apiKey, { invoice_ids });
+    check('receipts still require invoices.read', (await receipt([allowed], keys.aria)).status === 403);
+    const relayed = await receipt([allowed, privateId]);
+    const markedReceipts = await q('SELECT invoice_id FROM pm.billing_draft_notices WHERE relayed_at IS NOT NULL');
+    check('ask_risky records only reminders in scope', relayed.status === 200 && relayed.body?.data?.ignored?.[0] === privateId
+      && markedReceipts.length === 1 && markedReceipts[0].invoice_id === allowed, relayed.body);
+    await level('ask_all');
+    const other = await notice(project, 'INV-102');
+    const waiting = await receipt([other]);
+    const ask = (await q('SELECT question FROM pm.questions WHERE id = $1', [waiting.body?.data?.approval_id]))[0];
+    check('ask_all names the receipt without exposing invoice ids', waiting.status === 202 && waiting.body?.data?.risk_class === 2
+      && ask?.question.includes('1 draft invoice reminder') && !ask.question.includes(other), ask);
+    await level('ask_risky');
+    const receiptRetry = await receipt([other]);
+    check('a retry still respects the pending decision', receiptRetry.status === 202 && receiptRetry.body?.data?.approval_id === waiting.body?.data?.approval_id, receiptRetry.body);
+    const declinedReceipt = await answer(LOGINS.ana, waiting.body?.data?.approval_id, 'reject');
+    const afterDecline = await receipt([other]);
+    check('a declined receipt is still refused after changing level', declinedReceipt.status === 200 && afterDecline.status === 403
+      && reason(afterDecline) === 'write_declined', afterDecline.body);
+    // The notification preview can be short or from an older app. The permitted
+    // reviewer sees the pending write itself. A project reader does not.
+    const billing = await import('../src/app/api/v1/projects/[id]/billing-plan/route');
+    const budgetKey = await key(aria, ['invoices.manage', 'projects.read']);
+    const plan = await v1(billing.PATCH, 'PATCH', `/api/v1/projects/${project}/billing-plan`, budgetKey,
+      { cap_mode: 'none', min_amount: 9000, payment_terms_days: 30 }, { id: project });
+    const planId = plan.body?.data?.approval_id;
+    check('a real plan change still asks for money approval', plan.status === 202 && plan.body?.data?.risk_class === 4, plan.body);
+    const openQuestions = await import('../src/app/api/workspace/questions/route');
+    const pendingQuestion = async (login: typeof signedIn, questionId: string) => {
+      as(login);
+      const res = await session(openQuestions.GET, 'GET', '/api/workspace/questions');
+      check('the open questions feed responds', res.status === 200, res.body?.error);
+      return res.body?.data?.find((question: Loose) => question.id === questionId);
+    };
+    const planAsk = await pendingQuestion(LOGINS.olivia, planId);
+    const experience = await import('../src/app/api/v1/project-experience/route');
+    const viewsKey = await key(aria, ['projects.read', 'projects.manage', 'settings.manage']);
+    const requestView = (body: unknown) => v1(experience.PUT, 'PUT', '/api/v1/project-experience', viewsKey, body);
+    const workspaceView = await requestView({ scope: 'workspace', revision: 0, defaults: compatibility, apply: 'new' });
+    check('the workspace route refuses agents immediately without a pending decision',
+      workspaceView.status === 403 && reason(workspaceView) === 'people_only', workspaceView);
+    const projectChange = await requestView({ scope: 'project', projectId: project, revision: 0, settings: { start: { layout: 'calendar' } } });
+    const changeId = projectChange.body?.data?.approval_id;
+    const reviewer = projectChange.body?.data?.asked_to === ana ? LOGINS.ana : LOGINS.olivia;
+    const projectDetails = changeId && (await pendingQuestion(reviewer, changeId))?.write_review;
+    check('a shared layout change can be reviewed on the real pending question', !projectDetails?.blocked
+      && projectDetails?.rows.some((row: Loose) => row.value === 'Acme Site')
+      && projectDetails?.rows.some((row: Loose) => row.label === 'Other starting settings' && row.value === 'Reset to workspace defaults')
+      && projectDetails?.rows.some((row: Loose) => row.value.includes('Calendar')), projectDetails ?? projectChange.status);
+    if (changeId) await answer(reviewer, changeId, 'reject');
+    check('the held plan exposes removal of the cap and the minimum', planAsk?.action?.details.preview.includes('No cap')
+      && planAsk.write_review?.rows.some((row: Loose) => row.value === '9000'), planAsk?.write_review);
+    await q("UPDATE pm.questions SET action = jsonb_set(action, '{details,preview}', to_jsonb($1::text)) WHERE id = $2", ['{"payment_terms_days":30,"cap_mode":…', planId]);
+    const prior = await pendingQuestion(LOGINS.olivia, planId);
+    check('the decision uses the pending values even when a legacy preview was cut short',
+      prior?.write_review?.rows.some((row: Loose) => row.value === 'No cap'), prior?.write_review);
+    const reader = await pendingQuestion(LOGINS.ben, planId);
+    check('a project reader never receives the private review', !reader?.write_review);
+    await answer(LOGINS.olivia, planId, 'reject');
+    const hooks = await import('../src/app/api/v1/webhook-endpoints/route');
+    const hookKey = await key(aria, ['webhooks.manage', 'projects.read']);
+    const requestHook = (recipient: string) => v1(hooks.POST, 'POST', '/api/v1/webhook-endpoints', hookKey, {
+      name: 'Activity', events: ['task.created'], url: 'https://hooks.example.com/pm', member_id: recipient, project_ids: [project],
+    });
+    const hook = await requestHook(ben);
+    const hookId = hook.body?.data?.approval_id;
+    check('requesting a webhook is held for access approval', !!hookId && hook.status === 202, hook.status);
+    if (hookId) {
+      const review = await pendingQuestion(LOGINS.olivia, hookId);
+      const values = review?.write_review?.rows.map((r: Loose) => r.value);
+      check('the owner sees the webhook recipient and both filters in the app alone',
+        ['Ben', 'Acme Site', 'https://hooks.example.com/pm'].every(v => values?.includes(v))
+        && !review?.action.details.preview.includes('hooks.example.com') && !review?.write_review.blocked, values);
+      check('another member gets no itemized destinations', !(await pendingQuestion(LOGINS.ben, hookId))?.write_review);
+      await q('UPDATE pm.projects SET deleted_at = now() WHERE id = $1', [project]);
+      const goneProject = (await pendingQuestion(LOGINS.olivia, hookId))?.write_review;
+      check('a webhook for a project in Trash cannot be approved or reveal its name',
+        goneProject?.blocked && !goneProject.rows.some((r: Loose) => r.value === 'Acme Site'));
+      await q('UPDATE pm.projects SET deleted_at = NULL WHERE id = $1', [project]);
+      await answer(LOGINS.olivia, hookId, 'reject');
+    }
+    const unknownId = (await requestHook(id(109))).body?.data?.approval_id;
+    check('an unknown recipient cannot be approved', !!unknownId && (await pendingQuestion(LOGINS.olivia, unknownId))?.write_review?.blocked);
+    if (unknownId) {
+      const blocked = await answer(LOGINS.olivia, unknownId, 'approve');
+      const declined = await answer(LOGINS.olivia, unknownId, 'reject');
+      check('a direct approval cannot skip incomplete review, and Decline still works',
+        blocked.status === 403 && blocked.body?.error?.includes('could not be verified') && declined.status === 200,
+        { blocked: blocked.status, declined: declined.status });
+    }
+    const group = (await q("INSERT INTO pm.groups (name, slug) VALUES ('Operations', 'operations') RETURNING id"))[0].id;
+    const groupMembers = await import('../src/app/api/v1/groups/[id]/members/route');
+    const accessKey = await key(aria, ['team.manage', 'groups.manage']);
+    const unlink = await import('../src/app/api/v1/identities/[id]/route');
+    const identityId = (await q("INSERT INTO pm.member_identities (member_id, provider, external_id, handle) VALUES ($1, 'slack', 'U01BEN', '@ben') RETURNING id", [ben]))[0].id;
+    const identityRequest = await v1(unlink.DELETE, 'DELETE', '/api/v1/identities/' + identityId, accessKey, undefined, { id: identityId });
+    const unlinkId = identityRequest.body?.data?.approval_id;
+    const identity = unlinkId && (await pendingQuestion(LOGINS.olivia, unlinkId))?.write_review;
+    check('unlinking identifies the person and linked account', !identity?.blocked && identity?.rows.some((r: Loose) =>
+      r.value.includes('Ben') && r.value.includes('Slack') && r.value.includes('@ben')), identity ?? identityRequest.status);
+    if (unlinkId) await answer(LOGINS.olivia, unlinkId, 'reject');
+
+    const invoiceId = (await q("INSERT INTO pm.project_invoices (project_id, invoice_number, amount, status, date) VALUES ($1, 'INV-103', 150, 'sent', '2026-01-01') RETURNING id", [project]))[0].id;
+    const paymentId = (await q("INSERT INTO pm.invoice_payments (invoice_id, amount, paid_date) VALUES ($1, 75, '2026-01-21') RETURNING id", [invoiceId]))[0].id;
+    const deletePayment = await import('../src/app/api/v1/projects/[id]/invoices/[invoiceId]/payments/[paymentId]/route');
+    const paymentKey = await key(aria, ['invoices.record_payments', 'invoices.read', 'projects.read']);
+    const askRemoval = async (invoice: string) => (await v1(deletePayment.DELETE, 'DELETE',
+      '/api/v1/projects/' + project + '/invoices/' + invoice + '/payments/' + paymentId, paymentKey, undefined,
+      { id: project, invoiceId: invoice, paymentId })).body?.data?.approval_id;
+    const removeId = await askRemoval(invoiceId);
+    const remove = removeId && await pendingQuestion(LOGINS.olivia, removeId);
+    const payment = remove?.write_review;
+    check('a payment removal identifies project, invoice, amount and date, and never describes deleting the invoice',
+      !payment?.blocked && payment?.rows.some((r: Loose) => r.value === 'INV-103')
+      && payment?.rows.some((r: Loose) => r.value === 'Acme Site')
+      && payment?.rows.some((r: Loose) => r.value.includes('75') && r.value.includes('2026-01-21'))
+      && /payment/.test(remove.action.summary) && !/delete invoice/.test(remove.action.summary), payment);
+    if (removeId) await answer(LOGINS.olivia, removeId, 'reject');
+    const mismatch = await askRemoval(allowed);
+    const wrongBill = mismatch && (await pendingQuestion(LOGINS.olivia, mismatch))?.write_review;
+    check('a payment on another invoice stays hidden and cannot be approved', wrongBill?.blocked
+      && !wrongBill.rows.some((r: Loose) => r.value.includes('2026-01-21'))
+      && (await answer(LOGINS.olivia, mismatch, 'approve')).status === 403, wrongBill);
+    if (mismatch) await answer(LOGINS.olivia, mismatch, 'reject');
+
+    const brand = await import('../src/app/api/v1/workspace/brand/logo/route');
+    const brandKey = await key(aria, ['settings.manage']);
+    const logoRequest = async (variant: string) => (await v1(brand.DELETE, 'DELETE', '/api/v1/workspace/brand/logo?kind=' + variant, brandKey)).body?.data?.approval_id;
+    const dark = await logoRequest('dark');
+    const light = await logoRequest('light');
+    check('logo approvals and their retries are distinct by variant', !!light && !!dark && dark !== light && await logoRequest('dark') === dark
+      && (await pendingQuestion(LOGINS.olivia, dark))?.write_review?.rows.some((r: Loose) => /dark/i.test(r.value)));
+    for (const request of new Set([dark, light])) if (request) await answer(LOGINS.olivia, request, 'reject');
+    const invite = await v1(groupMembers.POST, 'POST', `/api/v1/groups/${group}/members`, accessKey, { member_ids: [ben, ada] }, { id: group });
+    const membershipId = invite.body?.data?.approval_id;
+    const membership = membershipId && (await pendingQuestion(LOGINS.olivia, membershipId))?.write_review;
+    check('the group in the route and people in the body are both named', !membership?.blocked
+      && membership?.rows.some((r: Loose) => r.value === 'Operations')
+      && membership?.rows.some((r: Loose) => r.value === 'Ben, Ada'), { status: invite.status, rows: membership?.rows });
+    if (membershipId) {
+      await q('UPDATE pm.groups SET deleted_at = now() WHERE id = $1', [group]);
+      const goneGroup = (await pendingQuestion(LOGINS.olivia, membershipId))?.write_review;
+      check('membership changes for a group in Trash cannot be approved or reveal its name',
+        goneGroup?.blocked && !goneGroup.rows.some((r: Loose) => r.value === 'Operations'));
+      await q('UPDATE pm.groups SET deleted_at = NULL WHERE id = $1', [group]);
+      const approved = await answer(LOGINS.olivia, membershipId, 'approve');
+      check('a complete access change can still be approved', approved.status === 200
+        && (await q('SELECT 1 FROM pm.group_members WHERE group_id = $1', [group])).length === 2, approved.body?.data?.performed);
+    }
     const free = await comment('Free at ask_risky');
     check('gate: ask_risky lets an internal change through', free.status === 201 && (await commentCount('Free at ask_risky')) === 1, free.body);
     await level('ask_all');
@@ -457,7 +843,13 @@ async function main() {
       && delAsk?.performs?.details?.target?.type === 'task' && delAsk?.performs?.details?.target?.title === 'Goes away' && delAsk?.performs?.details?.target?.project === 'Acme Site'
       && delAsk?.performs?.details?.target?.id === gone, delAsk);
     await q('UPDATE pm.tasks SET deleted_at = now() WHERE id = $1', [gone]);
-    const fourxx = await answer(LOGINS.olivia, del.body?.data?.approval_id, 'approve');
+    const unavailable = await answer(LOGINS.olivia, del.body?.data?.approval_id, 'approve');
+    check('a task that reached Trash after the request cannot be approved', unavailable.status === 403
+      && (await answer(LOGINS.olivia, del.body?.data?.approval_id, 'reject')).status === 200, unavailable.status);
+    const missingTask = await comment('The task vanished');
+    await q('UPDATE pm.tasks SET deleted_at = now() WHERE id = $1', [task]);
+    const fourxx = await answer(LOGINS.ana, missingTask.body?.data?.approval_id, 'approve');
+    await q('UPDATE pm.tasks SET deleted_at = NULL WHERE id = $1', [task]);
     check('run: a 4xx when run answers failed with its reason, and the approval stays answered', fourxx.status === 200 && fourxx.body?.data?.performed?.status === 'failed'
       && fourxx.body?.data?.status === 'answered', fourxx.body);
 

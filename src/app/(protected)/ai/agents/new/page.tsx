@@ -15,7 +15,7 @@ export default function HireAgentPage() {
   if (access && !(hasPermission(access, 'agents.hire') && hasPermission(access, 'team.manage'))) {
     return (
       <NoAccessState module="agents" title="You can't hire agents yet" body="Hiring an agent needs permission to hire agents. Ask an Owner to hire one, or to give you that permission."
-        action={<Button href={aiHomeHref('company')} variant="secondary" size="sm">Open AI Agents</Button>} />
+        action={<Button href={aiHomeHref('agents')} variant="secondary" size="sm">Open AI Agents</Button>} />
     );
   }
   // The flow reads ?project= (hiring from a project's Agents tab), which needs a Suspense boundary.

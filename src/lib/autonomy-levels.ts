@@ -1,3 +1,6 @@
+import { heldReceipt, legacyWriteReview, needsWriteReview, readablePreview, RECEIPT_EFFECT, reviewText, type WriteReview } from './agent-write-preview';
+import { isProjectViewWrite } from './agent-write-targets';
+
 /**
  * How much an agent asks before it acts: its autonomy level, in the words
  * people see. Three levels, stored as ask_all, ask_risky (the default) and
@@ -110,23 +113,22 @@ export const AGENT_WRITE_ACTION = 'agent.write';
 
 /** What each risk class is, in a word or two. */
 export const RISK_CLASS_WORDS: Record<number, string> = {
-  2: 'internal',
-  3: 'outward',
-  4: 'money',
-  5: 'delete or access',
+  2: 'Internal change',
+  3: 'External action',
+  4: 'Financial change',
+  5: 'Deletion or access change',
 };
 
-/** The meta line's risk: "Risky: outward" for classes 3 to 5, "Internal change" for 2. */
+/** What kind of change the approver is deciding. */
 export function riskLabel(riskClass: unknown): string | null {
   const value = typeof riskClass === 'string' ? Number(riskClass) : riskClass;
   if (typeof value !== 'number' || !Number.isInteger(value)) return null;
-  if (value === 2) return 'Internal change';
-  const word = RISK_CLASS_WORDS[value];
-  return word ? `Risky: ${word}` : null;
+  return RISK_CLASS_WORDS[value] ?? null;
 }
 
 interface HeldWriteQuestion {
   kind?: 'approval';
+  write_review?: WriteReview;
   asked_by_name: string | null;
   action?: { type: string; summary?: string | null; details?: Record<string, unknown> | null } | null;
 }
@@ -150,21 +152,32 @@ function targetWords(target: unknown): string | null {
 
 /**
  * A held write as a Needs you row reads it: "Aria wants to email Acme Site's
- * client", and a meta line of a short preview and the risk ("Risky:
- * outward"). Open shows the record it changes (target) and the whole
+ * client", and a short preview with the kind of change.
+ * Open shows the record it changes (target) and the whole
  * preview. Null for any other approval. The agent's name: agentName (the
  * screen's own), then details.agent_name, then asked_by_name.
  */
 export function agentWriteRow(question: HeldWriteQuestion, agentName?: string | null): {
   headline: string; preview: string | null; fullPreview: string | null; risk: string | null; target: string | null;
+  requiresReview: boolean; unavailable: boolean; blocked: boolean; warning: string | null;
 } | null {
   if (!isAgentWrite(question)) return null;
   const named = question.action?.details?.agent_name;
   const who = agentName?.trim() || (typeof named === 'string' ? named.trim() : '') || question.asked_by_name?.trim() || 'An agent';
-  const summary = (question.action?.summary ?? '').trim().replace(/[.\s]+$/, '');
-  const headline = summary ? `${who} wants to ${summary}` : `${who} wants to make a change`;
   const details = question.action?.details ?? {};
-  const raw = typeof details.preview === 'string' ? details.preview.replace(/\s+/g, ' ').trim() : '';
+  const receipt = heldReceipt(details);
+  const summary = receipt ?? question.write_review?.action ?? (question.action?.summary ?? '').trim().replace(/[.\s]+$/, '');
+  const headline = summary ? `${who} wants to ${summary}` : `${who} wants to make a change`;
+  const sensitive = needsWriteReview(question.action);
+  const review = receipt ? null : question.write_review ?? legacyWriteReview(details.preview);
+  const raw = receipt ? RECEIPT_EFFECT : review ? reviewText(review) || null : readablePreview(details.preview);
   const preview = raw ? (raw.length > PREVIEW_MAX ? `${raw.slice(0, PREVIEW_MAX - 1).trimEnd()}…` : raw) : null;
-  return { headline, preview, fullPreview: raw || null, risk: riskLabel(details.risk_class), target: targetWords(details.target) };
+  const blocked = sensitive && question.write_review?.blocked === true;
+  const warning = review?.hidden.length ? `Not shown: ${review.hidden.join(', ')}.` : null;
+  const unavailable = sensitive && !question.write_review;
+  const requiresReview = sensitive || !!warning || raw !== preview || !!raw?.startsWith('Not shown:');
+  const risk = sensitive && isProjectViewWrite(details.method, details.path) ? 'Shared project settings' : riskLabel(receipt ? 2 : details.risk_class);
+  return { headline, preview, fullPreview: raw, risk,
+    target: question.write_review?.action ? null : targetWords(details.target),
+    requiresReview, unavailable, blocked, warning };
 }

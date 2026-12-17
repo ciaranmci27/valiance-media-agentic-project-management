@@ -1,12 +1,13 @@
 'use client';
 
 import { useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, Lightbulb, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
+import Link from 'next/link';
+import { AlertTriangle, ChevronRight, Mail, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { AssistantActivityBand } from '@/components/assistant/AssistantActivityBand';
 import { AssistantSettingsCard } from '@/components/assistant/AssistantSettingsCard';
 import { saveMyAssistant } from '@/components/assistant/assistant-api';
-import { IconButton } from '@/components/ui/IconButton';
+import { ShowMore } from '@/components/ui/ShowMore';
 import { Button } from '@/components/ui/Button';
 import { Pill } from '@/components/ui/Pill';
 import { toast } from '@/components/ui/Toast';
@@ -24,7 +25,7 @@ import { ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, aiHomeHref, type AssistantView 
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { myAiBudgetRead, myIdentitiesRead } from '@/lib/reads';
+import { myAiBudgetRead, myAssistantActivityRead, myIdentitiesRead } from '@/lib/reads';
 import { extendStepOf, myBudgetLine, myBudgetPill } from '@/lib/ai-budgets-ui';
 import { ExtendBudget } from '@/components/ai/budgets/ExtendBudget';
 import type { AiBudgetUsage } from '@/lib/ai-budgets';
@@ -72,11 +73,9 @@ export function AssistantSections({ section, onChange, ...panels }: AssistantNav
   );
 }
 
-export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navigation }: AssistantNavigation & {
+export function AssistantHome({ view, assistant, tools, ...navigation }: AssistantNavigation & {
   view: MyAssistantView;
   assistant: Assistant;
-  needs: ReactNode;
-  hasNeeds: boolean;
   tools: ReactNode;
 }) {
   const { isDemoMode } = useDemo();
@@ -97,7 +96,6 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
     chatLinked: view.connections.some((connection) => connection.enabled && !!linkedFor(connection, identities ?? [])),
   });
   const [savingSort, setSavingSort] = useState(false);
-  const [examplesOpen, setExamplesOpen] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
   const [dirty, setDirty] = useState(false);
@@ -140,7 +138,6 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
       <div className="space-y-6">
         <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} problemsOnly />
         <AssistantSetupWizard view={view} assistant={assistant} progress={progress} label={label} isDemo={isDemoMode} />
-        {hasNeeds && needs}
       </div>
     );
     return <AssistantSections {...navigation} overview={setup} connections={tools} />;
@@ -164,12 +161,6 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
                   {PERSON_STATE_WORDS[assistant.state]}
                 </Pill>
               </div>
-              {hasNeeds && working && (
-                <span className="lg:hidden">
-                  <IconButton icon={<Lightbulb />} label={examplesOpen ? 'Hide examples' : 'Show examples'}
-                    onClick={() => setExamplesOpen(!examplesOpen)} aria-expanded={examplesOpen} aria-controls="assistant-prompts" />
-                </span>
-              )}
               <div className="flex items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={() => change('profile')}>Edit profile</Button>
                 {!isDemoMode && working && (
@@ -182,17 +173,14 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
             {assistant.has_personal_inbox ? (
               <InboxSorting assistant={assistant} isDemo={isDemoMode} anchored busy={savingSort} onSaving={setSavingSort} className="border-t border-white/[0.06] pt-4" />
             ) : working && (
-              <p className={`text-sm text-zinc-400 ${hasNeeds ? 'hidden lg:block' : ''}`}>Ask about your projects, tasks and deadlines. Your assistant can only see what you can.</p>
+              <p className="text-sm text-zinc-400">Ask about your projects, tasks and deadlines. Your assistant can only see what you can.</p>
             )}
           </div>
           {working && (
-            <div id="assistant-prompts" className={hasNeeds && !examplesOpen ? 'hidden lg:block' : ''}>
-              <ExamplePrompts agentId={assistant.id} examples={assistantExamples(switches)} chatWorks={!isDemoMode} />
-            </div>
+            <ExamplePrompts agentId={assistant.id} examples={assistantExamples(switches)} chatWorks={!isDemoMode} />
           )}
         </div>
       </Card>
-      {hasNeeds && needs}
     </div>
   );
 
@@ -218,10 +206,45 @@ export function AssistantHome({ view, assistant, needs, hasNeeds, tools, ...navi
             <AgentProfilePanel key={profileKey} agentId={assistant.id} onDirtyChange={setDirty} demo={demo} />
           </div>
         )}
-        activity={<AssistantActivityBand assistantName={assistant.name} isDemo={isDemoMode} />}
+        activity={(
+          <div className="space-y-6">
+            <DraftReviews isDemo={isDemoMode} />
+            <AssistantActivityBand assistantName={assistant.name} isDemo={isDemoMode} />
+          </div>
+        )}
         memory={<AssistantMemoryCard assistantName={assistant.name} isDemo={isDemoMode} onOpenSettings={() => change('settings')} />} />
       {guard.dialog}
     </>
+  );
+}
+
+// Share Activity's read and its loading, retry and refresh cycle.
+function DraftReviews({ isDemo }: { isDemo: boolean }) {
+  const drafts = useRead(myAssistantActivityRead(isDemo)).data?.drafts;
+  const [shown, setShown] = useState(10);
+  if (!drafts?.length) return null;
+  return (
+    <Card title="Reply drafts" icon={<Mail />} bodyClassName="">
+      <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+        {drafts.slice(0, shown).map((draft) => {
+          const target = new URLSearchParams({ thread: draft.thread_id });
+          if (draft.message_id) target.set('message', draft.message_id);
+          return (
+            <li key={draft.id}>
+              <Link href={`/inbox?${target}`} prefetch={false}
+                className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 lg:px-5">
+                <span className="min-w-0 flex-1 truncate text-sm text-zinc-200">{draft.subject || 'No subject'}</span>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400">
+                  Review <ChevronRight size={15} aria-hidden="true" />
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      <ShowMore shown={Math.min(shown, drafts.length)} total={drafts.length} step={10} onMore={() => setShown((count) => count + 10)}
+        noun="drafts" className="border-t border-white/[0.06]" />
+    </Card>
   );
 }
 

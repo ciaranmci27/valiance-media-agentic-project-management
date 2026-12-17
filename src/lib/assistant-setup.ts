@@ -178,6 +178,14 @@ export interface AssistantRequestView {
   reason: AssistantRequestUnavailable | null;
 }
 
+/** Point back to an existing request instead of inviting another one. */
+export function assistantRequestHint(request?: AssistantRequestView | null) {
+  if (request?.state === 'pending') return { summary: 'Waiting for an owner to approve your request.', action: 'View request' };
+  if (request?.state === 'declined') return { summary: 'Your request was declined. You can ask again.', action: 'View request' };
+  if (request?.state === 'unavailable') return { summary: 'Assistant requests are unavailable.', action: 'View details' };
+  return { summary: 'Get a personal assistant for your work.', action: 'Get started' };
+}
+
 // ── What it remembers ─────────────────────────────────────────────────────
 
 /** Memory groups, named for the person (the store's sections underneath). */

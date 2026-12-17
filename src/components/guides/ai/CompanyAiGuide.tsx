@@ -27,8 +27,8 @@ import { useAuth } from '@/lib/auth-context';
  * they are (the agents this viewer may message, live, each with Message),
  * how to ask them (example prompts that open the chat with the words typed),
  * Needs you, and what they never do alone. People who manage or hire agents
- * get a chapter on running them: the AI server, hiring, rules and the setup
- * checklist, with live state. Every name is the workspace's own, read at
+ * get a chapter on running them: the AI server, hiring and rules,
+ * with live state. Every name is the workspace's own, read at
  * render; with none known it says "your lead agent".
  */
 export default function CompanyAiGuide() {
@@ -41,9 +41,6 @@ export default function CompanyAiGuide() {
   const assistantName = data.assistant?.name ?? null;
   // Example prompts go to the lead agent when this person may message it, else open the chooser.
   const pick = data.canChat && data.companyAgents.length > 0 ? (text: string) => ask(text, lead?.id ?? null) : undefined;
-  // Needs you: Company AI's for people who manage agents, Your assistant's tab for everyone else.
-  const needsHref = hub.access.companyAgents ? aiHomeHref('company', { view: 'needs' }) : GUIDE_SETUP_HREFS.assistant;
-  const waiting = (hub.access.companyAgents ? hub.company : hub.mine).items.length;
 
   const sections: GuideSection[] = [
     {
@@ -91,7 +88,7 @@ export default function CompanyAiGuide() {
         <div className="space-y-4">
           {hub.access.companyAgents && (
             <GuideText>
-              <p>In Company AI, switch between Canvas view to see who directs whom and List view to check access and status. Drag an agent to arrange your own view. Reporting lines stay the same.</p>
+              <p>In AI Agents, open Agents. Switch between Canvas view to see who directs whom and List view to check access and status. Drag an agent to arrange your own view. Reporting lines stay the same.</p>
             </GuideText>
           )}
           <AgentList data={data} />
@@ -128,21 +125,21 @@ export default function CompanyAiGuide() {
     },
     {
       id: 'needs-you',
-      title: 'Needs you',
+      title: 'Questions and approvals',
       icon: <BellRing />,
-      action: <Button href={needsHref} variant="secondary" size="sm">{waiting > 0 ? `Open Needs you (${waiting})` : 'Open Needs you'}</Button>,
+      action: <Button href="/my-tasks" variant="secondary" size="sm">Open My Tasks</Button>,
       children: (
         <div className="space-y-4">
           <GuideText>
-            <p>{hub.access.companyAgents
-              ? 'Open Needs you in Company AI to review team decisions. Requests addressed to you personally appear on your own home screen in AI Agents.'
-              : 'Open your home screen in AI Agents to answer questions and review requests from agents.'}</p>
+            <p>Open My Tasks. Needs you shows blockers, due reminders and work that is due. Ready for review holds other questions, approvals and finished work. The My Tasks badge counts only items in Needs you.</p>
+            <p>For notices from agents, open AI Agents, then Activity and Updates. Alerts from people go to Notifications.</p>
+            {hub.access.companyAgents && <p>Activity also shows Runs and Decided, where you can check past decisions.</p>}
+            {hub.access.suggestions && <p>Open <Link href={aiHomeHref('suggestions')} className="rounded text-brand-300 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500">Suggestions</Link> to review ideas for new tasks.</p>}
           </GuideText>
           <GuideRows
             rows={[
-              { icon: <CircleHelp />, title: 'Questions', aside: <Pill tone="info" dot>Question</Pill>, detail: 'It is stuck and needs a fact or a decision. Answer in a line and it carries on.' },
+              { icon: <CircleHelp />, title: 'Questions', aside: <Pill tone="info" dot>Question</Pill>, detail: 'An agent needs a fact or a decision. Choose an answer or write a reply.' },
               { icon: <ThumbsUp />, title: 'Approvals', aside: <Pill tone="waiting" dot>Waiting on you</Pill>, detail: 'It wants to do something that needs a yes first. Nothing happens until you approve.' },
-              { icon: <Lightbulb />, title: 'Suggestions', aside: <Pill tone="neutral" dot>Suggested</Pill>, detail: 'Work it thinks should happen. Accept it as a task, or let it go.' },
             ]}
           />
         </div>
@@ -181,7 +178,7 @@ export default function CompanyAiGuide() {
             { term: 'Company AI', meaning: 'The agents that work for the whole team, each with a job.' },
             { term: 'Agent', meaning: 'One AI team member with a role, like support or reports.' },
             { term: 'Lead agent', meaning: `The agent the others report to, here ${leadName}. A good first one to ask.` },
-            { term: 'Needs you', meaning: 'Where agents ask you questions and wait for your approval.' },
+            { term: 'Needs you', meaning: 'The part of My Tasks for blockers, due reminders and work that is due.' },
             { term: 'Approval', meaning: 'A yes a person gives before an agent may do something.' },
             { term: 'AI server', meaning: 'The one place your company set up that runs its agents.' },
             { term: 'Personal assistant', meaning: 'An AI helper that works for one person only.' },
@@ -261,7 +258,7 @@ function AgentList({ data }: { data: AiGuideData }) {
   );
 }
 
-/** People who manage or hire agents: what runs them, hiring, rules and the checklist. */
+/** People who manage or hire agents: what runs them, hiring and rules. */
 function runningSection(data: AiGuideData): GuideSection {
   const { state } = data;
   const server = state.aiServer.agents;
@@ -270,7 +267,7 @@ function runningSection(data: AiGuideData): GuideSection {
     id: 'running-them',
     title: 'For people who run them',
     icon: <Settings2 />,
-    action: <Button href={GUIDE_SETUP_HREFS.companyAi} variant="secondary" size="sm">Open the checklist</Button>,
+    action: <Button href={GUIDE_SETUP_HREFS.companyAi} variant="secondary" size="sm">Open Agents</Button>,
     children: (
       <div className="space-y-4">
         <GuideRows

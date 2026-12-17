@@ -1474,7 +1474,7 @@ export const handledUndoSchema = z.object({
 export async function undoThreadHandled(ctx: InboxContext, threadId: string, undo: ThreadHandledUndo): Promise<{ reopened: number; reminders: number }> {
   const thread = await loadTriageableThread(ctx, threadId);
   const messages = undo.messages.map((message) => {
-    if (!['new', 'needs_human', 'handled'].includes(message.status)) throw new InboxError(422, 'An email can only go back to New, Needs you or Handled');
+    if (!['new', 'needs_human', 'handled'].includes(message.status)) throw new InboxError(422, 'An email can only go back to New, Decision needed or Handled');
     return { ...message, id: assertId(message.id, 'message id') };
   });
   const reminderIds = [...new Set(undo.reminders)].map((id) => assertId(id, 'reminder id'));

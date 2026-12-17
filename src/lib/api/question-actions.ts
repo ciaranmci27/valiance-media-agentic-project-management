@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
 import { actionCannotSentence, actionSentence, showsSentence } from '@/lib/question-actions-text';
+import { isProjectViewWrite } from '@/lib/agent-write-targets';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { activeGroupMembers } from './groups';
 import { ApiError, forbidden } from './errors';
@@ -187,7 +188,10 @@ export function mayPerform(performs: Performs, access: AccessContext, channel: '
     if (!isModuleEnabled(access, 'agents')) return { allowed: false, reason: 'agents off' };
     // Money, deleting and access: the approver must be able to do it themselves (any one of the route's permissions).
     if (Number(performs.details.risk_class) >= 4) {
-      const needed = Array.isArray(performs.details.permissions) ? performs.details.permissions as PermissionKey[] : [];
+      // The same endpoint accepts personal views with read access. A shared
+      // view requires project management, including on older approvals.
+      const needed: PermissionKey[] = isProjectViewWrite(performs.details.method, performs.details.path)
+        ? ['projects.manage'] : Array.isArray(performs.details.permissions) ? performs.details.permissions : [];
       const holds = needed.length === 0 || needed.some((permission) => accessAllows(access, permission, channel) && (channel === 'app' || (scopes ?? []).includes(permission)));
       if (!holds) return { allowed: false, reason: `needs ${needed.join(' or ')}` };
     }

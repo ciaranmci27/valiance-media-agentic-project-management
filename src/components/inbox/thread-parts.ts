@@ -2,6 +2,7 @@
 
 import { createContext } from 'react';
 import { appLocale } from '@/lib/region';
+import { INBOX_TAB_LABELS } from '@/lib/communications/inbox-types';
 import type { AgentWorkUndo, InboxLinkedTask, InboxMeeting, InboxMessage, InboxPerson, InboxPlanItem, InboxReminder, ThreadState } from '@/lib/communications/inbox-types';
 import { warningSubject, warningText } from '@/lib/communications/sender-standing';
 import { formatElapsed, formatInZone } from '@/lib/time-format';
@@ -95,7 +96,7 @@ export interface HeaderState {
 export function headerState(state: ThreadState, urgent: boolean): HeaderState | null {
   const waiting = state === 'needs_you' || state === 'needs_reply' || state === 'new';
   if (urgent && waiting) return { label: 'Urgent', tone: 'problem', hint: 'The agent read this as urgent' };
-  if (state === 'needs_you') return { label: 'Needs you', tone: 'waiting', hint: 'A decision only you can make' };
+  if (state === 'needs_you') return { label: INBOX_TAB_LABELS.needs_you, tone: 'waiting', hint: 'A decision only you can make' };
   if (state === 'needs_reply') return { label: 'Needs reply', tone: 'waiting', hint: 'Someone is waiting on your reply' };
   if (state === 'handled') return { label: 'Handled', tone: 'good', hint: 'Dealt with' };
   return null;

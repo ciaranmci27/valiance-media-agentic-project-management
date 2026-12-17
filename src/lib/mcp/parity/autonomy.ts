@@ -7,7 +7,7 @@ const PEOPLE = 'Your own key or connected AI tool: agents are refused (403 peopl
 
 /**
  * Autonomy levels over MCP (2026-12-05): how much an agent asks before it
- * changes things, as the agent's Rules tab and AI > Your assistant set it.
+ * changes things, as the agent's Rules tab and AI Agents > Your assistant set it.
  * Same routes and permissions as the app.
  */
 export const AUTONOMY_TOOLS: PmTool[] = [
@@ -41,7 +41,7 @@ export const AUTONOMY_TOOLS: PmTool[] = [
     name: 'request_full_autonomy',
     lead: 'Ask to let an agent you manage work fully on its own.',
     progressLabel: 'Requesting full autonomy',
-    detail: `Every person who holds agents.autonomy gets one approval in Needs you; the first to approve makes it Fully autonomous and closes the rest. Asking again while one is open asks nobody twice (created false). 409 already_autonomous, can_set_yourself (use set_agent_autonomy), no_approver; 403 not_your_agent. ${PEOPLE}`,
+    detail: `Every person who holds agents.autonomy gets one approval in My Tasks; the first to approve makes it Fully autonomous and closes the rest. Asking again while one is open asks nobody twice (created false). 409 already_autonomous, can_set_yourself (use set_agent_autonomy), no_approver; 403 not_your_agent. ${PEOPLE}`,
     input: z.object({ agent_id: id('agent_id') }).strict(),
     module: 'agents',
     permission: 'team.read',

@@ -107,7 +107,10 @@ async function pureChecks() {
   const sidebar = readFileSync(join(__dirname, '..', 'src', 'components', 'layout', 'Sidebar.tsx'), 'utf8');
   check('sidebar: the Team entry is not for guests', /access\?\.role !== 'guest' && \(hasPermission\(access, 'team\.read'\)/.test(sidebar));
   const myTasks = readFileSync(join(__dirname, '..', 'src', 'app', '(protected)', 'my-tasks', 'page.tsx'), 'utf8');
-  check('my tasks: an all-clear without agent words exists for guests', myTasks.includes('Nothing needs you and nothing is in your hands. The moment that changes, it shows here.'));
+  const clearStates = [...myTasks.matchAll(/title="(?:Nothing needs you right now|Nothing to review)"\s+description="([^"]+)"/g)];
+  check('my tasks: the all-clear is guest-safe and an empty review section stays hidden',
+    clearStates.length === 1 && clearStates.every(([, text]) => !/agent/i.test(text))
+      && /review\.length > 0 && band\(\{\s+id: 'ready-for-review'/.test(myTasks));
   const teamPage = readFileSync(join(__dirname, '..', 'src', 'app', '(protected)', 'team', 'page.tsx'), 'utf8');
   check('team page: a guest is sent to their projects instead of a team list', /access\?\.role === 'guest'/.test(teamPage));
 }

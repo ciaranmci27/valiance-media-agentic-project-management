@@ -2,7 +2,7 @@ import type { TeamRole } from '@/lib/access-control';
 import type { NeedsYouItem } from '@/lib/autonomy';
 import type { AgentNeedsYou } from '@/lib/agents-tab';
 import type { Notification } from '@/lib/types';
-import { aiHomeHref } from '@/lib/ai-home';
+import { myTasksHref } from '@/lib/ai-home';
 
 /**
  * Notifications and Needs you, the pure parts both the browser and the
@@ -213,7 +213,7 @@ export function withCategory(row: Notification): NotificationView {
 
 /**
  * The Notifications page's views: Updates and Done. Needs you (what agents
- * wait on a person for) lives in the AI Agents home; an old ?view=needs
+ * wait on a person for) lives in My Tasks; an old ?view=needs
  * link forwards there (notificationsNeedsHref).
  */
 export type NotificationsView = 'updates' | 'done';
@@ -223,15 +223,9 @@ export function notificationsView(value: string | null | undefined): Notificatio
   return value === 'done' ? 'done' : 'updates';
 }
 
-/**
- * Where an old /notifications?view=needs link goes now: the AI home's Needs
- * you (Company AI for someone who manages agents, else Your assistant), the
- * open task kept. Null when the person has no AI Agents home (Updates).
- */
-export function notificationsNeedsHref(params: URLSearchParams, access: { entry: boolean; companyAgents: boolean }): string | null {
-  if (params.get('view') !== 'needs' || !access.entry) return null;
-  const task = params.get('task');
-  return access.companyAgents ? aiHomeHref('company', { view: 'needs', task }) : aiHomeHref('assistant', { task });
+// Before the split, notifications could also link to the action list.
+export function notificationsNeedsHref(params: URLSearchParams, access: { entry: boolean }): string | null {
+  return params.get('view') === 'needs' && access.entry ? myTasksHref(params.get('task')) : null;
 }
 
 /** The page's one line: "2 unread", "You are all caught up". */

@@ -21,25 +21,26 @@ export function sortingFor(assistant: Assistant) {
 /** All personal inboxes share one switch. One missing grant needs attention even if the rest are configured. */
 export function personalSorting({ connected, enabled, state, inboxes }: Facts): {
   action: 'connect' | 'repair' | 'review' | null;
+  summary: string;
   message: string;
   ready: boolean;
 } {
-  if (!connected) return { ready: false, action: 'connect', message: enabled ? 'On, but you have no personal inbox connected.' : 'Connect your own inbox before turning on sorting.' };
-  if (!enabled) return { ready: false, action: null, message: 'Off. Your assistant won’t sort incoming mail. Turn this on to let it read and sort all your personal inboxes.' };
+  if (!connected) return { ready: false, action: 'connect', summary: 'No inbox connected', message: enabled ? 'On, but you have no personal inbox connected.' : 'Connect your own inbox before turning on sorting.' };
+  if (!enabled) return { ready: false, action: null, summary: 'Inbox sorting off', message: 'Off. Your assistant won’t sort incoming mail. Turn this on to let it read and sort all your personal inboxes.' };
   if (inboxes.some((value) => value === 'missing_access' || value === 'missing_handler')) {
-    return { ready: false, action: 'repair', message: 'On, but an inbox is missing access or a handler. Repair lets your assistant read and sort all your personal inboxes again.' };
+    return { ready: false, action: 'repair', summary: 'Inbox needs repair', message: 'On, but an inbox is missing access or a handler. Repair lets your assistant read and sort all your personal inboxes again.' };
   }
   if (state !== 'working') {
     const reason = { paused: 'paused by you', on_hold: 'on hold', broken: 'unavailable', getting_ready: 'still getting ready' };
-    return { ready: false, action: null, message: `On, but sorting waits while your assistant is ${reason[state]}.` };
+    return { ready: false, action: null, summary: 'Inbox sorting paused', message: `On, but sorting waits while your assistant is ${reason[state]}.` };
   }
   if (inboxes.includes('unavailable')) {
-    return { ready: false, action: 'review', message: 'On, but sorting is unavailable. Ask an admin to check that your assistant can read and triage email with the same key.' };
+    return { ready: false, action: 'review', summary: 'Inbox sorting unavailable', message: 'On, but sorting is unavailable. Ask an admin to check that your assistant can read and triage email with the same key.' };
   }
   if (!inboxes.length || inboxes.some((value) => value !== 'configured')) {
-    return { ready: false, action: 'review', message: 'On, but inbox access could not be confirmed. Check who handles your mail.' };
+    return { ready: false, action: 'review', summary: 'Check inbox access', message: 'On, but inbox access could not be confirmed. Check who handles your mail.' };
   }
-  return { ready: true, action: null, message: 'On. Your assistant can read and sort all your personal inboxes. This doesn’t send email.' };
+  return { ready: true, action: null, summary: 'Inbox sorting on', message: 'On. Your assistant can read and sort all your personal inboxes. This doesn’t send email.' };
 }
 
 export function sharedSorting(scopes: string[], liveKeys?: { scopes: string[] }[]): string | null {

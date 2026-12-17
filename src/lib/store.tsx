@@ -936,15 +936,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
           : Promise.resolve(null);
         // Agent data depends on nothing below, so it loads alongside the rest
         // instead of after it. Its failure stays its own, as before.
+        // A failed goal read must not hide suggestions or blockers, or present a false all-clear.
         const agentRequest = isModuleEnabled(access, 'agents')
           ? Promise.all([
-              fetchGoals(supabase),
-              fetchTaskSuggestions(supabase),
-              fetchAgentActivity(supabase),
-            ]).then(
-              (data) => ({ data, error: null }),
-              (error: unknown) => ({ data: null, error }),
-            )
+              safeLoad('goals', 'goals', fetchGoals(supabase), []),
+              safeLoad('suggestions', 'suggestions', fetchTaskSuggestions(supabase), []),
+              safeLoad('agentActivity', 'agent activity', fetchAgentActivity(supabase), []),
+            ])
           : null;
         const contactEmailsRequest = canReadContacts
           ? safeLoad<ContactEmail[]>('contactEmails', 'contact emails', fetchContactEmails(supabase), [])
@@ -1051,22 +1049,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setBusinessSettings(businessSettingsData);
         setEmployeeEarnings(await employeeEarningsRequest);
         if (disposed) return;
-        // Preserve the previous invoice error until this read actually succeeds.
-        setLoadErrors(prev => prev.includes('invoices') ? [...failed, 'invoices'] : [...failed]);
-
-        // Agent data, when the feature is enabled (requested above).
-        if (agentRequest) {
-          const agent = await agentRequest;
-          if (agent.data) {
-            const [goalsData, suggestionsData, activityData] = agent.data;
-            setProjectGoals(goalsData);
-            setTaskSuggestions(suggestionsData);
-            setAgentActivityList(activityData);
-          } else {
-            console.error('Failed to load agent data:', agent.error);
-          }
-        }
+        const agent = await agentRequest;
         if (disposed) return;
+        if (agent) {
+          const [goals, suggestions, activity] = agent;
+          setProjectGoals(goals);
+          setTaskSuggestions(suggestions);
+          setAgentActivityList(activity);
+        }
+        // Record errors after all the initial slices settle. Invoice data loads separately.
+        setLoadErrors(prev => prev.includes('invoices') ? [...failed, 'invoices'] : [...failed]);
         setLoading(false);
         const invoices = await invoiceRequest;
         if (disposed) return;

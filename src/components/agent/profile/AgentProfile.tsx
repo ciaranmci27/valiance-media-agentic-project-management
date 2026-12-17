@@ -26,7 +26,7 @@ import { AutonomyRequest } from '@/components/agent/AutonomyRequest';
 import { Pill } from '@/components/ui/Pill';
 import { agentLimitsOf, budgetSpent } from '@/lib/agent-limits';
 import { groupTargetLabel } from '@/lib/groups';
-import { NO_RUN_FILTERS, backlogLine, needsForAgent, runTitle, type RunFeedFilters } from '@/lib/agents-tab';
+import { NO_RUN_FILTERS, backlogLine, runTitle, type RunFeedFilters } from '@/lib/agents-tab';
 import {
   canAddAgentToProject, cleanSettings, presenceOf, projectsLine, roleLabel, settingsDefaults,
   validateSettings, windowOf, showMoreLabel,
@@ -57,7 +57,6 @@ import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import { AgentAvatar, OwnerStack, PresencePill } from '@/components/agent/AgentAvatar';
 import { useAgentRoster } from '@/components/agent/AgentRoster';
 import { useAgentsPause } from '@/components/agent/AgentsPauseBanner';
-import { useAgentNeedsYou, NeedsYouView } from '@/components/agent/NeedsYouView';
 import { AssignmentList, saveAssignment, useTakeOffProject } from '@/components/agent/AssignmentList';
 import { RulesFields } from '@/components/agent/PowersFields';
 import { SettingsForm } from '@/components/agent/SettingsForm';
@@ -135,14 +134,13 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const levelPill = autonomyPill(useRead(agentAutonomyRead(agentId, isDemoMode)).data?.level);
   const templates = useRead(agentTemplatesRead(isDemoMode));
   const { entries } = useAgentRoster();
-  const needs = useAgentNeedsYou();
   const agentsPause = useAgentsPause();
   const { openTask } = useTaskUrlParam();
   const [openRunId, setOpenRunId] = useState<string | null>(null);
   const [profileDirty, setProfileDirty] = useState(false);
   const [rulesDirty, setRulesDirty] = useState(false);
   const [billingDirty, setBillingDirty] = useState(false);
-  const guard = useDiscardGuard(profileDirty || rulesDirty || billingDirty, () => router.push('/ai?tab=company'),
+  const guard = useDiscardGuard(profileDirty || rulesDirty || billingDirty, () => router.push('/ai?tab=agents'),
     'Leaving this agent discards your unsaved edits.', { links: true });
 
   // A development demo server shows the states demo data does not reach (?sample=paused, suspended, ...).
@@ -157,7 +155,6 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const live = entries.find((e) => e.id === agentId) ?? null;
   // Whether any AI server runs company agents (null while unknown): a quiet company agent with none reads "Not running", as on the org chart.
   const companyServer = useCompanyServerConnected();
-  const agentNeeds = useMemo(() => needsForAgent(needs, agentId), [needs, agentId]);
   const owners = data?.owners ?? live?.owners ?? [];
   const ownerGroups = data?.owner_groups ?? [];
   const allGroups = useRead(isDemoMode ? null : allGroupsRead(isDemoMode)).data;
@@ -280,7 +277,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         await workspaceApi(base, { method: 'DELETE' });
         invalidateTables(['team_members', 'api_keys', 'agent_owners', 'project_agents']);
         toast('success', `${name} is deleted`);
-        router.push('/ai?tab=company');
+        router.push('/ai?tab=agents');
         return;
       }
       // Retired or back on the profile, the org chart and the roster at once; a refusal puts it back.
@@ -303,7 +300,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         <p className="mt-1 text-sm text-zinc-400">{detail.failed && !isDemoMode ? 'Try again in a moment.' : 'It may have been removed, or you cannot see it.'}</p>
         <div className="mt-5 flex gap-2">
           {detail.failed && !isDemoMode && <Button variant="secondary" icon={<RefreshCw size={14} aria-hidden="true" />} onClick={detail.reload}>Try again</Button>}
-          {manageAgents && <Button variant="ghost" href="/ai?tab=company">All agents</Button>}
+          {manageAgents && <Button variant="ghost" href="/ai?tab=agents">All agents</Button>}
         </div>
       </div>
     );
@@ -314,7 +311,6 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const tabs: TabItem<Tab>[] = shownTabs.map((key) => ({
     key,
     label: TAB_LABELS[key],
-    ...(key === 'overview' && agentNeeds.total ? { badge: { count: agentNeeds.total, label: `${agentNeeds.total} waiting on you` } } : {}),
     ...(key === 'activity' ? { views: ACTIVITY_VIEWS } : {}),
     ...(key === 'projects' && data ? { count: projectTotal } : {}),
     ...(key === 'access' ? { warm: () => {
@@ -359,7 +355,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const back = manageAgents ? (
     // The agents home is for agents.manage; an owner without it came from elsewhere.
     <Link
-      href="/ai?tab=company"
+      href="/ai?tab=agents"
       className="inline-flex items-center gap-1 rounded text-zinc-400 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
     >
       <ArrowLeft size={14} aria-hidden="true" />All agents
@@ -498,21 +494,15 @@ export function AgentProfile({ agentId }: { agentId: string }) {
               <HowToUseMe agent={{ id: data.agent.id, name }} kind="agent" does={howTo.does} doesNot={howTo.doesNot} examples={howTo.examples}
                 inAppChat={!!chats?.some((chat) => chat.agent.id === data.agent.id)} />
             )}
-            <div className={`grid gap-6 ${manageAgents ? 'lg:grid-cols-2' : ''}`}>
-              <section aria-labelledby="ov-needs" className="min-w-0">
-                <h2 id="ov-needs" className="mb-3 text-sm font-semibold text-white">Needs you</h2>
-                <NeedsYouView needs={agentNeeds} onOpenTask={openTask} compact />
-              </section>
-              {manageAgents && <section aria-labelledby="ov-runs" className="min-w-0">
-                <div className="mb-3 flex items-center justify-between">
-                  <h2 id="ov-runs" className="text-sm font-semibold text-white">Recent runs</h2>
-                  <button type="button" onClick={() => setTab('runs')} className="inline-flex items-center gap-0.5 rounded text-xs font-medium text-brand-300 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
-                    All runs<ChevronRight size={13} aria-hidden="true" />
-                  </button>
-                </div>
-                <RecentRuns agentId={agentId} agentName={name} onOpenTask={openTask} />
-              </section>}
-            </div>
+            {manageAgents && <section aria-labelledby="ov-runs" className="min-w-0">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 id="ov-runs" className="text-sm font-semibold text-white">Recent runs</h2>
+                <button type="button" onClick={() => setTab('runs')} className="inline-flex items-center gap-0.5 rounded text-xs font-medium text-brand-300 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                  All runs<ChevronRight size={13} aria-hidden="true" />
+                </button>
+              </div>
+              <RecentRuns agentId={agentId} agentName={name} onOpenTask={openTask} />
+            </section>}
           </div>
         ))}
 

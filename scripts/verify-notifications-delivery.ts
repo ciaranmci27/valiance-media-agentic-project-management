@@ -109,12 +109,14 @@ function pureChecks() {
     outbound.includes('export async function sendSystemChatNotice') && /sendSystemChatNotice[\s\S]*identityOn\([\s\S]*`out:to:member:\$\{personId\}`, CHAT_SEND_RECIPIENT_LIMIT/.test(outbound)
       && outbound.includes("if (caller.access.role !== 'agent') throw forbidden('Only an agent starts a chat conversation'"));
   check('N2: a broken assistant reads "Not working", never "Needs you"', read('components/settings/assistants/AssistantStatusSection.tsx').includes("broken: { label: 'Not working'"));
-  check('N2: My Tasks says "Needs you" and draws questions with the same row as the AI home, the bell and the page',
-    read('app/(protected)/my-tasks/page.tsx').includes("title: 'Needs you',") && read('app/(protected)/my-tasks/page.tsx').includes('variant="hub" place onOpenTask={setViewingTaskId}'));
   const myTasks = read('app/(protected)/my-tasks/page.tsx');
-  check('N2: My Tasks draws stuck agent work and agent work to review with the one Needs you row, never as a second task row',
-    myTasks.includes('<NeedsYouView needs={needsState.agents} items={hubRows}') && myTasks.includes("if (item.kind !== 'due' && hubTaskIds.has(task.id)) return null;"));
-  check('N2: every Needs you count in the sidebar takes one tone', !/tone: aiHub\.all\.length > 0 \? 'danger'/.test(read('components/layout/Sidebar.tsx')));
+  const sidebar = read('components/layout/Sidebar.tsx');
+  check('N2: My Tasks keeps urgent and routine asks in separate deep-linked bands with the same inline actions',
+    myTasks.includes("id: 'needs-you'") && myTasks.includes("id: 'ready-for-review'")
+      && myTasks.includes('<NeedsYouView items={urgentRows}') && myTasks.includes('<NeedsYouView review items={reviewRows}'));
+  check('N2: only My Tasks has the attention badge and both surfaces read the shared count',
+    sidebar.includes('const myTasksCount = needsYou.count;') && !sidebar.includes('aiHub.badge')
+      && myTasks.includes('count: needsYouCount') && !sidebar.includes('reminderGroup('));
   const update = PM_TOOLS.find((t) => t.name === 'update_notification_preferences')!;
   check('MCP: update_notification_preferences takes chat_enabled, chat and needs_you', update.input.safeParse({ chat_enabled: true, chat: { needs_you: false, task_comments: true } }).success
     && update.input.safeParse({ email: { needs_you: false } }).success && !update.input.safeParse({ in_app: { needs_you: false } }).success);

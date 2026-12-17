@@ -59,7 +59,7 @@ export default function NotificationsPage() {
   const filterCount = updateFilterCount(filters);
   const projectChoices = useMemo(() => [...visibleProjects].sort((x, y) => x.name.localeCompare(y.name)), [visibleProjects]);
 
-  // Needs you moved to the AI Agents home: an old link (an email, a bookmark) lands there, the open task kept.
+  // Needs you moved to My Tasks: an old link (an email, a bookmark) lands there, the open task kept.
   const needsHref = notificationsNeedsHref(searchParams, aiHomeAccess({
     role: access?.role, agentsOn: isModuleEnabled(access, 'agents'), assistantsOn: false, manageAgents: hasPermission(access, 'agents.manage'),
   }));

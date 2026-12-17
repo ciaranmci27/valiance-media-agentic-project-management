@@ -21,7 +21,7 @@ const article = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 
 /**
  * No assistant yet. An Owner makes their own right here (one tap). Anyone
- * else asks the Owners for one: each Owner gets an approval in Needs you,
+ * else asks the Owners for one. Each Owner gets an approval in Ready for review,
  * and approving gives it; until then this says it is waiting, and asking
  * twice changes nothing. An Owner who said no leaves "Ask again".
  */

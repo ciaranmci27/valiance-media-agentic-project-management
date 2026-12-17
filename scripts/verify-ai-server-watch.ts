@@ -270,7 +270,7 @@ async function statusChecks() {
 async function screenChecks() {
   const { computeNeedsYou } = await import('../src/lib/autonomy');
   const { buildAgentNeedsYou } = await import('../src/lib/agents-tab');
-  const { companyHubItems, myHubItems, needsSummary, AI_SERVER_HUB_KEY } = await import('../src/lib/ai-home');
+  const { attentionRows } = await import('../src/lib/my-attention');
   const { aiServerDownLine, aiServerDownSinceWords } = await import('../src/lib/ai-server');
   const { agentNeedsYouWithoutSnoozed, needsYouWithoutSnoozed } = await import('../src/lib/notifications');
   const since = new Date(Date.now() - 14 * 60_000).toISOString();
@@ -281,13 +281,13 @@ async function screenChecks() {
     && computeNeedsYou(base).length === 0);
   check('needs you: snoozes never hide it', needsYouWithoutSnoozed(down, new Set(['task:x', 'question:y'])).length === 1);
   const agents = buildAgentNeedsYou({ needsYou: down, tasks: [], team: [], suggestions: [], projects: [] });
-  const items = companyHubItems(agents);
+  const items = attentionRows(down, agents);
   check('hub: one AI server row, counted in the total', agents.total === 1 && agents.aiServer?.since === since
-    && items.length === 1 && items[0].key === AI_SERVER_HUB_KEY && items[0].kind === 'ai_server', { agents, items });
+    && items.length === 1 && items[0].key === 'a:server' && items[0].kind === 'ai_server', { agents, items });
   const kept = agentNeedsYouWithoutSnoozed(agents, new Set(['task:x']));
-  check('hub: an active snooze keeps the AI server row and its count', kept.aiServer?.since === since && kept.total === 1 && companyHubItems(kept).length === 1, kept);
-  check('hub: it is not one of the person\'s own asks', myHubItems({ needs: agents, drafts: [], me: 'me', myAssistantId: null }).length === 0);
-  check('hub: the summary names it first', needsSummary(items) === 'AI server not responding', needsSummary(items));
+  check('hub: an active snooze keeps the AI server row and its count', kept.aiServer?.since === since && kept.total === 1 && attentionRows(down, kept).length === 1, kept);
+  check('a server outage has no personal agent', items[0]?.agentId === null);
+  check('the server row uses the same outage the badge counted', items[0]?.kind === 'ai_server' && items[0].payload.since === since);
   const { aiServerDownByKey } = await import('../src/lib/ai-server');
   const at = new Date('2026-12-05T20:00:00Z');
   const marks = new Map([['old', '2026-12-05T19:00:00Z'], ['new', '2026-12-05T19:40:00Z']]);

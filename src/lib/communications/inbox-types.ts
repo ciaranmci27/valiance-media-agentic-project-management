@@ -29,7 +29,7 @@ export const INBOX_TAB_LABELS: Record<InboxTab, string> = {
   codes: 'Codes',
   ignored: 'Filtered',
   everything: 'All',
-  needs_you: 'Needs you',
+  needs_you: 'Decision needed',
   needs_reply: 'Needs reply',
   new: 'New',
   handled: 'Handled',
@@ -214,7 +214,7 @@ export interface InboxThreadSummary {
   reviewed?: boolean;
   /** The reader may act on it (mark handled, send back). Left out by older servers. */
   can_triage?: boolean;
-  /** Waits on the reader (waitsOnYou in inbox-view.ts): the Needs you group, bold, and the sidebar badge. Left out by older servers. */
+  /** Waits on the reader (waitsOnYou in inbox-view.ts): the Review first group, bold, and the sidebar badge. Left out by older servers. */
   waits_on_you?: boolean;
   /** The view it lives in (all, fyi, updates, codes, ignored), for a search across views. Left out by older servers. */
   place?: 'all' | 'fyi' | 'updates' | 'codes' | 'ignored';

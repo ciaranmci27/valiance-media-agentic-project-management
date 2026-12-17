@@ -98,7 +98,7 @@ A connection made before company chat existed is a personal one and works as bef
 
 ### In the app
 
-People can also talk to their assistant inside the app, with nothing to set up: **Ask** in the sidebar (Cmd+J on a Mac, Alt+J elsewhere) opens a chat panel over any page, and AI > **Chats** holds every conversation. Those messages reach the assistant as `chat.message` with `provider: "app"`, through the same webhook and routes as below; its answer shows in the app at once. See [Company chat, In the app](company-chat.md#in-the-app).
+People can also talk to their assistant inside the app, with nothing to set up: **Ask** in the sidebar (Cmd+J on a Mac, Alt+J elsewhere) opens a chat panel over any page, and **Open full screen** shows all conversations. Those messages reach the assistant as `chat.message` with `provider: "app"`, through the same webhook and routes as below; its answer shows in the app at once. See [Company chat, In the app](company-chat.md#in-the-app).
 
 ### How a chat message travels
 
@@ -133,11 +133,11 @@ When the person's assistant will not answer right now, the app says so itself, u
 
 ## What employees see
 
-In AI Agents, people see **Your assistant** under the name you chose. During setup, Home opens the next step. After setup they can use six views.
+In **AI Agents**, the **Your assistant** card shows the name, status and inbox sorting. Choose **Chat** to talk, or **Manage** to open the personal page. During setup, Home opens the next step. After setup there are six views.
 
-- **Home** opens chat and shows the assistant's status, inbox sorting, questions, approvals and reply drafts. Each draft opens the original message.
+- **Home** shows the assistant’s status, inbox sorting controls and examples to try in chat.
 - **Profile** holds the photo, initials color, name, title, purpose and writing preferences. The assistant follows the person's time zone.
-- **Activity** lists recent actions, with Undo for tasks the assistant created or finished and for inbox sorts.
+- **Activity** links each reply draft to its original message in Inbox. It also lists recent actions, with Undo for tasks the assistant created or finished and for inbox sorts.
 - **Memory** lets people review and remove what their assistant remembers.
 - **Connections** groups chat accounts, connected AI tools and personal keys. Keys are available to team members only.
 - **Settings** controls approvals, inbox sorting and the other switches. People can pause or resume their assistant here.
@@ -148,7 +148,7 @@ In **Profile**, choose a preset or set the chat tone and reply length separately
 
 The person controls their writing preferences. A manager with permission to edit the agent can change its shared name, title and photo. Anyone with a photo link can see that photo. Workspace Owners can read the preferences through the context pack. The AI server operator can access preferences, chats and memory. Leave client details out of writing examples.
 
-**Updates** is a separate tab for notices from agents. People who manage agents can open **Analytics** directly from the AI Agents tabs.
+Open **My Tasks** to answer questions and approvals. **AI Agents > Activity > Updates** lists notices from agents. Alerts from people appear in **Notifications**. People who manage agents can also open **Runs** and **Decided** in Activity.
 
 ### The switches
 
@@ -177,9 +177,9 @@ AI > Setup > **Status** lists every assistant. Each one that needs you says why;
 | Status | Why | Fix |
 |---|---|---|
 | Getting ready | Just made. The AI server has not collected its key yet (it has 15 minutes). | Check the service is running and polling `needs_key=true`. |
-| Needs you: "It was never connected to the service that runs it." | No key after 15 minutes. | Connect the AI server (AI > Setup > AI server). |
-| Needs you: "Its key expired or was revoked." | It had a key, and it ran out or was revoked (or its person was suspended and is back). | Have the service collect a new key (`POST /api/v1/assistants/{id}/key`). If one exists but is expiring, rotate it instead. |
-| Needs you: "The service that runs it stopped reporting." | Its last heartbeat is older than three of its promised intervals. | Restart the service. Check it beats for this assistant. |
+| Not working: "It was never connected to the service that runs it." | No key after 15 minutes. | Connect the AI server (AI > Setup > AI server). |
+| Not working: "Its key expired or was revoked." | It had a key, and it ran out or was revoked (or its person was suspended and is back). | Have the service collect a new key (`POST /api/v1/assistants/{id}/key`). If one exists but is expiring, rotate it instead. |
+| Not working: "The service that runs it stopped reporting." | Its last heartbeat is older than three of its promised intervals. | Restart the service. Check it beats for this assistant. |
 | Paused by them | The person pressed Pause. | Only they resume it, from their page. |
 | On hold: "Assistants are off." | An Owner switched assistants off. | Turn them on in AI > Setup. |
 | On hold: "Paused by an admin." | Someone other than the person suspended the assistant's account. Deliberate, so nobody is notified. | Reactivate it from the Team page or its agent page. |

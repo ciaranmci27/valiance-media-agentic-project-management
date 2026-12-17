@@ -187,7 +187,7 @@ The runtime sends that beat for every agent it hosts, once a minute, in parallel
 The app watches the heartbeat every 2 minutes (`pm.ai_server_watch`, pg_cron `pm-ai-server-watch`). When an AI server key's runtime has sent no heartbeat for more than 10 minutes (10 missed beats, which rides out a restart or an image pull), the AI server is down:
 
 - Every active Owner, and every person who manages agents, gets one notice: "Your AI server stopped responding". Owners' notice opens AI > Setup; the others' opens AI.
-- Owners also see it in Needs you, with **Open AI server**, until it is back. It cannot be snoozed.
+- Owners also see it in My Tasks under Needs you, with **Open AI server**, until it is back. It cannot be snoozed.
 - The AI server card says "Stopped responding 14 min ago" and shows Needs a fix.
 - `GET /api/v1/ai-server/status` (MCP `get_ai_server_status`) gives the key's heartbeat a `down_since`: its last beat. It is null again as soon as a beat arrives.
 

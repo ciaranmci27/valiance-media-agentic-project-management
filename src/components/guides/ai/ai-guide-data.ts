@@ -13,9 +13,8 @@ import type { AppChatAgent } from '@/lib/chat/app-chat';
 
 /**
  * What the AI guides read about this viewer, all from the reads AI Agents
- * already shares (nothing new is fetched): the hub (their assistant and what
- * waits on them), where they stand (AI server, chat apps, agents), the
- * agents they may message, and the lead agent's name. Every name on the
+ * already shares. Their assistant, access, AI server, chat apps, agents
+ * they may message and the lead agent's name. Every name on the
  * guides comes from here, at render, never from the code.
  */
 export function useAiGuide() {

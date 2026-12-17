@@ -85,7 +85,7 @@ const TEMPLATE_ICONS: Record<string, typeof Bot> = {
 };
 
 const PROJECTS_PAGE = 10;
-const AGENTS_HREF = '/ai?tab=company';
+const AGENTS_HREF = aiHomeHref('agents');
 const WEBHOOKS_HREF = '/settings/developers#webhooks';
 type CompanyStep = (typeof COMPANY_HIRE_STEPS)[number]['key'];
 const STEP_INDEX = Object.fromEntries(COMPANY_HIRE_STEPS.map((s, i) => [s.key, i])) as Record<CompanyStep, number>;
@@ -432,7 +432,7 @@ export function HireFlow() {
       )}
 
       {step === 'identity' && (
-        <StepPanel key="identity" stepKey="identity" title="Who is it?" description="How it shows up across the workspace: on tasks, in comments, in Needs you.">
+        <StepPanel key="identity" stepKey="identity" title="Who is it?" description="How it appears on tasks, in comments and in My Tasks.">
           <div className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
@@ -630,7 +630,7 @@ export function HireFlow() {
               <ChoiceCard id="host-ai-server" selected={draft.runtimeHosted} focusable={draft.runtimeHosted} onSelect={() => setDraft({ ...draft, runtimeHosted: true })}
                 icon={<Server size={18} />} title="Run it on the AI server (recommended)"
                 description="Your AI server picks it up within a minute and gets its key itself. Nothing to copy."
-                meta={aiServerConnected ? 'Your AI server is connected' : 'Set up your AI server in AI > Setup first, or right after'} />
+                meta={aiServerConnected ? 'Your AI server is connected' : 'Set up your AI server in AI Agents > Setup first, or right after'} />
               <ChoiceCard id="host-self" selected={!draft.runtimeHosted} focusable={!draft.runtimeHosted} onSelect={() => setDraft({ ...draft, runtimeHosted: false })}
                 icon={<Plug size={18} />} title="I'll connect its host myself"
                 description="You get its key once, after hiring, and point your own program at this workspace."
@@ -657,7 +657,7 @@ export function HireFlow() {
           <div className="flex flex-col items-start gap-4 rounded-2xl bg-white/[0.025] p-5 ring-1 ring-inset ring-white/[0.06] sm:flex-row sm:items-center">
             <Server size={18} className="flex-shrink-0 text-zinc-400" aria-hidden="true" />
             <p className="min-w-0 flex-1 text-sm text-zinc-300">
-              {aiServerConnected ? 'It shows as Idle once the AI server has it. Its questions land in Needs you.' : 'The AI server setup takes about ten minutes, with one file to download.'}
+              {aiServerConnected ? 'It shows as Idle once the AI server has it. People answer its questions in My Tasks.' : 'The AI server setup takes about ten minutes, with one file to download.'}
             </p>
             {!aiServerConnected && <Button variant="secondary" size="sm" href="/ai?tab=setup#ai-server">Set up AI server</Button>}
           </div>
@@ -697,7 +697,7 @@ export function HireFlow() {
       )}
 
       {step === 'done' && hired && (
-        <StepPanel key="done" stepKey="done" title="It works, try it" description={`${hired.agent.name} shows as Idle once your AI server runs it. Give it a first task: it shows Working within a minute. Its questions land in Needs you.`}>
+        <StepPanel key="done" stepKey="done" title="It works, try it" description={`${hired.agent.name} shows as Idle once your AI server runs it. Give it a first task: it shows Working within a minute. People answer its questions in My Tasks.`}>
           <div className="flex flex-col items-start gap-6 rounded-2xl bg-white/[0.025] p-6 ring-1 ring-inset ring-white/[0.06] sm:flex-row sm:items-center">
             <AgentAvatar id={hired.agent.id} name={hired.agent.name} src={picture?.url ?? null} presence="idle" size="xl" />
             <div className="min-w-0 flex-1">
@@ -892,7 +892,7 @@ function TemplateStep({ templates, selected, onPick, error }: {
           <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 group-hover:text-white" aria-hidden="true"><ICONS.ai size={18} /></span>
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold text-white">Looking for a personal assistant?</span>
-            <span className="mt-0.5 block text-sm text-zinc-400">Each person&apos;s own assistant is set up in Your assistant, not hired here.</span>
+            <span className="mt-0.5 block text-sm text-zinc-400">Open Your assistant to set up your own.</span>
           </span>
           <ArrowRight size={15} className="flex-shrink-0 text-zinc-500 group-hover:text-zinc-300" aria-hidden="true" />
         </Link>

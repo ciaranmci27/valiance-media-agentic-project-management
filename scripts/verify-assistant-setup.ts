@@ -27,11 +27,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextRequest } from 'next/server';
 import { FROM_ASSISTANT_VALUE, GUIDES, guideBack } from '../src/components/guides/registry';
+import { personalSorting } from '../src/components/ai/assistant/inbox-status';
 import { EMAIL_GUIDES } from '../src/components/settings/email/email-links';
 import { applyMigrationsFrom, createFullSchemaDatabase, schemaBeforeMigration } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import {
-  applySetupChange, assistantExamples, readSetup, setupChangeSchema, setupProgress, EMPTY_SETUP,
+  applySetupChange, assistantExamples, assistantRequestHint, readSetup, setupChangeSchema, setupProgress, EMPTY_SETUP,
 } from '../src/lib/assistant-setup';
 import { DEFAULT_SWITCHES } from '../src/lib/assistant';
 
@@ -408,13 +409,26 @@ async function main() {
       ['list_my_assistant_memory', 'context.memory'], ['forget_my_assistant_memory', 'context.memory'], ['restore_my_assistant_memory', 'context.memory']];
     check('mcp: each action has its people-only tool with the route\'s permission', expected.every(([name, permission]) => tools.get(name)?.permission === permission && tools.get(name)?.peopleOnly === true),
       expected.map(([name]) => [name, tools.get(name)?.permission, tools.get(name)?.peopleOnly]));
-    // The page by state: while setup is unfinished the wizard is the page. No state
-    // line, no empty Needs you, no activity, memory, settings or other AI tools.
+    check('a pending request never prompts for a second request, and declined requests stay reachable',
+      assistantRequestHint({ state: 'pending', at: null, reason: null }).action === 'View request'
+      && assistantRequestHint({ state: 'declined', at: null, reason: null }).action === 'View request'
+      && assistantRequestHint({ state: 'unavailable', reason: 'no_owner', at: null }).action === 'View details'
+      && assistantRequestHint({ state: 'none', at: null, reason: null }).action === 'Get started');
+    const sorting = { connected: true, enabled: true, state: 'working', inboxes: ['configured'] } as const;
+    check('assistant card: sorting reflects actual inbox access and assistant state',
+      personalSorting(sorting).summary === 'Inbox sorting on'
+      && personalSorting({ ...sorting, enabled: false }).summary === 'Inbox sorting off'
+      && personalSorting({ ...sorting, state: 'paused' }).summary === 'Inbox sorting paused'
+      && personalSorting({ ...sorting, connected: false }).summary === 'No inbox connected'
+      && personalSorting({ ...sorting, inboxes: ['configured', 'missing_access'] }).summary === 'Inbox needs repair'
+      && personalSorting({ ...sorting, inboxes: [] }).summary === 'Check inbox access');
+
+    // Setup leads the personal page until finished. Decisions stay in My Tasks.
     const home = readFileSync(join(process.cwd(), 'src/components/ai/assistant/AssistantHome.tsx'), 'utf8');
     const setupView = home.slice(home.indexOf('if (!progress.finished) {'), home.indexOf('\n  }\n', home.indexOf('if (!progress.finished) {')));
-    check('setup: the wizard leads the page until setup is finished', setupView.includes('<AssistantSetupWizard') && setupView.includes('{hasNeeds && needs}')
+    check('setup: the wizard leads the page until setup is finished', setupView.includes('<AssistantSetupWizard')
       && !setupView.includes('updates') && setupView.includes('problemsOnly')
-      && setupView.includes('overview={setup} connections={tools}') && setupView.indexOf('<AssistantSetupWizard') < setupView.indexOf('{hasNeeds && needs}')
+      && setupView.includes('overview={setup} connections={tools}')
       && !/AssistantActivityBand|AssistantMemoryCard|AssistantSettingsCard|AssistantChatCard|HowToUseMe/.test(setupView), setupView.length);
     const wizard = readFileSync(join(process.cwd(), 'src/components/ai/assistant/AssistantSetupWizard.tsx'), 'utf8');
     check('setup: the inbox step\'s guide comes back to AI > Your assistant', wizard.includes('guideLink={EMAIL_GUIDES.myInboxFromAssistant}')
@@ -423,7 +437,7 @@ async function main() {
       && /can&apos;t start yet\..*You can still finish setting it up\./.test(home) && home.includes('{broken && assistant.reason && !problemsOnly && (')
       && home.slice(home.indexOf('{broken && assistant.reason && problemsOnly'), home.indexOf('{broken && assistant.reason && !problemsOnly')).includes('bg-white/[0.04]'));
     const tab = readFileSync(join(process.cwd(), 'src/components/ai/YourAssistantTab.tsx'), 'utf8');
-    check('setup: Needs you shows before setup only when something waits', tab.includes('{hasNeeds && needs}') && tab.includes('needs={needs} hasNeeds={hasNeeds}'));
+    check('assistant: no second decision queue during setup or in personal views', !/NeedsYouView|hub\.mine/.test(tab + home));
   } finally {
     await server.close();
     await db.close();

@@ -68,11 +68,11 @@ export const ASSISTANTS_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'GET', path: '/api/v1/me/assistant/request', group: 'Personal Agents', scopes: OWN_READ,
-    description: "Where the key's person's ask for an assistant stands, as AI > Your assistant shows it: { state, at, reason }. state none (they may ask), pending (an Owner has not decided yet), declined (an Owner rejected their last ask; they may ask again) or unavailable, with reason has_assistant, assistants_off, owner (an Owner makes their own), no_owner, agents_off or guest (assistants are for team members). An agent's key is refused (403 people_only). MCP: get_my_assistant_request.",
+    description: "Where the key's person's ask for an assistant stands, as AI Agents > Your assistant shows it: { state, at, reason }. state none (they may ask), pending (an Owner has not decided yet), declined (an Owner rejected their last ask; they may ask again) or unavailable, with reason has_assistant, assistants_off, owner (an Owner makes their own), no_owner, agents_off or guest (assistants are for team members). An agent's key is refused (403 people_only). MCP: get_my_assistant_request.",
   },
   {
     method: 'POST', path: '/api/v1/me/assistant/request', group: 'Personal Agents', scopes: OWN_WRITE,
-    description: "Asks every active Owner for the person's own assistant: each gets an approval (kind approval, action assistant.create with details { person_id }) in Needs you, and approving it gives the person their assistant and closes the same ask to the other Owners. Asking again while an ask is open changes nothing (created false). 409 has_assistant, owner, no_owner; 423 assistants_off; 403 guest (assistants are for team members). assistant.create is the app's own: POST /api/v1/approvals refuses it (422 reserved_action_type). Answers the same view as GET, with created. An agent's key is refused (403 people_only). MCP: request_my_assistant.",
+    description: "Asks every active Owner for the person's own assistant: each gets an approval (kind approval, action assistant.create with details { person_id }) in My Tasks, and approving it gives the person their assistant and closes the same ask to the other Owners. Asking again while an ask is open changes nothing (created false). 409 has_assistant, owner, no_owner; 423 assistants_off; 403 guest (assistants are for team members). assistant.create is the app's own: POST /api/v1/approvals refuses it (422 reserved_action_type). Answers the same view as GET, with created. An agent's key is refused (403 people_only). MCP: request_my_assistant.",
   },
   {
     method: 'GET', path: '/api/v1/me/assistant/memory', group: 'Personal Agents', scopes: OWN_MEMORY,

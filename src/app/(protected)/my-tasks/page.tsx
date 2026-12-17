@@ -15,60 +15,29 @@ import { PriorityBadge } from '@/components/ui/Badge';
 import { useTaskUrlParam } from '@/lib/use-task-url';
 import { useTaskWarmer } from '@/lib/reads';
 import { useNeedsYou } from '@/lib/use-needs-you';
-import { budgetHubItems, companyHubItems, hubOrder } from '@/lib/ai-home';
+import { attentionRows } from '@/lib/my-attention';
 import { NeedsYouView } from '@/components/agent/NeedsYouView';
-import { AgentAvatar } from '@/components/agent/AgentAvatar';
-import { QuestionCard } from '@/components/questions/QuestionCard';
+import { Skeleton } from '@/components/projects/TabLayout';
+import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import Link from 'next/link';
 import {
-  ListTodo, Zap, Activity, GitMerge, Eye, CalendarClock,
-  Inbox, ChevronRight, Check, MessageSquareWarning, ClipboardList, BellRing,
+  Zap, Activity, Eye, CalendarClock,
+  Inbox, ChevronRight, Check, ClipboardList, BellRing,
 } from 'lucide-react';
 import { Task } from '@/lib/types';
 import { TaskDates } from '@/components/tasks/TaskDates';
 import { myTaskRows } from '@/lib/my-task-rows';
 import { SubtaskRow } from '@/components/tasks/SubtaskRow';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
-import {
-  getReviewProfile, type NeedsYouItem,
-} from '@/lib/autonomy';
+import { getReviewProfile } from '@/lib/autonomy';
 import { MergeReviewModal } from '@/components/tasks/MergeReviewModal';
 import { ReminderRow } from '@/components/reminders/ReminderRow';
 import { ReminderComposer } from '@/components/reminders/ReminderComposer';
-import { compareReminders, reminderGroup } from '@/lib/reminders';
 import { UnreadLabel, useCardUnread } from '@/components/tasks/TaskUnread';
 import { MyTaskSubtasks } from '@/components/tasks/MyTaskSubtasks';
 import { AskAiRowMenu } from '@/components/chat/useAskAi';
-import { pendingSuggestionsInReach } from '@/lib/suggestion-reach';
 
-/**
- * My Tasks: one place for the person signed in, whatever their role, to see
- * the work that is theirs to do now. Bands, strictest first:
- *
- *   1. Needs you       — concrete actions, visually loudest, always present
- *                        (its empty state IS the good news)
- *   2. In progress     — work you have started
- *   3. Assigned to you — the rest of your queue, soonest due first
- *   4. Suggestions     — agent suggestions waiting on your review, for
- *                        those who manage agents
- *
- * Your reminders live here too: one due today or overdue is a row in
- * "Needs you" (ticking it off is the one action), and the rest sit in
- * their own band with a quick add, so this page is the one place to check.
- *
- * Agent work still being built is not yours to do yet: it lives on the AI
- * Agents page, and lands in "Needs you" once it waits on you.
- *
- * Design rules learned the hard way elsewhere in this app: every band uses
- * ONE shared row anatomy (icon square, title + context line, right-aligned
- * meta) so nothing sits ragged; and a band never repeats its own meaning on
- * every row (the old version stamped "AUTO + YOUR MERGE" on all four rows
- * of the band whose title already said it).
- *
- * Each task or subtask gets its own place in the first band it qualifies
- * for. A subtask shows its parent as context and keeps its own date.
- */
-
+// One task per band, with a separate place to answer each open question.
 type Flag = { icon: React.ReactNode; context: string; onOpen?: () => void };
 type Entry = { task: Task; flag: Flag };
 
@@ -84,7 +53,7 @@ export default function RadarPage() {
 }
 
 function RadarPageContent() {
-  const { tasks, projects, taskSuggestions, timeEntries, reminders, addReminder, team } = useApp();
+  const { tasks, projects, taskSuggestions, timeEntries, addReminder } = useApp();
   const { teamMemberId, access } = useAuth();
   const cardUnread = useCardUnread();
   const query = useSearchParams();
@@ -108,7 +77,7 @@ function RadarPageContent() {
   const [trayOpen, setTrayOpen] = useState<Map<string, boolean>>(() => new Map());
 
   const isAgentsEnabled = isModuleEnabled(access, 'agents');
-  const canManageAgents = hasPermission(access, 'agents.manage');
+  const canReviewSuggestions = access?.role !== 'guest' && hasPermission(access, 'suggestions.manage');
 
   const suggestionById = useMemo(
     () => new Map(taskSuggestions.map(s => [s.id, s])),
@@ -117,46 +86,12 @@ function RadarPageContent() {
   const projectById = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects]);
   const taskById = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
 
-  // Needs you now: the one answer the sidebar badge counts (snoozed items left out).
   const needsState = useNeedsYou();
-  const needsYou = needsState.items;
-  // Stuck agent work and agent work to review draw as the one Needs you row
-  // (the AI home's, the bell's, the page's): Reply, Answer, Review changes in place.
-  // So does an Owner's AI server that stopped responding.
-  const hubRows = useMemo(() => {
-    const here = new Set(needsYou.flatMap((item) => (['blocked', 'merge', 'review'].includes(item.kind) && item.task ? [item.task.id] : [])));
-    const serverDown = needsYou.some((item) => item.kind === 'ai_server');
-    const agentWork = companyHubItems(needsState.agents).filter((row) => (row.kind === 'ai_server' && serverDown)
-      || (['blocked', 'merge', 'review'].includes(row.kind) && !!row.taskId && here.has(row.taskId)));
-    // A used-up AI budget (for whoever manages them) is counted here, so it is listed here too, with Extend.
-    return hubOrder([...agentWork, ...budgetHubItems(needsYou)]);
-  }, [needsYou, needsState.agents]);
-  const hubTaskIds = useMemo(() => new Set(hubRows.map((row) => row.taskId)), [hubRows]);
-  // Who asked, by face, as on every Needs you row.
-  const askerFace = (memberId: string) => {
-    const asker = team.find((member) => member.id === memberId);
-    return asker ? <AgentAvatar id={asker.id} name={asker.name} src={asker.avatar || null} size="sm" /> : undefined;
-  };
-  // Questions asked to you: one row each, answered in place.
-  const questionsForYou = needsYou.flatMap(item => (item.kind === 'question' && item.openQuestion ? [item.openQuestion] : []));
-
-  // Your reminders. Due today or overdue ones join "Needs you now"; the
-  // rest (upcoming, no date) and the last 30 days of done ones get a band.
-  const myReminders = useMemo(
-    () => reminders.filter(r => r.owner_id === teamMemberId).sort(compareReminders),
-    [reminders, teamMemberId],
-  );
-  const now = new Date();
-  const dueReminders = myReminders.filter(r => ['overdue', 'today'].includes(reminderGroup(r, now)));
-  const laterReminders = myReminders.filter(r => ['upcoming', 'no_date'].includes(reminderGroup(r, now)));
-  const doneReminders = myReminders.filter(r => r.status === 'done');
-  const needsYouCount = needsYou.length + dueReminders.length;
-
-  // Suggestions get their own band rather than a row inside "Needs you
-  // now": they are batch review work with their own home (the Agent queue
-  // and its badge), not a one-click action here.
-  const pendingSuggestions = isAgentsEnabled && canManageAgents
-    ? pendingSuggestionsInReach(taskSuggestions, projects).length
+  const { items, review, dueReminders, laterReminders, doneReminders, count: needsYouCount, failed, loading } = needsState;
+  const [shown, setShown] = useState(SHOW_MORE_STEP);
+  const [reviewShown, setReviewShown] = useState(SHOW_MORE_STEP);
+  const pendingSuggestions = isAgentsEnabled && canReviewSuggestions
+    ? needsState.agents.suggestions
     : 0;
 
   const inProgress = useMemo(
@@ -207,8 +142,7 @@ function RadarPageContent() {
     title: string;
     projectId?: string;
     context: string;
-    task?: Task;
-    href?: string;
+    task: Task;
     showPriority?: boolean;
     showChevron?: boolean;
     onOpen?: () => void;
@@ -222,7 +156,7 @@ function RadarPageContent() {
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
             <span className="text-sm font-medium text-white truncate max-w-full">{opts.title}</span>
             {/* What changed since you looked, its subtasks' changes included. */}
-            {opts.task && cardUnread(opts.task) && (
+            {cardUnread(opts.task) && (
               <span className="flex min-w-0 max-w-full overflow-hidden"><UnreadLabel task={opts.task} /></span>
             )}
           </span>
@@ -240,8 +174,8 @@ function RadarPageContent() {
           </span>
         </span>
         <span className="col-start-2 col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden @md:flex-shrink-0">
-          {opts.task && <TaskDates task={opts.task} />}
-          {opts.task && opts.showPriority && <PriorityBadge priority={opts.task.priority} />}
+          <TaskDates task={opts.task} />
+          {opts.showPriority && <PriorityBadge priority={opts.task.priority} />}
         </span>
         {opts.showChevron && <ChevronRight size={16} className="col-start-3 row-start-1 text-zinc-600" aria-hidden="true" />}
       </>
@@ -249,81 +183,42 @@ function RadarPageContent() {
     const className =
       'w-full grid grid-cols-[auto_minmax(0,1fr)_auto] @md:flex items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-white/[0.03] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500';
 
-    const open = () => (opts.onOpen ? opts.onOpen() : opts.task && setViewingTaskId(opts.task.id));
-    const main = opts.href ? (
-      <Link href={opts.href} className={className} {...(opts.task ? warmTask(opts.task.id) : {})}>{inner}</Link>
-    ) : (
-      <button
-        type="button"
-        onClick={open}
-        className={className}
-        {...(opts.task ? warmTask(opts.task.id) : {})}
-      >
+    const task = opts.task;
+    const open = opts.onOpen ?? (() => setViewingTaskId(task.id));
+    // Keep the row's actions beside its button so they work independently.
+    const main = (
+      <button type="button" onClick={open} className={className} {...warmTask(task.id)}>
         {inner}
       </button>
     );
-    // A task row carries the row menu (Open, Ask AI) beside it, never inside the row's own button.
-    if (!opts.task) return <div key={opts.key}>{main}</div>;
-    const task = opts.task;
     return (
       <div key={opts.key} className="group flex items-center">
         <div className="min-w-0 flex-1">{main}</div>
-        <AskAiRowMenu task={task} onOpen={opts.href ? undefined : open} className="mr-2" />
+        <AskAiRowMenu task={task} onOpen={open} className="mr-2" />
       </div>
     );
   };
 
-  const needsYouFlag = (item: NeedsYouItem): Flag | null => {
-    // Suggestions render in their own band, questions and the AI server as their own rows; a used-up AI budget lives in AI's Needs you.
-    if (item.kind === 'suggestions' || item.kind === 'question' || item.kind === 'ai_server' || item.kind === 'budget' || !item.task) return null;
-    const task = item.task;
-    // Drawn as a Needs you row above (agent work); only a person's own review or due task is a task row here.
-    if (item.kind !== 'due' && hubTaskIds.has(task.id)) return null;
-    if (item.kind === 'blocked') {
-      return {
-        icon: iconSquare(MessageSquareWarning, 'bg-red-500/15 text-red-300'),
-        context: `Blocked: ${item.question || 'waiting on your answer'}`,
-      };
-    }
-    // The reviewer verdict sets expectations: approved means your merge click
-    // is genuinely the last step; anything else means the reviewer has not signed off
-    // yet, so the row stays visible but tells you not to reach for it.
-    const verdict = item.kind === 'merge' ? item.reviewerVerdict : null;
-    const mergeContext = verdict?.verdict === 'approved'
-      ? 'Reviewed and waiting on your merge'
-      : verdict?.verdict === 'changes_requested'
-        ? `Changes requested (round ${verdict.round})`
-        : item.lane === 'needs_merge' ? 'Built and waiting on your merge' : 'In review; may be waiting on your merge';
-    const meta = {
-      merge: {
-        icon: verdict?.verdict === 'approved'
-          ? iconSquare(GitMerge, 'bg-emerald-500/15 text-emerald-300')
-          : iconSquare(GitMerge, 'bg-amber-500/15 text-amber-300'),
-        context: mergeContext,
-      },
-      review: { icon: iconSquare(Eye, 'bg-brand-500/15 text-brand-300'), context: 'Waiting on your review' },
-      due: {
+  const urgentRows = useMemo(() => attentionRows(items, needsState.agents), [items, needsState.agents]);
+  const reviewRows = useMemo(() => attentionRows(review, needsState.agents), [review, needsState.agents]);
+  const reviewed = new Set(reviewRows.flatMap(row => row.kind === 'merge' || row.kind === 'review' ? [row.payload.review.task.id] : []));
+  const personalReviews = review.flatMap(({ task }) => task && !reviewed.has(task.id) ? [{
+    task,
+    flag: {
+      icon: iconSquare(Eye, 'bg-brand-500/15 text-brand-300'), context: 'Waiting on your review',
+      onOpen: () => setReviewingTaskId(task.id),
+    },
+  }] : []);
+
+  const { needs, inProgress: started, assigned, visibleIds } = myTaskRows<Entry>(
+    [...urgentRows.flatMap(row => row.kind === 'blocked' ? [row.payload.blocked.task.id] : []), ...review.flatMap(item => item.task ? [item.task.id] : [])],
+    items.flatMap(({ kind, task }) => kind === 'due' && task ? [{
+      task,
+      flag: {
         icon: iconSquare(CalendarClock, 'bg-red-500/15 text-red-300'),
         context: task.priority === 'urgent' ? 'Urgent and unstarted' : 'Due and unstarted',
       },
-    }[item.kind];
-    return {
-      icon: meta.icon,
-      context: meta.context,
-      // Action rows open the briefing modal (what kind of review, why held,
-      // straight to the PR); the side panel stays the plain task overview.
-      onOpen: item.kind === 'merge' || item.kind === 'review'
-        ? () => setReviewingTaskId(task.id)
-        : undefined,
-    };
-  };
-
-  const { needs, inProgress: started, assigned, visibleIds } = myTaskRows<Entry>(
-    hubTaskIds,
-    needsYou.flatMap(item => {
-      const flag = needsYouFlag(item);
-      return flag && item.task ? [{ task: item.task, flag }] : [];
-    }),
+    }] : []),
     inProgress.map(task => ({
       task,
       flag: { icon: iconSquare(Activity, 'bg-brand-500/15 text-brand-300'), context: 'Started by you' },
@@ -335,10 +230,6 @@ function RadarPageContent() {
         : { icon: iconSquare(ClipboardList, 'bg-white/[0.06] text-zinc-400'), context: 'To do' },
     })),
   );
-
-  const allClear = needsYouCount === 0 && started.length === 0
-    && assigned.length === 0 && pendingSuggestions === 0
-    && laterReminders.length === 0;
 
   const taskRow = ({ task, flag }: Entry, showPriority: boolean) => {
     const parent = task.parent_task_id && taskById.get(task.parent_task_id);
@@ -386,8 +277,8 @@ function RadarPageContent() {
     icon: typeof Zap;
     title: string;
     hint?: string;
-    count: number;
-    countLabel: string;
+    count?: number;
+    countLabel?: string;
     emphasis?: boolean;
     id?: string;
     children: React.ReactNode;
@@ -396,8 +287,8 @@ function RadarPageContent() {
       <CardHeader
         id={opts.id ? `${opts.id}-title` : undefined}
         title={opts.title}
-        icon={<opts.icon className={opts.emphasis && opts.count > 0 ? '!text-amber-300' : undefined} />}
-        afterTitle={<CountBadge count={opts.count} label={opts.countLabel} tone={opts.emphasis ? 'warning' : 'neutral'} />}
+        icon={<opts.icon className={opts.emphasis && !!opts.count ? '!text-amber-300' : undefined} />}
+        afterTitle={opts.count && opts.countLabel ? <CountBadge count={opts.count} label={opts.countLabel} tone={opts.emphasis ? 'warning' : 'neutral'} /> : undefined}
         description={opts.hint}
         className="border-b border-white/[0.06]"
       />
@@ -405,7 +296,7 @@ function RadarPageContent() {
     </section>
   );
 
-  const reminderRow = (reminder: typeof myReminders[number]) => (
+  const reminderRow = (reminder: typeof dueReminders[number]) => (
     <ReminderRow key={reminder.id} reminder={reminder} variant="band" onOpenTask={setViewingTaskId} />
   );
 
@@ -451,13 +342,7 @@ function RadarPageContent() {
         actions={hasPermission(access, 'notifications.manage_own') && access?.role !== 'guest'
           ? <Link href="/settings/notifications" className="rounded text-sm text-zinc-300 hover:text-white focus-visible:ring-2 focus-visible:ring-brand-500">Notifications</Link>
           : undefined}
-        subtitle={view === 'team' ? 'Open work across active projects' :
-          <span className="hidden sm:inline">
-            {needsYouCount > 0
-              ? `${needsYouCount} thing${needsYouCount === 1 ? '' : 's'} need${needsYouCount === 1 ? 's' : ''} you`
-              : 'All clear. Nothing needs you right now'}
-          </span>
-        }
+        subtitle={view === 'team' ? 'Open work across active projects' : undefined}
       />
 
       {/* Full width (DESIGN.md Rule 9): the queue on the left, your reminders
@@ -471,88 +356,75 @@ function RadarPageContent() {
         {view === 'team' ? <WorkQueue key={teamMemberId} onOpen={setViewingTaskId} /> :
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] items-start">
           <div className="min-w-0 space-y-6">
-            {allClear && (
-              <EmptyState
-                framed
-                icon={<ListTodo />}
-                title="All clear"
-                description={isAgentsEnabled && access?.role !== 'guest'
-                  ? 'Nothing needs you, nothing is in your hands, and no agent work is headed your way. The moment that changes, it shows here.'
-                  // A guest (a client) never reads about agents.
-                  : 'Nothing needs you and nothing is in your hands. The moment that changes, it shows here.'}
-              />
-            )}
-            {!allClear && (
-              <>
-                {/* Band 1 is ALWAYS rendered: its empty state is the good
-                    news, and a band that disappears makes the reader hunt
-                    for whether they missed it. */}
-                {band({
-                  icon: Zap,
-                  title: 'Needs you',
-                  count: needsYouCount,
-                  countLabel: `${plural(needsYouCount, 'thing')} waiting on you`,
-                  emphasis: true,
-                  children: needsYouCount > 0
-                    ? (
-                      <>
-                        {questionsForYou.map(question => (
-                          <QuestionCard key={question.id} question={question} variant="hub" place onOpenTask={setViewingTaskId}
-                            lead={askerFace(question.asked_by)} />
-                        ))}
-                        {hubRows.length > 0 && (
-                          <NeedsYouView needs={needsState.agents} items={hubRows} limit={hubRows.length} onOpenTask={setViewingTaskId} />
-                        )}
-                        {needs.map(entry => taskRow(entry, false))}
-                        {dueReminders.map(reminderRow)}
-                      </>
-                    )
-                    : (
-                      <div className="flex items-center gap-3 px-4 py-4 text-sm text-zinc-400">
-                        <span className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-300 flex items-center justify-center flex-shrink-0">
-                          <Check size={15} aria-hidden="true" />
-                        </span>
-                        Nothing needs you right now. Questions, approvals and work waiting on you land here.
-                      </div>
-                    ),
-                })}
+            {band({
+              id: 'needs-you',
+              icon: Zap,
+              title: 'Needs you',
+              count: failed || loading ? undefined : needsYouCount,
+              countLabel: `${plural(needsYouCount, 'thing')} waiting on you`,
+              emphasis: true,
+              children: (
+                <>
+                  {failed ? (
+                    <EmptyState compact variant="error" title="Some work could not load"
+                      description="Needs you and Ready for review may be incomplete." onRetry={needsState.retry} />
+                  ) : loading ? (
+                    <Skeleton label="Checking your work" className="p-4"><div className="h-8 animate-pulse rounded-lg bg-white/[0.06]" /></Skeleton>
+                  ) : needsYouCount === 0 && (
+                    <EmptyState compact icon={<Check />} title="Nothing needs you right now"
+                      description="Blocked work, urgent tasks and due reminders appear here." />
+                  )}
+                  {urgentRows.length > 0 && (
+                    <NeedsYouView items={urgentRows} limit={shown} onOpenTask={setViewingTaskId} />
+                  )}
+                  {needs.slice(0, Math.max(0, shown - urgentRows.length)).map(entry => taskRow(entry, false))}
+                  {dueReminders.slice(0, Math.max(0, shown - urgentRows.length - needs.length)).map(reminderRow)}
+                  <ShowMore shown={shown} total={needsYouCount} onMore={() => setShown(n => n + SHOW_MORE_STEP)} />
+                </>
+              ),
+            })}
+            {review.length > 0 && band({
+              id: 'ready-for-review',
+              icon: Eye,
+              title: 'Ready for review',
+              children: (
+                <>
+                  {reviewRows.length > 0 && (
+                    <NeedsYouView review items={reviewRows} limit={reviewShown} onOpenTask={setViewingTaskId} />
+                  )}
+                  {personalReviews.slice(0, Math.max(0, reviewShown - reviewRows.length)).map(entry => taskRow(entry, false))}
+                  <ShowMore shown={reviewShown} total={review.length} onMore={() => setReviewShown(n => n + SHOW_MORE_STEP)} />
+                </>
+              ),
+            })}
 
-                {started.length > 0 &&
-                  band({
-                    icon: Activity,
-                    title: 'In progress',
-                    hint: 'Work you have started.',
-                    count: started.length,
-                    countLabel: `${plural(started.length, 'task')} in progress`,
-                    children: started.map(entry => taskRow(entry, true)),
-                  })}
+            {started.length > 0 &&
+              band({
+                icon: Activity,
+                title: 'In progress',
+                hint: 'Work you have started.',
+                count: started.length,
+                countLabel: `${plural(started.length, 'task')} in progress`,
+                children: started.map(entry => taskRow(entry, true)),
+              })}
 
-                {assigned.length > 0 &&
-                  band({
-                    icon: ClipboardList,
-                    title: 'Assigned to you',
-                    hint: 'Everything else in your queue, soonest due first.',
-                    count: assigned.length,
-                    countLabel: `${plural(assigned.length, 'task')} assigned to you`,
-                    children: assigned.map(entry => taskRow(entry, true)),
-                  })}
+            {assigned.length > 0 &&
+              band({
+                icon: ClipboardList,
+                title: 'Assigned to you',
+                hint: 'Everything else in your queue, soonest due first.',
+                count: assigned.length,
+                countLabel: `${plural(assigned.length, 'task')} assigned to you`,
+                children: assigned.map(entry => taskRow(entry, true)),
+              })}
 
-                {pendingSuggestions > 0 &&
-                  band({
-                    icon: Inbox,
-                    title: 'Suggestions',
-                    count: pendingSuggestions,
-                    countLabel: `${plural(pendingSuggestions, 'suggestion')} to review`,
-                    children: row({
-                      key: 'suggestions',
-                      icon: iconSquare(Inbox, 'bg-brand-500/15 text-brand-300'),
-                      title: `${pendingSuggestions} suggestion${pendingSuggestions === 1 ? '' : 's'} awaiting your review`,
-                      context: 'Approve or decline in the review queue',
-                      href: '/ai?tab=company',
-                      showChevron: true,
-                    }),
-                  })}
-              </>
+            {pendingSuggestions > 0 && (
+              <Link href="/ai?tab=suggestions"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm text-zinc-400 hover:text-white focus-visible:ring-2 focus-visible:ring-brand-500">
+                <Inbox size={16} aria-hidden="true" />
+                Review {plural(pendingSuggestions, 'suggestion')} in AI Agents
+                <ChevronRight size={14} aria-hidden="true" />
+              </Link>
             )}
           </div>
           <div className="min-w-0 lg:sticky lg:top-6">{remindersBand}</div>

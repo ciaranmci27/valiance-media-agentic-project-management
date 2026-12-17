@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { needsWriteReview } from '@/lib/agent-write-preview';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveMemberAccess } from '@/lib/api/access';
 import { ApiError } from '@/lib/api/errors';
@@ -91,7 +92,7 @@ export async function answerButtonsFor(service: SupabaseClient, input: { questio
   let choices: { label: string; choice: string; style?: 'primary' | 'danger' }[];
   let body = '';
   if (question.kind === 'approval') {
-    if (question.action?.type === 'template_run') return null;
+    if (question.action?.type === 'template_run' || needsWriteReview(question.action)) return null;
     // Approve only under a message that says, whole, what is approved.
     body = approvalBody(question.action);
     if (body.length > input.room) return null;
@@ -189,6 +190,9 @@ export async function handleAnswerButton(
     kickWebhooks(access);
     return reply('answered', outcomeLine(view as unknown as Row, token.choice), where);
   } catch (error) {
+    if (error instanceof ApiError && (error.details as { reason?: string } | undefined)?.reason === 'review_in_app') {
+      return reply('not_allowed', error.message, where);
+    }
     if (error instanceof ApiError && error.statusCode === 409) return reply('already_handled', error.message, where);
     if (error instanceof ApiError && (error.statusCode === 403 || error.statusCode === 422 || error.statusCode === 404)) {
       return reply('not_allowed', 'You can no longer answer this from chat. Open the app to see why.', where);

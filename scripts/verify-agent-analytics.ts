@@ -645,7 +645,7 @@ check('revenue says so without time.read_all', scopeNotes({ projectsReadAll: tru
   const none = new Set<string>();
   const r = { startKey: '2026-11-01', endKey: '2026-11-07' };
   check('See these runs carries the range, agent and project',
-    runsListHref(r, { agentIds: new Set(['a1']), projectIds: new Set(['p1']), labels: none }) === '/ai?tab=company&view=runs&from=2026-11-01&to=2026-11-07&agent=a1&project=p1');
+    runsListHref(r, { agentIds: new Set(['a1']), projectIds: new Set(['p1']), labels: none }) === '/ai?tab=activity&view=runs&from=2026-11-01&to=2026-11-07&agent=a1&project=p1');
   check('no link to Runs for two agents, two projects or a label',
     runsListHref(r, { agentIds: new Set(['a1', 'a2']), projectIds: none, labels: none }) === null
     && runsListHref(r, { agentIds: none, projectIds: new Set(['p1', 'p2']), labels: none }) === null

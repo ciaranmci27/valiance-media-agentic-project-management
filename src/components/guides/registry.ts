@@ -95,9 +95,9 @@ export function canHaveAssistant(access: AccessContext | null | undefined, works
   return isPerson(access) && aiAccess(access, workspace).assistantContent;
 }
 
-/** Who reads "Company AI": the people AI Agents shows Company AI to (every person but a guest, with the module on). */
+/** Who reads "Company AI": the people with company knowledge access (every person but a guest, with the module on). */
 export function canUseCompanyAi(access: AccessContext | null | undefined): boolean {
-  return isPerson(access) && aiAccess(access).company;
+  return isPerson(access) && aiAccess(access).knowledge;
 }
 
 /** Who sees the Company AI guide's chapter on running the agents: people who manage or hire them. */
@@ -113,8 +113,8 @@ export const GUIDE_SETUP_HREFS = {
   assistant: aiHomeHref('assistant'),
   /** Where Owners give people assistants and connect the AI server. */
   aiSetup: aiHomeHref('setup'),
-  /** Company AI: the agents, Needs you and the setup checklist. */
-  companyAi: aiHomeHref('company'),
+  /** Company AI: the company agents on the Agents tab. */
+  companyAi: aiHomeHref('agents'),
 } as const;
 
 /** The pages that link a guide (each in its header), and the guide's way back to them. */
@@ -124,7 +124,7 @@ export const GUIDE_HOMES = {
   myInboxSetup: { href: '/settings/email/inbox', label: 'Your inbox setup' },
   teamInboxSetup: { href: '/settings/email/shared/new', label: 'New team inbox' },
   assistant: { href: aiHomeHref('assistant'), label: 'AI Agents, Your assistant' },
-  companyAi: { href: aiHomeHref('company'), label: 'AI Agents, Company AI' },
+  companyAi: { href: aiHomeHref('agents'), label: 'AI Agents' },
 } as const;
 
 export const GUIDES: readonly GuideDefinition[] = [

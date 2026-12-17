@@ -2,7 +2,7 @@
 
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, Check, CornerDownRight, Eye, ExternalLink, MessageCircleQuestion, MoreHorizontal, PanelTopOpen, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Check, CornerDownRight, Eye, ExternalLink, MessageCircleQuestion, MoreHorizontal, PanelTopOpen, ShieldCheck } from 'lucide-react';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { agentWriteRow } from '@/lib/autonomy-levels';
 import { useAuth } from '@/lib/auth-context';
@@ -58,8 +58,7 @@ import { appTimeZone, dayKeyIn } from '@/lib/time-zone';
  * A write an agent was held on (action agent.write, its autonomy level asked
  * first) reads as what it wants to do ("Aria wants to email Acme Site's
  * client"), never the app's ids: on a hub row, a meta line of its preview
- * and risk ("Risky: outward"), Approve as the one tap, and Decline and Open
- * in the row's menu.
+ * and risk, with Approve and Decline together and Open in the menu.
  */
 
 /**
@@ -76,14 +75,15 @@ function expiresLabel(iso: string): string {
   return sameDay ? `Closes at ${formatTime(when)}` : `Closes ${formatDay(when)}`;
 }
 
-export function QuestionCard({ question, variant = 'panel', dense = false, place, onOpenTask, lead, menu, menuActions }: {
+export function QuestionCard({ question, variant = 'panel', review = false, dense = false, place, onOpenTask, lead, menu, menuActions }: {
   question: QuestionView;
   variant?: Variant;
+  review?: boolean;
   /** hub: tighter padding (the bell). */
   dense?: boolean;
   /** hub: the row's menu (Snooze), on the right. */
   menu?: ReactNode;
-  /** hub: the same menu's actions, for a row that adds its own (a held agent write's Decline and Open). */
+  /** hub: the same menu's actions, for a row that adds its own (a held agent write's Open). */
   menuActions?: RowAction[] | null;
   /** band and hub: show where it hangs (task or project), opening the task on click. */
   place?: boolean;
@@ -134,8 +134,12 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
   const group = question.asked_to_group ? groupTargetLabel(question.asked_to_group_name) : null;
   const askedByYou = question.asked_by === teamMemberId;
   const approval = question.kind === 'approval';
-  /** Every detail row of the approval has been on screen (or the list is short): Approve may go. */
-  const readyToApprove = !approval || approvalReady(question.action, seenAllDetails);
+  const heldWrite = agentWriteRow(question);
+  // Money and access changes require review on every surface. A short legacy
+  // preview is never a substitute for the pending write the app will execute.
+  const readyToApprove = heldWrite
+    ? !heldWrite.unavailable && !heldWrite.blocked && (more || (!heldWrite.requiresReview && (variant !== 'hub' || approvalReady(question.action, false))))
+    : !approval || approvalReady(question.action, seenAllDetails);
   const choices = approval ? [] : question.choices ?? [];
   const words = textAnswers(question);
   const canSend = !busy && (choice !== null || (words && text.trim().length > 0));
@@ -158,8 +162,6 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
       ? (forYou ? 'Approval needed' : `Needs ${question.asked_to_name ?? 'a teammate'}'s approval`)
       : (forYou ? 'Waiting on you' : `Question for ${question.asked_to_name ?? 'a teammate'}`);
   const from = `${askedByYou ? 'You asked' : `From ${question.asked_by_name ?? 'a teammate'}`}${question.principal_name ? ` for ${question.principal_name}` : ''}`;
-  // A write an agent was held on, in people's words (null for any other approval).
-  const heldWrite = agentWriteRow(question);
   // An approval leads with what will happen; its question is context, shown when it adds any.
   const headline = heldWrite?.headline ?? (approval ? question.action?.summary ?? question.question : question.question);
   // A held write's question repeats its headline and preview: Open shows them as rows instead.
@@ -307,7 +309,7 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
   // plain-text rows (text nodes only, so markup in them stays text). Long
   // details are cut to fit; Show all reveals every row whole, so a person
   // approving money or a client email can read every fact before deciding.
-  const shortDetails = approval ? approvalDetailRows(question.action) : null;
+  const shortDetails = approval && !heldWrite ? approvalDetailRows(question.action) : null;
   const detailCount = approval ? approvalDetailCount(question.action) : 0;
   const details = approval && showAllDetails ? approvalDetailRows(question.action, { all: true }) : shortDetails;
   const detailList = details && details.rows.length > 0 && (
@@ -340,20 +342,38 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
   // in a new tab: only a safe https link is shown.
   const externalHost = approval ? externalLinkHost(question.action) : null;
   // A held write's details are the app's own ids: Open shows what it changes, its risk and the whole preview instead.
+  const heldPreview = heldWrite?.fullPreview && !actWords?.includes(heldWrite.fullPreview) ? heldWrite.fullPreview : null;
+  const changeRows = more && question.write_review?.rows;
   const heldRows = heldWrite && ([
     heldWrite.target && { key: 'Changes', value: heldWrite.target },
     heldWrite.risk && { key: 'Risk', value: heldWrite.risk },
-    heldWrite.fullPreview && { key: 'Preview', value: heldWrite.fullPreview },
+    !changeRows && heldPreview && { key: 'Preview', value: heldWrite.requiresReview && !more ? heldWrite.preview : heldPreview },
   ].filter(Boolean) as { key: string; value: string }[]);
-  const heldText = heldRows && heldRows.length > 0 && (
-    <dl className={`rounded-lg bg-white/[0.04] px-2.5 py-2 ${compact ? 'mt-2 text-[11px]' : 'mt-3 text-xs'} space-y-1`}>
-      {heldRows.map((row) => (
-        <div key={row.key} className="flex min-w-0 gap-3">
-          <dt className="w-16 flex-shrink-0 text-zinc-500">{row.key}</dt>
-          <dd className="min-w-0 whitespace-pre-wrap break-words text-zinc-200">{row.value}</dd>
-        </div>
-      ))}
-    </dl>
+  const heldWarning = heldWrite?.warning && <p className="mt-1 break-words text-xs text-amber-300">{heldWrite.warning}</p>;
+  const heldText = heldWrite && heldRows && (
+    <>
+      <dl className={`rounded-lg bg-white/[0.04] px-2.5 py-2 ${compact ? 'mt-2 text-[11px]' : 'mt-3 text-xs'} space-y-1`}>
+        {heldRows.map((row) => (
+          <div key={row.key} className="flex min-w-0 gap-3">
+            <dt className="w-16 flex-shrink-0 text-zinc-500">{row.key}</dt>
+            <dd className="min-w-0 whitespace-pre-wrap break-words text-zinc-200">{row.value}</dd>
+          </div>
+        ))}
+        {changeRows && changeRows.map(({ label, value }, index) => (
+          <div key={index} className="min-w-0 border-t border-white/[0.06] pt-1.5">
+            <dt className="break-words text-zinc-400">{label}</dt>
+            <dd className="mt-0.5 whitespace-pre-wrap break-words font-medium text-white">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {heldWarning}
+      {question.can_answer && heldWrite.blocked && more && (
+        <p role="alert" className="mt-1 text-xs text-amber-300">Some changes couldn’t be verified. Ask the agent for a clearer request or decline this one.</p>
+      )}
+      {question.can_answer && heldWrite.unavailable && more && (
+        <p role="alert" className="mt-1 text-xs text-amber-300">The full request couldn’t be verified. Reload the details before approving.</p>
+      )}
+    </>
   );
   const actionText = heldWrite ? heldText : approval && question.action && (
     <div className={compact ? 'mt-2 space-y-2' : 'mt-3 space-y-2'}>
@@ -472,7 +492,11 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
         {reviewButton}
         {question.can_answer && approval && (
           <>
-            {!draftId && (
+            {!draftId && heldWrite && !more && heldWrite.requiresReview ? (
+              <Button type="button" size="sm" variant="secondary" aria-expanded={false} onClick={() => setMore(true)}>Review details</Button>
+            ) : !draftId && (heldWrite?.unavailable || heldWrite?.blocked) ? (
+              <Button type="button" size="sm" variant="secondary" disabled={!!busy} onClick={() => invalidateTables(['questions'])}>Reload details</Button>
+            ) : !draftId && (
               <Button type="button" size="sm" onClick={() => void answer('approve')} disabled={!!busy || offFor('approve') || !readyToApprove} aria-describedby={readyToApprove ? actsOn('approve') : readHintId}>
                 {deciding === 'approve' ? 'Approving' : 'Approve'}
               </Button>
@@ -527,12 +551,11 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
       setBusy(null);
     };
     const hasMore = !!context || !!actionText || words || question.can_cancel || !!question.expires_at;
-    const waited = waitedWords(question.created_at);
+    const waited = review ? timeAgo(question.created_at) : waitedWords(question.created_at);
     // A one-tap answer only once the whole ask is on screen: a longer one is read in full first.
     const readFirst = clamped && question.can_answer;
-    // A held write keeps one tap (Approve); Decline and Open sit in the row's one menu, above its own (Snooze).
+    // The optional decision note and full details are in Open.
     const heldActions: RowAction[] = heldWrite ? [
-      ...(question.can_answer ? [{ label: 'Decline', icon: <X size={14} aria-hidden="true" />, onClick: () => void answer('reject') }] : []),
       { label: 'Open', icon: <PanelTopOpen size={14} aria-hidden="true" />, onClick: () => setMore(true) },
       ...(menuActions ?? []).map((action, index) => (index === 0 ? { ...action, divider: true } : action)),
     ] : [];
@@ -548,11 +571,11 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <p ref={headlineRef} className={`whitespace-pre-wrap break-words text-sm font-medium text-white ${more ? '' : 'line-clamp-2'}`} title={more ? undefined : headline}>{headline}</p>
+            <p ref={headlineRef} className={`whitespace-pre-wrap break-words text-sm font-medium text-white ${more || heldWrite ? '' : 'line-clamp-2'}`} title={more ? undefined : headline}>{headline}</p>
             {heldWrite ? (
               <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-zinc-500">
-                {heldWrite.preview && <><span className="min-w-0 max-w-full truncate text-zinc-400" title={heldWrite.preview}>{heldWrite.preview}</span><span className="text-zinc-600" aria-hidden="true">·</span></>}
-                {heldWrite.risk && <><span className={`flex-shrink-0 ${heldWrite.risk.startsWith('Risky') ? 'text-amber-300' : ''}`}>{heldWrite.risk}</span><span className="text-zinc-600" aria-hidden="true">·</span></>}
+                {!more && heldPreview && <span className="w-full break-words text-zinc-300">{heldWrite.preview}</span>}
+                {heldWrite.risk && <><span className="text-zinc-400">{heldWrite.risk}</span><span className="text-zinc-600" aria-hidden="true">·</span></>}
                 <time dateTime={question.created_at} className="flex-shrink-0 tabular-nums" title={formatFull(question.created_at)}>{waited}</time>
                 {placeLine && <><span className="text-zinc-600" aria-hidden="true">·</span>{placeLine}</>}
               </p>
@@ -569,7 +592,7 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
               <span className="text-zinc-600" aria-hidden="true">·</span>
               {/* The wait reads the same on every Needs you row: plain muted ink. */}
               <time dateTime={question.created_at} className="flex-shrink-0 tabular-nums" title={formatFull(question.created_at)}>{waited}</time>
-              {placeLine && <><span className="text-zinc-600" aria-hidden="true">·</span>{question.task_title && <span className="flex-shrink-0">Unblocks</span>}{placeLine}</>}
+              {placeLine && <><span className="text-zinc-600" aria-hidden="true">·</span>{!review && question.task_title && <span className="flex-shrink-0">Unblocks</span>}{placeLine}</>}
             </p>
             )}
             {more ? (
@@ -582,6 +605,7 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
               </>
             ) : (
               <>
+                {heldWarning}
                 {actionLine}
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {readFirst ? (
@@ -591,12 +615,16 @@ export function QuestionCard({ question, variant = 'panel', dense = false, place
                       {reviewButton}
                       {question.can_answer && approval && !draftId && (readyToApprove ? (
                         <Button type="button" size="sm" onClick={() => void answer('approve')} disabled={!!busy || offFor('approve')} aria-describedby={actsOn('approve')}>{deciding === 'approve' ? 'Approving' : 'Approve'}</Button>
+                      ) : heldWrite ? (
+                        <Button type="button" size="sm" variant="secondary" aria-expanded={false} onClick={() => setMore(true)}>Review details</Button>
                       ) : (
                         // A long list of what is approved is read in full first: More opens every row.
                         <Button type="button" size="sm" aria-expanded={false} onClick={() => { setMore(true); setShowAllDetails(true); }}>Read all {detailCount} and approve</Button>
                       ))}
-                      {question.can_answer && approval && !heldWrite && (
-                        <Button type="button" size="sm" variant="secondary" onClick={() => void answer('reject')} disabled={!!busy}>{deciding === 'reject' ? 'Rejecting' : 'Reject'}</Button>
+                      {question.can_answer && approval && (
+                        <Button type="button" size="sm" variant="secondary" onClick={() => void answer('reject')} disabled={!!busy}>
+                          {heldWrite ? (deciding === 'reject' ? 'Declining' : 'Decline') : (deciding === 'reject' ? 'Rejecting' : 'Reject')}
+                        </Button>
                       )}
                       {question.can_answer && !approval && choices.map((option) => (
                         <Button key={option} type="button" size="sm" variant="secondary" onClick={() => void quickChoice(option)} disabled={!!busy || offFor(option)} aria-describedby={actsOn(option)} className="max-w-full">

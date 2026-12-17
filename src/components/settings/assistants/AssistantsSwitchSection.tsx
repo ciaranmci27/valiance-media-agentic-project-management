@@ -55,7 +55,7 @@ export function AssistantsSwitchSection({ agentsOn }: { agentsOn: boolean }) {
         title={settings && !settings.enabled ? 'Assistants are off' : 'Assistants'}
         description={settings && !settings.enabled
           ? 'Turn on to give everyone a personal assistant. It sorts their inbox, keeps their tasks and reminders moving, and answers them in chat.'
-          : 'The people you choose below each get their own assistant: it sorts their inbox, keeps their tasks and reminders moving, and answers them in chat. Each person sets theirs up in AI > Your assistant.'}
+          : 'The people you choose below each get their own assistant: it sorts their inbox, keeps their tasks and reminders moving, and answers them in chat. Each person opens AI Agents and chooses Manage on their assistant.'}
       />
       {!agentsOn ? (
         <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-300">

@@ -9,6 +9,16 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.139 (2026-12-17)
+
+### Changed
+
+- AI Agents opens on one page with your personal assistant and the company agents you can use. Open Manage for your private settings. The company roster keeps its canvas and list views.
+- My Tasks is the one place to check what needs you. Its badge counts blockers, urgent or due tasks and due reminders. Other requests and finished work go to Ready for review without adding to the badge.
+- Review ideas under Suggestions. Agent updates, runs and past decisions are in Activity, according to your access. Email drafts stay with their threads and in your assistant’s Activity. In Inbox, the first group is now called Review first.
+- Approval cards explain changes in plain language and show both choices. Recording that an invoice reminder was passed on is an internal action. Agents set to ask first still ask. Existing decisions and approvals for real billing changes stay in force.
+- Review agent requests that affect money, access or deletion in My Tasks. Slack and Telegram link there for the full details. Earlier chat buttons can no longer approve those requests.
+
 ## 2.0.138 (2026-12-17)
 
 ### Changed

@@ -198,7 +198,7 @@ export default function TeamPage() {
             {seesAgents && agentCount > 0 && (
               <>
                 {' · '}
-                <Link href={aiHomeHref('company')} className="rounded text-brand-300 transition-colors hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                <Link href={aiHomeHref('agents')} className="rounded text-brand-300 transition-colors hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
                   {agentCount} AI {agentCount === 1 ? 'agent' : 'agents'} in AI Agents
                 </Link>
               </>

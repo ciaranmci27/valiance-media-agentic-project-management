@@ -6,8 +6,8 @@ import type { Project, TaskSuggestion } from '@/lib/types';
  * policy). No project setting narrows it. The server returns only what the
  * viewer may see (suggestions.manage and project access); the viewer's own
  * project list is the same reach here, so a suggestion is never counted where
- * its project cannot be opened. The Needs you inbox, the review queue, My
- * Tasks and the sidebar badge all read this, so their counts agree.
+ * its project cannot be opened. My Tasks links to the same pending
+ * suggestions that the person can open in AI Agents.
  */
 export function suggestionsInReach<S extends Pick<TaskSuggestion, 'project_id'>>(
   suggestions: readonly S[],
@@ -47,7 +47,7 @@ export function awaitsReviewer(s: Pick<TaskSuggestion, 'status'> & Partial<Pick<
   return s.status === 'needs_info' && splitInfoAnswer({ description: s.description ?? '' }).answer !== null;
 }
 
-/** The suggestions in reach waiting on the reviewer, newest first: what the badges count and the inbox lists. */
+/** The suggestions in reach waiting on the reviewer, newest first. */
 export function pendingSuggestionsInReach<S extends Pick<TaskSuggestion, 'project_id' | 'status' | 'created_at'> & Partial<Pick<TaskSuggestion, 'description'>>>(
   suggestions: readonly S[],
   projects: readonly Pick<Project, 'id'>[],
@@ -55,4 +55,47 @@ export function pendingSuggestionsInReach<S extends Pick<TaskSuggestion, 'projec
   return suggestionsInReach(suggestions, projects)
     .filter((s) => awaitsReviewer(s))
     .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
+}
+
+export type ReviewView = 'pending' | 'waiting' | 'all';
+export type ReviewDecision = '' | 'approved' | 'rejected' | 'declined';
+
+/** Filter the reachable rows once for the list, bundle dialogs and selection. */
+export function reviewSuggestions(
+  reached: readonly TaskSuggestion[],
+  hiddenIds: ReadonlySet<string>,
+  view: ReviewView,
+  projectId: string,
+  decision: ReviewDecision,
+): TaskSuggestion[] {
+  const rank = (s: TaskSuggestion) => awaitsReviewer(s) ? 0 : s.status === 'needs_info' ? 1 : 2;
+  return reached.filter((s) => {
+    if (hiddenIds.has(s.id) || (projectId && s.project_id !== projectId)) return false;
+    if (view === 'pending') return awaitsReviewer(s);
+    if (view === 'waiting') return s.status === 'needs_info' && !awaitsReviewer(s);
+    return !decision || s.status === decision;
+  }).sort((a, b) => rank(a) - rank(b) || Date.parse(b.created_at) - Date.parse(a.created_at));
+}
+
+/** The bulk preview and the write must agree, including when a bundle is partly selected. */
+export function reviewSelection(filtered: readonly TaskSuggestion[], ids: ReadonlySet<string>) {
+  const selected = filtered.filter((s) => ids.has(s.id) && awaitsReviewer(s));
+  const groups = new Map<string, TaskSuggestion[]>();
+  const singles: TaskSuggestion[] = [];
+  for (const s of selected) {
+    if (!s.bundle_key) {
+      singles.push(s);
+      continue;
+    }
+    const key = JSON.stringify([s.project_id, s.bundle_key]);
+    const group = groups.get(key) ?? [];
+    group.push(s);
+    groups.set(key, group);
+  }
+  const bundleGroups: TaskSuggestion[][] = [];
+  for (const members of groups.values()) {
+    if (members.length > 1) bundleGroups.push(members);
+    else singles.push(members[0]);
+  }
+  return { selected, bundleGroups, singles };
 }

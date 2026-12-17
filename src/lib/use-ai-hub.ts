@@ -8,97 +8,34 @@ import { useRead } from '@/lib/query-cache';
 import { useApp } from '@/lib/store';
 import { workingHostKeys } from '@/lib/host-keys-ui';
 import {
-  agentTreeRead, agentsPauseDemoRead, agentsPauseRead, assistantServiceReadFor, chatConnectionsReadFor, myAssistantActivityRead, myAssistantRead, myIdentitiesRead,
-  unreadAgentSubjectsRead, unreadNotificationsRead,
+  agentTreeRead, agentsPauseDemoRead, agentsPauseRead, assistantServiceReadFor, chatConnectionsReadFor, myAssistantRead, myIdentitiesRead,
 } from '@/lib/reads';
-import { useNeedsYou } from '@/lib/use-needs-you';
-import type { AgentNeedsYou } from '@/lib/agents-tab';
-import type { AssistantDraft, MyAssistantView } from '@/lib/assistant';
-import {
-  aiHomeAccess, aiHomeState, budgetHubItems, companyHubItems, companyServerConnected, knownHostKeys, hubCount, hubOrder, myHubItems, myNeeds, unreadAgentUpdates,
-  type AiHomeAccess, type AiHomeState, type HubItem,
-} from '@/lib/ai-home';
+import type { MyAssistantView } from '@/lib/assistant';
+import { aiHomeAccess, aiHomeState, companyServerConnected, knownHostKeys, type AiHomeAccess, type AiHomeState } from '@/lib/ai-home';
 
 export interface AiHub {
   access: AiHomeAccess;
-  /** The person's assistant view (label, on or off, their assistant); null until it loads or when it does not apply. */
   assistant: MyAssistantView | null;
-  /** Company AI's Needs you: the Agents Needs you answer (questions, approvals, stuck work, reviews, suggestions). */
-  company: { needs: AgentNeedsYou; items: HubItem[] };
-  /**
-   * Your assistant's Needs you: what waits on this person. For someone who
-   * manages agents (and so sees Company AI's Needs you) only what is asked
-   * of them by name, their stuck tasks and their assistant's drafts; the
-   * rest is Company AI's (myNeeds, addressedOnly).
-   */
-  mine: { needs: AgentNeedsYou; drafts: AssistantDraft[]; items: HubItem[] };
-  /** Both lists as one, each thing once, in hub order: what Notifications lists as Needs you and the bell counts. */
-  all: HubItem[];
-  /** Needs you: both lists, each thing once. */
-  count: number;
-  /** Unread agent updates (agents' own notices, which Notifications leaves out for this person), less those about a Needs you item. */
-  updates: number;
-  /** The sidebar's AI number: Needs you plus unread agent updates, each fact once. */
-  badge: number;
 }
 
-const NO_DRAFTS: AssistantDraft[] = [];
-const NO_SUBJECTS: string[] = [];
-
-/**
- * The AI home's one read model: who sees which part, and what agents wait on
- * the person for. Built on useNeedsYou (the one Needs you definition the
- * sidebar, My Tasks and notifications share; agents' blocked comments are
- * part of it) plus the person's assistant's reply drafts, so the sidebar's
- * AI badge, the bell, the tabs' counts and the lists are the same numbers.
- */
+/** The shell needs access and identity only. Private drafts and activity load in their own views. */
 export function useAiHub(): AiHub {
   const { access, teamMemberId } = useAuth();
   const { isDemoMode } = useDemo();
-  const needsYou = useNeedsYou();
   const agentsOn = isModuleEnabled(access, 'agents');
   const person = !!access?.role && access.role !== 'agent';
   const assistant = useRead(agentsOn && person && teamMemberId ? myAssistantRead(isDemoMode) : null).data ?? null;
-  const assistantsOn = !!assistant?.agents_on && !!assistant.enabled;
-  const myAssistantId = assistantsOn ? assistant?.assistant?.id ?? null : null;
-  const activity = useRead(myAssistantId ? myAssistantActivityRead(isDemoMode) : null).data;
-  const drafts = activity?.drafts ?? NO_DRAFTS;
-  // Agents' own notices live in the AI home (scope agents): their unread count is part of its badge.
-  const updates = useRead(agentsOn && person ? unreadNotificationsRead(isDemoMode, 'agents') : null).data ?? 0;
-  // A notice about a reply draft or suggestion still in Needs you is that item: counted once, as Needs you.
-  const subjects = useRead(agentsOn && person ? unreadAgentSubjectsRead(isDemoMode) : null).data ?? NO_SUBJECTS;
-
-  const homeAccess = useMemo(() => aiHomeAccess({
-    role: access?.role,
-    agentsOn,
-    assistantsOn,
-    manageAgents: hasPermission(access, 'agents.manage'),
-    manageBudgets: hasPermission(access, 'agents.budgets'),
-  }), [access, agentsOn, assistantsOn]);
-
-  return useMemo(() => {
-    const me = teamMemberId || null;
-    // Used-up budgets (only for whoever manages them) sit in Company AI's list, or in Your assistant's for someone without it
-    // (My Tasks lists and counts them too, so a manager who sees neither still finds them).
-    const budgets = homeAccess.budgets ? budgetHubItems(needsYou.items) : [];
-    const companyItems = homeAccess.companyAgents ? hubOrder([...companyHubItems(needsYou.agents), ...budgets]) : [];
-    // Someone who sees Company AI's Needs you gets only what is asked of them by name here, so the lists never repeat each other.
-    const addressedOnly = homeAccess.companyAgents;
-    const mineOnly = homeAccess.assistant ? myHubItems({ needs: needsYou.agents, drafts, me, myAssistantId, addressedOnly }) : [];
-    const mineItems = homeAccess.assistant && !homeAccess.companyAgents ? hubOrder([...mineOnly, ...budgets]) : mineOnly;
-    const byKey = new Map([...companyItems, ...mineItems].map((item) => [item.key, item]));
-    const unread = homeAccess.entry ? unreadAgentUpdates(updates, subjects, byKey) : 0;
-    return {
-      access: homeAccess,
-      assistant,
-      company: { needs: needsYou.agents, items: companyItems },
-      mine: { needs: myNeeds(needsYou.agents, me, myAssistantId, { addressedOnly }), drafts, items: mineItems },
-      all: hubOrder([...byKey.values()]),
-      count: hubCount(companyItems, mineItems),
-      updates: unread,
-      badge: hubCount(companyItems, mineItems) + unread,
-    };
-  }, [homeAccess, teamMemberId, needsYou.agents, needsYou.items, drafts, myAssistantId, assistant, updates, subjects]);
+  return useMemo(() => ({
+    access: aiHomeAccess({
+      role: access?.role,
+      agentsOn,
+      assistantsOn: !!assistant?.agents_on && assistant.enabled,
+      manageAgents: hasPermission(access, 'agents.manage'),
+      manageBudgets: hasPermission(access, 'agents.budgets'),
+      manageSuggestions: hasPermission(access, 'suggestions.manage'),
+    }),
+    assistant,
+  }), [access, agentsOn, assistant]);
 }
 
 /**
@@ -129,6 +66,8 @@ export function useAiHomeState(hub: AiHub, enabled = true): AiHomeState {
     agentsOn,
     assistantsOn: hub.access.assistantContent,
     manageAgents,
+    manageBudgets: hub.access.budgets,
+    manageSuggestions: hub.access.suggestions,
     manageTeam: hasPermission(access, 'team.manage'),
     hireAgents: hasPermission(access, 'agents.hire'),
     isDemo: isDemoMode,
@@ -140,7 +79,7 @@ export function useAiHomeState(hub: AiHub, enabled = true): AiHomeState {
     hostKeys,
     assistantService: service,
     pausedAt: pause?.paused_at ?? null,
-  }), [role, agentsOn, hub.access.assistantContent, manageAgents, access, isDemoMode, hub.assistant, identities, connections, tree, hostKeys, service, pause]);
+  }), [role, agentsOn, hub.access, manageAgents, access, isDemoMode, hub.assistant, identities, connections, tree, hostKeys, service, pause]);
 }
 
 /**

@@ -1,31 +1,27 @@
 'use client';
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import Link from 'next/link';
+import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { useRouter } from 'next/navigation';
-import { Check, CheckCircle2, ChevronRight, Clock, Eye, GitMerge, Lightbulb, Mail, MessageSquareWarning, MoreHorizontal, Send, Server, X, Zap } from 'lucide-react';
+import { Check, Clock, Eye, GitMerge, Lightbulb, MessageSquareWarning, MoreHorizontal, Send, Server, X } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
-import { aiBudgetUsedUpRead, decidedQuestionsRead, useTaskWarmer } from '@/lib/reads';
-import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { decidedQuestionsRead, useTaskWarmer } from '@/lib/reads';
+import { hasPermission } from '@/lib/access-control';
 import { aiHomeHref } from '@/lib/ai-home';
 import { budgetTargetName, extendStepOf, usedUpMeta, usedUpTitle } from '@/lib/ai-budgets-ui';
-import type { AiBudgetUsage } from '@/lib/ai-budgets';
 import { Avatar } from '@/components/ui/Avatar';
 import { ExtendBudget } from '@/components/ai/budgets/ExtendBudget';
-import { useNeedsYou } from '@/lib/use-needs-you';
 import { useNeedsYouActions } from '@/lib/needs-you-actions';
 import { suggestionsInReach } from '@/lib/suggestion-reach';
 import { answerLine, decisionLine, performedFailure } from '@/lib/questions';
 import { agentWriteRow } from '@/lib/autonomy-levels';
 import { getReviewProfile } from '@/lib/autonomy';
-import type { AgentNeedsYou } from '@/lib/agents-tab';
-import { windowOf, showMoreLabel } from '@/lib/agents-ui';
-import { companyHubItems, needsSummary, waitedWords, type HubItem } from '@/lib/ai-home';
+import type { AttentionRow as Row } from '@/lib/my-attention';
+import { waitedWords } from '@/lib/ai-home';
 import { Textarea } from '@/components/ui/inputs/Textarea';
-import type { AssistantDraft } from '@/lib/assistant';
 import { timeAgo } from '@/lib/task-times';
 import { formatDateTime, formatFull } from '@/lib/time-format';
 import { aiServerDownSinceWords } from '@/lib/ai-server';
@@ -36,84 +32,11 @@ import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ShowMore } from '@/components/ui/ShowMore';
 import { QuestionCard } from '@/components/questions/QuestionCard';
-import { ReviewQueue } from '@/components/agent/ReviewQueue';
-import { ApproveModal } from '@/components/agent/ApproveModal';
-import { EditSuggestionModal } from '@/components/agent/EditSuggestionModal';
-import { DeclineSuggestionModal } from '@/components/agent/DeclineSuggestionModal';
 import { MergeReviewModal } from '@/components/tasks/MergeReviewModal';
 import { toast } from '@/components/ui/Toast';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 
-/**
- * Needs you: the one place where everything an agent waits on a person for
- * lands and is answered (the AI home's hub; owner 2026-11-27, "a comment
- * section on a task is never the place to unblock things"). Questions and
- * approvals answer in one tap (a choice, Approve, Reject; the rest behind
- * More), stuck work opens its task, finished work opens its review, a
- * suggestion is Approve or Decline, a reply draft opens in the Inbox. Each
- * row names the agent, how long it has waited on you and what it unblocks.
- * An agent that said it is stuck in a blocked comment is answered with
- * Reply, in place: the reply goes on the task and the row leaves.
- *
- * The rows are exactly the items the AI home counts (companyHubItems or
- * myHubItems in lib/ai-home), so the list, its badge and the sidebar agree.
- * `compact` is one agent's slice on its page: no card, no Decided. `bare` is
- * the Notifications page's list: rows in a glass card, no header. `limit`
- * with `dense` is the bell's: the first few rows, tighter, nothing around them.
- */
-export function useAgentNeedsYou(): AgentNeedsYou {
-  return useNeedsYou().agents;
-}
-
-type Row = HubItem & (
-  | { kind: 'approval' | 'question'; payload: { question: AgentNeedsYou['questions'][number] } }
-  | { kind: 'blocked'; payload: { blocked: AgentNeedsYou['blocked'][number] } }
-  | { kind: 'merge' | 'review'; payload: { review: AgentNeedsYou['inReview'][number] } }
-  | { kind: 'suggestion'; payload: { suggestion: AgentNeedsYou['pendingSuggestions'][number] } }
-  | { kind: 'draft'; payload: { draft: AssistantDraft } }
-  | { kind: 'ai_server'; payload: { since: string } }
-  | { kind: 'budget'; payload: { budget: AiBudgetUsage } }
-);
-
-/** The rows behind the items, in the items' order; an item whose source is gone is left out. */
-function rowsOf(items: HubItem[], needs: AgentNeedsYou, drafts: AssistantDraft[], budgets: readonly AiBudgetUsage[]): Row[] {
-  const rest = (key: string) => key.slice(2);
-  return items.flatMap((item): Row[] => {
-    const id = rest(item.key);
-    switch (item.kind) {
-      case 'question':
-      case 'approval': {
-        const question = needs.questions.find((q) => q.id === id);
-        return question ? [{ ...item, kind: item.kind, payload: { question } }] : [];
-      }
-      case 'blocked': {
-        const blocked = needs.blocked.find((b) => b.task.id === id);
-        return blocked ? [{ ...item, kind: 'blocked', payload: { blocked } }] : [];
-      }
-      case 'merge':
-      case 'review': {
-        const review = needs.inReview.find((r) => r.task.id === id);
-        return review ? [{ ...item, kind: item.kind, payload: { review } }] : [];
-      }
-      case 'suggestion': {
-        const suggestion = needs.pendingSuggestions.find((s) => s.id === id);
-        return suggestion ? [{ ...item, kind: 'suggestion', payload: { suggestion } }] : [];
-      }
-      case 'draft': {
-        const draft = drafts.find((d) => d.id === id);
-        return draft ? [{ ...item, kind: 'draft', payload: { draft } }] : [];
-      }
-      case 'ai_server':
-        return needs.aiServer ? [{ ...item, kind: 'ai_server', payload: { since: needs.aiServer.since } }] : [];
-      case 'budget': {
-        const budget = budgets.find((b) => b.subject.id === id && b.state === 'used_up');
-        return budget ? [{ ...item, kind: 'budget', payload: { budget } }] : [];
-      }
-    }
-  });
-}
-
-/** What snoozing a row hides: its question, its task or its suggestion; a reply draft has nothing to snooze, and the AI server being down leaves on its own when it is back. */
+/** An outage clears when the AI server is back. */
 function snoozeTarget(row: Row): { kind: SnoozeKind; id: string } | null {
   switch (row.kind) {
     case 'question':
@@ -121,54 +44,22 @@ function snoozeTarget(row: Row): { kind: SnoozeKind; id: string } | null {
     case 'blocked': return { kind: 'task', id: row.payload.blocked.task.id };
     case 'merge':
     case 'review': return { kind: 'task', id: row.payload.review.task.id };
-    case 'suggestion': return { kind: 'suggestion', id: row.payload.suggestion.id };
     case 'budget': return { kind: BUDGET_SNOOZE_KIND, id: row.payload.budget.subject.id };
     default: return null;
   }
 }
 
-const NO_BUDGETS: AiBudgetUsage[] = [];
-
-/** How many rows show at first, and how many each "Show more" adds. */
-const FIRST = 5;
-const STEP = 10;
-
-export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false, dense = false, limit, items: givenItems, drafts = [], scope = 'company', onSeeAgents }: {
-  needs: AgentNeedsYou;
+export function NeedsYouView({ items, onOpenTask, limit, review = false }: {
+  review?: boolean;
+  items: Row[];
   onOpenTask: (taskId: string) => void;
-  /** One agent's slice on its page: rows only, a short empty line. */
-  compact?: boolean;
-  /** The Notifications page: rows in a glass card with Show more, no header, no Decided. */
-  bare?: boolean;
-  /** Tighter rows (the bell). */
-  dense?: boolean;
-  /** Show only the first this many rows, nothing else around them (the bell). */
-  limit?: number;
-  /** The items to show (lib/ai-home); left out, everything in `needs`. */
-  items?: HubItem[];
-  /** Reply drafts the person's assistant wrote. */
-  drafts?: AssistantDraft[];
-  /** company: a manager's view of every agent (with Decided and the full suggestion queue); mine: one person's own asks. */
-  scope?: 'company' | 'mine';
-  /** The empty state's way on, when there is one. */
-  onSeeAgents?: () => void;
+  limit: number;
 }) {
-  const { tasks, taskSuggestions, projects, team, timeEntries, updateSuggestion } = useApp();
+  const { tasks, taskSuggestions, projects, team, timeEntries } = useApp();
   const actions = useNeedsYouActions();
   const warmTask = useTaskWarmer();
   const router = useRouter();
-  const { access } = useAuth();
-  const { isDemoMode } = useDemo();
-  // Used-up budgets (the same read Needs you counts them from), for whoever manages AI budgets.
-  const manageBudgets = isModuleEnabled(access, 'agents') && hasPermission(access, 'agents.budgets');
-  const budgets = useRead(manageBudgets ? aiBudgetUsedUpRead(isDemoMode) : null).data ?? NO_BUDGETS;
-  const [approveModalId, setApproveModalId] = useState<string | null>(null);
-  const [editModalId, setEditModalId] = useState<string | null>(null);
-  const [declineModalId, setDeclineModalId] = useState<string | null>(null);
   const [reviewingTaskId, setReviewingTaskId] = useState<string | null>(null);
-  const [shown, setShown] = useState(FIRST);
-  const [queueOpen, setQueueOpen] = useState(false);
-  const [view, setView] = useState<'open' | 'decided'>('open');
   /** Rows whose details are open (More). */
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const toggleOpened = (key: string) => setOpened((now) => {
@@ -180,8 +71,7 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
 
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const memberById = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
-  const items = useMemo(() => givenItems ?? companyHubItems(needs), [givenItems, needs]);
-  const rows = useMemo(() => rowsOf(items, needs, drafts, budgets), [items, needs, drafts, budgets]);
+  const rows = items.slice(0, limit);
   /** Rows whose Reply box is open (an agent's blocked comment), and what is typed in each. */
   const [replying, setReplying] = useState<ReadonlySet<string>>(() => new Set());
   const [replies, setReplies] = useState<Record<string, string>>({});
@@ -210,13 +100,7 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
       setReplyError((now) => ({ ...now, [key]: outcome.message }));
     }
   };
-  const pad = dense ? 'px-3 py-2.5' : 'px-4 py-3 lg:px-5';
-
-  /**
-   * Snooze: the row leaves Needs you (everywhere, it is one list) until the
-   * time comes, then it is back on its own. Undo brings it back now. A reply
-   * draft has nothing to snooze.
-   */
+  const pad = 'px-4 py-3 lg:px-5';
   const snoozeActions = (row: Row): RowAction[] => {
     const target = snoozeTarget(row);
     if (!target) return [];
@@ -243,9 +127,6 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
     return <RowActionsMenu label="Snooze" icon={<MoreHorizontal size={16} aria-hidden="true" />} actions={items} />;
   };
 
-  const approveTarget = approveModalId ? taskSuggestions.find((s) => s.id === approveModalId) : undefined;
-  const editTarget = editModalId ? taskSuggestions.find((s) => s.id === editModalId) : undefined;
-  const declineTarget = declineModalId ? taskSuggestions.find((s) => s.id === declineModalId) : undefined;
   const reviewingTask = reviewingTaskId ? tasks.find((t) => t.id === reviewingTaskId) ?? null : null;
   const reviewingProfile = reviewingTask
     ? getReviewProfile(
@@ -297,7 +178,7 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
             <span className="wrap-anywhere font-medium text-zinc-300">{agent?.name ?? 'An agent'}</span>
             <span className="text-zinc-600" aria-hidden="true">·</span>
             <span className="wrap-anywhere">{opts.context}</span>
-            {row.at && <><span className="text-zinc-600" aria-hidden="true">·</span><time dateTime={row.at} title={formatFull(row.at)} className="flex-shrink-0 tabular-nums">{waitedWords(row.at)}</time></>}
+            {row.at && <><span className="text-zinc-600" aria-hidden="true">·</span><time dateTime={row.at} title={formatFull(row.at)} className="flex-shrink-0 tabular-nums">{row.kind === 'blocked' ? waitedWords(row.at) : timeAgo(row.at)}</time></>}
             {opts.taskId && opts.taskTitle && (
               <>
                 <span className="text-zinc-600" aria-hidden="true">·</span>
@@ -338,8 +219,10 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
         const question = row.payload.question;
         const agent = memberById.get(question.asked_by);
         return (
-          <QuestionCard question={question} variant="hub" dense={dense} place onOpenTask={onOpenTask} menu={snoozeMenu(row)} menuActions={snoozeActions(row)}
-            lead={agent ? <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar || null} size="sm" /> : undefined} />
+          <QuestionCard question={question} variant="hub" review={review} place onOpenTask={onOpenTask} menu={snoozeMenu(row)} menuActions={snoozeActions(row)}
+            lead={agent?.role === 'agent'
+              ? <AgentAvatar id={agent.id} name={agent.name} src={agent.avatar || null} size="sm" />
+              : agent && <Avatar id={agent.id} name={agent.name} src={agent.avatar ?? undefined} size="sm" />} />
         );
       }
       case 'blocked': {
@@ -409,24 +292,6 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
           action: <Button size="sm" variant="secondary" onClick={() => onOpenTask(task.id)} {...warmTask(task.id)}>Review</Button>,
         });
       }
-      case 'suggestion': {
-        const suggestion = row.payload.suggestion;
-        return decisionRow(row, {
-          icon: <Lightbulb size={16} className="text-amber-300" aria-hidden="true" />,
-          title: suggestion.title,
-          // An info request the agent answered is back with you to decide.
-          context: suggestion.status === 'needs_info' ? 'Answered your question about a task it suggests' : 'Suggests a task',
-          details: suggestion.description?.trim() || null,
-          projectId: suggestion.project_id,
-          action: (
-            <>
-              <Button size="sm" onClick={() => setApproveModalId(suggestion.id)}>Approve</Button>
-              <Button size="sm" variant="secondary" onClick={() => setDeclineModalId(suggestion.id)}>Decline</Button>
-              <Button size="sm" variant="ghost" onClick={() => setEditModalId(suggestion.id)}>Edit</Button>
-            </>
-          ),
-        });
-      }
       case 'budget': {
         // A used-up budget: Extend in one tap; Other amount, Open budgets and Snooze in its one menu.
         const { budget } = row.payload;
@@ -459,63 +324,14 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
           </div>
         );
       }
-      case 'draft': {
-        const draft = row.payload.draft;
-        const target = new URLSearchParams({ thread: draft.thread_id });
-        if (draft.message_id) target.set('message', draft.message_id);
-        return (
-          <Link href={`/inbox?${target}`} prefetch={false}
-            className={`group flex items-center gap-3 transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${pad}`}>
-            <Mail size={16} className="mx-1.5 shrink-0 text-zinc-400" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-zinc-100" title={draft.subject ?? undefined}>{draft.subject || 'No subject'}</p>
-              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-zinc-400">
-                Reply draft
-                {row.at && <><span aria-hidden="true">·</span><time dateTime={row.at} title={formatFull(row.at)}>{timeAgo(row.at)}</time></>}
-              </p>
-            </div>
-            <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-zinc-400 group-hover:text-zinc-100">
-              <span className="sr-only sm:not-sr-only">Review</span><ChevronRight size={15} aria-hidden="true" />
-            </span>
-          </Link>
-        );
-      }
     }
   };
 
-  const list = (
-    <ul className="divide-y divide-white/[0.06]">
-      {rows.slice(0, limit ?? (compact ? rows.length : shown)).map((row) => <li key={row.key}>{renderRow(row)}</li>)}
-    </ul>
-  );
-
-  const modals = (
+  return (
     <>
-      {approveTarget && (
-        <ApproveModal
-          suggestion={approveTarget}
-          onClose={() => setApproveModalId(null)}
-          onApprove={async (overrides) => {
-            const id = approveTarget.id;
-            setApproveModalId(null);
-            const outcome = await actions.acceptSuggestion(id, overrides);
-            if (outcome.status === 'done') toast('success', 'Approved, task created');
-          }}
-        />
-      )}
-      {editTarget && (
-        <EditSuggestionModal
-          suggestion={editTarget}
-          onClose={() => setEditModalId(null)}
-          onSave={async (updates) => {
-            const id = editTarget.id;
-            setEditModalId(null);
-            // Said once it is saved; a failed save is reverted and says so itself.
-            if (await updateSuggestion(id, updates)) toast('success', 'Suggestion updated');
-          }}
-        />
-      )}
-      <DeclineSuggestionModal suggestion={declineTarget} onClose={() => setDeclineModalId(null)} />
+      <ul className="divide-y divide-white/[0.06]">
+        {rows.map((row) => <li key={row.key}>{renderRow(row)}</li>)}
+      </ul>
       <MergeReviewModal
         task={reviewingTask}
         profile={reviewingProfile}
@@ -525,96 +341,6 @@ export function NeedsYouView({ needs, onOpenTask, compact = false, bare = false,
         onOpenTask={(task) => onOpenTask(task.id)}
       />
     </>
-  );
-
-  if (limit !== undefined) {
-    // The bell: the rows alone; its own header, empty line and See all sit around them.
-    return <>{list}{modals}</>;
-  }
-
-  if (bare) {
-    return (
-      <>
-        {rows.length === 0 ? (
-          <EmptyState
-            framed
-            icon={<CheckCircle2 />}
-            title="Nothing needs you"
-            description="When an agent asks you something, wants an approval or gets stuck on your work, it lands here, answered in one tap."
-          />
-        ) : (
-          <div className="glass-card overflow-hidden rounded-xl">
-            {list}
-            <ShowMore shown={Math.min(shown, rows.length)} total={rows.length} step={STEP} onMore={() => setShown(shown + STEP)} noun="things waiting" className="border-t border-white/[0.06]" />
-          </div>
-        )}
-        {modals}
-      </>
-    );
-  }
-
-  if (compact) {
-    return (
-      <div>
-        {rows.length === 0 ? (
-          <p className="flex items-center gap-2 text-sm text-zinc-400"><CheckCircle2 size={15} className="text-emerald-300" aria-hidden="true" />Nothing from this agent needs you.</p>
-        ) : (
-          <div className="overflow-hidden rounded-xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">{list}</div>
-        )}
-        {modals}
-      </div>
-    );
-  }
-
-  const company = scope === 'company';
-  const headerAction = company && (
-    <>
-      {needs.suggestions > 0 && view === 'open' && (
-        <Button size="sm" variant="ghost" aria-expanded={queueOpen} onClick={() => setQueueOpen(!queueOpen)}>
-          {queueOpen ? 'Hide suggestions' : 'All suggestions'}
-        </Button>
-      )}
-      <Button size="sm" variant="secondary" onClick={() => setView(view === 'open' ? 'decided' : 'open')}>
-        {view === 'open' ? 'Decided' : 'Back to waiting'}
-      </Button>
-    </>
-  );
-
-  return (
-    <Card
-      title={view === 'decided' ? 'Decided' : 'Needs you'}
-      icon={view === 'decided' ? <Clock /> : <Zap />}
-      description={company && view === 'open' ? needsSummary(items) : undefined}
-      id={`needs-you-${scope}`}
-      afterTitle={!company && rows.length > 0 ? <span className="text-xs font-normal tabular-nums text-zinc-500">{rows.length}</span> : undefined}
-      action={headerAction}
-      bodyClassName="pb-1"
-    >
-      {view === 'decided' ? (
-        <div className="px-4 pb-4 lg:px-5"><DecidedList onOpenTask={onOpenTask} /></div>
-      ) : rows.length === 0 ? (
-        <EmptyState
-          compact
-          icon={<CheckCircle2 />}
-          title="Nothing needs you"
-          description={company
-            ? 'When an agent asks a question, wants an approval, gets stuck or finishes work for you to check, it lands here.'
-            : 'When an agent asks you something or gets stuck on your work, it lands here.'}
-          action={onSeeAgents ? <Button size="sm" variant="secondary" onClick={onSeeAgents}>See your agents</Button> : undefined}
-        />
-      ) : (
-        <>
-          {list}
-          <ShowMore shown={Math.min(shown, rows.length)} total={rows.length} step={STEP} onMore={() => setShown(shown + STEP)} noun="things waiting" className="border-t border-white/[0.06]" />
-        </>
-      )}
-      {company && queueOpen && view === 'open' && (
-        <div className="animate-slideDown border-t border-white/[0.06] px-4 py-4 lg:px-5">
-          <ReviewQueue onApprove={(id) => setApproveModalId(id)} onEdit={(id) => setEditModalId(id)} onDecline={(id) => setDeclineModalId(id)} />
-        </div>
-      )}
-      {modals}
-    </Card>
   );
 }
 
@@ -640,9 +366,10 @@ interface DecidedEntry {
  * who decided each, how (in the app, with a key, through an agent) and when,
  * so a decision stays visible after the moment for the decider and the team.
  */
-function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => void }) {
-  const { taskSuggestions, projects, team } = useApp();
-  const { teamMemberId } = useAuth();
+export function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => void }) {
+  const { taskSuggestions, projects, team, loading, loadErrors, retryFailedLoads } = useApp();
+  const { teamMemberId, access } = useAuth();
+  const mayReview = hasPermission(access, 'suggestions.manage');
   const { isDemoMode } = useDemo();
   const decided = useRead(decidedQuestionsRead(isDemoMode));
   const [pages, setPages] = useState(1);
@@ -674,7 +401,7 @@ function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => void }) {
       });
     }
     const verbs = { approved: 'approved', rejected: 'rejected', declined: 'declined' } as const;
-    for (const s of suggestionsInReach(taskSuggestions, projects)) {
+    for (const s of mayReview ? suggestionsInReach(taskSuggestions, projects) : []) {
       if (!(s.status in verbs) || !s.reviewed_at || s.reviewed_at < since) continue;
       const verb = verbs[s.status as keyof typeof verbs];
       const yours = !!s.reviewed_by && s.reviewed_by === teamMemberId;
@@ -691,37 +418,24 @@ function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => void }) {
       });
     }
     return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-  }, [decided.data, taskSuggestions, projects, team, memberById, teamMemberId, openedAt]);
+  }, [decided.data, mayReview, taskSuggestions, projects, team, memberById, teamMemberId, openedAt]);
 
-  const { shown, hidden } = windowOf(entries, pages, DECIDED_PAGE);
-
-  if (decided.loading && entries.length === 0) {
-    return (
-      <div className="space-y-2" aria-busy="true">
-        <span className="sr-only" role="status">Loading decisions</span>
-        {[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-2xl bg-white/[0.03] motion-reduce:animate-none" aria-hidden="true" />)}
-      </div>
-    );
+  const incomplete = loadErrors.some((key) => key === 'team' || key === 'projects' || (mayReview && key === 'suggestions'));
+  if (decided.failed || incomplete) {
+    return <EmptyState framed variant="error" title="Could not load recent decisions" description="Check your connection and try again."
+      onRetry={() => { if (decided.failed) decided.reload(); if (incomplete) void retryFailedLoads(); }} />;
   }
-
+  if (loading || (decided.loading && !decided.data)) {
+    return <Skeleton label="Loading decisions"><Bone className="h-36 w-full" /></Skeleton>;
+  }
   if (entries.length === 0) {
-    return (
-      <div className="flex flex-col items-center px-6 py-16 text-center">
-        <p className="text-sm text-zinc-300">Nothing decided in the last {DECIDED_DAYS} days.</p>
-        <p className="mt-1 text-xs text-zinc-500">Approvals, answers and suggestions you or your team decide show here, with who decided and when.</p>
-      </div>
-    );
+    return <EmptyState framed icon={<Clock />} title="No recent decisions" description="Answers and decisions from the last 30 days appear here." />;
   }
 
+  const shown = entries.slice(0, pages * DECIDED_PAGE);
   return (
-    <>
-      {decided.failed && (
-        <p role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-xs text-red-300">
-          Could not load decided questions; suggestions still show.
-          <Button size="sm" variant="secondary" onClick={decided.reload}>Try again</Button>
-        </p>
-      )}
-      <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-2xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]">
+    <Card icon={<Clock />} title="Decisions in the last 30 days" bodyClassName="">
+      <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
         {shown.map((entry) => {
           const agent = entry.agentId ? memberById.get(entry.agentId) : undefined;
           const project = entry.projectId ? projectById.get(entry.projectId) : undefined;
@@ -752,9 +466,7 @@ function DecidedList({ onOpenTask }: { onOpenTask: (taskId: string) => void }) {
           );
         })}
       </ul>
-      {hidden > 0 && (
-        <Button variant="ghost" size="sm" className="mt-2" onClick={() => setPages(pages + 1)}>{showMoreLabel(hidden, DECIDED_PAGE)}</Button>
-      )}
-    </>
+      <ShowMore shown={shown.length} total={entries.length} step={DECIDED_PAGE} onMore={() => setPages(pages + 1)} noun="decisions" />
+    </Card>
   );
 }

@@ -259,6 +259,8 @@ export interface QuestionView {
   /** Approvals only: absent on a plain question. */
   kind?: 'approval';
   action?: ApprovalAction;
+  /** Only on the signed-in decision maker's open approval. */
+  write_review?: import('./agent-write-preview').WriteReview;
   /** approved or rejected once decided (the answer's choice), else null. */
   decision?: ApprovalDecision | null;
   /** Who decided (answered_by), once decided. */

@@ -12,7 +12,7 @@ import {
   agentBacklog, agentPausedNow, agentRulesInWords, agentsTabFrom, backlogLine, buildAgentNeedsYou, canSeeRunTrace, currentRunByAgent, needsForAgent,
   formatRunDuration, runDurationMs, runFeedQuery, runCursorFilter, runCursorOf, mergeRunPages, runPill, runTokens, toRunSummary, NO_RUN_FILTERS, RUN_STATUS_LABELS, RUNS_PAGE_SIZE,
 } from '@/lib/agents-tab';
-import { INFO_ANSWER_MARKER, pendingSuggestionsInReach, suggestionsInReach } from '@/lib/suggestion-reach';
+import { INFO_ANSWER_MARKER, pendingSuggestionsInReach, reviewSelection, reviewSuggestions, suggestionsInReach } from '@/lib/suggestion-reach';
 import { AGENT_RUN_STALE_AFTER_SECONDS, RUN_FILTER_STATUSES, runDisplayStatus, type AgentRunSummary } from '@/lib/agent-runs';
 import { APPROVAL_DETAIL_ROWS_MAX, APPROVAL_DETAIL_VALUE_MAX, approvalDetailRows, type QuestionView } from '@/lib/questions';
 import type { Project, Task, TaskSuggestion, TeamMember } from '@/lib/types';
@@ -219,6 +219,22 @@ check('an unknown tab opens Needs you', agentsTabFrom('reports') === 'needs-you'
     { id: 'done', status: 'approved', project_id: QUIET_PROJECT_ID, created_at: '2026-11-19T09:00:00Z' },
     { id: 'elsewhere', status: 'pending', project_id: OTHER_PROJECT_ID, created_at: '2026-11-24T09:00:00Z' },
   ] as TaskSuggestion[];
+  const reached = suggestionsInReach(rows, reach);
+  const hidden = new Set(['audit']);
+  const queue = (view: 'pending' | 'waiting' | 'all', project = '', decision: '' | 'approved' = '') =>
+    reviewSuggestions(reached, hidden, view, project, decision).map((s) => s.id).join();
+  check('suggestions: pending returns answers to the reviewer and excludes snoozed work', queue('pending') === 'triage,answered');
+  check('suggestions: waiting only includes unanswered requests', queue('waiting') === 'asked');
+  check('suggestions: all keeps snoozed work hidden and puts actionable items first', queue('all') === 'triage,answered,asked,done');
+  check('suggestions: project and decision filters intersect', queue('all', QUIET_PROJECT_ID, 'approved') === 'done' && !queue('all', PROJECT_ID, 'approved'));
+  check('suggestions: undoing a snooze restores the original order', reviewSuggestions(reached, new Set(), 'pending', '', '').map((s) => s.id).join() === 'audit,triage,answered');
+  const bundled = reached.map((s) => ({ ...s, bundle_key: 'shared' }));
+  const allSelected = new Set(rows.map((s) => s.id));
+  const selection = reviewSelection(reviewSuggestions(bundled, hidden, 'all', '', ''), allSelected);
+  check('selection: snoozed, handled, waiting and out-of-scope items never enter the bulk action', selection.selected.map((s) => s.id).join() === 'triage,answered');
+  check('selection: the same bundle key in two projects never makes a shared task', selection.bundleGroups.length === 0 && selection.singles.length === 2);
+  const restored = reviewSelection(reviewSuggestions(bundled, new Set(), 'pending', PROJECT_ID, ''), allSelected);
+  check('selection: a bundle includes the answered request and only selected project results', restored.bundleGroups.length === 1 && restored.bundleGroups[0].map((s) => s.id).join() === 'audit,answered' && !restored.singles.length);
   const pending = pendingSuggestionsInReach(rows, reach).map((s) => s.id);
   check('reach: every pending suggestion in a reachable project counts, from any agent, and an answered info request with them', pending.join() === 'audit,triage,answered', pending);
   check('needs_info: an info request the agent has not answered waits on the agent, not counted', !pending.includes('asked'), pending);

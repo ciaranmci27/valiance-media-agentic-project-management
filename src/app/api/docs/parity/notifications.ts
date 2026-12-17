@@ -9,7 +9,7 @@ export const NOTIFICATIONS_ENDPOINTS: EndpointDoc[] = [
   // Notifications
   {
     method: 'POST', path: '/api/v1/notifications/done', group: 'Notifications', scopes: OWN,
-    description: 'Marks the key\'s own member\'s notifications done (done implies read), not done again, every open Update done, or every open Update in one group (group_key, as Done on a grouped row), as the Notifications page does. { all: true } and group_key leave receipts (notices for a question or approval waiting in Needs you) as they are. Answers { updated }. 503 database_update_needed before 20261127000700. MCP: mark_notifications_done.',
+    description: 'Marks the key\'s own member\'s notifications done (done implies read), not done again, every open Update done, or every open Update in one group (group_key, as Done on a grouped row), as the Notifications page does. { all: true } and group_key leave receipts (notices for a question or approval waiting in My Tasks) as they are. Answers { updated }. 503 database_update_needed before 20261127000700. MCP: mark_notifications_done.',
     body: [
       { name: 'ids', type: 'uuid[]', required: false, description: '1-200 of your notification ids (or all)' },
       { name: 'done', type: 'boolean', required: false, description: 'With ids: true (default) marks done, false not done again' },
@@ -37,7 +37,7 @@ export const NOTIFICATIONS_ENDPOINTS: EndpointDoc[] = [
   },
   {
     method: 'POST', path: '/api/v1/notifications/snoozes', group: 'Notifications', scopes: OWN,
-    description: `Snoozes one item for the key's own member (${SNOOZE_KINDS_TEXT}), as Snooze in Needs you and Updates: it is hidden from them until until. Snoozing it again moves the time. 422 until_past or until_too_far (at most 90 days). Answers { item_kind, item_id, until }. MCP: snooze_item.`,
+    description: `Snoozes one item for the key's own member (${SNOOZE_KINDS_TEXT}), as Snooze in My Tasks and Updates: it is hidden from them until until. Snoozing it again moves the time. 422 until_past or until_too_far (at most 90 days). Answers { item_kind, item_id, until }. MCP: snooze_item.`,
     body: [
       { name: 'item_kind', type: 'string', required: true, description: SNOOZE_KINDS_TEXT },
       { name: 'item_id', type: 'uuid', required: true, description: 'The item' },

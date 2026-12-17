@@ -128,7 +128,7 @@ async function main() {
     const { getServiceClient } = await import('../src/lib/api/supabase-service');
     const { deliverDueNotifications } = await import('../src/lib/notification-delivery');
     const { handleChatInbound, handleChatAction } = await import('../src/lib/chat/inbound');
-    const { answerButtonsFor, recordAnswerMessage } = await import('../src/lib/chat/answers');
+    const { answerButtonsFor, hashAnswerToken, recordAnswerMessage } = await import('../src/lib/chat/answers');
     const service = getServiceClient();
 
     const buttonsOf = (call: Loose) => (call?.body?.reply_markup?.inline_keyboard ?? []).flat().filter((b: Loose) => b.callback_data);
@@ -282,6 +282,37 @@ async function main() {
     let refusedForTelegram = '';
     try { await updateChatConnection(service, ownerAccess, s.olivia, s.telegram, { answer_buttons: false }, 'https://pm.example.com'); } catch (error) { refusedForTelegram = (error as Loose).details?.reason ?? ''; }
     check('Slack only: Telegram\'s buttons need no switch (422 answer_buttons_slack_only)', refusedForTelegram === 'answer_buttons_slack_only', refusedForTelegram);
+
+    // The short version of a held change may fit easily while leaving out the
+    // deciding value. Only the app has the full record. Exercise old buttons too.
+    const { writePreview } = await import('../src/lib/api/autonomy');
+    const held = (risk: number, path: string, preview: string) => ({
+      type: 'agent.write', summary: 'Change settings', details: { risk_class: risk, method: 'POST', path, preview },
+    });
+    const partial = writePreview({ payment_terms_days: 30, payment_instructions: 'x'.repeat(310), cap_mode: 'none' })!;
+    check('fixture: a partial billing preview fits in chat and omits the cap', partial.length <= 300 && !partial.includes('No cap'));
+    for (const [provider, connectionId, action] of [
+      ['Telegram', s.telegram, held(4, '/api/v1/projects/example/billing-plan', partial)],
+      ['Slack', s.slack, held(5, '/api/v1/webhook-endpoints', 'Not shown: URL')],
+    ] as const) {
+      const id = await ask({ kind: 'approval', action });
+      const args = { questionId: id, memberId: s.pat, connectionId, room: 2900 };
+      check(provider + ': no buttons or tokens for a held money or access change',
+        await answerButtonsFor(service, args) === null && !(await s.q('SELECT 1 FROM pm.chat_answer_tokens WHERE question_id = $1', [id])).length);
+      // Simulate a still-valid button that went out on an earlier release.
+      const oldButton = randomUUID().replaceAll('-', '').slice(0, 22);
+      await s.q(`INSERT INTO pm.chat_answer_tokens (token_hash, batch, question_id, member_id, connection_id, choice, expires_at)
+        VALUES ($1, $2, $3, $4, $5, 'approve', now() + interval '1 day')`, [hashAnswerToken(oldButton), randomUUID(), id, s.pat, connectionId]);
+      const body = form(oldButton);
+      const attempt = provider === 'Telegram' ? await press(oldButton)
+        : await handleChatAction(service, s.slack, { headers: signed(body), body });
+      check(provider + ': an existing button cannot approve a sensitive request',
+        attempt.body?.status === 'not_allowed' && (await question(id)).status === 'open', attempt.body);
+    }
+    const receipt = await ask({ kind: 'approval', action: held(4, '/api/v1/billing/draft-notices/relayed', 'Reminders sent') });
+    check('a legacy draft receipt stays answerable in chat', (await answerButtonsFor(service, {
+      questionId: receipt, memberId: s.pat, connectionId: s.telegram, room: 2900,
+    }))?.buttons[0]?.label === 'Approve');
 
     // Sources: a person-only action, said where it is enforced.
     const answers = readFileSync(join(__dirname, '..', 'src', 'lib', 'chat', 'answers.ts'), 'utf8');

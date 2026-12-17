@@ -8,8 +8,8 @@ import { findBrowser, gotoReady, launch, signInPage, skippedLine, type BrowserFo
 
 /**
  * The screens people use, in a real browser (the system Chrome through
- * playwright-core), as the seeded Owner: sign in, answer a question in the
- * AI home's Needs you, hire a company agent step by step, edit an agent's
+ * playwright-core), as the seeded Owner: sign in, answer a question in
+ * My Tasks, hire a company agent step by step, edit an agent's
  * Access, move a task to Trash and Undo, and keep Tab inside an open task
  * panel (the page behind inert). Each flow is checked in the
  * database afterwards, not only on screen. With no browser on the machine
@@ -29,7 +29,7 @@ export async function runBrowserFlows(ctx: Ctx, found: BrowserFound = findBrowse
 
     await gotoReady(page, '/dashboard');
     await mobileEdges(page);
-    await answerInNeedsYou(ctx, page);
+    await answerInMyTasks(ctx, page);
     await hireStepByStep(ctx, page);
     await editAccess(ctx, page);
     await trashAndUndo(ctx, page);
@@ -42,23 +42,45 @@ export async function runBrowserFlows(ctx: Ctx, found: BrowserFound = findBrowse
   return 'ran';
 }
 
-/** An agent asks the Owner; the Owner answers with one tap in the AI home's Needs you. */
-async function answerInNeedsYou(ctx: Ctx, page: Page): Promise<void> {
+/** A routine question goes to review. The same question must never badge the agent roster or the urgent list. */
+async function answerInMyTasks(ctx: Ctx, page: Page): Promise<void> {
   const asker = await hire(ctx, { name: `E2E Asker ${tag}`, scopes: ['questions.ask', 'tasks.read'] });
   const text = `Ship the spring landing page today? ${tag}`;
   const asked = dataOf(await asker.key.post('/api/v1/questions', { question: text, asked_to: ctx.people.owner.memberId, choices: ['Ship it', 'Not yet'] }), 201, 'the agent asks the Owner');
   ctx.cleanup.add(`cancel question ${asked.id}`, () => ctx.db.query(`UPDATE pm.questions SET status = 'cancelled', cancelled_at = now() WHERE id = $1 AND status = 'open'`, [asked.id]));
   await gotoReady(page, '/ai');
-  const row = page.getByRole('listitem').filter({ hasText: text });
+  const nav = page.getByRole('tablist', { name: 'AI', exact: true });
+  await nav.getByRole('tab', { name: 'Agents', exact: true }).waitFor();
+  await page.getByText('Company agents', { exact: true }).first().waitFor();
+  equal(await nav.getByRole('tab', { name: /Company AI|Your assistant|Needs you/ }).count(), 0, 'one unified Agents home');
+  equal(await page.getByText(text, { exact: true }).count(), 0, 'no duplicate question on the agent roster');
+  await nav.getByRole('tab', { name: 'Suggestions', exact: true }).click();
+  await page.getByRole('tab', { name: 'Pending', exact: true }).waitFor();
+  await nav.getByRole('tab', { name: 'Activity', exact: true }).click();
+  await page.getByRole('tab', { name: 'Decided', exact: true }).click();
+  await page.waitForURL(url => url.searchParams.get('view') === 'decided');
+  await gotoReady(page, '/ai?tab=company&view=needs');
+  await page.waitForURL(url => url.pathname === '/my-tasks');
+  const reviews = page.locator('#ready-for-review');
+  await reviews.waitFor({ state: 'visible', timeout: 30_000 });
+  const row = reviews.getByRole('listitem').filter({ hasText: text });
+  const more = reviews.getByRole('button', { name: /^Show \d+ more of \d+$/ });
+  for (let remaining = 20; remaining > 0 && !(await row.count()) && await more.isVisible(); remaining--) await more.click();
   await row.waitFor({ state: 'visible', timeout: 30_000 });
+  equal(await page.locator('#needs-you').getByText(text, { exact: true }).count(), 0, 'routine questions do not count as blockers');
+  const expand = row.getByRole('button', { name: 'Read and answer' });
+  const expanded = await expand.isVisible();
+  if (expanded) await expand.click();
   await row.getByRole('button', { name: 'Ship it', exact: true }).click();
+  if (expanded) await row.getByRole('button', { name: 'Answer', exact: true }).click();
   const answered = await waitFor('the answer is stored', async () => {
     const found = (await ctx.db.query(`SELECT status, answer_choice, answered_by FROM pm.questions WHERE id = $1`, [asked.id])).rows[0];
     return found?.status === 'answered' ? found : null;
   });
-  equal(answered.answer_choice, 'Ship it', 'answer chosen in Needs you');
+  equal(answered.answer_choice, 'Ship it', 'answer chosen in My Tasks');
   equal(answered.answered_by, ctx.people.owner.memberId, 'answered by the Owner');
-  step('Browser: the Owner answered an agent\'s question with one tap in Needs you');
+  await row.waitFor({ state: 'detached' });
+  step('Browser: one agent roster, legacy link to My Tasks, routine question cleared from Ready for review');
 }
 
 /** Hire a company agent through every step of the Hire screen, starting blank. */
@@ -161,7 +183,7 @@ async function panelKeepsFocus(ctx: Ctx, page: Page): Promise<void> {
 }
 
 const scenario: Scenario = {
-  name: 'Browser: sign in, Needs you, hire step by step, Access, Trash and Undo',
+  name: 'Browser: sign in, My Tasks, hire step by step, Access, Trash and Undo',
   run: async (ctx) => { await runBrowserFlows(ctx); },
 };
 

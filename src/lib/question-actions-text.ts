@@ -1,3 +1,6 @@
+import { heldReceipt, needsWriteReview } from './agent-write-preview';
+import { reviewRoute } from './agent-write-targets';
+
 /**
  * The words for an answer that does something: a question or approval that
  * carries an action from the app's whitelist (src/lib/api/question-actions.ts).
@@ -32,7 +35,13 @@ function effect(action: ActionForWords, projectName: string | null, personName?:
   // An agent's held write: its name and what it does come from the app (lib/api/write-risk.ts), never the agent.
   if (action.type === 'agent.write') {
     const agent = typeof action.details.agent_name === 'string' && action.details.agent_name.trim() ? action.details.agent_name.trim() : 'the agent';
-    const does = typeof action.details.does === 'string' && action.details.does.trim() ? action.details.does.trim() : 'make this change';
+    // Correct old sensitive summaries that named the parent. Other writes
+    // can share a route and have different effects based on the request body.
+    const { method, path } = action.details;
+    const route = needsWriteReview(action) && typeof method === 'string' && typeof path === 'string'
+      ? reviewRoute(method, path) : null;
+    const does = heldReceipt(action.details) ?? route?.action
+      ?? (typeof action.details.does === 'string' && action.details.does.trim() ? action.details.does.trim() : 'make this change');
     return { does: `lets ${agent} ${does}`, do: `let ${agent} ${does}` };
   }
   if (action.type === 'agent.autonomy') {

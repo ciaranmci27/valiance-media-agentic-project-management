@@ -28,6 +28,7 @@ import { checkMemberName, isValidTimeZone } from '../src/lib/member-profile';
 import { notificationSender, notificationSenderLabel, safeNotificationLink } from '../src/lib/notifications';
 import { browserTimeZone, profileTimeZone, shouldDefaultTimeZone } from '../src/lib/time-zone';
 import { formatAgo, formatDateTime, formatDay, formatInZone, formatTime } from '../src/lib/time-format';
+import { INBOX_TAB_LABELS } from '../src/lib/communications/inbox-types';
 import { headerState, heldSend, meetingLine, recipientsLine } from '../src/components/inbox/thread-parts';
 import { suggestionMeta } from '../src/components/inbox/PlanSuggestions';
 import { createNotificationSchema, updateTeamMemberSchema } from '../src/lib/schemas';
@@ -84,9 +85,10 @@ function installSession(supabaseUrl: string) {
 // ── Pure ─────────────────────────────────────────────────────────────────
 
 function pureChecks() {
-  // The open thread's header says its state once: Urgent wins while it waits, never beside Needs you.
+  // The open thread's header says its state once: Urgent wins while it waits, never beside another state.
   check('thread header: urgent and needs you reads Urgent alone', headerState('needs_you', true)?.label === 'Urgent' && headerState('needs_you', true)?.tone === 'problem');
-  check('thread header: needs you reads Needs you', headerState('needs_you', false)?.label === 'Needs you' && headerState('needs_you', false)?.tone === 'waiting');
+  check('inbox decisions have one consistent label, distinct from My Tasks',
+    INBOX_TAB_LABELS.needs_you === 'Decision needed' && headerState('needs_you', false)?.label === INBOX_TAB_LABELS.needs_you && headerState('needs_you', false)?.tone === 'waiting');
   check('thread header: a handled thread reads Handled, even one the agent read as urgent', headerState('handled', true)?.label === 'Handled' && headerState('handled', true)?.tone === 'good');
   check('thread header: new and filtered say nothing', headerState('new', false) === null && headerState('ignored', false) === null);
   // Recipients fold: "To Dana Lee, Sam Park and 12 more", Cc counted in the rest; a short list in full.

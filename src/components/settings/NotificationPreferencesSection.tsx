@@ -207,7 +207,7 @@ function useSaveChoice() {
 
 /**
  * Settings > Notifications: everything shows in the app; each person chooses
- * what also reaches them by email or in their own chat. Needs you (questions,
+ * what also reaches them by email or in their own chat. The needs_you delivery key (questions,
  * approvals, stuck agents) leads, on for both by default once a channel is
  * on; then each kind of update. Switches save at once (Rule 8).
  */
@@ -253,7 +253,7 @@ export function NotificationPreferencesSection({ canManageAgents }: { canManageA
     <div className="flex flex-shrink-0 items-center gap-3">
       <span className="flex w-11 justify-center">
         {key === null
-          // Needs you is always on in the app: shown as an on switch that cannot be turned off.
+          // Questions, approvals and blockers are always on in the app: shown as an on switch that cannot be turned off.
           ? <Toggle checked disabled onChange={() => undefined} aria-label={`${label} in the app, always on`} />
           : <Toggle checked={inApp} onChange={() => flip('in_app', key, label)} aria-label={`${label} in the app`} />}
       </span>
@@ -292,17 +292,17 @@ export function NotificationPreferencesSection({ canManageAgents }: { canManageA
         </section>
 
         <section className="glass-card card-fill rounded-xl p-4 lg:p-5" aria-labelledby="needs-you-delivery">
-          <SettingsSectionHeader icon={Zap} headingId="needs-you-delivery" title="Needs you" description="Questions, approvals and agents stuck on your work. Always in the app; on by email and chat once those are on." />
+          <SettingsSectionHeader icon={Zap} headingId="needs-you-delivery" title="Questions, approvals and blockers" description="These always appear in My Tasks. Choose whether to get them by email or chat too." />
           <div className="flex justify-end pb-2">{columns}</div>
           <div className="flex items-center justify-between gap-4 border-t border-white/[0.06] py-2.5">
             <p className="min-w-0 text-sm text-zinc-300">Everything waiting on you</p>
-            {switches(null, 'Needs you', true, emailOn && view.email.needs_you, chatOn && view.chat.needs_you)}
+            {switches(null, 'Questions, approvals and blockers', true, emailOn && view.email.needs_you, chatOn && view.chat.needs_you)}
           </div>
         </section>
       </CardRow>
 
       <section className="glass-card rounded-xl p-4 lg:p-5" aria-labelledby="updates-delivery">
-        <SettingsSectionHeader icon={Bell} headingId="updates-delivery" title="Updates" description="What happened on your work, by kind. Off in the app means it is not sent anywhere." />
+        <SettingsSectionHeader icon={Bell} headingId="updates-delivery" title="Updates" description="Alerts from people go to Notifications. Agent alerts go to AI Agents > Activity > Updates. Off in the app means off everywhere." />
         {/* Two columns of kinds on wide screens, so each label sits beside its switches (Rule 19). */}
         <div className="xl:columns-2 xl:gap-10">
           {groups.map(({ group, items }) => (

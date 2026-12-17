@@ -53,7 +53,7 @@ export default function YourAssistantGuide() {
           rows={[
             { icon: <Lock />, title: 'It works for you, and only you', detail: `${It} acts as you, with exactly what you may see and do here. Nobody else gives it work.` },
             { icon: <CheckSquare />, title: 'It handles the small things', detail: 'Tasks, reminders, reply drafts and sorting your own email, when you switch those on.' },
-            { icon: <Hand />, title: 'It asks before anything that matters', detail: 'Anything you would want to check first waits for your OK in Needs you.' },
+            { icon: <Hand />, title: 'It asks before anything that matters', detail: 'Review questions and approvals in My Tasks.' },
           ]}
         />
       ),
@@ -72,7 +72,7 @@ export default function YourAssistantGuide() {
             </p>
             <p>
               Ask {it} for something that is company work, like a report for the whole team, and it hands it to the right
-              company agent. Either way, anything that needs you lands in one place: Needs you.
+              company agent. Both send questions and approvals to My Tasks.
             </p>
           </GuideText>
         </div>
@@ -89,7 +89,7 @@ export default function YourAssistantGuide() {
             rows={[
               { icon: <CheckSquare />, title: SWITCH_WORDS.create_tasks.label, aside: switchPill(switches?.create_tasks), detail: SWITCH_WORDS.create_tasks.help },
               { icon: <BellRing />, title: SWITCH_WORDS.remind_me.label, aside: switchPill(switches?.remind_me), detail: SWITCH_WORDS.remind_me.help },
-              { icon: <MessageCircle />, title: SWITCH_WORDS.draft_replies.label, aside: switchPill(switches?.draft_replies), detail: `${SWITCH_WORDS.draft_replies.help} It never sends them.` },
+              { icon: <MessageCircle />, title: SWITCH_WORDS.draft_replies.label, aside: switchPill(switches?.draft_replies), detail: `${SWITCH_WORDS.draft_replies.help} It never sends them. Review drafts in Inbox or choose Manage on your assistant and open Activity.` },
               { icon: <Inbox />, title: SWITCH_WORDS.sort_inbox.label, aside: switchPill(switches?.sort_inbox), detail: assistant ? sortingFor(assistant).message : SWITCH_WORDS.sort_inbox.help },
             ]}
           />
@@ -119,7 +119,7 @@ export default function YourAssistantGuide() {
               {
                 icon: <MessageCircle />,
                 title: 'Here in the app',
-                detail: 'Ask, at the top of the sidebar, opens a chat beside whatever page you are on. The full chat is in AI Agents.',
+                detail: 'Choose Chat on your assistant in AI Agents. Ask in the sidebar opens a chat beside any page.',
                 aside: pick ? <Button variant="secondary" size="sm" onClick={() => ask('', data.assistantChat!.id)}>Open chat</Button> : null,
               },
             ]}
@@ -159,7 +159,7 @@ export default function YourAssistantGuide() {
       action: assistant ? openPage('Edit profile', 'assistant-profile') : undefined,
       children: (
         <GuideText>
-          <p>Open Profile to change the name, picture or initials. Choose a preset for chat, then set a different tone for email if you like. Settings controls what your assistant can do.</p>
+          <p>In AI Agents, choose Manage on your assistant. Open Profile to change the name, picture or initials. Choose a preset for chat, then set a different tone for email if you like. Settings controls what your assistant can do.</p>
           <p>Show guidance lets you read the instructions before saving. A live preview uses AI budget and sends the draft preferences and sample request to the model. It has no chat history or tools.</p>
           <p>Workspace Owners can read preferences. Keep client details out of writing samples.</p>
         </GuideText>
@@ -221,7 +221,7 @@ export default function YourAssistantGuide() {
           terms={[
             { term: word, meaning: 'Your own AI helper. One per person, working only for you.' },
             { term: 'Company AI', meaning: 'The team’s agents, each with a job, shared by the people who work with them.' },
-            { term: 'Needs you', meaning: 'Where questions and approvals wait for your answer, from your assistant and company AI alike.' },
+            { term: 'My Tasks', meaning: 'Check Needs you for blockers and due work. Other questions and approvals wait in Ready for review.' },
             { term: 'Draft', meaning: 'A reply written for you. Nothing is sent until you send it.' },
             { term: 'Undo', meaning: 'Puts back anything your assistant did, right where it did it.' },
             { term: 'Paused', meaning: 'It stops working until it is resumed. Nothing is lost.' },
@@ -241,7 +241,7 @@ export default function YourAssistantGuide() {
         >
           <p>
             It is not the same as company AI, the agents that work for the whole team.
-            {data.hub.access.company && <> The <Link href={guideHref('company-ai')} className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Company AI guide</Link> covers those.</>}
+            {data.hub.access.knowledge && <> The <Link href={guideHref('company-ai')} className="rounded text-brand-300 hover:text-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Company AI guide</Link> covers those.</>}
           </p>
         </GuideHero>
       )}

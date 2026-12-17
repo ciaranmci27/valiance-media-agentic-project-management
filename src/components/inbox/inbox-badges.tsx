@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { appLocale } from '@/lib/region';
 import { trustWords } from '@/lib/communications/trust-words';
-import { isAgentChoice, type InboxMessage, type InboxThreadSummary, type SenderStanding, type SenderWarning, type ThreadProject, type ThreadState } from '@/lib/communications/inbox-types';
+import { INBOX_TAB_LABELS, isAgentChoice, type InboxMessage, type InboxThreadSummary, type SenderStanding, type SenderWarning, type ThreadProject, type ThreadState } from '@/lib/communications/inbox-types';
 import { Button } from '@/components/ui/Button';
 import { Popover } from '@/components/ui/Popover';
 import type { SenderShield as SenderShieldWords } from './thread-parts';
@@ -18,7 +18,7 @@ import type { SenderShield as SenderShieldWords } from './thread-parts';
 export const OTHER_PROJECT = 'Another project';
 
 const STATE: Record<ThreadState, { label: string; variant: 'danger' | 'info' | 'warning' | 'success' | 'default'; hint: string; icon?: LucideIcon }> = {
-  needs_you: { label: 'Needs you', variant: 'warning', hint: 'A decision only you can make', icon: CircleHelp },
+  needs_you: { label: INBOX_TAB_LABELS.needs_you, variant: 'warning', hint: 'A decision only you can make', icon: CircleHelp },
   new: { label: 'New', variant: 'info', hint: 'Received and awaiting review' },
   needs_reply: { label: 'Needs reply', variant: 'warning', hint: 'Someone is waiting on your reply', icon: Reply },
   handled: { label: 'Handled', variant: 'success', hint: 'Dealt with' },
@@ -63,7 +63,7 @@ export function rowStatus(row: InboxThreadSummary, waits: boolean, agentName: st
       const n = row.suggestion_count;
       return { tone: 'waiting', label: `${n} to review`, hint: `${n} ${n === 1 ? 'suggestion' : 'suggestions'} from ${agentName} waiting for you to add or skip`, icon: ListChecks };
     }
-    if (row.needs_you) return { tone: 'waiting', label: 'Needs you', hint: 'A decision only you can make', icon: CircleHelp };
+    if (row.needs_you) return { tone: 'waiting', label: INBOX_TAB_LABELS.needs_you, hint: 'A decision only you can make', icon: CircleHelp };
   }
   if (row.has_new && issue) return { tone: 'neutral', label: issue.label, hint: issue.message, icon: CircleHelp };
   if (row.confirm_project) return { tone: 'info', label: 'Confirm project', hint: `${agentName} chose the project. Open the thread to confirm it or pick another.`, icon: FolderCheck };

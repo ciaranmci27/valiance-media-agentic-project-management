@@ -126,12 +126,12 @@ A run can be `waiting`: neither running nor finished. Use it when the next step 
 
 ### When you are blocked
 
-Anything that stops you needs a person in Needs you, where they answer in one tap. A plain comment is the record only: nobody scans comments for blockers.
+People answer questions and approvals in **My Tasks**. **Needs you** shows blockers, due reminders and work that is due. **Ready for review** shows other questions, approvals and finished work without adding to the badge. A plain comment records progress without marking a blocker.
 
-1. **A decision or an answer:** `ask_human` or `request_approval` with your `run_id`. This is the main path. It lands on the person's Needs you with one-tap choices, and your run waits until it is answered. A person with chat notifications on gets it in their own chat too, with buttons for its choices (or Approve and Reject), and may answer there: the answer reaches you the same way (an approval then reads `decided_via: "chat"`). Keep choices short and at most five so they fit as buttons.
-2. **Anything else that stops you** (a missing key, an outage, access you do not have): `update_run` with `blocked: true` (or `status: "blocked"`) and `blocked_reason`, one line a person reads. The run waits, its managers are told, and it shows on Needs you for its managers and the people on its task until it moves.
+1. **A decision or an answer:** `ask_human` or `request_approval` with your `run_id`. This is the main path. The person gets your choices in My Tasks, and your run waits until it is answered. A person with chat notifications on gets it in their own chat too, with buttons for its choices (or Approve and Reject), and may answer there: the answer reaches you the same way (an approval then reads `decided_via: "chat"`). Keep choices short and at most five so they fit as buttons.
+2. **Anything else that stops you** (a missing key, an outage, access you do not have): `update_run` with `blocked: true` (or `status: "blocked"`) and `blocked_reason`, one line a person reads. The run waits, its managers are told, and it appears under Needs you for its managers and the people on its task until it moves.
 3. **It clears when the run moves:** any update from you without `status: "waiting"` (back to running), a finish, or `blocked: false`. Saving `resume_notes` alone keeps it blocked.
-4. **No run to mark?** `add_task_comment` with `blocked: true` (or a comment starting `[BLOCKED]`, the older way) shows on Needs you for the task's assignees and creator and your managers, who answer with a reply on the task. It leaves when a person comments after it, you comment again, or the task's status changes. Prefer 1 and 2: they carry choices, wait your run and come back to you as an answer.
+4. **No run to mark?** `add_task_comment` with `blocked: true` (or a comment starting `[BLOCKED]`, the older way) appears under Needs you for the task's assignees and creator and your managers, who answer with a reply on the task. It leaves when a person comments after it, you comment again, or the task's status changes. Prefer 1 and 2: they carry choices, wait your run and come back to you as an answer.
 
 `run.updated` carries `blocked`, so a host sees it too.
 
@@ -210,7 +210,7 @@ A task holds one delegation link: handing it on again replaces it. The runs keep
 ```
 
 - `asked_to` defaults to the agent's escalation target, then its owners, else the Owner.
-- `asked_to_group` asks a group: every member's bell rings, any member answers.
+- `asked_to_group` asks a group: any member can answer, and the answer closes the question for everyone.
 - `expires_at` sets a deadline. After it, the question is stored as expired, `question.expired` goes out, and whoever asked (for an agent, its owners) is told once.
 - `cancel_question` withdraws it.
 - `run_id` names your run: it waits on the answer ([Waiting on a person](#waiting-on-a-person)).

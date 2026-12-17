@@ -26,6 +26,8 @@
  * write route is tagged here (or is a DELETE, class 5 by rule).
  */
 
+import { isProjectViewWrite } from '@/lib/agent-write-targets';
+
 export const AUTONOMY_LEVELS = ['ask_all', 'ask_risky', 'autonomous'] as const;
 export type AutonomyLevel = (typeof AUTONOMY_LEVELS)[number];
 export const DEFAULT_AUTONOMY: AutonomyLevel = 'ask_risky';
@@ -96,6 +98,8 @@ tag(1, 'tidy its own notifications', 'POST /notifications/done', 'POST /notifica
 tag(1, 'preview something', 'POST /task-templates/validate', 'POST /task-templates/{id}/preview', 'POST /workspace/retention-preview');
 
 // ── 2. Internal ───────────────────────────────────────────────────────────
+// This only records a reminder already passed on. It changes what appears on the next team check.
+tag(2, 'mark draft invoice reminders as passed on', 'POST /billing/draft-notices/relayed');
 tag(2, 'change tasks in {project}', 'POST /tasks', 'PATCH /tasks/{id}', 'POST /tasks/reorder', 'POST /tasks/{id}/subtasks', 'PATCH /tasks/{id}/subtasks/{subtaskId}', 'PUT /tasks/{id}/subtasks/reorder',
   'POST /tasks/{id}/acceptance-criteria', 'PATCH /tasks/{id}/acceptance-criteria/{criterionId}', 'PUT /tasks/{id}/repeat', 'POST /tasks/{id}/delegate', 'POST /tasks/{id}/reviews');
 tag(2, 'comment on a task', 'POST /tasks/{id}/comments', 'PATCH /tasks/{id}/comments/{commentId}');
@@ -144,12 +148,17 @@ tag(3, 'import data from another tool', 'POST /imports/asana/jobs', 'POST /impor
   'PUT /imports/asana/people/{id}');
 
 // ── 4. Money ──────────────────────────────────────────────────────────────
-tag(4, "change {project}'s invoices", 'POST /projects/{id}/invoices', 'PATCH /projects/{id}/invoices/{invoiceId}', 'POST /projects/{id}/invoices/{invoiceId}/payments');
+tag(4, 'create an invoice for {project}', 'POST /projects/{id}/invoices');
+tag(4, 'edit an invoice for {project}', 'PATCH /projects/{id}/invoices/{invoiceId}');
+tag(4, 'record an invoice payment for {project}', 'POST /projects/{id}/invoices/{invoiceId}/payments');
 tag(4, "change {project}'s billing", 'PATCH /projects/{id}/billing-plan', 'POST /projects/{id}/hourly-rates', 'POST /projects/{id}/retainers',
-  'PATCH /projects/{id}/retainers/{retainerId}', 'POST /projects/{id}/retainers/{retainerId}/amounts', 'POST /projects/{id}/retainers/{retainerId}/periods',
-  'PATCH /billing/invoice-details', 'POST /billing/draft-notices/relayed', 'PATCH /time/hour-approvals');
+  'PATCH /projects/{id}/retainers/{retainerId}', 'POST /projects/{id}/retainers/{retainerId}/amounts', 'POST /projects/{id}/retainers/{retainerId}/periods');
+tag(4, 'change the company details on invoices', 'PATCH /billing/invoice-details');
+tag(4, 'change automatic approval for new hours', 'PATCH /time/hour-approvals');
 tag(4, 'change AI budgets', 'PUT /ai-budgets', 'POST /ai-budgets/extend');
-tag(4, 'change team pay', 'POST /payroll/adjustments', 'POST /payroll/payouts', 'POST /payroll/rates');
+tag(4, 'adjust team pay', 'POST /payroll/adjustments');
+tag(4, 'record a payroll payment', 'POST /payroll/payouts');
+tag(4, 'set a pay rate', 'POST /payroll/rates');
 tag(4, 'run a paid sample reply', 'POST /agents/{id}/profile/previews');
 tag(4, "change an agent's billing or spend", 'PUT /agents/{id}/billing', 'PUT /workspace/provider-plans');
 
@@ -263,6 +272,8 @@ const PEOPLE_ONLY_FIELDS: Record<string, readonly string[]> = Object.fromEntries
 export function isPeopleOnlyWrite(method: string, pathname: string, body?: unknown): boolean {
   const upper = method.toUpperCase();
   if (PEOPLE_ONLY_MATCHERS.some((m) => m.method === upper && m.regex.test(pathname))) return true;
+  // writeExperience only permits a person to set workspace-wide defaults.
+  if (isProjectViewWrite(upper, pathname) && (body as Body)?.scope === 'workspace') return true;
   const fields = PEOPLE_ONLY_FIELD_MATCHERS.find((m) => m.method === upper && m.regex.test(pathname))?.fields;
   if (!fields || !body || typeof body !== 'object' || Array.isArray(body)) return false;
   return fields.some((field) => (body as Record<string, unknown>)[field] !== undefined);
@@ -271,7 +282,7 @@ export function isPeopleOnlyWrite(method: string, pathname: string, body?: unkno
 /** Whether this write's being people only depends on its body. */
 export function peopleOnlyNeedsBody(method: string, pathname: string): boolean {
   const upper = method.toUpperCase();
-  return PEOPLE_ONLY_FIELD_MATCHERS.some((m) => m.method === upper && m.regex.test(pathname));
+  return isProjectViewWrite(upper, pathname) || PEOPLE_ONLY_FIELD_MATCHERS.some((m) => m.method === upper && m.regex.test(pathname));
 }
 export const PEOPLE_ONLY_WRITES: ReadonlySet<string> = PEOPLE_ONLY;
 export const PEOPLE_ONLY_FIELD_WRITES: Readonly<Record<string, readonly string[]>> = PEOPLE_ONLY_FIELDS;

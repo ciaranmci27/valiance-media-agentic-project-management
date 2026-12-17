@@ -16,6 +16,7 @@ import { PendingMark } from '@/components/ui/PendingMark';
 import { SelectionBar, useSelectMode } from '@/components/ui/SelectionBar';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { UndoLine } from '@/components/ui/UndoLine';
+import { INBOX_TAB_LABELS } from '@/lib/communications/inbox-types';
 import type { InboxAnswer, InboxLinkedTask, InboxMessage, InboxPlan, InboxPlanItem, InboxReminder, InboxReplyPoint, InboxTriage, TriageOutcome } from '@/lib/communications/inbox-types';
 import { formatFullTime } from './inbox-badges';
 import { asksDecision, decisionsOf } from '@/lib/communications/inbox-decisions';
@@ -34,7 +35,7 @@ const OUTCOME: Record<TriageOutcome, { label: string; icon: typeof Bot; classNam
   task: { label: 'Tasks drafted or updated', icon: SquareCheck, className: 'text-emerald-300' },
   needs_reply: { label: 'Reply suggested', icon: MessageSquareReply, className: 'text-amber-300' },
   // The same treatment as the Needs you badge (inbox-badges): amber, a decision waits, not an error.
-  needs_human: { label: 'Needs you', icon: HelpCircle, className: 'text-amber-300' },
+  needs_human: { label: INBOX_TAB_LABELS.needs_you, icon: HelpCircle, className: 'text-amber-300' },
 };
 
 /** The agent who triaged: its name and its photo from the team directory. */

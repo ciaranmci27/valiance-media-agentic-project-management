@@ -115,15 +115,15 @@ check('agents module off: nobody runs company AI', !canRunCompanyAi(agentsOff));
 
 check('assistant page link', GUIDE_SETUP_HREFS.assistant === '/ai?tab=assistant');
 check('AI setup link', GUIDE_SETUP_HREFS.aiSetup === '/ai?tab=setup');
-check('company AI link', GUIDE_SETUP_HREFS.companyAi === '/ai?tab=company');
+check('company AI link', GUIDE_SETUP_HREFS.companyAi === '/ai?tab=agents');
 check('guide links', guideHref('your-assistant') === '/guides/your-assistant' && guideHref('company-ai') === '/guides/company-ai');
 
 // ── Where each guide is linked from, and where its Back goes ───────────
 // Guides are one-off pages linked from the place each explains, never a hub.
 const homeOf = (slug: string) => GUIDES.find((guide) => guide.slug === slug)?.home;
 check('email guides go back to Settings > Email', homeOf('my-inbox')?.href === '/settings/email' && homeOf('shared-inboxes')?.href === '/settings/email');
-check('Your assistant goes back to AI > Your assistant', homeOf('your-assistant')?.href === '/ai?tab=assistant', homeOf('your-assistant'));
-check('Company AI goes back to AI > Company AI', homeOf('company-ai')?.href === '/ai?tab=company', homeOf('company-ai'));
+check('Your assistant goes back to AI Agents > Your assistant', homeOf('your-assistant')?.href === '/ai?tab=assistant', homeOf('your-assistant'));
+check('Company AI goes back to AI Agents > Agents', homeOf('company-ai')?.href === '/ai?tab=agents', homeOf('company-ai'));
 check('no guide goes back to /guides', GUIDES.every((guide) => !guide.home.href.startsWith('/guides')));
 check('each home is one of GUIDE_HOMES', GUIDES.every((guide) => Object.values(GUIDE_HOMES).includes(guide.home as never)));
 
@@ -132,7 +132,7 @@ const guideOf = (slug: string) => GUIDES.find((guide) => guide.slug === slug)!;
 check('my-inbox from its wizard goes back to the wizard', guideBack(guideOf('my-inbox'), 'setup').href === '/settings/email/inbox');
 check('shared-inboxes from its wizard goes back to the wizard', guideBack(guideOf('shared-inboxes'), 'setup').href === '/settings/email/shared/new');
 check('without ?from=setup an email guide goes back to Settings > Email', guideBack(guideOf('my-inbox'), null).href === '/settings/email' && guideBack(guideOf('shared-inboxes'), 'elsewhere').href === '/settings/email');
-check('a guide without a wizard ignores ?from=setup', guideBack(guideOf('company-ai'), 'setup').href === '/ai?tab=company');
+check('a guide without a wizard ignores ?from=setup', guideBack(guideOf('company-ai'), 'setup').href === '/ai?tab=agents');
 check('the wizards link their guide with ?from=setup', EMAIL_GUIDES.myInboxFromSetup === '/guides/my-inbox?from=setup' && EMAIL_GUIDES.sharedFromSetup === '/guides/shared-inboxes?from=setup');
 
 // Settings > Email: one quiet link per card, each to that card's own guide, by the registry's rules.
@@ -145,16 +145,16 @@ check('a guest gets no card links', emailCardGuide('yourInbox', guest) === null 
 check('each card guide is in the registry', Object.values(EMAIL_CARD_GUIDES).every((guide) => GUIDES.some((each) => each.slug === guide.slug)));
 
 // The AI tabs' header links, by the registry's rules.
-check('AI > Your assistant links Your assistant', aiGuideFor('assistant', aiMember, on)?.href === '/guides/your-assistant' && aiGuideFor('assistant', aiMember, on)?.label === 'How your assistant works');
-check('AI > Company AI links Company AI', aiGuideFor('company', aiMember, on)?.href === '/guides/company-ai' && aiGuideFor('company', aiMember, on)?.label === 'How company AI works');
-check('AI > Setup links no guide', aiGuideFor('setup', aiOwner, on) === null);
+check('AI Agents > Your assistant links Your assistant', aiGuideFor('assistant', aiMember, on)?.href === '/guides/your-assistant' && aiGuideFor('assistant', aiMember, on)?.label === 'How your assistant works');
+check('AI Agents > Agents links Company AI', aiGuideFor('agents', aiMember, on)?.href === '/guides/company-ai' && aiGuideFor('agents', aiMember, on)?.label === 'How company AI works');
+check('AI Agents > Setup links no guide', aiGuideFor('setup', aiOwner, on) === null);
 check('assistants off: no Your assistant link, even for an Owner', aiGuideFor('assistant', aiOwner, off) === null);
-check('assistants off: the Company AI link stays', aiGuideFor('company', aiOwner, off)?.href === '/guides/company-ai');
-check('a guest gets the assistant link but never Company AI', !!aiGuideFor('assistant', aiGuest, on) && aiGuideFor('company', aiGuest, on) === null);
-check('agents module off: no AI guide link', aiGuideFor('assistant', agentsOff, on) === null && aiGuideFor('company', agentsOff, on) === null);
-check('an agent session gets no AI guide link', aiGuideFor('assistant', aiAgent, on) === null && aiGuideFor('company', aiAgent, on) === null);
+check('assistants off: the Company AI link stays', aiGuideFor('agents', aiOwner, off)?.href === '/guides/company-ai');
+check('a guest gets the assistant link but never Company AI', !!aiGuideFor('assistant', aiGuest, on) && aiGuideFor('agents', aiGuest, on) === null);
+check('agents module off: no AI guide link', aiGuideFor('assistant', agentsOff, on) === null && aiGuideFor('agents', agentsOff, on) === null);
+check('an agent session gets no AI guide link', aiGuideFor('assistant', aiAgent, on) === null && aiGuideFor('agents', aiAgent, on) === null);
 check('each AI tab guide is in the registry', Object.values(AI_TAB_GUIDES).every((guide) => !!guide && GUIDES.some((each) => each.slug === guide.slug)));
-check('each AI tab guide goes back to its own tab', homeOf(AI_TAB_GUIDES.assistant!.slug)?.href === '/ai?tab=assistant' && homeOf(AI_TAB_GUIDES.company!.slug)?.href === '/ai?tab=company');
+check('each AI guide goes back to its own page', homeOf(AI_TAB_GUIDES.assistant!.slug)?.href === '/ai?tab=assistant' && homeOf(AI_TAB_GUIDES.agents!.slug)?.href === '/ai?tab=agents');
 
 // ── Not-found ───────────────────────────────────────────────────────────
 check('a known guide opens for someone who may read it', findGuide('my-inbox', member)?.slug === 'my-inbox');
@@ -247,7 +247,7 @@ for (const [file, key] of [['MyInboxSetup.tsx', 'myInboxFromSetup'], ['NewShared
   check(`${file}: its guide link opens in the same tab and comes back`, linked && !/target="_blank"[^>]*(EMAIL_GUIDES|guideLink)|(EMAIL_GUIDES|guideLink)[^>]*target="_blank"/.test(source));
 }
 const aiHome = readFileSync(join(root, 'src/components/ai/AiHomePage.tsx'), 'utf8');
-check('AI links the open tab\'s guide in the header as a Guide button', /aiGuideFor\(active,/.test(aiHome) && aiHome.includes(guideButton('16', 'guide.href', 'guide.label')));
+check('AI links the open tab\'s guide in the header as a Guide button', /aiGuideFor\(guideTab,/.test(aiHome) && aiHome.includes(guideButton('16', 'guide.href', 'guide.label')));
 check('AI links one guide per page', (aiHome.match(/aiGuideFor\(/g) ?? []).length === 1);
 // No sidebar entry and no list of guides: /guides only sends people on.
 const sidebar = readFileSync(join(root, 'src/components/layout/Sidebar.tsx'), 'utf8');

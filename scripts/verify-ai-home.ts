@@ -17,13 +17,14 @@ import { compatibility, presets, type WorkspaceDefaults } from '@/lib/project-ex
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { computeNeedsYou } from '@/lib/autonomy';
+import { attentionRows, myAttention, type AttentionRow } from '@/lib/my-attention';
 import { buildAgentNeedsYou } from '@/lib/agents-tab';
 import { agentBounds, canPlaceAgent, fitAgents, isArrangement, positionAgents, zoomAgents } from '@/lib/agent-canvas-view';
 import { AGENT_HEIGHT, AGENT_WIDTH, layoutAgents } from '@/lib/agent-canvas';
 import {
-  ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, companyHubItems, companyViewFrom, companyViewsFor, hubCount,
-  hubOrder, legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
-  myHubItems, orgChartRows, orgChartSplit, orgPresence, aiHomeState, companySetup, namesInWords, companyRunByLine, companyHealthParts, needsSummary, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer, type HubItem,
+  ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, AI_SECTION_HREFS, COMPANY_KNOWLEDGE_HREF, PROVIDER_PLANS_HREF, agentPageHref, agentPageOpens, aiHomeAccess, memberPageHref, aiTabFrom, assistantViewFrom, assistantTabLabel, blockedCommentSignals, activityViewFrom, activityViewsFor, aiTabsFor, legacyNeedsHref,
+  legacyAgentProfileRedirect, legacyAgentsRedirect, legacyAssistantRedirect, legacyAssistantSettingsRedirect, legacyHireRedirect,
+  orgChartRows, orgChartSplit, orgPresence, aiHomeState, companySetup, namesInWords, companyRunByLine, companyHealthParts, companyAgentHowTo, personalHireRedirect, NO_AI_SERVER_LABEL, AGENT_NO_MANAGE_TITLE, runsOnItsOwn, knownHostKeys, companyServerConnected, type AiHomeStateInput, type AiHomeViewer,
 } from '@/lib/ai-home';
 import type { QuestionView } from '@/lib/questions';
 import { budgetWaitView, extendAmountProblem, extendedLine, extendLabel, extendStepOf, usedUpMeta, usedUpTitle, withExtension } from '@/lib/ai-budgets-ui';
@@ -124,14 +125,14 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
 // ── Old addresses land at their new homes, deep links kept ──────────────
 {
   const p = (s: string) => new URLSearchParams(s);
-  check('/agent opens Company AI', legacyAgentsRedirect(p('')) === '/ai?tab=company');
-  check('/agent?tab=agents opens Company AI', legacyAgentsRedirect(p('tab=agents')) === '/ai?tab=company');
-  check('/agent?tab=runs keeps its filters', legacyAgentsRedirect(p('tab=runs&agent=x&status=failed&page=2')) === '/ai?tab=company&view=runs&agent=x&status=failed&page=2',
+  check('/agent opens the roster', legacyAgentsRedirect(p('')) === '/ai?tab=agents');
+  check('/agent?tab=agents opens the roster', legacyAgentsRedirect(p('tab=agents')) === '/ai?tab=agents');
+  check('/agent?tab=runs keeps its filters', legacyAgentsRedirect(p('tab=runs&agent=x&status=failed&page=2')) === '/ai?tab=activity&view=runs&agent=x&status=failed&page=2',
     legacyAgentsRedirect(p('tab=runs&agent=x&status=failed&page=2')));
   check('/agent?tab=analytics opens Analytics', legacyAgentsRedirect(p('tab=analytics')) === '/ai?tab=analytics');
   check('the old usage name opens Analytics', legacyAgentsRedirect(p('tab=usage')) === '/ai?tab=analytics');
   check('an old roster selection opens that agent', legacyAgentsRedirect(p('tab=agents&agent=abc')) === '/ai/agents/abc');
-  check('the open task comes along', legacyAgentsRedirect(p('task=t1')) === '/ai?tab=company&task=t1');
+  check('the open task comes along', legacyAgentsRedirect(p('task=t1')) === '/ai?tab=agents&task=t1');
   check('/agent/<id>?tab=rules keeps its tab', legacyAgentProfileRedirect('abc', p('tab=rules')) === '/ai/agents/abc?tab=rules');
   check('/agent/new keeps the project and mode', legacyHireRedirect(p('project=p1&mode=ai')) === '/ai/agents/new?project=p1&mode=ai');
   check('/assistant opens Your assistant', legacyAssistantRedirect(p('')) === '/ai?tab=assistant');
@@ -153,8 +154,7 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     && agentPageOpens({ agentsOn: true, manageAgents: false, isOwner: undefined }) === false);
   check('team profile: anyone else keeps the read-only profile', agentPageOpens({ agentsOn: true, manageAgents: false, isOwner: false }) === false);
   check('team profile: with the module off nobody leaves Team', agentPageOpens({ agentsOn: false, manageAgents: true, isOwner: true }) === false);
-  check('an unknown Company AI view opens Agents', companyViewFrom('nope') === 'agents' && companyViewFrom('runs') === 'runs');
-  check('company knowledge has its own Company AI view', COMPANY_KNOWLEDGE_HREF === '/ai?tab=company&view=knowledge' && companyViewFrom('knowledge') === 'knowledge');
+  check('knowledge has its own tab', COMPANY_KNOWLEDGE_HREF === '/ai?tab=knowledge');
 
   // Each old route file sends people on with the helper above.
   const app = join(process.cwd(), 'src', 'app', '(protected)');
@@ -224,32 +224,46 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   const base: AiHomeViewer = { role: 'member', agentsOn: true, assistantsOn: true, manageAgents: false };
   const member = aiHomeAccess(base);
   check('a member sees Your assistant and company knowledge, not the company agents or Setup',
-    member.entry && member.assistant && member.assistantContent && member.company && !member.companyAgents && !member.setup, member);
-  check('a member\'s Company AI is Knowledge alone, whatever ?view= asks',
-    companyViewsFor(member).join() === 'knowledge' && companyViewFrom('runs', member) === 'knowledge' && companyViewFrom(null, member) === 'knowledge');
+    member.entry && member.assistant && member.assistantContent && member.knowledge && !member.companyAgents && !member.setup, member);
+  check('members see the roster, activity and knowledge', aiTabsFor(member).join() === 'agents,activity,knowledge');
+  check('activity defaults to updates, restricted run and decision links stay private',
+    ['runs', 'decided', 'other'].every((view) => activityViewFrom(view, member) === 'updates'));
   const memberOff = aiHomeAccess({ ...base, assistantsOn: false });
   check('assistants off: a member sees nothing about assistants', !memberOff.assistantContent, memberOff);
   check('assistants off: the first part is named for AI tools, not assistants', assistantTabLabel(false, 'Assistant') === 'Your AI');
   check('assistants on: the first part takes the workspace word', assistantTabLabel(true, 'Helper') === 'Your helper' && assistantTabLabel(true, null) === 'Your assistant');
   const manager = aiHomeAccess({ ...base, role: 'admin', manageAgents: true });
-  check('a manager sees Company AI, not Setup', manager.company && manager.companyAgents && !manager.setup, manager);
-  check('a manager\'s Company AI has four views, Agents first',
-    companyViewsFor(manager).join() === 'agents,needs,runs,knowledge' && companyViewFrom(null, manager) === 'agents' && companyViewFrom('knowledge', manager) === 'knowledge');
-  check('only a manager can open the company decision queue', companyViewFrom('needs', manager) === 'needs'
-    && companyViewFrom('needs', member) === 'knowledge');
-  check('the old company decision links open the queue with the task intact', legacyAgentsRedirect(new URLSearchParams('tab=needs&task=t1')) === '/ai?tab=company&view=needs&task=t1'
-    && companyViewFrom('agents', manager, 'needs-you-company') === 'needs' && companyViewFrom('agents', member, 'needs-you-company') === 'knowledge');
+  check('a manager sees Company AI, not Setup', manager.knowledge && manager.companyAgents && !manager.setup, manager);
+  check('managing agents alone does not grant suggestion review', aiTabsFor(manager).join() === 'agents,activity,knowledge,analytics');
+  check('a reviewer can open suggestions without management privileges',
+    aiTabsFor(aiHomeAccess({ ...base, manageSuggestions: true })).join() === 'agents,suggestions,activity,knowledge');
+  check('managers see runs and decisions inside activity', activityViewsFor(manager).join() === 'updates,runs,decided'
+    && activityViewFrom('runs', manager) === 'runs' && aiTabFrom('company', manager, 'runs') === 'activity');
+  check('old Needs you anchors and queue links point to My Tasks and carry the open task',
+    legacyAgentsRedirect(new URLSearchParams('tab=needs&task=t1')) === '/my-tasks?task=t1'
+    && legacyNeedsHref('company', 'needs', '', 'x&y') === '/my-tasks?task=x%26y'
+    && legacyNeedsHref('company', 'agents', 'needs-you-company', null) === '/my-tasks'
+    && legacyNeedsHref('assistant', null, 'needs-you-mine', null) === '/my-tasks'
+    && legacyNeedsHref('company', 'agents', '', null) === null);
+  check('knowledge bookmarks and personal detail retain their destinations',
+    aiTabFrom('company', member, 'knowledge') === 'knowledge' && aiTabFrom('assistant', member, 'profile') === 'assistant');
+  check('unknown addresses land on the roster', aiTabFrom('nope', member) === 'agents');
   const owner = aiHomeAccess({ ...base, role: 'owner', manageAgents: true, assistantsOn: false });
-  check('an Owner sees all three parts', owner.assistant && owner.company && owner.setup, owner);
+  check('an Owner sees all three parts', owner.assistant && owner.knowledge && owner.setup, owner);
   check('assistants off: an Owner sees no assistant either (Setup turns them on)', !owner.assistantContent);
-  const guest = aiHomeAccess({ ...base, role: 'guest', manageAgents: true });
-  check('a guest never sees Company AI, its knowledge included', !guest.company && !guest.companyAgents && !guest.setup);
+  const guest = aiHomeAccess({ ...base, role: 'guest', manageAgents: true, manageBudgets: true, manageSuggestions: true });
+  check('guest: only personal tools and updates, even with stale permissions',
+    aiTabsFor(guest).join() === 'agents,activity' && activityViewsFor(guest).join() === 'updates');
+  check('full access: one tab bar with personal management one level down',
+    aiTabsFor(aiHomeAccess({ ...base, role: 'owner', manageAgents: true, manageBudgets: true, manageSuggestions: true })).join() === 'agents,suggestions,activity,knowledge,analytics,budgets,setup');
+  check('no links work after the module is turned off', aiTabFrom('assistant', aiHomeAccess({ ...base, agentsOn: false })) === null);
+  check('a guest never sees Company AI, its knowledge included', !guest.knowledge && !guest.companyAgents && !guest.setup);
   check('analytics is its own destination, including old Company AI bookmarks', aiTabFrom('analytics', manager) === 'analytics'
     && aiTabFrom('company', manager, 'analytics') === 'analytics');
   check('neither analytics address grants report access', [member, guest].every((viewer) =>
-    aiTabFrom('analytics', viewer) === 'assistant' && aiTabFrom('company', viewer, 'analytics') !== 'analytics'));
-  check('everyone with the AI page has a separate Updates tab', [manager, member, guest, owner].every((viewer) => aiTabFrom('updates', viewer) === 'updates'));
-  check('old agent updates anchors open Updates', aiTabFrom('company', manager, null, 'agent-updates') === 'updates' && aiTabFrom('assistant', member, null, 'agent-updates') === 'updates');
+    aiTabFrom('analytics', viewer) === 'agents' && aiTabFrom('company', viewer, 'analytics') !== 'analytics'));
+  check('everyone with the AI page finds old updates links in Activity', [manager, member, guest, owner].every((viewer) => aiTabFrom('updates', viewer) === 'activity'));
+  check('old agent updates anchors open Updates', aiTabFrom('company', manager, null, 'agent-updates') === 'activity' && aiTabFrom('assistant', member, null, 'agent-updates') === 'activity');
   check('personal tabs put profile beside home and separate memory from settings',
     ASSISTANT_VIEWS.map((key) => ASSISTANT_VIEW_LABELS[key]).join() === 'Home,Profile,Activity,Memory,Connections,Settings');
   check('profile and memory open from links', assistantViewFrom('profile') === 'profile' && assistantViewFrom('memory') === 'memory'
@@ -260,14 +274,14 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     && assistantViewFrom('activity') === 'activity' && assistantViewFrom('settings', 'my-keys') === 'connections');
   check('an agent sees nothing', !aiHomeAccess({ ...base, role: 'agent', manageAgents: true }).entry);
   check('with AI agents off nobody sees the AI home', !aiHomeAccess({ ...base, role: 'owner', manageAgents: true, agentsOn: false }).entry);
-  check('a part someone cannot see falls back to their first', aiTabFrom('setup', member) === 'assistant' && aiTabFrom(null, member) === 'assistant' && aiTabFrom('company', manager) === 'company' && aiTabFrom(null, owner) === 'assistant');
+  check('a part someone cannot see falls back to their first', aiTabFrom('setup', member) === 'agents' && aiTabFrom(null, member) === 'agents' && aiTabFrom('company', manager) === 'agents' && aiTabFrom(null, owner) === 'agents');
   // Budgets: whoever manages AI budgets (agents.budgets), with the AI agents module on; not tied to managing agents.
   check('budgets: shown to someone who manages AI budgets', aiHomeAccess({ ...base, role: 'admin', manageBudgets: true }).budgets === true
     && aiHomeAccess({ ...base, role: 'owner', manageAgents: true, manageBudgets: true }).budgets === true);
   check('budgets: hidden without the permission, even for someone who manages agents', !aiHomeAccess({ ...base, role: 'admin', manageAgents: true }).budgets && !member.budgets);
   check('budgets: hidden with AI agents off, and never for an agent', !aiHomeAccess({ ...base, role: 'owner', manageBudgets: true, agentsOn: false }).budgets
     && !aiHomeAccess({ ...base, role: 'agent', manageBudgets: true }).budgets);
-  check('budgets: ?tab=budgets opens it only for who sees it', aiTabFrom('budgets', aiHomeAccess({ ...base, role: 'admin', manageBudgets: true })) === 'budgets' && aiTabFrom('budgets', member) === 'assistant');
+  check('budgets: ?tab=budgets opens it only for who sees it', aiTabFrom('budgets', aiHomeAccess({ ...base, role: 'admin', manageBudgets: true })) === 'budgets' && aiTabFrom('budgets', member) === 'agents');
 }
 
 // ── Needs you: every source, each thing once, counts that agree ─────────
@@ -329,32 +343,21 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('the comment names the agent that wrote it, and when it started waiting', fromComment?.agentId === ORCH && fromComment?.commentId === 'c2' && fromComment?.since === '2026-11-22T09:00:00Z', fromComment);
   check('one Needs you: a blocked comment is a blocked item, never a second kind', needsYou.filter((i) => i.kind === 'blocked' && i.commentId).length === 3, needsYou.map((i) => `${i.kind}:${i.task?.id}`));
 
-  const company = companyHubItems(agents);
-  const kinds = (items: HubItem[]) => items.map((i) => `${i.kind}:${i.key}`);
+  const { items, review } = myAttention({ all: needsYou, agents, me: ME, oversight: true, hidden: new Set(), now: new Date(), reminders: [] });
+  const company = [...attentionRows(items, agents), ...attentionRows(review, agents)];
+  const kinds = (items: AttentionRow[]) => items.map((i) => `${i.kind}:${i.key}`);
   check('company: questions and approvals are listed', company.some((i) => i.key === 'q:q-plain' && i.kind === 'question') && company.some((i) => i.key === 'q:q-approval' && i.kind === 'approval'), kinds(company));
   check('company: a question for someone else is not', !company.some((i) => i.key === 'q:q-other'));
   check('company: stuck work from the event is listed', company.some((i) => i.key === 'b:event-blocked' && i.kind === 'blocked'));
   check('company: stuck work from a comment is listed, waiting since the comment', company.some((i) => i.key === 'b:comment-blocked' && i.kind === 'blocked' && i.at === '2026-11-22T09:00:00Z'));
   check('company: one stuck task with both signals is one row', company.filter((i) => i.key === 'b:both-blocked').length === 1);
   check('company: agent work in review is listed', company.some((i) => i.key === 'r:review' && i.kind === 'review'));
-  // The count is the Agents Needs you count: comments are part of it now.
-  check('company count = the Agents Needs you count', company.length === agents.total, { company: company.length, total: agents.total });
-  check('stuck work leads, then decisions, longest waiting first', company[0].kind === 'blocked' && hubOrder(company).map((i) => i.key).join() === company.map((i) => i.key).join());
+  check('the two bands retain all agent tasks and questions once', company.length === agents.total && new Set(company.map(i => i.key)).size === agents.total);
+  check('blockers come first, in waiting order', company[0].kind === 'blocked' && company[0].at <= company[1].at);
   const decisions = company.filter((i) => i.kind === 'question' || i.kind === 'approval');
   check('decisions: the one waiting longest comes first', decisions[0].key === 'q:q-approval', kinds(decisions));
 
-  const drafts = [{ id: 'd1', thread_id: 'th1', subject: 'Re: invoice', completed_at: '2026-11-23T10:00:00Z' }];
-  const mine = myHubItems({ needs: agents, drafts, me: ME, myAssistantId: MINE });
-  check('mine: questions asked to me', mine.some((i) => i.key === 'q:q-plain') && mine.some((i) => i.key === 'q:q-approval'));
-  check('mine: stuck work on my task', mine.some((i) => i.key === 'b:comment-blocked'));
-  check('mine: my assistant stuck anywhere', mine.some((i) => i.key === 'b:assistant-blocked'));
-  check('mine: another agent stuck on someone else\'s task is not mine', !mine.some((i) => i.key === 'b:event-blocked'), kinds(mine));
-  check('mine: reviews stay with the managers', !mine.some((i) => i.kind === 'review'));
-  check('mine: my assistant\'s reply drafts', mine.some((i) => i.key === 'd:d1' && i.kind === 'draft'));
-  check('the sidebar count counts each thing once', hubCount(company, mine) === new Set([...company, ...mine].map((i) => i.key)).size && hubCount(company, mine) === company.length + 1,
-    { count: hubCount(company, mine), company: company.length });
-  check('a member\'s count is their own list', hubCount([], mine) === mine.length);
-  check('no one signed in, nothing waits', myHubItems({ needs: agents, drafts, me: null, myAssistantId: null }).length === 0);
+  check('the shared list carries the blocked assistant task once', company.filter((i) => i.key === 'b:assistant-blocked').length === 1);
 }
 
 // ── The org chart ───────────────────────────────────────────────────────
@@ -488,7 +491,7 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('state: nobody hires in the demo', !aiHomeState({ ...base, role: 'owner', manageAgents: true, manageTeam: true, isDemo: true }).canHire);
   check('state: an admin who manages agents does not hire', !aiHomeState({ ...base, role: 'admin', manageAgents: true, manageTeam: true }).canHire);
   const guest = aiHomeState({ ...base, role: 'guest', manageAgents: true });
-  check('state: a guest is a guest, never managing agents', guest.isGuest && !guest.manageAgents && !guest.canHire && !guest.access.company, guest);
+  check('state: a guest is a guest, never managing agents', guest.isGuest && !guest.manageAgents && !guest.canHire && !guest.access.knowledge, guest);
   check('state: with AI agents off, assistants are off too', !aiHomeState({ ...base, agentsOn: false }).assistantsOn);
 
   const chat = aiHomeState({ ...owner, ...{ role: 'owner', manageAgents: true, manageTeam: true }, chatConnections: [{ kind: 'company', enabled: true }, { kind: 'personal', enabled: false }] });
@@ -604,19 +607,6 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
   check('how to use: no description, its title says its job', bare.does[0] === 'Works as your support lead' && bare.examples[1] === 'What could you take off my plate this week?', bare);
   check('how to use: knowing nothing still says something plain', companyAgentHowTo({}).does[0] === 'Takes on work you hand it and reports back');
 
-  check('decision summary: nothing waiting, no line', needsSummary([]) === null);
-  const summary = needsSummary([{ kind: 'suggestion' }, { kind: 'review' }, { kind: 'blocked' }, { kind: 'question' }, { kind: 'approval' }, { kind: 'merge' }]);
-  check('decision summary: most pressing first, in plain words', summary === '1 stuck, 2 decisions, 2 to check, 1 suggestion', summary);
-
-  // On Your assistant, someone who also sees Company AI's Needs you gets only what is asked of them by name.
-  const needs = buildAgentNeedsYou({
-    needsYou: [
-      { kind: 'question', openQuestion: question('to-me') },
-      { kind: 'question', openQuestion: question('to-group', { asked_to: null, asked_to_name: null }) },
-      { kind: 'question', openQuestion: question('to-mate', { asked_to: MATE, asked_to_name: 'Aleisha Mate' }) },
-    ] as never,
-    tasks: [], team, suggestions: [], projects,
-  });
   // A member asking for an assistant: a person's approval to each Owner (action assistant.create), not an agent's.
   const request = buildAgentNeedsYou({
     needsYou: [
@@ -625,14 +615,10 @@ function question(id: string, fields: Partial<QuestionView> = {}): QuestionView 
     ] as never,
     tasks: [], team, suggestions: [], projects,
   });
-  const ownerMine = myHubItems({ needs: request, drafts: [], me: ME, myAssistantId: null, addressedOnly: true });
-  check('assistant request: an Owner finds a member\'s ask for an assistant in Your AI', ownerMine.some((i) => i.key === 'q:ask-assistant' && i.kind === 'approval'), ownerMine.map((i) => i.key));
-  check('assistant request: it is not an agent\'s, so Company AI leaves it out', !companyHubItems(request).some((i) => i.key === 'q:ask-assistant'), companyHubItems(request).map((i) => i.key));
-  check('assistant request: any other question from a person stays out of AI', !ownerMine.some((i) => i.key === 'q:person-other'));
-  const everything = myHubItems({ needs, drafts: [], me: ME, myAssistantId: null });
-  const addressed = myHubItems({ needs, drafts: [], me: ME, myAssistantId: null, addressedOnly: true });
-  check('addressed: without the filter every question I may answer is mine', everything.length === 3, everything.map((i) => i.key));
-  check('addressed: with it, only the one asked to me by name', addressed.map((i) => i.key).join() === 'q:to-me', addressed.map((i) => i.key));
+  const ownerRows = attentionRows(request.questions.map(openQuestion => ({ kind: 'question', openQuestion })), request);
+  check('an assistant request reaches the owner for review with the correct person',
+    ownerRows.some((i) => i.key === 'q:ask-assistant' && i.kind === 'approval' && i.payload.question.asked_by === MATE));
+  check('ordinary requests from a person stay out of agent work', !request.questions.some(q => q.id === 'person-other'));
 }
 
 // ── Agent server: make the key, then bind it (the setup dialog) ────────
@@ -658,16 +644,21 @@ const setupChecks = (async () => {
 void setupChecks.then(() => {
   {
     const home = readFileSync(join(process.cwd(), 'src', 'components', 'ai', 'AiHomePage.tsx'), 'utf8');
-    const company = home.slice(home.indexOf("panel('company'"), home.indexOf("panel('updates'"));
-    const agents = company.slice(company.indexOf("viewPanel('agents'"), company.indexOf("viewPanel('needs'"));
-    check('company: the decision queue has a view outside the roster', company.includes("viewPanel('needs'") && !agents.includes('NeedsYou')
-      && company.includes('<NeedsYouView scope="company"'));
-    check('company: navigation precedes setup and the roster, with no history feed above it',
-      company.includes('<SubNav') && company.indexOf('<SubNav') < company.indexOf("viewPanel('agents'")
-      && !company.includes('<AgentUpdatesCard') && !company.includes('<AgentAnalytics'));
-    check('guest: without an assistant the page is Your AI, with no assistant guide', /const guestWithout = access\?\.role === 'guest' && !hub\.assistant\?\.assistant;/.test(home)
-      && home.includes('const assistantsOn = hub.access.assistantContent && !guestWithout;') && home.includes("!(guestWithout && active === 'assistant')")
-      && assistantTabLabel(false, null) === 'Your AI');
+    const store = readFileSync(join(process.cwd(), 'src/lib/store.tsx'), 'utf8');
+    check('goals, suggestions and agent history can fail and retry independently', ['goals', 'suggestions', 'agentActivity'].every((key) =>
+      new RegExp("safeLoad(?:<[^>]+>)?\\('" + key + "'").test(store) && store.includes("case '" + key + "':")));
+    const agents = home.slice(home.indexOf("panel('agents'"), home.indexOf("panel('suggestions'"));
+    const roster = readFileSync(join(process.cwd(), 'src/components/ai/company/WhoYouCanAsk.tsx'), 'utf8');
+    check('a teammate can message without team access and only sees profile links with team access',
+      agents.includes('!guest && <WhoYouCanAsk') && roster.includes("hasPermission(access, 'team.read')")
+      && roster.includes("hasPermission(access, 'team.manage')") && /canOpenProfile\s*\?\s*\(?\s*<Link[^>]*memberPageHref/.test(roster)
+      && roster.includes('openAsk({ agentId: agent.id })'));
+    check('a personal card above the roster without a second action queue',
+      agents.includes('<AssistantCard') && agents.indexOf('<AssistantCard') < agents.indexOf('<AgentOrgChart')
+      && !agents.includes('<SubNav') && !home.includes('<NeedsYouView') && !agents.includes('<AgentUpdatesCard'));
+    check('an agent profile does not duplicate the review queue or badge',
+      !/NeedsYouView|agentNeeds\.total/.test(readFileSync(join(process.cwd(), 'src/components/agent/profile/AgentProfile.tsx'), 'utf8')));
+    check('guests without an assistant do not get an assistant guide', home.includes('guestWithout') && assistantTabLabel(false, null) === 'Your AI');
     check('company: setup and health are inside Agents and lead the roster for owners',
       agents.includes('{isOwner && <CompanySetupCard') && agents.indexOf('<CompanySetupCard') < agents.indexOf('<AgentOrgChart'));
   }

@@ -31,8 +31,8 @@ Your rules
 
 Asking a person
 - When you are stuck on something only a person can decide (a choice between approaches, missing access, a business call), ask with ask_human: never guess. Put it on the task it is about (task_id), or the project, and offer choices when the answer is one of a few.
-- asked_to defaults to whoever your rules escalate to, else the Owner. Their bell rings, and the task shows as waiting on them.
-- To ask a team rather than one person, send asked_to_group (list_groups has the ids): every member's bell rings and any member may answer. Your rules may escalate to a group too.
+- asked_to defaults to whoever your rules escalate to, else the Owner. People see the question in My Tasks, and the task shows who it waits on.
+- To ask a team rather than one person, send asked_to_group (list_groups has the ids): any member may answer and the answer closes the question for the group. Your rules may escalate to a group too.
 - Then poll get_question, a few minutes apart, until status is answered (answer_choice, answer_text). Work on something else meanwhile; do not repeat the question. If you no longer need it, cancel_question. Expired or cancelled means no answer is coming: decide whether to ask again.
 - Questions asked to you are in list_questions (asked_to me, status open, which takes in questions asked to your groups); answer them with answer_question.
 

@@ -103,8 +103,8 @@ export const LANE_HINT: Record<TaskLane, string> = {
 };
 
 // ---------------------------------------------------------------------------
-// "Needs you now": the single definition shared by the Radar page and the
-// sidebar count, so the badge can never disagree with the list it opens.
+// Candidates for My Tasks. myAttention applies snoozes and splits urgent
+// actions from work ready for review before counting anything.
 // ---------------------------------------------------------------------------
 
 import { parseDateOnly } from '@/lib/date-utils';
@@ -124,6 +124,8 @@ export interface NeedsYouItem {
   questionId?: string;
   /** question only: an open question asked to you, answered in place. */
   openQuestion?: QuestionView;
+  /** A live blocked run or the latest blocking event explicitly names this ask. */
+  blocking?: boolean;
   /** merge only: the independent reviewer's current verdict, if any. */
   reviewerVerdict?: TaskReview | null;
   /** blocked only: the run the agent marked blocked (structured, not read from comments), and its agent. */
@@ -259,6 +261,7 @@ export function computeNeedsYou(input: {
    */
   manageBudgets?: boolean;
   usedUpBudgets?: readonly AiBudgetUsage[];
+  now?: Date;
 }): NeedsYouItem[] {
   const { tasks, suggestions, projects, teamMemberId, includeSuggestions, oversight, agentActivity = [], blockedRuns = [], blockedComments = [], placesLoaded = false } = input;
   const questions = placesLoaded
@@ -274,46 +277,71 @@ export function computeNeedsYou(input: {
     );
 
   const items: NeedsYouItem[] = [];
-  const today = new Date();
+  const now = input.now ?? new Date();
+  const today = new Date(now);
   today.setHours(23, 59, 59, 999);
 
   // The AI server stopped responding: nothing an assistant or agent does
   // works until it is back, so it outranks everything. Not snoozable: it
   // leaves on its own when the server is back.
-  if (input.aiServer?.down_since) items.push({ kind: 'ai_server', since: input.aiServer.down_since });
+  if (teamMemberId && input.aiServer?.down_since) items.push({ kind: 'ai_server', since: input.aiServer.down_since });
 
   // Questions asked to you come first: whoever asked is waiting on the
   // answer, and each is one action (answer it in place). One row per question.
+  const asks = new Map<string, NeedsYouItem>();
+  const openQuestionIds = new Set<string>();
+  const runs = new Map(blockedRuns.map(run => [run.run_id, run]));
+  const blockedTasks = new Set<string>();
+  const runsWithAsks = new Set<string>();
   for (const question of questions) {
+    if (question.status !== 'open' || (question.expires_at && Date.parse(question.expires_at) <= now.getTime())) continue;
+    openQuestionIds.add(question.id);
+    if (question.run_id) runsWithAsks.add(question.run_id);
     // Asked by name, or to a group the person is in (any member answers).
     const askedToYou = question.asked_to === teamMemberId || question.asked_to_you === true;
-    if (!teamMemberId || !askedToYou || question.status !== 'open' || !question.can_answer) continue;
-    items.push({ kind: 'question', openQuestion: question });
+    if (!teamMemberId || !askedToYou || !question.can_answer || asks.has(question.id)) continue;
+    const item: NeedsYouItem = { kind: 'question', openQuestion: question };
+    const run = question.run_id && runs.get(question.run_id);
+    if (run) {
+      item.blocking = true;
+      if (run.task_id) blockedTasks.add(run.task_id);
+    }
+    asks.set(question.id, item);
+    items.push(item);
   }
 
   // Blocked agents come next: a blocker stalls the whole serial pipeline
   // until answered, so nothing on this list outranks it. A block that names
   // a question shows only while that question is open, and not when the
   // question is already on this list (asked to you): one thing, counted once.
-  const openQuestionIds = new Set(questions.filter(q => q.status === 'open').map(q => q.id));
-  const listedQuestionIds = new Set(items.flatMap(item => (item.openQuestion ? [item.openQuestion.id] : [])));
+  const milestones = new Map<string, typeof agentActivity[number]>();
+  for (const event of agentActivity) {
+    if (event.reference_type !== 'task' || !event.reference_id || isOpenEventType(event.activity_type ?? '')) continue;
+    const last = milestones.get(event.reference_id);
+    if (!last || event.created_at > last.created_at) milestones.set(event.reference_id, event);
+  }
   for (const task of tasks) {
-    if (task.status !== 'in_progress') continue;
-    const latest = agentActivity
-      // An open event (note, custom.*) is the agent's own words: its title is
-      // never read as a block, and it never hides one.
-      .filter(a => a.reference_type === 'task' && a.reference_id === task.id && !isOpenEventType(a.activity_type ?? ''))
-      .reduce<(typeof agentActivity)[number] | null>(
-        (best, a) => (!best || a.created_at > best.created_at ? a : best), null);
+    if (!teamMemberId || task.status !== 'in_progress') continue;
+    const latest = milestones.get(task.id);
     if (!latest || !isBlockedSignal(latest)) continue;
-    const questionId = typeof latest.metadata?.question_id === 'string' ? latest.metadata.question_id : undefined;
-    if (questionId && (!openQuestionIds.has(questionId) || listedQuestionIds.has(questionId))) continue;
+    const questionId = latest.metadata?.question_id;
+    if (typeof questionId === 'string' && questionId) {
+      // A historical milestone is not itself a block. Only a live question
+      // supersedes the run or comment, even if snoozed or assigned elsewhere.
+      const ask = asks.get(questionId);
+      if (ask) ask.blocking = true;
+      if (openQuestionIds.has(questionId)) blockedTasks.add(task.id);
+      continue;
+    }
+    // Activity, unlike the blocked run and comment RPCs, is project-wide.
+    if (!oversight && task.created_by !== teamMemberId && !task.assignee_ids.includes(teamMemberId)) continue;
+    if (blockedTasks.has(task.id)) continue;
+    blockedTasks.add(task.id);
     items.push({
       kind: 'blocked',
       task,
       question: blockedReason(latest),
       since: latest.created_at,
-      ...(questionId ? { questionId } : {}),
     });
   }
 
@@ -321,8 +349,9 @@ export function computeNeedsYou(input: {
   // comments), until the run moves. One row per task: a task already listed
   // as blocked is that same block. A run on no task shows under Runs.
   const tasksById = new Map(tasks.map((task) => [task.id, task]));
-  const blockedTasks = new Set(items.flatMap((item) => (item.kind === 'blocked' && item.task ? [item.task.id] : [])));
   for (const run of [...blockedRuns].sort((a, b) => (a.blocked_at < b.blocked_at ? 1 : -1))) {
+    // An open ask on this run belongs to the named person or group.
+    if (runsWithAsks.has(run.run_id)) continue;
     const task = run.task_id ? tasksById.get(run.task_id) : undefined;
     if (!teamMemberId || !task || task.status === 'done' || blockedTasks.has(task.id)) continue;
     blockedTasks.add(task.id);
@@ -346,10 +375,11 @@ export function computeNeedsYou(input: {
   // or the month turns, so they come right after stuck work. Only for people
   // who manage budgets; one row per budget, gone once it is extended.
   if (teamMemberId && input.manageBudgets) {
-    const { start } = aiBudgetMonth();
+    const { start, end } = aiBudgetMonth(now);
     const seen = new Set<string>();
     for (const budget of input.usedUpBudgets ?? []) {
-      if (budget.state !== 'used_up' || seen.has(budget.subject.id) || Date.parse(budget.period_start) < start.getTime()) continue;
+      const period = Date.parse(budget.period_start);
+      if (budget.state !== 'used_up' || seen.has(budget.subject.id) || !(period >= start.getTime() && period < end.getTime())) continue;
       seen.add(budget.subject.id);
       items.push({ kind: 'budget', budget, since: budget.reached_at ?? budget.period_start });
     }
@@ -360,7 +390,7 @@ export function computeNeedsYou(input: {
   // so the row can say whether the reviewer has signed off yet; the item itself
   // always surfaces, because a reviewer outage must never bury a held merge.
   for (const task of tasks) {
-    if (!oversight || task.status !== 'in_review') continue;
+    if (!oversight || !teamMemberId || task.status !== 'in_review') continue;
     const lane = laneOf(task);
     if (lane === 'needs_merge' || lane === 'merge_unknown') {
       const verdict = latestReview(task);
@@ -394,9 +424,9 @@ export function computeNeedsYou(input: {
     }
   }
 
-  const pending = pendingSuggestionsInReach(suggestions, projects).length;
-  if (includeSuggestions && pending > 0) {
-    items.push({ kind: 'suggestions', count: pending });
+  if (includeSuggestions) {
+    const pending = pendingSuggestionsInReach(suggestions, projects).length;
+    if (pending > 0) items.push({ kind: 'suggestions', count: pending });
   }
 
   return items;

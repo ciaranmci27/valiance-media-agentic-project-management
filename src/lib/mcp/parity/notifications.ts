@@ -39,7 +39,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
     name: 'mark_notifications_done',
     lead: 'Mark your notifications done, or not done again.',
     progressLabel: 'Marking notifications done',
-    detail: 'Done takes a notification off your Updates (and marks it read), as in the app. ids with done true (the default) or false; all true for every open Update (receipts for a question or approval waiting on you stay, since Needs you owns those); or group_key for every open Update in one group (Done on a grouped row). Answers { updated }.',
+    detail: 'Done takes a notification off your Updates (and marks it read), as in the app. ids with done true (the default) or false; all true for every open Update (receipts for a question or approval waiting on you stay, since My Tasks shows those directly); or group_key for every open Update in one group (Done on a grouped row). Answers { updated }.',
     input: z.object({
       ids: z.array(id('ids')).min(1).max(200).optional().describe('Your notification ids'),
       all: z.literal(true).optional().describe('Every open Update'),
@@ -91,7 +91,7 @@ export const NOTIFICATIONS_TOOLS: PmTool[] = [
     name: 'snooze_item',
     lead: 'Hide a question, task or notification until a time.',
     progressLabel: 'Snoozing item',
-    detail: `For you only, as Snooze in Needs you and Updates: item_kind question, task, suggestion or notification, item_id, and until (an ISO time with offset, in the future, at most ${SNOOZE_MAX_DAYS} days away). Snoozing it again moves the time. Answers the snooze.`,
+    detail: `For you only, as Snooze in My Tasks and Updates: item_kind question, task, suggestion or notification, item_id, and until (an ISO time with offset, in the future, at most ${SNOOZE_MAX_DAYS} days away). Snoozing it again moves the time. Answers the snooze.`,
     input: z.object({
       item_kind: z.enum(SNOOZE_KINDS),
       item_id: id('item_id'),

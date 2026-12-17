@@ -19,7 +19,7 @@
  * - pm.notification_view_count is the number of Updates the page pages over.
  * - An approval with a long list of details: Approve waits until every row
  *   has been on screen (security review, finding 4).
- * - One Needs you: the AI home reads useAiHub, built on useNeedsYou;
+ * - My Tasks and the sidebar read useNeedsYou;
  *   nothing computes its own. Agent notices (20261204200000): for someone
  *   with the AI Agents home, Notifications and the bell leave out Needs you
  *   and every agent notice (scope team) and the AI home lists those notices
@@ -36,7 +36,7 @@ import { actAs, applyMigrationsFrom, createFullSchemaDatabase, SCHEMA_PATH } fro
 import { startFakePostgrest } from './fake-postgrest';
 import { diffSnapshots, pmSnapshot } from './lib/pm-catalog';
 import { computeNeedsYou, type BlockedCommentSignal } from '../src/lib/autonomy';
-import { aiBadgeLabel, blockedCommentSignals, unreadAgentUpdates, waitedWords } from '../src/lib/ai-home';
+import { blockedCommentSignals, waitedWords } from '../src/lib/ai-home';
 import { approvalDetailRows, approvalReady, APPROVAL_DETAIL_ROWS_MAX } from '../src/lib/questions';
 import {
   AGENT_NOTICE_CATEGORIES, bellCountLabel, groupKeyOf, groupLabel, inNotificationScope, isAgentCategory, NO_UPDATE_FILTERS, noticeHubKey, notificationScopeFrom, notificationsNeedsHref,
@@ -192,22 +192,22 @@ function pureChecks() {
   // Words.
   const now = Date.parse('2026-11-27T12:00:00Z');
   check('wait: "Waiting on you 6 h"', waitedWords('2026-11-27T06:00:00Z', now) === 'Waiting on you 6 h' && waitedWords('2026-11-27T11:59:30Z', now) === 'Waiting on you now', waitedWords('2026-11-27T06:00:00Z', now));
-  check('page: one line, unread Updates only (Needs you is the AI home\'s)', notificationsSummary(2) === '2 unread' && notificationsSummary(0) === 'You are all caught up'
+  check('page: one line, unread Updates only (Needs you belongs to My Tasks)', notificationsSummary(2) === '2 unread' && notificationsSummary(0) === 'You are all caught up'
     && bellCountLabel(0) === 'Nothing new' && bellCountLabel(3) === '3 unread' && notificationsView('done') === 'done' && notificationsView('needs') === 'updates' && notificationsView(null) === 'updates');
 
   // Agent notices live in AI Agents.
   const needsAt = (search: string, access: { entry: boolean; companyAgents: boolean }) => notificationsNeedsHref(new URLSearchParams(search), access);
-  check('needs view: an old ?view=needs link forwards to the AI home\'s Needs you (Company AI for a manager, Your assistant otherwise), the task kept; without AI Agents it stays on Updates',
-    needsAt('view=needs&task=t-1', { entry: true, companyAgents: true }) === '/ai?tab=company&view=needs&task=t-1'
-      && needsAt('view=needs', { entry: true, companyAgents: false }) === '/ai?tab=assistant'
-      && needsAt('view=needs', { entry: false, companyAgents: false }) === null && needsAt('view=updates', { entry: true, companyAgents: true }) === null,
-    [needsAt('view=needs&task=t-1', { entry: true, companyAgents: true }), needsAt('view=needs', { entry: true, companyAgents: false })]);
   check('scope: with the AI Agents home Notifications is team (agent notices left out); without it everything stays (all)',
     notificationsScopeFor(true) === 'team' && notificationsScopeFor(false) === 'all' && notificationScopeFrom('agents') === 'agents' && notificationScopeFrom('x') === 'all');
   check('scope: agent categories are agents\' (offline, back, budget, suggestions, goals, messages, assistant alerts), team work is the team\'s',
     ['agent_offline', 'agent_back', 'agent_budget', 'agent_suggestions', 'agent_goals', 'agent_autonomous', 'agent_message', 'assistant_alert', 'question_expired', 'reply_draft'].every((c) => isAgentCategory(c) && inNotificationScope(c, 'agents') && !inNotificationScope(c, 'team'))
       && ['task_comments', 'task_assignments', 'project_updates', 'general', 'invoice_drafts', 'reminder', 'api_message'].every((c) => !isAgentCategory(c) && inNotificationScope(c, 'team') && !inNotificationScope(c, 'agents'))
       && inNotificationScope('agent_offline', 'all') && inNotificationScope('task_comments', 'all'));
+  check('legacy notification links point to the same My Tasks for everyone with access',
+    needsAt('view=needs&task=t-1', { entry: true, companyAgents: true }) === '/my-tasks?task=t-1'
+      && needsAt('view=needs', { entry: true, companyAgents: false }) === '/my-tasks'
+      && needsAt('view=needs', { entry: false, companyAgents: false }) === null
+      && needsAt('view=updates', { entry: true, companyAgents: true }) === null);
 
   // Snooze choices, in the viewer's own time.
   const wed = new Date(2026, 10, 25, 14, 30);
@@ -218,7 +218,7 @@ function pureChecks() {
       && at(snoozeUntil('next_week', wed)) === '2026-11-30 9:00' && at(snoozeUntil('next_week', mon)) === '2026-12-7 9:00',
     [snoozeUntil('later_today', wed), snoozeUntil('tomorrow', wed), snoozeUntil('next_week', wed), snoozeUntil('next_week', mon)].map(at));
   const nyv = readFileSync(join(SRC, 'components/agent/NeedsYouView.tsx'), 'utf8');
-  check('snooze: every Needs you row but a reply draft has the snooze menu, through the one action layer', nyv.includes('menu={snoozeMenu(row)}')
+  check('snooze: each snoozable task or question has the snooze menu, through the one action layer', nyv.includes('menu={snoozeMenu(row)}')
     && nyv.includes('const menu = snoozeMenu(row);') && nyv.includes('actions.snooze(target.kind, target.id, until)') && nyv.includes("default: return null;"));
 
   // Groups.
@@ -233,12 +233,12 @@ function pureChecks() {
   check('filters: one FilterButton beside the views, never chips or selects of its own; Mentions only once a mention category exists',
     (pageSrc.match(/<FilterButton/g) ?? []).length === 1 && !pageSrc.includes('<Select') && !/Mentions/.test(pageSrc));
 
-  // One Needs you, in the AI home: the bell and the page list Updates alone, in the person's scope.
+  // One Needs you, in My Tasks: the bell and the page list Updates alone, in the person's scope.
   const read = (path: string) => readFileSync(join(SRC, path), 'utf8');
   const page = read('app/(protected)/notifications/page.tsx');
   const bell = read('components/notifications/BellPopover.tsx');
   const sidebar = read('components/layout/Sidebar.tsx');
-  check('one Needs you: the page and the bell show no Needs you (it is the AI home\'s), none computes its own',
+  check('one Needs you: the page and the bell show no Needs you (it lives in My Tasks), none computes its own',
     ![page, bell].some((src) => src.includes('NeedsYouView') || src.includes('useAiHub')) && !/<BellPopover[^>]*hub=/.test(sidebar)
       && ![page, bell, sidebar].some((src) => src.includes('computeNeedsYou(')));
   check('one count: the bell is unread Updates in the person\'s scope, never the AI hub\'s count',
@@ -247,31 +247,20 @@ function pureChecks() {
   const home = read('components/ai/AiHomePage.tsx');
   const mineTab = read('components/ai/YourAssistantTab.tsx');
   const hub = read('lib/use-ai-hub.ts');
-  check('agent updates: one feed in its own tab, for both members and managers',
-    read('components/ai/AgentUpdatesCard.tsx').includes("useUpdates('updates', 'agents')") && home.includes("panel('updates', <AgentUpdatesCard />)")
+  check('Activity holds the one agent update feed for members and managers',
+    read('components/ai/AgentUpdatesCard.tsx').includes("useUpdates('updates', 'agents')") && home.includes("panel('activity'")
       && home.split('<AgentUpdatesCard').length === 2 && !mineTab.includes('AgentUpdatesCard'));
-  check('agent updates: their unread count joins the AI entry\'s badge and the tab that lists them, never the bell',
-    hub.includes("unreadNotificationsRead(isDemoMode, 'agents')") && hub.includes('badge: hubCount(companyItems, mineItems) + unread')
-      && sidebar.includes('count: { value: aiHub.badge, label: aiBadgeLabel(aiHub.count, aiHub.updates)')
-      && home.includes("key === 'updates' ? hub.updates : 0") && !bell.includes("'agents'"));
-  const needsKeys = new Set(['d:draft-1', 's:sug-1', 'q:q-1']);
-  check('one count: a reply draft or suggestion notice whose item waits in Needs you is that item (counted once); other notices, and ones whose item has left, stay unread updates',
+  check('no second badge or eager reads for agent notices, questions or private drafts',
+    !/unreadNotificationsRead|unreadAgentSubjectsRead|myAssistantActivityRead|useNeedsYou/.test(hub)
+      && !/aiHub\.(badge|count|updates)|aiBadgeLabel/.test(sidebar) && !home.includes('badge:') && !bell.includes("'agents'"));
+  check('legacy notice subjects stay compatible with older clients',
     noticeHubKey({ category: 'reply_draft', entity_id: 'draft-1' }) === 'd:draft-1' && noticeHubKey({ category: 'agent_suggestions', entity_id: 'sug-1' }) === 's:sug-1'
       && noticeHubKey({ category: 'agent_offline', entity_id: 'm-1' }) === null && noticeHubKey({ category: 'reply_draft', entity_id: null }) === null
-      && unreadAgentUpdates(4, ['d:draft-1', 's:sug-1'], needsKeys) === 2 && unreadAgentUpdates(3, ['d:draft-2'], needsKeys) === 3
-      && unreadAgentUpdates(1, ['d:draft-1', 'd:draft-1'], needsKeys) === 0 && unreadAgentUpdates(0, [], needsKeys) === 0,
-    [unreadAgentUpdates(4, ['d:draft-1', 's:sug-1'], needsKeys), unreadAgentUpdates(3, ['d:draft-2'], needsKeys)]);
-  check('one count: the AI badge and its unread agent updates leave out notices about a Needs you item, through the one subjects read',
-    hub.includes('unreadAgentSubjectsRead(isDemoMode)') && hub.includes('const unread = homeAccess.entry ? unreadAgentUpdates(updates, subjects, byKey) : 0;')
-      && hub.includes('updates: unread,') && read('lib/reads.ts').includes("'/api/workspace/notifications?subjects=1'")
       && read('app/api/workspace/notifications/route.ts').includes("params.get('subjects') === '1'"));
-  check('agent updates: the badge says both facts in words',
-    aiBadgeLabel(3, 2) === '3 need you, 2 unread agent updates' && aiBadgeLabel(1, 1) === '1 needs you, 1 unread agent update'
-      && aiBadgeLabel(0, 2) === '2 unread agent updates' && aiBadgeLabel(2, 0).startsWith('2 things need you from AI'), [aiBadgeLabel(3, 2), aiBadgeLabel(0, 2)]);
   const qcard = readFileSync(join(SRC, 'components/questions/QuestionCard.tsx'), 'utf8');
   check('wait: "Waiting on you" reads in one plain treatment on every row (no amber on questions, none elsewhere)',
     /<time dateTime=\{question\.created_at\} className="flex-shrink-0 tabular-nums" title=\{formatFull\(question\.created_at\)\}>\{waited\}<\/time>/.test(qcard)
-      && !/text-amber[^"]*"[^>]*>\{waited\}/.test(qcard) && read('components/agent/NeedsYouView.tsx').includes('className="flex-shrink-0 tabular-nums">{waitedWords(row.at)}'));
+      && !/text-amber[^"]*"[^>]*>\{waited\}/.test(qcard) && read('components/agent/NeedsYouView.tsx').includes("row.kind === 'blocked' ? waitedWords(row.at) : timeAgo(row.at)"));
   check('one Needs you: blocked comments come from the database (or the demo\'s mirror) into computeNeedsYou, not a second list',
     read('lib/use-needs-you.ts').includes('blockedComments,') && !read('lib/use-ai-hub.ts').includes('blockedComments('));
   check('MCP: add_task_comment takes blocked, and list_notifications takes before and view unread', (() => {
@@ -481,7 +470,7 @@ async function main() {
         && (await notificationViewCount(service, s.sam, 'updates', 'team')) === 3
         && (await notificationGroupRows(service, s.sam, `member:${s.quill}`, { scope: 'team' })).items.length === 0,
       { teamFeed: teamFeed.map((n) => n.category), agentsFeed: agentsFeed.map((n) => n.category) });
-    // A reply draft's and a suggestion's notice name their Needs you item, so the AI badge counts each once.
+    // A reply draft's and a suggestion's notice name their Needs you item, for API clients that match notices to their source.
     const draftId = randomUUID();
     const suggestionId = randomUUID();
     const subjectRows = await s.q<{ id: string }>(`INSERT INTO pm.team_member_notifications (user_id, title, message, entity_type, entity_id, category, is_read) VALUES
@@ -491,7 +480,7 @@ async function main() {
     const withSubjects = await notificationUnreadCount(service, s.sam, 'agents');
     check('in-app reads: subjects names the Needs you item of each unread reply draft and suggestion notice (read ones and other notices name none)',
       subjects.length === 2 && subjects.includes(`d:${draftId}`) && subjects.includes(`s:${suggestionId}`) && withSubjects === 4
-        && unreadAgentUpdates(withSubjects, subjects, new Set([`d:${draftId}`, `s:${suggestionId}`])) === 2, { subjects, withSubjects });
+        && withSubjects - subjects.length === 2, { subjects, withSubjects });
     await s.q('DELETE FROM pm.team_member_notifications WHERE id = ANY($1::uuid[])', [subjectRows.map((r) => r.id)]);
     const commentsRoute = await import('../src/app/api/v1/tasks/[id]/comments/route');
     const listRoute = await import('../src/app/api/v1/notifications/route');

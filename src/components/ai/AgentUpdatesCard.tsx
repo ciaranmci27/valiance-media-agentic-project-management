@@ -24,8 +24,8 @@ const STEP = 5;
  * messages, an assistant that stopped working, a question that expired, a
  * reply draft). The same Updates as Notifications, in scope agents
  * (isAgentCategory), with the same read and Done actions; Notifications
- * leaves them out, so each notice lives in one place. Their unread count
- * joins the AI entry's badge and this tab's (useAiHub), never the bell's.
+ * leaves them out, so each notice lives in one place. Unread status
+ * stays in the feed.
  */
 export function AgentUpdatesCard() {
   const { team } = useApp();

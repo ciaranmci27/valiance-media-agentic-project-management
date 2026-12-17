@@ -34,12 +34,11 @@ const INDENT = 28;
 type RosterView = 'list' | 'canvas';
 
 /**
- * Company AI's org chart: every company agent, orchestrators first with the
+ * The company org chart: every company agent, orchestrators first with the
  * agents they direct under them (any depth), agents without one at the top.
  * Each row: face with presence, name, what it does in a few words, what it is
  * doing now ("3 working now" when its runs say so), who can use it, and who
- * it directs. Personal assistants are not here (they live in Your assistant
- * and Setup). Rows open the agent's page. Built for a hundred: whole branches
+ * it directs. Personal assistants have their own card above the chart. Rows open the agent's page. Built for a hundred: whole branches
  * page through "Show more", and a search keeps a match with its orchestrators.
  * Suspended agents wait in one collapsed row at the end ("Suspended agents
  * (4)"), unless one still heads an active team; a search still finds them.
@@ -296,7 +295,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
 
   return (
     <Card
-      title="Your agents"
+      title="Company agents"
       icon={<Network />}
       id="company-agents"
       // The agents in the tree; the folded suspended ones count on their own row.

@@ -186,11 +186,12 @@ function pureChecks() {
 
   // One definition: every surface reads useNeedsYou; nothing else computes Needs you.
   const read = (path: string) => readFileSync(join(SRC, path), 'utf8');
-  const computing = ['components/layout/Sidebar.tsx', 'app/(protected)/my-tasks/page.tsx', 'components/agent/NeedsYouView.tsx']
+  const computing = ['components/layout/Sidebar.tsx', 'app/(protected)/my-tasks/page.tsx']
     .filter((file) => read(file).includes('computeNeedsYou(') || !read(file).includes('useNeedsYou'));
-  check('one count: the sidebar, My Tasks and the Agents home read useNeedsYou, none computes its own', computing.length === 0, computing);
+  check('one count: the sidebar and My Tasks read useNeedsYou, none computes its own', computing.length === 0, computing);
   const hook = read('lib/use-needs-you.ts');
-  check('one count: useNeedsYou reads computeNeedsYou, the one definition', hook.includes('computeNeedsYou(') && hook.includes('needsYouWithoutSnoozed'));
+  check('one count: useNeedsYou reads computeNeedsYou, the one definition', hook.includes('computeNeedsYou(') && hook.includes('myAttention(')
+    && read('lib/my-attention.ts').includes('needsYouWithoutSnoozed('));
   const events = ['lib/store.tsx', 'components/layout/Sidebar.tsx', 'app/(protected)/notifications/page.tsx'].filter((file) => read(file).includes('notifications-updated'));
   check('reads: the notifications-updated window event is gone; live sync and the action layer mark the reads stale', events.length === 0, events);
 }

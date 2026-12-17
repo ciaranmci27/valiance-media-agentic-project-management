@@ -669,7 +669,7 @@ export function analyticsRunRows(input: { runsFailed: boolean; serverSummed: boo
  */
 export function runsListHref(range: DateRange, selection: { agentIds: ReadonlySet<string>; projectIds: ReadonlySet<string>; labels: ReadonlySet<string> }): string | null {
   if (selection.agentIds.size > 1 || selection.projectIds.size > 1 || selection.labels.size > 0) return null;
-  const params = new URLSearchParams({ tab: 'company', view: 'runs', from: range.startKey, to: range.endKey });
+  const params = new URLSearchParams({ tab: 'activity', view: 'runs', from: range.startKey, to: range.endKey });
   const [agent] = selection.agentIds;
   const [project] = selection.projectIds;
   if (agent) params.set('agent', agent);

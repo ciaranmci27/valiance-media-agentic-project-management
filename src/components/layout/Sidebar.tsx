@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { ICONS } from '@/lib/icons';
-import { AI_HOME, aiBadgeLabel, aiNavEntry } from '@/lib/ai-home';
+import { AI_HOME, aiNavEntry } from '@/lib/ai-home';
 import { useAiHub } from '@/lib/use-ai-hub';
 import { bellCountLabel } from '@/lib/notifications';
 import { BellPopover, useBell } from '@/components/notifications/BellPopover';
@@ -43,7 +43,6 @@ import { isRunning } from '@/lib/time-entry-utils';
 import { useBrand } from '@/lib/brand/context';
 import { canOpenInbox, hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { financeViews, type FinanceEntryKind } from '@/lib/finance/finance-views';
-import { reminderGroup } from '@/lib/reminders';
 import { placeNavItems } from '@/lib/extensions/registry';
 import { navActive } from '@/lib/nav';
 import { activeHomeNavTab, homeNavTabs, type ProjectView } from '@/lib/project-tabs';
@@ -63,7 +62,7 @@ export function Sidebar() {
   const inSettings = pathname === '/settings' || pathname.startsWith('/settings/');
   const searchParams = useSearchParams();
   // Lists here show what Settings > Workspace > Projects shows (<name> only: the home project).
-  const { visibleProjects: projects, team, loading, timeEntries, reminders, homeOnly, getProject } = useApp();
+  const { visibleProjects: projects, team, loading, timeEntries, homeOnly, getProject } = useApp();
   const { user, teamMemberId, access, signOut } = useAuth();
   const customNavItems = useCustomNavItems();
   const brand = useBrand();
@@ -152,11 +151,6 @@ export function Sidebar() {
   const displayName = currentMember?.name || user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'User';
   const displayRole = access?.role || currentMember?.role || 'member';
 
-  // One AI entry for everything AI (your assistant, Company AI, Setup), its
-  // badge the AI home's Needs you: what agents wait on this person for, each
-  // thing once (useAiHub, the same answer the page lists), plus unread agent
-  // updates (agents' own notices, listed there). The bell never counts either,
-  // so the two numbers never share a fact.
   const aiHub = useAiHub();
   // A guest gets their own assistant only, under its name, and only when they have one (aiNavEntry).
   const aiNav = aiNavEntry(
@@ -164,24 +158,11 @@ export function Sidebar() {
     { hasAssistant: !!aiHub.assistant?.assistant, assistantLabel: aiHub.assistant?.label },
   );
   const aiEntry: NavEntry | null = aiNav
-    ? { href: AI_HOME, icon: ICONS.agent, label: aiNav.label, count: { value: aiHub.badge, label: aiBadgeLabel(aiHub.count, aiHub.updates), tone: 'brand' } }
+    ? { href: AI_HOME, icon: ICONS.agent, label: aiNav.label }
     : null;
-  // Radar's badge answers "does anything need me?" before the click: the
-  // same useNeedsYou My Tasks lists, so they cannot disagree. Suggestions are
-  // excluded on purpose: the AI entry's own badge already counts them, and
-  // one signal per fact is the rule (the bell counts none of it either).
+  // My Tasks owns the one attention count. The bell counts unread updates.
   const needsYou = useNeedsYou();
-  const radarCount = needsYou.count;
-
-  // Your reminders that want you now (overdue or due today): rows in My
-  // Tasks' Needs you now, so they count toward its badge.
-  const remindersDue = reminders.filter(r =>
-    r.owner_id === teamMemberId && ['overdue', 'today'].includes(reminderGroup(r))).length;
-
-  // Each tab's count: the number, what it means, and its tone (CountBadge).
-  // The bell counts unread Updates only: Needs you is the AI entry's badge.
-  // The Inbox takes the tone of its most pressing thread.
-  const myTasksCount = radarCount + remindersDue;
+  const myTasksCount = needsYou.count;
   const bellCount = unreadNotifications;
   const bellRef = useRef<HTMLButtonElement>(null);
   const bell = useBell();
@@ -212,7 +193,7 @@ export function Sidebar() {
   const coreNavItems: NavEntry[] = [
     { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
     { href: '/my-tasks', icon: ListTodo, label: 'My Tasks',
-      count: { value: myTasksCount, label: `${myTasksCount} ${myTasksCount === 1 ? 'thing needs' : 'things need'} you`, tone: 'brand' } },
+      count: needsYou.loading || needsYou.failed ? undefined : { value: myTasksCount, label: `${myTasksCount} ${myTasksCount === 1 ? 'thing needs' : 'things need'} you`, tone: 'brand' } },
     ...(canReadInbox ? [{ href: '/inbox', icon: Inbox, label: 'Inbox', count: inboxCount(inboxAttention) }] : []),
     ...projectsEntries,
     ...(hasPermission(access, 'leads.read') || hasPermission(access, 'leads.read_all') || hasPermission(access, 'leads.manage')
@@ -231,7 +212,6 @@ export function Sidebar() {
     // (a notice announcing a Needs you item is never counted; agents' own
     // notices are the AI home's for someone with it).
     { href: '/notifications', icon: Bell, label: 'Notifications',
-      // The same tone as every other count (My Tasks, AI): one look.
       count: { value: bellCount, label: bellCountLabel(unreadNotifications), tone: 'brand' } },
   ];
   // The install's entries (src/custom), after the core ones or the entry each names.

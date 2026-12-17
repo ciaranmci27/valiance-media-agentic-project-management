@@ -1,3 +1,5 @@
+import { isDraftReceipt, readablePreview, receiptSummary, RECEIPT_EFFECT, reviewText, reviewWrite } from '@/lib/agent-write-preview';
+import { logoKind, reviewRoute } from '@/lib/agent-write-targets';
 import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
@@ -179,21 +181,23 @@ function parseBody(text: string): unknown {
   }
 }
 
-/** A short preview of what the write sends, for the approver: its words where it has them. */
-export function writePreview(body: unknown): string | null {
-  if (body === null || body === undefined) return null;
-  if (typeof body !== 'object') return String(body).slice(0, PREVIEW_MAX);
+/** Keep notifications short. An omitted field must never look like an unchanged one. */
+export function writePreview(body: unknown, sensitive = true): string | null {
+  if (!body || typeof body !== 'object') return null;
   const record = body as Record<string, unknown>;
-  for (const key of ['text', 'message', 'body', 'content', 'subject', 'title', 'name', 'summary', 'description']) {
-    const value = record[key];
-    if (typeof value === 'string' && value.trim()) {
-      const flat = value.replace(/\s+/g, ' ').trim();
-      return flat.length > PREVIEW_MAX ? `${flat.slice(0, PREVIEW_MAX - 1)}…` : flat;
-    }
+  if (!sensitive) {
+    const words = ['text', 'message', 'body', 'content', 'subject', 'title', 'name', 'summary', 'description']
+      .map(key => record[key]).find(value => typeof value === 'string' && value.trim());
+    const text = readablePreview(words);
+    if (text) return text.length > PREVIEW_MAX ? text.slice(0, PREVIEW_MAX - 1) + '…' : text;
   }
-  const json = JSON.stringify(body);
-  if (!json || json === '{}') return null;
-  return json.length > PREVIEW_MAX ? `${json.slice(0, PREVIEW_MAX - 1)}…` : json;
+  const review = reviewWrite(body);
+  const facts = reviewText(review);
+  const omitted = review.hidden.length ? 'Not shown: ' + review.hidden.join(', ') : '';
+  const preview = [omitted, facts].filter(Boolean).join(' · ');
+  if (preview.length <= PREVIEW_MAX) return preview || null;
+  const warning = 'Partial preview. Review all changes in My Tasks. ';
+  return warning + preview.slice(0, PREVIEW_MAX - warning.length - 1) + '…';
 }
 
 const declinedRefusal = (agentName: string, approvalId: string | null) => forbidden(`A person declined this change from ${agentName || 'this agent'}. Do not try it again today; ask them if it still matters.`, {
@@ -354,7 +358,10 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
     if (await refusedAnyway(db, input, body)) return null;
   }
   const risk = needsBody ? riskOf(input.method, input.pathname, body) : route;
-  if (!asksFor(agent.autonomy, risk.class, outside)) return null;
+  const needsApproval = asksFor(agent.autonomy, risk.class, outside);
+  const receipt = isDraftReceipt(input.method, input.pathname);
+  // An older release held even routine receipts. Honour those pending decisions and recent declines.
+  if (!needsApproval && !receipt) return null;
   // A new task under the approval create policy is already a suggestion: never asked twice.
   if (input.method === 'POST' && risk.template === '/api/v1/tasks' && agent.agent_create_policy === 'approval') return null;
   if (text === null) {
@@ -367,25 +374,39 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
       hint: 'Send it in smaller parts, or ask a person to raise how much this agent may do on its own.',
     });
   }
-  const sha = bodySha(body);
+  const review = risk.class >= 4 ? reviewRoute(input.method, input.pathname) : null;
+  // Different logo variants share a path and often an empty body. Preserve
+  // older pending decisions and declines only for the same stored variant.
+  const logo = review?.logo ? logoKind(input.search) : null;
+  if (review?.logo && (!logo || input.search.length > 4000)) {
+    throw new ApiError(400, 'BAD_REQUEST', 'Choose one valid logo kind.', { reason: 'invalid_kind' });
+  }
+  const legacy = bodySha(body);
+  const sha = logo ? bodySha([logo, body]) : legacy;
+  const sameTarget = (row: Row) => !logo || logoKind(row.query) === logo;
 
   // The approved write, run again as the agent: it goes through, once.
   if (input.replay) {
-    const { data, error } = await db.from('agent_pending_writes').select('id, agent_id, method, path, body_sha, status').eq('id', input.replay.pendingWriteId).maybeSingle();
+    const { data, error } = await db.from('agent_pending_writes').select('id, agent_id, method, path, query, body_sha, status').eq('id', input.replay.pendingWriteId).maybeSingle();
     if (error) throw error;
     const row = data as Row | null;
-    if (row && row.status === 'running' && row.agent_id === agent.id && row.method === input.method && row.path === input.pathname && row.body_sha === sha) return null;
+    if (row && row.status === 'running' && row.agent_id === agent.id && row.method === input.method && row.path === input.pathname
+      && sameTarget(row) && (row.body_sha === sha || row.body_sha === legacy)) return null;
   }
 
-  const same = () => db.from('agent_pending_writes').select('id, question_id, status, risk_class, level, decided_at')
-    .eq('agent_id', agent.id).eq('method', input.method).eq('path', input.pathname).eq('body_sha', sha)
-    .in('status', ['pending', 'declined']).order('created_at', { ascending: false }).limit(10);
+  const same = () => {
+    const query = db.from('agent_pending_writes').select('id, question_id, query, status, risk_class, level, decided_at')
+      .eq('agent_id', agent.id).eq('method', input.method).eq('path', input.pathname)
+      .in('status', ['pending', 'declined']).order('created_at', { ascending: false }).limit(10);
+    return logo ? query.in('body_sha', [sha, legacy]) : query.eq('body_sha', sha);
+  };
   const { data: earlier, error: earlierError } = await same();
   if (earlierError) {
     if (missingAutonomy(earlierError)) return null;
     throw earlierError;
   }
   for (const row of (earlier ?? []) as Row[]) {
+    if (!sameTarget(row)) continue;
     if (row.status === 'declined' && row.decided_at && Date.now() - new Date(row.decided_at).getTime() < WRITE_DECLINED_HOURS * 3_600_000) {
       throw declinedRefusal(agent.name, row.question_id ?? null);
     }
@@ -397,6 +418,7 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
     }
   }
 
+  if (!needsApproval) return null;
   const { data: inserted, error: insertError } = await db.from('agent_pending_writes').insert({
     agent_id: agent.id, api_key_id: input.keyId, principal_id: input.principalId, delegation_token_id: input.delegationTokenId ?? null,
     method: input.method, path: input.pathname, query: input.search.slice(0, 4000), body, body_sha: sha,
@@ -407,7 +429,7 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
     // The same write a moment ago (one pending row per write): answer its approval.
     if (insertError.code === '23505') {
       const { data: again } = await same();
-      const row = ((again ?? []) as Row[]).find((r) => r.status === 'pending');
+      const row = ((again ?? []) as Row[]).find((r) => r.status === 'pending' && sameTarget(r));
       const approval = row ? await openApproval(db, row.question_id) : null;
       if (row && approval) return pendingOf(db, agent, row, approval);
       throw new ApiError(409, 'CONFLICT', 'The same change is being asked for right now. Try again in a moment.', { reason: 'approval_in_progress' });
@@ -416,12 +438,17 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
   }
   const write = inserted as Row;
   try {
-    const target = await writeTarget(db, input.pathname);
+    // Preserve the named task deletion summary. For other sensitive writes,
+    // keep the record names in the viewer's review, not the shared question.
+    const deletingTask = input.method === 'DELETE' && /^\/api\/v1\/tasks\/[^/]+\/?$/.test(input.pathname);
+    const action = deletingTask ? undefined : review?.action;
+    const target = action ? null : await writeTarget(db, input.pathname);
     const projectName = target ? (target.type === 'project' ? target.title : target.project) : null;
     // The project is already in the words when the class names it ("change tasks in Acme Site").
     const named = target && risk.does.includes('{project}') ? { ...target, project: null } : target;
-    const does = describeTarget(describeWrite(risk.does, { project: projectName }), named).slice(0, 300);
-    const preview = writePreview(body);
+    const does = receipt ? receiptSummary(body)
+      : action ?? describeTarget(describeWrite(risk.does, { project: projectName }), named).slice(0, 300);
+    const preview = receipt ? RECEIPT_EFFECT : writePreview(body, risk.class >= 4);
     const details = {
       pending_write_id: write.id, agent_id: agent.id, agent_name: agent.name, risk_class: risk.class,
       does, method: input.method, path: input.pathname, permissions: input.permissions, via: input.via,

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
+import { needsWriteReview } from '@/lib/agent-write-preview';
 import { formatEventTitle } from '@/lib/agent-events';
 import {
   APPROVAL_CHOICES, APPROVALS_DECIDE, DECIDED_VIA, approvalDecision as approvalChoiceDecision, effectiveQuestionStatus, textAnswers,
@@ -1080,11 +1081,23 @@ export async function answerQuestion(ctx: QuestionsContext, id: string, input: A
   }
   // An answer that does the thing: whoever answers must be able to do it, before anything is recorded.
   const performs = row.performs && isPerformableType(row.performs.type) && choice === row.performs.on_choice ? row.performs : null;
+  // Previously delivered buttons remain valid for a week. Recheck the stored
+  // action here before claiming a decision, even if the button predates this rule.
+  if (ctx.via === 'chat' && choice === 'approve' && (needsWriteReview(row.action) || needsWriteReview(performs))) {
+    throw forbidden('Open My Tasks to review this change. Nothing was approved.', { reason: 'review_in_app' });
+  }
   if (performs) {
     const verdict = mayPerform(performs, ctx.access, ctx.channel, ctx.scopes);
     if (!verdict.allowed) throw cannotPerform(performs, verdict.reason);
     // An agent's held write counts only from someone who manages the agent.
     await assertMayPerformNow(ctx.db, performs, decider?.by ?? ctx.memberId, ctx.access);
+    if (needsWriteReview(performs)) {
+      const { pendingReviews } = await import('./write-reviews');
+      const review = (await pendingReviews(ctx, [row])).get(id);
+      if (!review || review.blocked || row.action?.details?.pending_write_id !== performs.details.pending_write_id) {
+        throw forbidden('Some changes could not be verified. Review the request in My Tasks.', { reason: 'incomplete_review' });
+      }
+    }
     // Answering for a person in chat: they must have been shown what it does first.
     if (ctx.access.role === 'agent' && ctx.access.principal_id) {
       await assertActionShownInChat(ctx.db, { row: row as unknown as Record<string, unknown>, performs, agentId: ctx.memberId, personId: ctx.access.principal_id });

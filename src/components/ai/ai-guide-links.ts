@@ -5,7 +5,7 @@ import type { AiTab } from '@/lib/ai-home';
 /** The guide each AI tab links in its header, and the link's words. Setup links none. */
 export const AI_TAB_GUIDES: Partial<Record<AiTab, { slug: string; label: string }>> = {
   assistant: { slug: 'your-assistant', label: 'How your assistant works' },
-  company: { slug: 'company-ai', label: 'How company AI works' },
+  agents: { slug: 'company-ai', label: 'How company AI works' },
 };
 
 /**

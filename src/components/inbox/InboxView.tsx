@@ -105,7 +105,7 @@ const isTyping = (target: EventTarget | null) => {
 
 /**
  * The Inbox: threads on the left, the selected thread on the right (one pane
- * at a time on phones). What waits on you comes first ("Needs you"), by the
+ * at a time on phones). What waits on you comes first ("Review first"), by the
  * same rule as the sidebar badge (waitsOnYou), then everything else by date.
  * There is no compose, reply, forward or New Email here, by rule.
  */
@@ -814,7 +814,7 @@ export function InboxView({ projectId, embedded = false, emptyState, searchQuery
                 return (
                   <li key={thread.id} data-thread-id={thread.id}>
                     {showGroups && index === 0 && firstOther !== 0 && (
-                      <GroupLabel as="h3" className="px-3 pb-1 pt-2">Needs you ({waitingCount})</GroupLabel>
+                      <GroupLabel as="h3" className="px-3 pb-1 pt-2">Review first</GroupLabel>
                     )}
                     {showGroups && index === firstOther && firstOther > 0 && (
                       <GroupLabel as="h3" className="mt-2 px-3 pb-1 pt-2">Everything else</GroupLabel>

@@ -127,7 +127,7 @@ export async function undoMeetingDismissal(ctx: InboxContext, threadId: string, 
   const thread = await meetingThread(ctx, threadId);
   const itemIds = [...new Set(undo.skipped)].map((id) => assertId(id, 'item id'));
   const handled = undo.handled.map((m) => {
-    if (!['new', 'needs_human', 'handled'].includes(m.status)) throw new InboxError(422, 'A message can only go back to New, Needs you or Handled');
+    if (!['new', 'needs_human', 'handled'].includes(m.status)) throw new InboxError(422, 'A message can only go back to New, Decision needed or Handled');
     return { ...m, id: assertId(m.id, 'message id') };
   });
   if (itemIds.length) {

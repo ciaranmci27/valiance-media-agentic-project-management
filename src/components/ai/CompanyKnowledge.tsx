@@ -17,7 +17,7 @@ const DESCRIPTION = 'What everyone here, people and agents, should know: who you
  * managers write it; every member but a guest reads it (read only for the
  * rest), as lib/api/context-scopes.ts decides.
  *
- * It lives in AI Agents > Company AI > Knowledge. While the AI agents
+ * It lives in AI Agents > Knowledge. While the AI agents
  * module is off the AI home is hidden, so Settings > Workspace shows it
  * instead (`inSettings`, with the Settings header), because connected AI
  * tools still read it.

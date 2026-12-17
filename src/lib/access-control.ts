@@ -404,7 +404,7 @@ export const PERMISSION_GROUPS: Array<{
       { key: 'api_keys.manage_all', label: 'Manage all API keys', description: 'See, edit and revoke everyone\'s API keys.' },
       { key: 'webhooks.manage', label: 'Manage webhooks', description: 'Add, change and remove webhooks that send events to other systems, and see what was sent.' },
       { key: 'notifications.manage_own', label: 'Manage own notifications', description: 'Let a key read and clear its own person\'s notifications.' },
-      { key: 'notifications.send', label: 'Send notifications', description: "Alerts from an agent's key show under AI Agents > Updates. All others show under Notifications." },
+      { key: 'notifications.send', label: 'Send notifications', description: "Alerts from an agent's key show under AI Agents > Activity > Updates. All others show under Notifications." },
       { key: 'reminders.manage_own', label: 'Manage reminders', description: 'Let a key add, change and tick off reminders its person owns or wrote, and shared ones on projects they can open. An agent may write one for someone else.' },
     ],
   },
