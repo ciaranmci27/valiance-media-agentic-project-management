@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Check, Inbox, MessagesSquare, Send } from 'lucide-react';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { AssistantChatCard } from '@/components/assistant/AssistantChatCard';
@@ -12,18 +12,15 @@ import { Card } from '@/components/ui/Card';
 import { Pill } from '@/components/ui/Pill';
 import { StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
 import { TextInput } from '@/components/ui/inputs/TextInput';
-import { Toggle } from '@/components/ui/inputs/Toggle';
-import { toast } from '@/components/ui/Toast';
+import { AssistantControls } from '@/components/assistant/AssistantControls';
 import { useAuth } from '@/lib/auth-context';
 import { aiHomeHref } from '@/lib/ai-home';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { ICONS } from '@/lib/icons';
-import { ASSISTANT_SWITCHES, SWITCH_WORDS, type AssistantSwitch, type MyAssistantView } from '@/lib/assistant';
+import type { MyAssistantView } from '@/lib/assistant';
 import {
-  ASSISTANT_VS_COMPANY, EMPTY_SETUP, applySetupChange, assistantExamples, type SetupChange, type SetupProgress, type SetupStep,
+  ASSISTANT_VS_COMPANY, SETUP_STEPS, assistantExamples, type SetupChange, type SetupProgress, type SetupStep,
 } from '@/lib/assistant-setup';
-import { InboxSorting } from './InboxSorting';
-import { sortingFor } from './inbox-status';
 import { askWithText } from './assistant-setup-client';
 
 type Assistant = NonNullable<MyAssistantView['assistant']>;
@@ -31,8 +28,8 @@ type Assistant = NonNullable<MyAssistantView['assistant']>;
 /**
  * Setting up your own assistant, one thing per step, in the page body of AI >
  * Your assistant: meet it (its name), your inbox (optional, first so Sort my
- * inbox can be turned on next), what it may do (the five switches), where you
- * talk to it, and three things to try. Each
+ * inbox can be turned on next), what it may do (available switches), where you
+ * talk to it, and things to try. Each
  * step is saved as it is done (assistant_preferences.setup), so it resumes
  * where the person left it, on any device. Switches save at once, as on the
  * settings card.
@@ -48,26 +45,32 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
   const { access, teamMemberId } = useAuth();
   const isOwner = access?.role === 'owner';
   const steps = progress.steps;
-  const [index, setIndex] = useState(() => {
-    // Inbox recovery links open the switches without completing any earlier step.
+  // Keep the same step when another one appears or disappears during setup.
+  const [selected, setSelected] = useState<SetupStep>(() => {
     const hash = typeof window === 'undefined' ? '' : window.location.hash;
-    const initial = hash === '#sort-inbox' || hash === '#draft-replies' ? 'may_do' : progress.next;
-    return Math.max(0, steps.findIndex((step) => step.key === initial));
+    if (hash === '#sort-inbox' || hash === '#draft-replies') return 'may_do';
+    return progress.next ?? 'meet';
   });
-  const [reached, setReached] = useState(index);
+  const current = steps.find(step => step.key === selected) ?? steps.find(step => step.key === progress.next) ?? steps[0];
+  if (current.key !== selected) setSelected(current.key);
+  const index = steps.indexOf(current);
+  const [furthest, setFurthest] = useState(SETUP_STEPS.indexOf(current.key));
+  const reached = Math.max(index, steps.filter(step => SETUP_STEPS.indexOf(step.key) <= furthest).length - 1);
+  const [connecting, setConnecting] = useState(!assistant.has_personal_inbox);
   const [name, setName] = useState(assistant.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const current = steps[Math.min(index, steps.length - 1)];
-  const switches = assistant.preferences.switches;
-  const examples = useMemo(() => assistantExamples({ ...switches, sort_inbox: sortingFor(assistant).ready }), [assistant, switches]);
+  const working = assistant.state === 'working';
+  const examples = working ? assistantExamples(view.capabilities) : [];
   const personal = view.connections.filter((connection) => connection.enabled);
   const AiIcon = ICONS.ai;
 
   const go = (next: number) => {
     const clamped = Math.max(0, Math.min(steps.length - 1, next));
-    setIndex(clamped);
-    setReached((r) => Math.max(r, clamped));
+    const key = steps[clamped].key;
+    setSelected(key);
+    setFurthest((r) => Math.max(r, SETUP_STEPS.indexOf(key)));
+    if (key === 'inbox') setConnecting(!assistant.has_personal_inbox);
     setError(null);
   };
 
@@ -77,28 +80,10 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
     setBusy(true);
     setError(null);
     try {
-      if (!isDemo) {
-        await saveMyAssistant(false, { ...extra, setup: change }, (before) => (before.assistant
-          ? { ...before, assistant: { ...before.assistant, setup: applySetupChange(before.assistant.setup ?? EMPTY_SETUP, change) } }
-          : before));
-      }
+      if (!isDemo) await saveMyAssistant(false, { ...extra, setup: change });
       if (index < steps.length - 1) go(index + 1);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const flip = async (key: AssistantSwitch, value: boolean) => {
-    if (isDemo || busy) return;
-    setBusy(true);
-    try {
-      await saveMyAssistant(false, { switches: { [key]: value } }, (before) => (before.assistant
-        ? { ...before, assistant: { ...before.assistant, preferences: { ...before.assistant.preferences, switches: { ...before.assistant.preferences.switches, [key]: value } } } }
-        : before));
-    } catch (failure) {
-      toast('error', failure instanceof Error ? failure.message : 'Could not save. Try again.');
     } finally {
       setBusy(false);
     }
@@ -115,14 +100,11 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
       afterTitle={<Pill tone="info">Setup {progress.handled} of {progress.total}</Pill>}
     >
       <div className="space-y-6">
-        {current.key !== 'may_do' && (
-          <InboxSorting assistant={assistant} isDemo={isDemo} busy={busy} onSaving={setBusy} className="hidden target:block" />
-        )}
-        <Stepper steps={steps} current={index} reached={reached} onJump={go} label={`Setting up ${assistant.name}`} />
+        <Stepper steps={steps} current={index} reached={reached} onJump={busy ? undefined : go} label={`Setting up ${assistant.name}`} />
 
         {current.key === 'meet' && (
           <StepPanel stepKey="meet" title={`Meet ${assistant.name}`}
-            description={`Your own ${label.toLowerCase()}. It keeps your work moving, reminds you of what matters and answers you in chat. ${ASSISTANT_VS_COMPANY}`}>
+            description={`Your own ${label.toLowerCase()}. You talk to it in chat. ${ASSISTANT_VS_COMPANY}`}>
             <div className="flex items-start gap-4">
               <AgentAvatar id={assistant.id} name={trimmed || assistant.name} src={assistant.avatar_url} tone={assistant.avatar_tone} size="lg" />
               <div className="min-w-0 flex-1 max-w-sm">
@@ -137,38 +119,21 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
 
         {current.key === 'may_do' && (
           <StepPanel stepKey="may_do" title={`What ${assistant.name} may do`}
-            description="Pick what it does for you. Each switch saves at once, and you can change them any time in its settings.">
-            <ul className="max-w-2xl divide-y divide-white/[0.06]">
-              {ASSISTANT_SWITCHES.map((key) => {
-                if (key === 'sort_inbox') return (
-                  <li key={key} className="pb-3">
-                    <InboxSorting assistant={assistant} isDemo={isDemo} busy={busy} onSaving={setBusy} />
-                  </li>
-                );
-                return (
-                  <li key={key} id={key === 'draft_replies' ? 'draft-replies' : undefined} className="scroll-mt-24 py-3 first:pt-0">
-                    <Toggle
-                      checked={switches[key]}
-                      onChange={(value) => void flip(key, value)}
-                      disabled={isDemo || busy}
-                      label={SWITCH_WORDS[key].label}
-                      description={SWITCH_WORDS[key].help}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
+            description={view.capabilities?.configurable.length
+              ? 'Pick what it does for you. Each switch saves at once. You can change it later in Settings.'
+              : 'Review saved access for features you can no longer use.'}>
+            <AssistantControls setup assistant={assistant} capabilities={view.capabilities} isDemo={isDemo} busy={busy} onSaving={setBusy} />
             <StepFooter onBack={back} onNext={() => void finishStep('may_do', 'done')} busy={busy} error={error} />
           </StepPanel>
         )}
 
         {current.key === 'inbox' && (
           <StepPanel stepKey="inbox" title="Connect your inbox" description="Optional. Forward your own email here so it can help with it. You can skip this and do it later in Settings > Email.">
-            {assistant.has_personal_inbox ? (
+            {assistant.has_personal_inbox && !connecting ? (
               <>
                 <p className="flex items-center gap-2 text-sm text-zinc-200">
                   <Inbox size={16} className="text-emerald-400" aria-hidden="true" />
-                  Your inbox is connected. {switches.sort_inbox ? 'Check sorting in the next step.' : 'Sorting is off. You can turn it on in the next step.'}
+                  Your inbox is connected.
                 </p>
                 <StepFooter onBack={back} onNext={() => void finishStep('inbox', 'done')} busy={busy} error={error} />
               </>
@@ -188,7 +153,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
 
         {current.key === 'chat' && (
           <StepPanel stepKey="chat" title={`Where you talk to ${assistant.name}`}
-            description="In the app, always. Link a chat app too and it answers you there.">
+            description="Talk in the app or link a chat account.">
             <div className="max-w-2xl space-y-4">
               <div className="flex items-center gap-3 rounded-lg bg-white/[0.04] px-3 py-3">
                 <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-300" aria-hidden="true">
@@ -196,9 +161,9 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-zinc-100">In the app</p>
-                  <p className="text-xs text-zinc-500">Always on: open it from the robot button, bottom right</p>
+                  <p className="text-xs text-zinc-500">Open it from the robot button, bottom right</p>
                 </div>
-                <Pill tone="good" icon={<Check size={11} aria-hidden="true" />}>On</Pill>
+                {working && <Pill tone="good" icon={<Check size={11} aria-hidden="true" />}>On</Pill>}
               </div>
               {personal.length > 0 ? (
                 <AssistantChatCard setup connections={personal} assistantName={assistant.name} isDemo={isDemo} />
@@ -217,13 +182,13 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
         )}
 
         {current.key === 'try' && (
-          <StepPanel stepKey="try" title="Try it" description="Tap one: the chat opens with it typed in, and you press Send.">
+          <StepPanel stepKey="try" title="Try it" description={examples.length ? 'Choose a request to open it in chat. You can edit it before sending.' : working ? 'Open the chat and say hello.' : 'Finish setup now and try chat when your assistant is ready.'}>
             <ul className="max-w-2xl space-y-2">
               {examples.map((example) => (
                 <li key={example}>
                   <button
                     type="button"
-                    disabled={isDemo}
+                    disabled={isDemo || busy}
                     onClick={() => { askWithText(assistant.id, example, teamMemberId); void finishStep('try', 'done'); }}
                     className="group flex w-full items-center gap-3 rounded-lg bg-white/[0.04] px-3 py-3 text-left text-sm text-zinc-200 transition-colors hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-not-allowed disabled:opacity-60"
                   >
@@ -235,7 +200,7 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
               ))}
             </ul>
             <StepFooter onBack={back} onNext={() => void finishStep('try', 'done')} nextLabel="Finish setup" busy={busy} error={error}
-              extra={isDemo ? undefined : <Button variant="ghost" onClick={() => openAsk({ agentId: assistant.id, context: null })}>Open the chat</Button>} />
+              extra={isDemo || !working ? undefined : <Button variant="ghost" onClick={() => openAsk({ agentId: assistant.id, context: null })}>Open the chat</Button>} />
           </StepPanel>
         )}
       </div>

@@ -67,6 +67,8 @@ import * as agentTemplate from '@/app/api/v1/agents/[id]/template/route';
 import * as agentImport from '@/app/api/v1/agents/import/route';
 import * as agentHire from '@/app/api/v1/agents/hire/route';
 import * as myContext from '@/app/api/v1/agents/me/context/route';
+import * as assistantSupport from '@/app/api/v1/agents/me/assistant-support/route';
+import * as assistantInvoiceDraft from '@/app/api/v1/projects/[id]/invoice-drafts/route';
 import * as myStatus from '@/app/api/v1/agents/me/status/route';
 import * as agentTemplates from '@/app/api/v1/agent-templates/route';
 import * as agentOne from '@/app/api/v1/agents/[id]/route';
@@ -245,6 +247,8 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/agents/import': agentImport,
   '/api/v1/agents/hire': agentHire,
   '/api/v1/agents/me/context': myContext,
+  '/api/v1/agents/me/assistant-support': assistantSupport,
+  '/api/v1/projects/{id}/invoice-drafts': assistantInvoiceDraft,
   '/api/v1/agents/me/status': myStatus,
   '/api/v1/agents/me/projects': myProjects,
   '/api/v1/agents/{id}': agentOne,

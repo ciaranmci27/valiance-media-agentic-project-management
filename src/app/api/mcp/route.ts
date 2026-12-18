@@ -9,6 +9,7 @@ import { resolveAgentProfile } from '@/lib/api/agent-registries';
 import { bearerChallenge } from '@/lib/api/connect-ai';
 import { isConnectAccessToken } from '@/lib/connect-ai';
 import { ACT_FOR_HEADER } from '@/lib/delegation';
+import { keyAssistantPolicy } from '@/lib/api/assistant-access';
 import { createPmServer, type McpCaller } from '@/lib/mcp/server';
 import { trustedClientIp } from '@/lib/api/bad-key-limit';
 
@@ -116,7 +117,11 @@ export async function POST(request: NextRequest) {
       .eq('id', keyRow.team_member_id)
       .maybeSingle();
     const profile = access.role === 'agent' && typeof member?.agent_profile === 'string' ? member.agent_profile : 'generic';
+    const personal = principal?.personal ? await keyAssistantPolicy(supabase, access, {
+      id: keyRow.id, scopes: keyRow.scopes ?? [], readOnly: keyRow.permissions === 'read_only',
+    }) : null;
     caller = {
+      assistantActions: personal?.capabilities.actions,
       key: key as string,
       origin: request.nextUrl.origin,
       signal: request.signal,

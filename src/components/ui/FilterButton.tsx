@@ -16,7 +16,7 @@ import { Popover } from '@/components/ui/Popover';
  *     </FilterSection>
  *   </FilterButton>
  */
-export function FilterButton({ activeCount, onClear, label = 'Filter', title = 'Filters', width = 320, align = 'end', iconOnly = false, focusPanel = false, children }: {
+export function FilterButton({ activeCount, onClear, label = 'Filter', title = 'Filters', width = 320, align = 'end', size = 'md', iconOnly = false, focusPanel = false, children }: {
   /** How many filters are on; shown on the button. */
   activeCount: number;
   /** Turns every filter off; shown in the panel while any is on. */
@@ -27,6 +27,8 @@ export function FilterButton({ activeCount, onClear, label = 'Filter', title = '
   title?: string;
   width?: number;
   align?: 'start' | 'end';
+  /** Match the buttons and search field in a compact card header. */
+  size?: 'sm' | 'md';
   /** The icon alone at every width, for a narrow column's toolbar (the word stays its accessible name). */
   iconOnly?: boolean;
   /** Move keyboard focus to the portalled options and return it on dismissal. */
@@ -36,6 +38,7 @@ export function FilterButton({ activeCount, onClear, label = 'Filter', title = '
   const anchorRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const active = activeCount > 0;
+  const compact = size === 'sm';
   const trigger = useRef<HTMLButtonElement>(null);
   const enter = useCallback((panel: HTMLDivElement | null) => {
     panel?.querySelector<HTMLButtonElement>('button[aria-pressed]')?.focus({ preventScroll: true });
@@ -54,11 +57,13 @@ export function FilterButton({ activeCount, onClear, label = 'Filter', title = '
         aria-label={active ? `${label}, ${activeCount} active` : label}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className={`h-9 flex items-center gap-2 px-3 text-sm rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+        className={`flex items-center rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+          compact ? 'h-7 gap-1.5 px-2.5 text-xs font-medium' : 'h-9 gap-2 px-3 text-sm'
+        } ${
           active ? 'bg-brand-500/15 border border-brand-500/30 text-brand-300' : 'liquid-glass text-zinc-300'
         }`}
       >
-        <Filter size={16} aria-hidden="true" />
+        <Filter size={compact ? 15 : 16} aria-hidden="true" />
         {!iconOnly && <span className="hidden sm:inline">{label}</span>}
         {active && <span className="rounded-full bg-brand-600 px-1.5 py-0.5 text-xs tabular-nums text-white">{activeCount}</span>}
       </button>

@@ -1087,6 +1087,9 @@ export async function answerQuestion(ctx: QuestionsContext, id: string, input: A
     throw forbidden('Open My Tasks to review this change. Nothing was approved.', { reason: 'review_in_app' });
   }
   if (performs) {
+    if (performs.type === 'agent.write' && (performs.details.personal_delivery || String(performs.details.path).replace(/\/$/, '').endsWith('/invoice-drafts')) && decider?.via !== 'app') {
+      throw cannotPerform(performs, 'review this action in My Tasks');
+    }
     const verdict = mayPerform(performs, ctx.access, ctx.channel, ctx.scopes);
     if (!verdict.allowed) throw cannotPerform(performs, verdict.reason);
     // An agent's held write counts only from someone who manages the agent.

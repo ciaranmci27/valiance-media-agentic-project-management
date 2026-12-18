@@ -63,6 +63,7 @@ export const PERMISSIONS = [
   'credentials.reveal_shared',
   'credentials.manage',
   'invoices.read',
+  'invoices.draft',
   'invoices.manage',
   'invoices.record_payments',
   'billing.manage',
@@ -127,7 +128,7 @@ export const API_ENDPOINT_PERMISSIONS = [
   // Owners by role; no role holds it by default (20261205200000_email_groups.sql).
   'inbound_email.setup',
   'credentials.reveal_shared', 'credentials.manage',
-  'invoices.read', 'invoices.manage', 'invoices.record_payments', 'billing.manage', 'agents.manage',
+  'invoices.read', 'invoices.draft', 'invoices.manage', 'invoices.record_payments', 'billing.manage', 'agents.manage',
   // Hiring an agent (POST /api/v1/agents/hire, with team.manage): Owners by role, grantable.
   // Keys of Owners that could hire (team.manage) gained it in 20261205200000_email_groups.sql.
   'agents.hire',
@@ -464,6 +465,7 @@ export const PERMISSION_GROUPS: Array<{
       { key: 'credentials.reveal_shared', label: 'Reveal shared credentials', description: 'Reveal the passwords and logins shared with them.' },
       { key: 'credentials.manage', label: 'Manage credentials', description: 'Add, reveal, share and delete project passwords and logins.' },
       { key: 'invoices.read', label: 'View invoices', description: 'See invoices and what clients are billed.' },
+      { key: 'invoices.draft', label: 'Prepare invoice drafts', description: 'A personal assistant can request an unsent draft for its person to approve. Requires invoice read access. Never sends invoices or records payments.' },
       { key: 'invoices.manage', label: 'Manage invoices', description: 'Create and edit invoices and set their status.' },
       { key: 'invoices.record_payments', label: 'Record invoice payments', description: 'Record and remove payments on sent invoices. For an accounting tool\'s key.' },
       { key: 'billing.manage', label: 'Manage billing rates', description: 'See and schedule client billing rates.' },
@@ -521,7 +523,7 @@ export const KEY_ONLY_PERMISSIONS: ReadonlySet<PermissionKey> = new Set<Permissi
   'notifications.manage_own', 'reminders.manage_own', 'suggestions.create', 'agent_activity.write', 'fleet_alerts.write',
   'meetings.write', 'agent_events.export', 'audit.export', 'approvals.decide', 'questions.ask', 'chat.notify',
   'context.memory', 'agents.act_for', 'assistants.provision', 'agents.host', 'identities.link', 'identities.read', 'inbound_email.signal',
-  'notifications.send',
+  'notifications.send', 'invoices.draft',
 ]);
 
 /**

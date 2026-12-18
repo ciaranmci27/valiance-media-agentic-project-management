@@ -15,7 +15,7 @@ import { accessAllowsProject, resolveMemberAccess } from './access';
 import { callerChannel, callerHolds, type AgentCaller } from './agent-owners';
 import { loadMemberRules } from './agent-rules';
 import { agentIdsAmong, mayGiveAgentWork, notifyAgentManagers, workGiverOf } from './agent-access';
-import { requireAssistantSwitch } from './assistant';
+import { assistantJobOrigin, checkAssistantJob } from './assistant-jobs';
 import { ApiError, badRequest, forbidden, notFound } from './errors';
 import { subtaskRuleError } from './subtasks';
 import { readPage } from './pagination';
@@ -58,7 +58,7 @@ import { taskPath } from '@/lib/task-path';
 type Row = Record<string, any>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const COLUMNS = 'id, kind, template_id, task_id, project_id, recurrence, timezone, start_date, end_date, mode, role_members, field_values, key_date_offsets, create_initiative, skip_if_open, status, paused_reason, next_on, next_run_at, done_on, last_run_at, last_outcome, last_reason, run_as, created_by, updated_by, created_at, updated_at';
+const COLUMNS = 'id, kind, template_id, task_id, project_id, recurrence, timezone, start_date, end_date, mode, role_members, field_values, key_date_offsets, create_initiative, skip_if_open, status, paused_reason, next_on, next_run_at, done_on, last_run_at, last_outcome, last_reason, run_as, assistant_person_id, assistant_key_id, created_by, updated_by, created_at, updated_at';
 const OCCURRENCE_COLUMNS = 'id, schedule_id, scheduled_for, status, reason, error, attempts, run_id, task_id, source_task_id, started_at, finished_at';
 /** A running occurrence older than this stopped before it finished. */
 const STALE_MS = 15 * 60_000;
@@ -447,7 +447,7 @@ export async function createTemplateSchedule(service: SupabaseClient, caller: Ag
     kind: 'template', template_id: templateId, project_id: projectId, recurrence: rule, timezone: zone, start_date: start, end_date: input.end_date ?? null,
     mode: 'schedule', role_members: input.roles ?? {}, field_values: input.values ?? {}, key_date_offsets: input.key_date_offsets ?? {},
     create_initiative: input.create_initiative ?? false, skip_if_open: input.skip_if_open ?? true,
-    ...state, run_as: caller.memberId, created_by: caller.memberId, updated_by: caller.memberId,
+    ...state, ...await assistantJobOrigin(service, caller.access), run_as: caller.memberId, created_by: caller.memberId, updated_by: caller.memberId,
   };
   await checkTemplateSchedule(service, caller, template, row, state.next_on ?? start);
   const { data, error } = await service.from('schedules').insert(row).select(COLUMNS).single();
@@ -541,7 +541,7 @@ export async function setTaskRepeat(service: SupabaseClient, caller: AgentCaller
   const state = initialState({ kind: 'task', mode, rule, start: due, end: input.end_date ?? null, zone, sourceDue: due, sourceDone: task.status === 'done' }, now);
   const fields: Row = {
     recurrence: rule, timezone: zone, start_date: due, end_date: input.end_date ?? null, mode, project_id: task.project_id,
-    ...state, paused_reason: null, run_as: caller.memberId, updated_by: caller.memberId, updated_at: new Date().toISOString(),
+    ...state, paused_reason: null, ...await assistantJobOrigin(service, caller.access), run_as: caller.memberId, updated_by: caller.memberId, updated_at: new Date().toISOString(),
   };
   let saved: Row;
   if (existing) {
@@ -658,12 +658,16 @@ export async function updateSchedule(service: SupabaseClient, caller: AgentCalle
     }
     await checkTemplateSchedule(service, caller, template, next, next.next_on ?? todayIn(next.timezone, now));
   }
+  // A personal assistant resuming or changing the timing of another
+  // runner's schedule must never borrow that runner's authority.
+  const origin = await assistantJobOrigin(service, caller.access);
+  const changeRunner = content || (origin.assistant_person_id && (timing || input.skip_if_open !== undefined));
   const changes: Row = {
     project_id: next.project_id, recurrence: next.recurrence, timezone: next.timezone, start_date: next.start_date, end_date: next.end_date ?? null,
     role_members: next.role_members, field_values: next.field_values, key_date_offsets: next.key_date_offsets, create_initiative: next.create_initiative,
     skip_if_open: next.skip_if_open, mode: next.mode, status: next.status, paused_reason: next.paused_reason ?? null, next_on: next.next_on ?? null,
     next_run_at: next.next_run_at ?? null, done_on: next.done_on ?? null, updated_by: caller.memberId, updated_at: new Date().toISOString(),
-    ...(content ? { run_as: caller.memberId } : {}),
+    ...(changeRunner ? { ...origin, run_as: caller.memberId } : {}),
   };
   const { data, error } = await service.from('schedules').update(changes).eq('id', id).is('deleted_at', null).select(COLUMNS).single();
   if (error) fail(error);
@@ -712,20 +716,6 @@ async function agentPaused(service: SupabaseClient, memberId: string, projectId:
   ]);
   if (meError) throw meError;
   return !!(me as Row | null)?.agent_paused_at || !!(settings as Row | null)?.agents_paused_at || (onProject as Row | null)?.status === 'paused';
-}
-
-/** A personal agent creates tasks only while its person leaves "create tasks" on (requireAssistantSwitch, as for its own requests). */
-async function assistantMayCreate(service: SupabaseClient, caller: AgentCaller): Promise<boolean> {
-  const { data } = await service.from('team_members').select('delegate_of').eq('id', caller.memberId).maybeSingle();
-  const person = (data as Row | null)?.delegate_of as string | null | undefined;
-  if (!person) return true;
-  try {
-    await requireAssistantSwitch(service, caller.memberId, { ...caller.access, principal_id: person }, 'create_tasks');
-    return true;
-  } catch (error) {
-    if (error instanceof ApiError && (error.details as Row | undefined)?.reason === 'assistant_switch_off') return false;
-    throw error;
-  }
 }
 
 const errorText = (error: unknown) => {
@@ -814,6 +804,9 @@ async function copyTask(service: SupabaseClient, caller: AgentCaller, source: Ro
   if (subPeopleError) throw subPeopleError;
   const assignments = [...((people ?? []) as Row[]), ...((subPeople ?? []) as Row[])];
   const ids = [...new Set(assignments.map((a) => a.member_id as string))];
+  if (caller.access.principal_id && ids.some(id => id !== caller.memberId) && !callerHolds(caller, 'tasks.manage_all')) {
+    throw forbidden('Assigning a repeat to others needs tasks.manage_all.', { reason: 'cannot_assign_others' });
+  }
   const reach = await Promise.all(ids.map(async (memberId) => {
     const access = await resolveMemberAccess(service, memberId);
     return !!access && access.status === 'active' && (accessAllowsProject(access, source.project_id, 'app') || accessAllowsProject(access, source.project_id, 'api'));
@@ -873,8 +866,9 @@ async function copyTask(service: SupabaseClient, caller: AgentCaller, source: Ro
 
 /** Works one claimed occurrence: checks, then runs the template or copies the task. */
 async function attempt(service: SupabaseClient, row: Row, scheduledFor: string, sourceTaskId: string | null): Promise<Outcome> {
-  const caller = await runnerCaller(service, row.run_as ?? row.created_by);
-  if (!caller) return { status: 'skipped', reason: 'lost_access', pause: true };
+  const runner = await runnerCaller(service, row.run_as ?? row.created_by);
+  if (!runner) return { status: 'skipped', reason: 'lost_access', pause: true };
+  let caller = runner;
   const { data: project } = await service.from('projects').select('id').eq('id', row.project_id).is('deleted_at', null).maybeSingle();
   if (!project) return { status: 'skipped', reason: 'project_gone', pause: true };
   if (!reaches(caller, row.project_id) || !canRunTemplates(caller)) return { status: 'skipped', reason: 'lost_access', pause: true };
@@ -883,8 +877,16 @@ async function attempt(service: SupabaseClient, row: Row, scheduledFor: string, 
   if (caller.access.role === 'agent') {
     // What the API's request gate refuses an agent: the workspace switch, its own pause, a pause on this project.
     if (await agentPaused(service, caller.memberId, row.project_id)) return { status: 'skipped', reason: 'runner_paused', pause: true };
-    // A personal agent's person may have turned off "create tasks" for it.
-    if (!(await assistantMayCreate(service, caller))) return { status: 'skipped', reason: 'assistant_switch_off', pause: true };
+  }
+  if (runner.access.role === 'agent' || row.assistant_person_id || row.assistant_key_id) {
+    try {
+      const template = row.kind === 'template';
+      caller = await checkAssistantJob(service, runner.memberId, row, template ? 'POST' : 'PUT',
+        template ? '/api/v1/task-templates/{id}/schedules' : '/api/v1/tasks/{id}/repeat', row, row.project_id) ?? runner;
+    } catch (error) {
+      if (error instanceof ApiError && error.statusCode === 403) return { status: 'skipped', reason: 'assistant_switch_off', pause: true };
+      throw error;
+    }
   }
 
   if (row.kind === 'template') {
@@ -912,6 +914,9 @@ async function attempt(service: SupabaseClient, row: Row, scheduledFor: string, 
 
   const source = sourceTaskId ? await loadTask(service, sourceTaskId) : null;
   if (!source) return { status: 'skipped', reason: 'task_gone', pause: true };
+  if (row.assistant_person_id && (source.project_id !== row.project_id || !await mayEditTask(service, caller, source))) {
+    return { status: 'skipped', reason: 'lost_access', pause: true };
+  }
   const taskId = await copyTask(service, caller, source, scheduledFor);
   // The series follows its newest copy; a copy made while someone changed the repeat still counts.
   const { error } = await service.from('schedules').update({ task_id: taskId, updated_at: new Date().toISOString() }).eq('id', row.id).eq('task_id', source.id);
@@ -927,8 +932,12 @@ async function execute(service: SupabaseClient, row: Row, occurrenceId: string, 
   try {
     outcome = await attempt(service, row, scheduledFor, sourceTaskId);
   } catch (error) {
-    failure = errorText(error).slice(0, 2000);
-    console.error('[schedules] an occurrence failed', row.id, scheduledFor, error);
+    if (row.assistant_person_id && error instanceof ApiError && error.statusCode === 403) {
+      outcome = { status: 'skipped', reason: 'lost_access', pause: true };
+    } else {
+      failure = errorText(error).slice(0, 2000);
+      console.error('[schedules] an occurrence failed', row.id, scheduledFor, error);
+    }
   }
   const status: OccurrenceStatus = outcome ? outcome.status : 'failed';
   const reason = outcome?.status === 'skipped' ? outcome.reason : null;

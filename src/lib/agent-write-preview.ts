@@ -1,4 +1,5 @@
 import { isProjectViewWrite, logoTarget, reviewRoute, targetLabels, type ReviewReference } from './agent-write-targets';
+import { ASSISTANT_UPDATE_SUBJECT, assistantClientUpdate, assistantPortalUpdate } from './schemas/assistant-delivery';
 import { experienceWriteSchema, type ViewSettings } from './project-experience';
 
 /** Shared words for the gate, held approvals from older releases and the app's decision sentence. */
@@ -10,6 +11,7 @@ export function isDraftReceipt(method: unknown, path: unknown): boolean {
 export function needsWriteReview(action?: { type: string; details?: Record<string, unknown> | null } | null): boolean {
   if (action?.type !== 'agent.write') return false;
   const details = action.details;
+  if (details?.personal_delivery === true) return true;
   return !isDraftReceipt(details?.method, details?.path) && ![1, 2, 3].includes(Number(details?.risk_class));
 }
 
@@ -313,7 +315,25 @@ export function reviewWrite(body: unknown, reviewer?: Reviewer): WriteReview {
     }
   }
   if (reviewer && isProjectViewWrite(reviewer.method, reviewer.path)) projectViewRows(body, add, resolve);
-  else if (body !== null && body !== undefined) visit(body, '', 0);
+  else if (reviewer && /\/client-notifications\/?$/.test(reviewer.path)) {
+    const email = assistantClientUpdate.safeParse(body);
+    if (!email.success) withhold('Client update');
+    else {
+      add('To', email.data.recipient);
+      add('Subject', ASSISTANT_UPDATE_SUBJECT);
+      add('Message', email.data.summary);
+      add('Delivery', 'Email only. No attachments, portal link or automatic billing details.');
+    }
+  } else if (reviewer && /\/portal\/updates\/?$/.test(reviewer.path)) {
+    const post = assistantPortalUpdate.safeParse(body);
+    if (!post.success) withhold('Portal update');
+    else {
+      add('Audience', 'Everyone with access to this project’s client portal');
+      add('Type', post.data.update_type);
+      add('Title', post.data.title);
+      if (post.data.content) add('Message', post.data.content);
+    }
+  } else if (body !== null && body !== undefined) visit(body, '', 0);
   const names = [...hidden];
   if (rows.length === targetCount && names.length > 0) blocked = true;
   return { ...(route && { action: route.action }), rows, hidden: names.length > 12 ? [...names.slice(0, 12), `${names.length - 12} more fields`] : names,

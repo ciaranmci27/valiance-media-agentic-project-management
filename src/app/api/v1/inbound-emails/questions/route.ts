@@ -15,5 +15,5 @@ export const dynamic = 'force-dynamic';
  */
 export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access }) => {
   const inboxIds = await narrowToHandled(supabase, teamMemberId, await inboxScope(supabase, teamMemberId, access, searchParams.get('inbox_id')), handledParam(searchParams));
-  return success(await waitingQuestions(supabase, inboxIds));
+  return success(await waitingQuestions(supabase, inboxIds, 50, access));
 }, { permission: 'inbound_email.read' });

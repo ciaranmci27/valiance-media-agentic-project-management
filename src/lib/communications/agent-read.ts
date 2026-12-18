@@ -1,3 +1,4 @@
+import { filterAssistantMail, isVerificationMail } from '@/lib/communications/assistant-mail';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { linkMaker } from './link-maker';
 import { badRequest, notFound } from '@/lib/api/errors';
@@ -51,7 +52,7 @@ export function readBudget(raw: string | null | undefined): number {
 const jsonSize = (value: unknown) => JSON.stringify(value)?.length ?? 0;
 
 /** The longest start of text whose JSON form fits in room characters. */
-function cutToFit(text: string, room: number): { value: string; truncated: boolean } {
+export function cutToFit(text: string, room: number): { value: string; truncated: boolean } {
   if (jsonSize(text) <= room) return { value: text, truncated: false };
   let value = text.slice(0, Math.max(0, room - 2));
   while (value.length > 0 && jsonSize(value) > room) value = value.slice(0, value.length - Math.max(1, jsonSize(value) - room));
@@ -246,6 +247,7 @@ export async function listMessages(
   inboxIds: string[],
   filters: { status: string | null; projectId: string | null },
   page: { offset: number; limit: number },
+  access?: AccessContext,
 ): Promise<{ data: Row[]; total: number }> {
   if (inboxIds.length === 0) return { data: [], total: 0 };
   let query = comms(supabase).from('messages').select(LIST_COLUMNS, { count: 'exact' })
@@ -263,7 +265,7 @@ export async function listMessages(
     .order('received_at', { ascending: false })
     .order('id', { ascending: false }), page);
   if (error) throw error;
-  const messages = (data ?? []) as Row[];
+  const messages = await filterAssistantMail(supabase, access, (data ?? []) as Row[], m => m.thread_id);
   const ids = messages.map((message) => message.id as string);
   const threadIds = [...new Set(messages.map((message) => message.thread_id as string))];
   const [senders, threads, attachments, candidates, triage] = await Promise.all([
@@ -329,7 +331,7 @@ function sortingOf(row: Row) {
  * only: each with its sender, subject and how it is linked. link_count
  * covers every link, readable or not, so a caller can say some are hidden.
  */
-export async function taskEmails(supabase: SupabaseClient, inboxIds: string[], taskId: string): Promise<{ link_count: number; emails: Row[] }> {
+export async function taskEmails(supabase: SupabaseClient, inboxIds: string[], taskId: string, access?: AccessContext): Promise<{ link_count: number; emails: Row[] }> {
   const links = await rows<Row>(comms(supabase).from('task_links')
     .select('message_id, relation, triage_id, linked_by, created_at').eq('task_id', taskId).order('created_at'));
   if (links.length === 0 || inboxIds.length === 0) return { link_count: links.length, emails: [] };
@@ -337,8 +339,8 @@ export async function taskEmails(supabase: SupabaseClient, inboxIds: string[], t
   const task = (await rows<{ created_by: string | null }>(supabase.from('tasks').select('created_by').eq('id', taskId).is('deleted_at', null)))[0];
   const linkedBy = await linkMaker(supabase, links.map((link) => ({ ...link, task_id: taskId })), new Map([[taskId, task?.created_by ?? null]]));
   const messageIds = [...new Set(links.map((link) => link.message_id as string))];
-  const messages = await rows<Row>(comms(supabase).from('messages')
-    .select('id, thread_id, subject, received_at').in('id', messageIds).in('inbox_id', inboxIds).neq('status', 'receiving'));
+  const messages = await filterAssistantMail(supabase, access, await rows<Row>(comms(supabase).from('messages')
+    .select('id, thread_id, subject, received_at').in('id', messageIds).in('inbox_id', inboxIds).neq('status', 'receiving')), m => m.thread_id);
   const senders = messages.length
     ? await rows<Row>(comms(supabase).from('participants').select('message_id, address, name')
         .in('message_id', messages.map((message) => message.id as string)).eq('kind', 'from'))
@@ -368,10 +370,10 @@ export async function taskEmails(supabase: SupabaseClient, inboxIds: string[], t
  * add"), oldest first. An answered question sends its email back to New, so
  * it leaves this list; so does marking the thread handled.
  */
-export async function waitingQuestions(supabase: SupabaseClient, inboxIds: string[], limit = 50): Promise<Row[]> {
+export async function waitingQuestions(supabase: SupabaseClient, inboxIds: string[], limit = 50, access?: AccessContext): Promise<Row[]> {
   if (inboxIds.length === 0) return [];
-  const messages = await rows<Row>(comms(supabase).from('messages').select('id, thread_id, subject, received_at')
-    .in('inbox_id', inboxIds).eq('status', 'needs_human').order('received_at').limit(500));
+  const messages = await filterAssistantMail(supabase, access, await rows<Row>(comms(supabase).from('messages').select('id, thread_id, subject, received_at')
+    .in('inbox_id', inboxIds).eq('status', 'needs_human').order('received_at').limit(500)), m => m.thread_id);
   if (messages.length === 0) return [];
   const ids = messages.map((message) => message.id as string);
   const conversationIds = [...new Set(messages.map((message) => message.thread_id as string))];
@@ -521,10 +523,10 @@ export async function messageDetail(supabase: SupabaseClient, message: Accessibl
   // An agent read an email body: outside content. For 60 minutes a fully
   // autonomous agent asks before outward changes (lib/api/autonomy.ts).
   if (access?.role === 'agent' && memberId) afterResponse('outside content mark', () => markOutsideContent(supabase, memberId));
-  return narrowDetailToReach(await fullMessageDetail(supabase, message, memberId ?? null, options.maxChars ?? READ_BUDGET.default), access);
+  return narrowDetailToReach(await fullMessageDetail(supabase, message, memberId ?? null, options.maxChars ?? READ_BUDGET.default, access), access);
 }
 
-async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMessage, memberId: string | null, maxChars: number): Promise<Row> {
+async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMessage, memberId: string | null, maxChars: number, access?: AccessContext | null): Promise<Row> {
   const [inbox, thread, threadMessages, meeting, handling] = await Promise.all([
     comms(supabase).from('inboxes').select('id, name, address, agent_readable_types').eq('id', message.inbox_id).single(),
     comms(supabase).from('conversations').select('id, subject_normalized, project_id, project_source, project_address_id, summary, last_message_at').eq('id', message.thread_id).single(),
@@ -544,6 +546,7 @@ async function fullMessageDetail(supabase: SupabaseClient, message: AccessibleMe
   if (inbox.error) throw isGoneError(inbox.error) ? notFound('Email') : inbox.error;
   if (thread.error) throw isGoneError(thread.error) ? notFound('Email') : thread.error;
   const readable = new Set((inbox.data.agent_readable_types ?? []) as string[]);
+  if (access && actingForOf(access) && threadMessages.some(isVerificationMail)) throw notFound('Email');
   const ids = threadMessages.map((row) => row.id as string);
 
   const [recipients, triage, links, attachments, candidates, answers] = await Promise.all([

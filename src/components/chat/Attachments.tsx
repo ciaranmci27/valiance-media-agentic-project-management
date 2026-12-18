@@ -125,21 +125,21 @@ function MiddleName({ name, className }: { name: string; className: string }) {
 // ── The tray ─────────────────────────────────────────────────────────────
 
 /** The files waiting to go with the next message, above the message box; nothing when there are none. */
-export function AttachTray({ agentId }: { agentId: string | null }) {
+export function AttachTray({ agentId, canRetry = true }: { agentId: string | null; canRetry?: boolean }) {
   const items = useChatTray(agentId);
   if (items.length === 0) return null;
   const uploading = items.filter((item) => item.state === 'uploading').length;
   return (
     <div className="mb-2">
       <ul className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 pt-0.5" aria-label="Files to send">
-        {items.map((item) => <TrayTile key={item.id} item={item} />)}
+        {items.map((item) => <TrayTile key={item.id} item={item} canRetry={canRetry} />)}
       </ul>
       <span className="sr-only" role="status" aria-live="polite">{uploading ? `Uploading ${uploading} file${uploading === 1 ? '' : 's'}` : ''}</span>
     </div>
   );
 }
 
-function TrayTile({ item }: { item: TrayFile }) {
+function TrayTile({ item, canRetry }: { item: TrayFile; canRetry: boolean }) {
   const failed = item.state === 'failed';
   const meta = failed ? (item.error && item.error !== 'Not uploaded' ? `Not uploaded: ${item.error}` : 'Not uploaded')
     : item.state === 'uploading' ? `${formatBytes(item.size)} · ${Math.round(item.progress * 100)}%`
@@ -161,7 +161,7 @@ function TrayTile({ item }: { item: TrayFile }) {
         <MiddleName name={item.name} className="text-xs font-medium text-zinc-200" />
         <span className={`block truncate text-[11px] tabular-nums ${failed ? 'text-red-300' : 'text-zinc-500'}`}>{meta}</span>
       </span>
-      {failed && <IconButton icon={<Retry />} label={`Retry ${item.name}`} size="sm" onClick={() => retryChatFile(item.id)} />}
+      {failed && canRetry && <IconButton icon={<Retry />} label={`Retry ${item.name}`} size="sm" onClick={() => retryChatFile(item.id)} />}
       <IconButton icon={<X />} label={item.state === 'uploading' ? `Cancel ${item.name}` : `Remove ${item.name}`} size="sm" onClick={() => removeChatFile(item.id)} />
       {item.state === 'uploading' && (
         <span className="absolute inset-x-0 bottom-0 h-0.5 bg-white/[0.06]" aria-hidden="true">

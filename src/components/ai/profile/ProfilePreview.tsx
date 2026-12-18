@@ -12,11 +12,12 @@ import { profileLines, profilePreviewSchema, type ProfileDraft, type ProfileView
 type Preview = { id: string; state: 'pending' | 'ready' | 'failed'; answer: string | null };
 type Mode = 'chat' | 'email';
 
-export function ProfilePreview({ view, draft, blocked, isDemo }: {
+export function ProfilePreview({ view, draft, blocked, isDemo, allowEmail }: {
   view: ProfileView;
   draft: ProfileDraft;
   blocked: boolean;
   isDemo: boolean;
+  allowEmail: boolean;
 }) {
   const [mode, setMode] = useState<Mode>('chat');
   const [question, setQuestion] = useState('The launch moved to Friday. How would you tell the team?');
@@ -82,11 +83,11 @@ export function ProfilePreview({ view, draft, blocked, isDemo }: {
       <div className="space-y-3">
         {expanded && (
           <ul className="list-disc space-y-2 rounded-lg bg-white/[0.04] p-4 pl-8 text-xs leading-relaxed text-zinc-300">
-            {profileLines(draft).map((line, index) => <li key={index} className="whitespace-pre-wrap [overflow-wrap:anywhere]">{line}</li>)}
+            {profileLines(draft, allowEmail).map((line, index) => <li key={index} className="whitespace-pre-wrap [overflow-wrap:anywhere]">{line}</li>)}
           </ul>
         )}
-        <RadioGroup<Mode> label="Preview a reply" orientation="horizontal" value={mode} onChange={setMode}
-          options={[{ value: 'chat', label: 'Chat' }, { value: 'email', label: 'Email' }]} />
+        {allowEmail && <RadioGroup<Mode> label="Preview a reply" orientation="horizontal" value={mode} onChange={setMode}
+          options={[{ value: 'chat', label: 'Chat' }, { value: 'email', label: 'Email' }]} />}
         <Textarea label="Sample request" value={question} onChange={setQuestion} error={questionError} rows={3} maxLength={600} showCharCount />
         <p className="text-xs leading-relaxed text-zinc-400">
           {unavailable || 'Each preview sends this draft and request to the AI model and counts toward usage. It uses no tools or memory and sends no messages.'}

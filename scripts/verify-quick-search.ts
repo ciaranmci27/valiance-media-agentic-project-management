@@ -318,13 +318,15 @@ async function main() {
     check('v1: a key without a group\'s scope gets nothing from it', ids(narrow.body, 'tasks').length === 2
       && ['projects', 'people', 'contacts', 'emails'].every((group) => ids(narrow.body, group).length === 0), narrow.body);
     // Acting for someone: a company agent with X-Act-For reads no inbox (as /api/v1/inbox refuses it);
-    // a personal agent still reads its person's inbox shared with it.
+    // personal assistants use the separate, module-checked search tools.
     const relayFor = await v1(s.keys.relay, 'launch', s.actFor);
     check('v1: a company agent acting for Maya gets 200', relayFor.status === 200, relayFor);
     check('v1: a company agent acting for Maya finds no email, her personal inbox included', ids(relayFor.body, 'emails').length === 0, relayFor.body);
     check('v1: it still finds her project\'s task', ids(relayFor.body, 'tasks').join() === s.myTask, relayFor.body);
     const own = await v1(s.keys.assistant, 'launch');
-    check('v1: Maya\'s own assistant finds her personal inbox\'s conversation', ids(own.body, 'emails').includes(s.personalThread), own.body);
+    check('v1: a personal assistant cannot use mixed search to reach shared mail or other modules',
+      own.status === 403 && own.body?.error?.details?.reason === 'assistant_action_unavailable'
+      && !JSON.stringify(own.body).includes(s.personalThread), own.body);
     const missing = await v1(s.keys.owner, '');
     check('v1: q is required', missing.status === 400, missing);
 

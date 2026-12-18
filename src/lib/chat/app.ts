@@ -7,6 +7,8 @@ import { afterResponse } from '@/lib/api/after-response';
 import { gateAgentWork, loadAgentAccess, mayGiveAgentWork, memberManagesAgent, memberMayUseAgent, missingHierarchy } from '@/lib/api/agent-access';
 import { agentColors } from '@/lib/api/agent-colors';
 import { alertOf, assistantFixer, findPersonalAgent, missingAssistantSchema, notifyAssistantBroken, readAssistantSettings, statesOf } from '@/lib/api/assistant';
+import { assistantCapabilities } from '@/lib/api/assistant-access';
+import { assistantExamples } from '@/lib/assistant-setup';
 import { ASSISTANT_SERVICE_HREF, type AssistantStatus } from '@/lib/assistant';
 import type { AiBudgetStop } from '@/lib/api/ai-budgets';
 import { extendStep } from '@/lib/ai-budgets';
@@ -1014,8 +1016,8 @@ const ROLE_EXAMPLES: Record<string, string[]> = {
   triage: ['What came into the Inbox today?', 'Anything urgent waiting on me?', 'Which emails still need a reply?'],
 };
 
-function examplesFor(row: Row, kind: 'assistant' | 'company'): string[] {
-  if (kind === 'assistant') return APP_CHAT_DEFAULT_EXAMPLES.assistant;
+async function examplesFor(service: SupabaseClient, person: AppChatPerson, row: Row, kind: 'assistant' | 'company'): Promise<string[]> {
+  if (kind === 'assistant') return assistantExamples(await assistantCapabilities(service, row.id, person.access));
   return ROLE_EXAMPLES[row.agent_role as string] ?? ROLE_EXAMPLES[row.agent_template_key as string] ?? APP_CHAT_DEFAULT_EXAMPLES.company;
 }
 
@@ -1067,7 +1069,7 @@ export async function getAppThread(service: SupabaseClient, person: AppChatPerso
     read_at: timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
     working_since: working.get(agentId) ? leaseSince.get(agentId) ?? null : null,
-    examples: examplesFor(target.row, target.kind),
+    examples: await examplesFor(service, person, target.row, target.kind),
     ref_items: refs,
   };
 }
@@ -1169,7 +1171,7 @@ async function aroundPage(service: SupabaseClient, person: AppChatPerson, agentI
     read_at: at.timelines.get(agentId)?.read_at ?? null,
     working_until: working.get(agentId) ?? null,
     working_since: working.get(agentId) ? leaseSince.get(agentId) ?? null : null,
-    examples: examplesFor(at.target.row, at.target.kind),
+    examples: await examplesFor(service, person, at.target.row, at.target.kind),
     ref_items: refs,
   };
 }

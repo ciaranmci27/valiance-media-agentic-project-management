@@ -337,6 +337,14 @@ async function main() {
     check('v1: staff keys still list the agents', staffAgents.status === 200 && (staffAgents.body?.data ?? []).some((row: Loose) => row.id === s.bot), staffAgents);
 
     // ── Agents acting for a guest ───────────────────────────────────────
+    const held = await v1(v1Profile.GET as never, `/api/v1/team-members/${s.maya}/profile`, { id: s.maya }, s.keys.assistant);
+    check('an assistant on hold cannot read even a co-member profile',
+      held.status === 403 && held.body?.error?.details?.reason === 'assistant_action_unavailable', held);
+    await s.q('UPDATE pm.business_settings SET assistants_enabled = true');
+    const colleague = await v1(v1Profile.GET as never, `/api/v1/team-members/${s.maya}/profile`, { id: s.maya }, s.keys.assistant);
+    check('a guest assistant sees the shared profile without private details',
+      colleague.status === 200 && colleague.body?.data?.member?.name === 'Maya'
+      && colleague.body?.data?.member?.email === undefined && colleague.body?.data?.member?.title === undefined, colleague);
     for (const [who, apiKey, actFor] of [['her own assistant', s.keys.assistant, undefined], ['an agent acting for her (X-Act-For)', s.keys.relay, s.token]] as const) {
       const acting = await v1(v1List.GET as never, '/api/v1/team-members', {}, apiKey, actFor);
       const rows: Loose[] = acting.body?.data ?? [];

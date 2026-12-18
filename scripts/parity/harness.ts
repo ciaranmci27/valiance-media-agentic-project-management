@@ -13,7 +13,7 @@ import { FakeStorage } from '../inbound-email-fixtures';
 import { createFullSchemaDatabase } from '../full-schema-db';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- response bodies are read loosely in checks
-export type Json = { success?: boolean; data?: any; meta?: any; error?: { code: string; message: string; details?: any } };
+export type Json = { success?: boolean; data?: any; meta?: any; error?: { code: string; message: string; reason?: string; details?: any } };
 // Params typed never, so a route with typed params ({ id }) is a Handler too; call() hands them in as given.
 export type Handler = (request: NextRequest, context: { params: Promise<never> }) => Promise<Response>;
 

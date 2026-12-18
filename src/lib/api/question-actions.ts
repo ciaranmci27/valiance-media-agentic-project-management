@@ -68,6 +68,7 @@ const assistantCreateDetails = z.object({
 
 const agentWriteDetails = z.object({
   pending_write_id: z.uuid(),
+  personal_delivery: z.literal(true).optional(),
   agent_id: z.uuid(),
   agent_name: z.string().max(200),
   risk_class: z.number().int().min(1).max(5),
@@ -340,8 +341,14 @@ export interface ActionPerformer {
  */
 export async function assertMayPerformNow(db: SupabaseClient, performs: Performs, memberId: string, access: AccessContext): Promise<void> {
   if (performs.type !== 'agent.write') return;
+  if (performs.details.personal_delivery || String(performs.details.path).replace(/\/$/, '').endsWith('/invoice-drafts')) {
+    const { data, error } = await db.from('agent_pending_writes').select('principal_id')
+      .eq('id', String(performs.details.pending_write_id)).eq('status', 'pending').maybeSingle();
+    if (error) throw error;
+    if (data?.principal_id !== memberId) throw cannotPerform(performs, 'only the original requester can approve this action');
+  }
   const { writeApproverRefusal } = await import('./autonomy');
-  const why = await writeApproverRefusal(db, String(performs.details.agent_id ?? ''), memberId, access);
+  const why = await writeApproverRefusal(db, String(performs.details.agent_id ?? ''), memberId, access, String(performs.details.pending_write_id));
   if (why) throw cannotPerform(performs, why);
 }
 

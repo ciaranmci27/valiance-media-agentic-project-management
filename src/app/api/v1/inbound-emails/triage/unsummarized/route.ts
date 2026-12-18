@@ -1,3 +1,4 @@
+import { filterAssistantMail } from '@/lib/communications/assistant-mail';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { inboxScope } from '@/lib/communications/agent-access';
@@ -22,6 +23,7 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access
   const { data, error } = await comms(supabase).rpc('unsummarized_triage', { p_inbox_ids: inboxIds, p_limit: 200 });
   if (error) throw error;
   // conversation_id beside the older thread_id, as every other inbox payload carries it.
-  return success(((data ?? []) as { message?: { thread_id?: string } | null }[]).map((item) => (
+  const visible = await filterAssistantMail(supabase, access, (data ?? []) as { message?: { thread_id?: string } | null }[], item => item.message?.thread_id);
+  return success(visible.map((item) => (
     item.message ? { ...item, message: { ...item.message, conversation_id: item.message.thread_id } } : item)));
 }, { permission: 'inbound_email.read' });

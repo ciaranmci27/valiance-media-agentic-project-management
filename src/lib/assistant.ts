@@ -7,7 +7,7 @@ import { setupChangeSchema, type AssistantSetupStored } from '@/lib/assistant-se
  * routing. Behind it is the person's personal agent (lib/personal-agents.ts);
  * nothing here names keys, scopes, templates or rules.
  *
- * The five switches and what each one does (the server enforces each, and
+ * The original switches and what each one does (the server enforces each, and
  * the agent's context pack says it in words):
  * - sort_inbox (default off): the assistant handles the person's own inbox.
  *   On, it becomes a handler of each of their personal inboxes and is given
@@ -33,21 +33,78 @@ export const ASSISTANT_LABEL_MAX = 40;
 
 export const assistantLabel = (label: string | null | undefined): string => label?.trim() || ASSISTANT_DEFAULT_LABEL;
 
-export const ASSISTANT_SWITCHES = ['sort_inbox', 'create_tasks', 'draft_replies', 'remind_me', 'remember'] as const;
-export type AssistantSwitch = (typeof ASSISTANT_SWITCHES)[number];
-export type AssistantSwitches = Record<AssistantSwitch, boolean>;
-
-export const DEFAULT_SWITCHES: AssistantSwitches = {
-  sort_inbox: false,
-  create_tasks: true,
-  draft_replies: true,
-  remind_me: true,
-  // Off until the person turns it on: what it remembers is theirs.
-  remember: false,
+// A setting can only narrow the person's, agent's and key's existing permissions.
+// Keep the original preferences and ordinary reads. New writes require an opt-in.
+export const DEFAULT_SWITCHES = {
+  read_work: true, create_tasks: true, edit_tasks: true, assign_tasks: false,
+  edit_work: false, manage_schedules: false, post_comments: false, share_files: false,
+  remind_me: true, remember: false, read_attachments: true,
+  inbox_comments: false, inbox_files: false, inbox_context: false, inbox_leads: false,
+  sort_inbox: false, draft_replies: true, read_history: false, send_updates: false,
+  read_portal: false, publish_portal: false,
+  read_clients: true, edit_clients: false, read_sales: true, edit_sales: false,
+  read_time: true, track_time: false, read_billing: true, draft_invoices: false, read_reports: false,
 };
+export type AssistantSwitch = keyof typeof DEFAULT_SWITCHES;
+export type AssistantSwitches = Record<AssistantSwitch, boolean>;
+export const ASSISTANT_SWITCHES = Object.keys(DEFAULT_SWITCHES) as AssistantSwitch[];
+
+// Keep narrow sorting permissions separate from the corresponding direct tools.
+// A broader choice replaces its narrower one, so switching it off revokes both.
+export const INBOX_PLAN_OPTIONS = [
+  ['comments.create', 'inbox_comments', 'post_comments'],
+  ['files.upload', 'inbox_files', 'share_files'],
+  ['project_context.write', 'inbox_context', 'edit_work'],
+  ['leads.edit', 'inbox_leads', 'edit_sales'],
+] as const;
+
+export const SWITCH_GROUPS: { label: string; switches: AssistantSwitch[] }[] = [
+  { label: 'Projects and tasks', switches: ['read_work', 'create_tasks', 'edit_tasks', 'assign_tasks', 'edit_work', 'manage_schedules', 'post_comments', 'share_files'] },
+  { label: 'Personal assistance', switches: ['remind_me', 'remember', 'read_attachments'] },
+  { label: 'Inbox', switches: ['sort_inbox', 'draft_replies', 'inbox_comments', 'inbox_files', 'inbox_context', 'inbox_leads'] },
+  { label: 'Client updates', switches: ['read_history', 'send_updates'] },
+  { label: 'Client portal', switches: ['read_portal', 'publish_portal'] },
+  { label: 'Contacts', switches: ['read_clients', 'edit_clients'] },
+  { label: 'Sales', switches: ['read_sales', 'edit_sales'] },
+  { label: 'Time', switches: ['read_time', 'track_time'] },
+  { label: 'Billing', switches: ['read_billing', 'draft_invoices', 'read_reports'] },
+];
+
+export interface AssistantCapabilities {
+  configurable: AssistantSwitch[];
+  enabled: AssistantSwitch[];
+  revocable: AssistantSwitch[];
+  actions: string[];
+  inboxSetup: boolean;
+}
 
 /** Each switch for people: its label and one line on what it does. */
 export const SWITCH_WORDS: Record<AssistantSwitch, { label: string; help: string }> = {
+  read_work: { label: 'Read project work', help: 'Looks up the projects, tasks and files you can open.' },
+  edit_tasks: { label: 'Update tasks', help: 'Changes existing tasks and subtasks within your access.' },
+  assign_tasks: { label: 'Assign tasks', help: 'Sets who is responsible for a task.' },
+  edit_work: { label: 'Organize projects', help: 'Updates projects, sections, notes and goals.' },
+  manage_schedules: { label: 'Plan recurring work', help: 'Manages templates, repeating tasks and schedules.' },
+  post_comments: { label: 'Post comments', help: 'Adds comments to your tasks.' },
+  share_files: { label: 'Attach files', help: 'Adds files to work you can edit.' },
+  read_attachments: { label: 'Read chat attachments', help: 'Opens files you share in your private chat.' },
+  read_history: { label: 'Read client history', help: 'Looks up project communications.' },
+  send_updates: { label: 'Email clients', help: 'Sends a project summary only after you approve it.' },
+  read_portal: { label: 'Read portal updates', help: 'Checks what clients can see on their portal.' },
+  publish_portal: { label: 'Publish portal updates', help: 'Posts client updates only after you approve them.' },
+  read_clients: { label: 'Look up contacts', help: 'Finds people and companies you can see.' },
+  edit_clients: { label: 'Update contacts', help: 'Creates and edits contact records.' },
+  read_sales: { label: 'Read leads and proposals', help: 'Checks the sales work you can see.' },
+  edit_sales: { label: 'Update sales work', help: 'Creates and edits leads and proposals.' },
+  read_time: { label: 'Read tracked time', help: 'Looks up time entries you can see.' },
+  track_time: { label: 'Track time', help: 'Logs time and manages timers. Hour approvals stay with people.' },
+  read_billing: { label: 'Read billing details', help: 'Checks invoices, payment history and retainers you can see.' },
+  draft_invoices: { label: 'Prepare invoice drafts', help: 'Saves an unsent draft only after you approve it in My Tasks.' },
+  read_reports: { label: 'Read billing reports', help: 'Checks earned work across projects you can see.' },
+  inbox_comments: { label: 'Comment from email', help: 'Adds task comments while sorting your inbox.' },
+  inbox_files: { label: 'Attach files from email', help: 'Adds mail attachments to tasks while sorting.' },
+  inbox_context: { label: 'Save notes from email', help: 'Adds project notes while sorting your inbox.' },
+  inbox_leads: { label: 'Record leads from email', help: 'Adds leads and logs interactions while sorting.' },
   sort_inbox: { label: 'Sort my inbox', help: 'Reads your own inbox and files what arrives.' },
   create_tasks: { label: 'Create tasks for me', help: 'Turns what you ask for into tasks.' },
   draft_replies: { label: 'Draft replies', help: 'Writes replies for you to check and send.' },
@@ -72,6 +129,12 @@ export function readSwitches(stored: unknown): AssistantSwitches {
   const value = stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
   const out = { ...DEFAULT_SWITCHES };
   for (const key of ASSISTANT_SWITCHES) if (typeof value[key] === 'boolean') out[key] = value[key] as boolean;
+  // An existing sorter had these plan options before individual controls
+  // existed. Never infer a direct grant, or override any recorded choice.
+  for (const [, narrow, broad] of INBOX_PLAN_OPTIONS) {
+    if (out[broad]) out[narrow] = false;
+    else if (value.sort_inbox === true && !('read_work' in value) && !(broad in value) && !(narrow in value)) out[narrow] = true;
+  }
   return out;
 }
 
@@ -93,9 +156,16 @@ export const DEFAULT_PREFERENCES: AssistantPreferences = { tone: 'warm', persona
  * context pack. One line per setting; each switch that is off says what the
  * server will refuse, so the agent never tries.
  */
-export function preferencesToContext(prefs: AssistantPreferences, personName: string, separateStyle = false): string[] {
+export function preferencesToContext(prefs: AssistantPreferences, personName: string, separateStyle = false, capabilities?: AssistantCapabilities): string[] {
   const lines = separateStyle ? [] : [TONE_WORDS[prefs.tone].says];
   if (!separateStyle && prefs.personality?.trim()) lines.push(`${personName} says about how they like to work: ${prefs.personality.replace(/\s+/g, ' ').trim()}`);
+  if (capabilities) {
+    for (const key of capabilities.enabled) lines.push(SWITCH_WORDS[key].label + ' is on. ' + SWITCH_WORDS[key].help);
+    if (capabilities.configurable.includes('create_tasks') && !prefs.switches.create_tasks) {
+      lines.push('Create tasks for me is off. Never create tasks.');
+    }
+    return lines;
+  }
   lines.push(prefs.switches.sort_inbox
     ? `Sort my inbox is on: you handle ${personName}'s own inbox. Read it and file what arrives; only their personal inboxes, nothing shared.`
     : `Sort my inbox is off: leave ${personName}'s inbox alone.`);
@@ -373,6 +443,7 @@ export function chatAccountGroups<T extends { id: string; provider: string; work
 }
 
 export interface MyAssistantView {
+  capabilities?: AssistantCapabilities;
   enabled: boolean;
   label: string;
   /** The AI agents module: assistants run on it. */

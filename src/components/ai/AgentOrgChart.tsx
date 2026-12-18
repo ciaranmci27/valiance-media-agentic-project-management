@@ -110,7 +110,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
     </div>
   );
   const retiredFilter = retired.length > 0 && (
-    <FilterButton activeCount={showRetired ? 1 : 0} onClear={() => setShowRetired(false)} width={260}>
+    <FilterButton size="sm" activeCount={showRetired ? 1 : 0} onClear={() => setShowRetired(false)} width={260}>
       <FilterSection label="Retired agents">
         <FilterOption selected={showRetired} onToggle={() => setShowRetired(!showRetired)}>Show retired ({retired.length})</FilterOption>
       </FilterSection>
@@ -119,7 +119,7 @@ export function AgentOrgChart({ memberId, onHire, agentsPaused = false, agentSer
   const controls = (chart.length > 0 || searchBox || retiredFilter) && (
     <div className="flex min-w-0 items-center gap-2">
       {chart.length > 0 && (
-        <Button size="sm" variant="secondary" className="shrink-0" icon={canvas ? <List size={15} aria-hidden="true" /> : <Workflow size={15} aria-hidden="true" />}
+        <Button size="sm" variant="secondary" className="min-w-30 shrink-0" icon={canvas ? <List size={15} aria-hidden="true" /> : <Workflow size={15} aria-hidden="true" />}
           onClick={() => setPreferred(canvas ? 'list' : 'canvas')}>
           {canvas ? 'List view' : 'Canvas view'}
         </Button>

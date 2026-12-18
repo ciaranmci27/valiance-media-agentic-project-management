@@ -9,13 +9,13 @@
  *   npm run -s test:developers-settings
  */
 import {
-  agentKeyLifetimeSettingOptions, agentKeyRow, browseKeys, ownKeysInSettings, keysInScope, seesDevelopers, deliveryDetailLine, endpointHealth, eventSummary, firstWebhookProblem, groupApiKeys, groupEventsFor, keyEnded, keyExpiry, keyPauseAction, keyScopeGroups,
+  agentKeyLifetimeSettingOptions, agentKeyRow, canEditOwnAssistantKey, browseKeys, ownKeysInSettings, keysInScope, seesDevelopers, deliveryDetailLine, endpointHealth, eventSummary, firstWebhookProblem, groupApiKeys, groupEventsFor, keyEnded, keyExpiry, keyPauseAction, keyScopeGroups,
   parseAgentEventTypes, replacedKeyIds, rotateOverlapOptions, rotatedKeyExpiryLine, rotationLifetimeNote, webhookEventGroups, webhookFields,
   webhookSaveError, webhooksSectionState, webhookStepProblem, ENDPOINT_HEALTH_DELIVERIES, ROTATE_OVERLAP_DEFAULT_HOURS,
   WEBHOOK_EVENT_GROUPS, WEBHOOK_EVENT_LABELS, type WebhookDraft,
 } from '@/lib/developers-settings';
 import {
-  accessChannelsFor, permissionLabel, permissionLabels, permissionOffered, API_ENDPOINT_PERMISSIONS, APP_CHANNEL_PERMISSIONS, KEY_ONLY_PERMISSIONS, UNOFFERED_PERMISSIONS,
+  type AccessContext, accessChannelsFor, permissionLabel, permissionLabels, permissionOffered, API_ENDPOINT_PERMISSIONS, APP_CHANNEL_PERMISSIONS, KEY_ONLY_PERMISSIONS, UNOFFERED_PERMISSIONS,
   PERMISSION_GROUPS, PERMISSIONS,
 } from '@/lib/access-control';
 import { NEVER_AGENT_SCOPES } from '@/lib/agents-ui';
@@ -104,6 +104,15 @@ function key(id: string, fields: Partial<ApiKey> = {}): ApiKey {
   check('days read as days', options.find((o) => o.value === '168')?.label === '7 days' && options.find((o) => o.value === '0')?.label === 'Stop it now');
 }
 {
+  const owner: AccessContext = { member_id: 'owner', role: 'owner', status: 'active', app_permissions: ['api_keys.manage_all'], api_permissions: ['*'], project_ids: [], modules: ['agents', 'billing'] };
+  check('the assistant owner can edit key access', canEditOwnAssistantKey(owner, 'owner'));
+  check('other assistants and company agents keep their existing menus', !canEditOwnAssistantKey(owner, 'other') && !canEditOwnAssistantKey(owner, null));
+  check('key access needs the agent module and key management', !canEditOwnAssistantKey({ ...owner, modules: [] }, 'owner')
+    && !canEditOwnAssistantKey({ ...owner, app_permissions: [] }, 'owner'));
+  check('invoice drafting is an individual agent API permission and becomes an editable key scope only when held',
+    permissionOffered('invoices.draft', 'api', 'agent', NEVER_AGENT_SCOPES)
+      && keyScopeGroups(['invoices.draft']).some(group => group.scopes.some(scope => scope.label === 'Prepare invoice drafts'))
+      && !keyScopeGroups(['invoices.read']).some(group => group.scopes.some(scope => scope.key === 'invoices.draft')));
   const groups = keyScopeGroups(['tasks.read', 'webhooks.manage', 'agent_events.export']);
   const all = groups.flatMap((g) => g.scopes.map((s) => s.key));
   check('a person may give a scope an agent never gets', all.includes('agent_events.export'), all);

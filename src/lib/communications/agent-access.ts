@@ -1,3 +1,4 @@
+import { assertAssistantThread } from '@/lib/communications/assistant-mail';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ApiError, badRequest, forbidden, notFound } from '@/lib/api/errors';
 import type { AccessContext } from '@/lib/access-control';
@@ -111,6 +112,7 @@ export async function loadAccessibleMessage(
   if (!data || data.status === 'receiving') throw notFound('Email');
   const granted = await memberInboxIds(supabase, memberId, access);
   if (!granted.includes(data.inbox_id)) throw notFound('Email');
+  await assertAssistantThread(supabase, access, data.thread_id);
   return data as AccessibleMessage;
 }
 
@@ -148,5 +150,6 @@ export async function loadLatestAccessibleThreadMessage(
     .limit(1)
     .maybeSingle();
   if (latestError) throw latestError;
+  if (latest) await assertAssistantThread(supabase, access, id);
   return (latest as AccessibleMessage | null) ?? null;
 }

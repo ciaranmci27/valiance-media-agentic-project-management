@@ -1,4 +1,5 @@
 import { isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
+import { assistantRouteActions } from '@/lib/api/assistant-routes';
 import { accessAllows } from '@/lib/api/access';
 import { permissionAlternatives } from '@/lib/api/middleware';
 import { checkAgentProfileTools, type AgentProfileDefinition } from '@/lib/extensions/agent-profiles';
@@ -16,6 +17,7 @@ checkAgentProfileTools(AGENT_PROFILES, PM_TOOLS.map((tool) => tool.name));
  * without importing the route handlers.
  */
 export interface ToolViewer {
+  assistantActions?: string[];
   access: AccessContext;
   scopes: string[];
   readOnly: boolean;
@@ -53,6 +55,14 @@ export function toolVisible(tool: PmTool, caller: ToolViewer): boolean {
   if (tool.module && !isModuleEnabled(caller.access, tool.module)) return false;
   if (tool.write && caller.readOnly) return false;
   if (tool.name === GUIDE_TOOL) return true;
+  const actions = caller.assistantActions;
+  if (actions) {
+    // A personal runtime, never the model, reports its installed tools.
+    if (!tool.routes.length || !tool.routes.every(route => {
+      const required = assistantRouteActions(route.method, route.path, undefined, actions);
+      return required && required.every(id => actions.includes(id));
+    })) return false;
+  }
   const held = (permission: PermissionKey) => caller.scopes.includes(permission) && accessAllows(caller.access, permission, 'api');
   if (tool.chatAgentsOnly && !(caller.access.role === 'agent' && (caller.access.principal_id || held('agents.act_for')))) return false;
   const wanted = (Array.isArray(tool.permission) ? tool.permission : [tool.permission])

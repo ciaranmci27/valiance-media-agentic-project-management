@@ -101,6 +101,13 @@ export const DEMO_MY_ASSISTANT: MyAssistantView = {
   enabled: true,
   label: 'Assistant',
   agents_on: true,
+  capabilities: {
+    configurable: ['read_work', 'create_tasks', 'remind_me', 'remember'],
+    enabled: ['read_work', 'create_tasks', 'remind_me'],
+    actions: ['tasks.read', 'tasks.create', 'reminders.create'],
+    inboxSetup: false,
+    revocable: [],
+  },
   assistant: {
     id: SAGE, name: 'Sage', avatar_tone: 3, state: 'working', reason: null, host_down: false, fixer: 'settings',
     preferences: { ...DEFAULT_PREFERENCES, switches: { ...DEFAULT_PREFERENCES.switches } },
@@ -117,7 +124,6 @@ export const DEMO_MY_ASSISTANT: MyAssistantView = {
 export const DEMO_MY_ASSISTANT_ACTIVITY: AssistantActivity = {
   items: [
     { id: 'demo:1', kind: 'task_created', at: minutesAgo(35), text: 'Created a task: Send Crest the revised logo options', href: null, undo: null },
-    { id: 'demo:2', kind: 'inbox_sorted', at: minutesAgo(80), text: 'Sorted an email: Bloomwell invoice question, filed to Bloomwell Health App', href: null, undo: null },
     { id: 'demo:3', kind: 'task_completed', at: minutesAgo(190), text: 'Finished a task: Book the NeoForge kickoff call', href: null, undo: null },
     { id: 'demo:4', kind: 'event', at: daysAgo(1), text: 'Set a reminder: follow up with Monica on Friday', href: null, undo: null },
   ],

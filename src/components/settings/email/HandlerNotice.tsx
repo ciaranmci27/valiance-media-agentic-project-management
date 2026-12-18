@@ -1,4 +1,7 @@
 import Link from 'next/link';
+import { useRead } from '@/lib/query-cache';
+import { useDemo } from '@/lib/demo-context';
+import { myAssistantRead } from '@/lib/reads';
 import { agentPageHref, aiHomeHref } from '@/lib/ai-home';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { useAuth } from '@/lib/auth-context';
@@ -11,6 +14,9 @@ export function HandlerNotice({ issue, agentId, personal, embedded }: {
   embedded?: boolean;
 }) {
   const { access } = useAuth();
+  const { isDemoMode } = useDemo();
+  const view = useRead(personal && isModuleEnabled(access, 'agents') ? myAssistantRead(isDemoMode) : null).data;
+  if (personal && !view?.capabilities?.configurable.includes('sort_inbox')) return null;
   const href = !isModuleEnabled(access, 'agents') ? null
     : personal ? aiHomeHref('assistant', {}, 'sort-inbox')
     : agentId && hasPermission(access, 'agents.manage') ? agentPageHref(agentId, 'access') : null;

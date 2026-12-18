@@ -14,6 +14,7 @@ export interface ApiRequestContext {
   via: 'rest' | 'mcp';
   keyId?: string | null;
   principalId?: string | null;
+  personal?: boolean;
   /** The raw X-Act-For token, so the MCP server's in-process calls carry it on. */
   actFor?: string | null;
   /** For an agent's key: the projects it is paused on (project_agents.status paused). */

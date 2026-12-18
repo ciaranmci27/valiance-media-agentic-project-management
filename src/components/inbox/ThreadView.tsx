@@ -2,8 +2,8 @@
 
 import { GroupLabel } from '@/components/ui/GroupLabel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { answerSeq, loadRead, peekReadBase, setReadData, useOptimisticVersion, withOptimistic } from '@/lib/query-cache';
-import { inboxThreadRead } from '@/lib/reads';
+import { answerSeq, loadRead, peekReadBase, setReadData, useOptimisticVersion, useRead, withOptimistic } from '@/lib/query-cache';
+import { inboxThreadRead, myAssistantRead } from '@/lib/reads';
 import { appLocale } from '@/lib/region';
 import Link from 'next/link';
 import { aiHomeHref } from '@/lib/ai-home';
@@ -711,6 +711,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack, onHand
 
   // While the agent writes a requested draft, look again every few seconds,
   // for ten minutes at most; the request closes itself after half an hour.
+  const ownAssistant = useRead(detail?.inbox.owner?.id === teamMemberId && isModuleEnabled(access, 'agents') ? myAssistantRead(isDemoMode) : null).data;
   const drafting = detail?.reply_draft?.status === 'requested';
   const draftAskedAt = drafting && !detail?.draft_replies_off ? detail?.reply_draft?.created_at ?? null : null;
   useEffect(() => {
@@ -958,7 +959,9 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack, onHand
   // Drafts need an agent to write them (the inbox's, or on a personal inbox its person's assistant), and the real app (not demo mode).
   const drafter = detail.reply_drafter !== undefined ? detail.reply_drafter : detail.inbox.handler;
   const drafterName = drafter?.name ?? agentName;
-  const canDraft = agentsEnabled && canTriage && !!drafter && !isDemoMode;
+  const canDraft = agentsEnabled && canTriage && !!drafter && !isDemoMode
+    && (detail.inbox.owner?.id !== teamMemberId || (!!ownAssistant &&
+      (drafter.id !== ownAssistant.assistant?.id || !!ownAssistant.capabilities?.actions.includes('inbox.drafts'))));
   // The draft folds once it was used (copied, then the thread handled) or a newer email came in.
   const draft = detail.reply_draft;
   const draftFolded: 'used' | 'outdated' | null = draft?.status === 'ready' && draft.completed_at
@@ -1175,7 +1178,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack, onHand
           <SortingNotice state={sorting} id={detail.inbox.id} personal={!!detail.inbox.owner} own={detail.inbox.owner?.id === teamMemberId} />
         </div>
       )}
-      {agentsEnabled && canTriage && detail.draft_replies_off && (drafting || detail.state === 'needs_reply') && (
+      {agentsEnabled && canTriage && ownAssistant?.capabilities?.configurable.includes('draft_replies') && detail.draft_replies_off && (drafting || detail.state === 'needs_reply') && (
         <p className="border-b border-white/[0.08] px-4 py-2.5 text-xs leading-relaxed text-zinc-300">
           {drafting ? 'This draft is waiting because Draft replies is off.' : 'Draft replies is off. You can still reply in your mail app.'}{' '}
           <Link className="font-medium text-brand-300 underline underline-offset-2" href={aiHomeHref('assistant', {}, 'draft-replies')}>Review Draft replies</Link>
@@ -1331,7 +1334,7 @@ export function ThreadView({ threadId, focusMessageId, onMissing, onBack, onHand
             />
           )}
           <DraftRequestDialog
-            isOpen={draftDialog}
+            isOpen={draftDialog && canDraft}
             onClose={() => setDraftDialog(false)}
             agentName={agentName}
             purpose={isMeeting ? 'follow_up' : 'reply'}

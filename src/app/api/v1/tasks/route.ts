@@ -13,7 +13,7 @@ import { hiddenHomeProjectId } from '@/lib/api/home-project';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const GET = withApi(async ({ supabase, searchParams, access }) => {
+export const GET = withApi(async ({ supabase, searchParams, access, principalPersonal, assistantActions }) => {
   const { page, limit, offset } = parsePagination(searchParams);
   const sort = validateSort('tasks', searchParams.get('sort'));
   const order = searchParams.get('order') === 'asc';
@@ -62,13 +62,13 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
 
   // Use !inner join when filtering by assignee so count is accurate
   const assigneeJoin = assigneeId ? 'task_assignees!inner(member_id)' : 'task_assignees(member_id)';
-  let query = visible(`
-    *,
-    ${assigneeJoin},
-    comments:task_comments(id, task_id, user_id, text, created_at),
+  const includeComments = !principalPersonal || assistantActions?.includes('comments.read');
+  const fields = `*,${assigneeJoin},
     criteria:task_acceptance_criteria(id, task_id, criterion, satisfied, sort_order),
-    task_dependencies!task_dependencies_task_id_fkey(blocked_by_task_id)
-  `).is('comments.deleted_at', null);
+    task_dependencies!task_dependencies_task_id_fkey(blocked_by_task_id)` as const;
+  let query = includeComments
+    ? visible(`${fields},comments:task_comments(id, task_id, user_id, text, created_at)`).is('comments.deleted_at', null)
+    : visible(fields);
 
   if (status) query = query.eq('status', status);
   if (priority) query = query.eq('priority', priority);
@@ -111,15 +111,22 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
   const liveBlockers = await liveTaskIds(supabase, (data || []).flatMap((t: { task_dependencies?: { blocked_by_task_id: string }[] | null }) =>
     (t.task_dependencies || []).map((d) => d.blocked_by_task_id)));
   const subtasks = await subtaskSummaries(supabase, (data || []).map((t: { id: string }) => t.id));
-  const tasks = (data || []).map((t: any) => ({
+  type TaskRow = {
+    id: string;
+    task_assignees?: { member_id: string }[];
+    comments?: { created_at: string }[];
+    criteria?: { sort_order: number }[];
+    task_dependencies?: { blocked_by_task_id: string }[];
+  };
+  const tasks = (data || []).map((t: TaskRow) => ({
     ...t,
-    assignee_ids: (t.task_assignees || []).map((ta: any) => ta.member_id),
+    assignee_ids: (t.task_assignees || []).map((ta) => ta.member_id),
     subtasks: subtasks.get(t.id) ?? [],
-    comments: (t.comments || []).sort((a: any, b: any) =>
+    comments: includeComments ? (t.comments || []).sort((a, b) =>
       new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-    ),
-    acceptance_criteria: (t.criteria || []).sort((a: any, b: any) => a.sort_order - b.sort_order),
-    blocked_by_ids: (t.task_dependencies || []).map((d: any) => d.blocked_by_task_id).filter((id: string) => liveBlockers.has(id)),
+    ) : undefined,
+    acceptance_criteria: (t.criteria || []).sort((a, b) => a.sort_order - b.sort_order),
+    blocked_by_ids: (t.task_dependencies || []).map((d) => d.blocked_by_task_id).filter((id: string) => liveBlockers.has(id)),
     criteria: undefined,
     task_dependencies: undefined,
     task_assignees: undefined,

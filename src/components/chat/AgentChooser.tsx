@@ -98,7 +98,7 @@ export function AgentChooser({ chats, selected, context, onClearContext, onPick 
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium text-zinc-100">Set up your assistant</span>
-              <span className="block truncate text-xs text-zinc-400">Your own AI that remembers, reminds and answers about your work</span>
+              <span className="block truncate text-xs text-zinc-400">Your own assistant for private conversations</span>
             </span>
             <ChevronRight size={16} className="flex-shrink-0 text-zinc-500" aria-hidden="true" />
           </Link>

@@ -14,6 +14,7 @@ import { EMAIL_PAGES } from '@/components/settings/settings-groups';
 import { useEmailGuideViewer } from '@/components/guides/email/email-guide-data';
 import { mailState } from '@/lib/email-home';
 import { useRead } from '@/lib/query-cache';
+import { useAiHub } from '@/lib/use-ai-hub';
 import { myInboxesRead } from '@/lib/reads';
 import { formatAgo, formatDay } from '@/lib/time-format';
 import { OWNERS_READ_PERSONAL_LINE, type InboxSettings } from '@/lib/communications/inbox-types';
@@ -26,12 +27,15 @@ import { OWNERS_READ_PERSONAL_LINE, type InboxSettings } from '@/lib/communicati
  * write from and their assistant's name, all read at render.
  */
 export default function MyInboxGuide() {
-  const { isDemo, domainFromEmail, assistantFor } = useEmailGuideViewer();
+  const { isDemo, domainFromEmail } = useEmailGuideViewer();
   const read = useRead(myInboxesRead(isDemo));
   const inbox = read.data?.inboxes[0] ?? null;
   const ownersRead = !!read.data?.owners_read_personal;
   const domain = inbox ? inbox.address.split('@')[1] : domainFromEmail;
-  const assistant = assistantFor(inbox?.handler_member_id ?? null);
+  const view = useAiHub().assistant;
+  const sorting = view?.capabilities?.actions.includes('inbox.read');
+  const drafting = view?.capabilities?.actions.includes('inbox.drafts');
+  const assistant = sorting || drafting ? view?.assistant : null;
   const assistantName = assistant?.name ?? 'Your assistant';
   const setup = (label: string, variant: 'primary' | 'secondary' = 'primary') => (
     <Button href={GUIDE_SETUP_HREFS.myInbox} variant={variant} size="sm">{label}</Button>
@@ -58,7 +62,7 @@ export default function MyInboxGuide() {
       icon: <Route />,
       children: (
         <div className="space-y-4">
-          <EmailJourney variant="personal" domain={domain} address={inbox?.address} agentName={assistant?.name} />
+          <EmailJourney variant="personal" domain={domain} address={inbox?.address} />
           <GuideText>
             <p>
               Forwarding is something your email already does: it sends a copy of each new email to another address.
@@ -92,7 +96,9 @@ export default function MyInboxGuide() {
             <GuideRows
               rows={[
                 { icon: <User />, title: 'You', detail: 'It is your inbox. It shows in the Inbox under your name, for you.' },
-                { icon: <ICONS.ai />, title: assistantName, detail: 'Only if you let it sort your mail. It never reads anyone else’s inbox.' },
+                ...(assistant ? [{ icon: <ICONS.ai />, title: assistantName, detail: sorting
+                  ? 'You let it read and sort your own inbox.'
+                  : 'When you ask for a draft, it can read the email you want to answer until it finishes the draft.' }] : []),
                 { icon: <Users />, title: 'People you choose', detail: 'Nobody else, unless you share your inbox with them yourself.' },
                 {
                   icon: <Eye />,
@@ -127,25 +133,27 @@ export default function MyInboxGuide() {
         </div>
       ),
     },
-    {
+    ...(sorting || drafting ? [{
       id: 'assistant',
       title: `What ${assistant ? assistant.name : 'your assistant'} does with it`,
       icon: <ICONS.ai />,
       children: (
         <div className="space-y-4">
-          <GuideRows
+          {sorting && <GuideRows
             rows={[
               { icon: <CheckCircle2 />, title: 'Done', aside: <Pill tone="good" dot>Done</Pill>, detail: 'Small, safe things it did itself, like filing an email on its project. Each one has Undo. Only when you allow it to act on its own.' },
               { icon: <CircleHelp />, title: 'Done, worth a look', aside: <Pill tone="waiting" dot>Check this</Pill>, detail: 'It acted but wasn’t fully sure, so it shows you what it did. Undo is one tap away.' },
-              { icon: <Lightbulb />, title: 'Suggested', aside: <Pill tone="info" dot>Suggested</Pill>, detail: 'Tasks, reminders and reply drafts wait for your OK. Anything about money, accounts or people it doesn’t know always waits.' },
+              { icon: <Lightbulb />, title: 'Suggested', aside: <Pill tone="info" dot>Suggested</Pill>, detail: 'Review suggestions in your inbox before applying them.' },
             ]}
-          />
-          <GuideCallout tone="privacy" title="It never sends email">
-            Replies are drafts. You read them and send them from your own email, when you want to.
-          </GuideCallout>
+          />}
+          {drafting && (
+            <GuideCallout tone="privacy" title="Review replies">
+              Read each draft and send it from your own email when you’re ready.
+            </GuideCallout>
+          )}
         </div>
       ),
-    },
+    }] : []),
     {
       id: 'stop',
       title: 'Stop or pause',
@@ -156,7 +164,7 @@ export default function MyInboxGuide() {
           rows={[
             { icon: <Forward />, title: 'Stop for good', detail: 'Turn off forwarding in Gmail or Outlook. Nothing new arrives from that moment.' },
             { icon: <PauseCircle />, title: 'Pause in the app', detail: 'Turn your inbox off in Settings, Email, Your inbox. Mail forwarded while it is off is dropped, not kept.' },
-            { icon: <ICONS.ai />, title: 'Keep the mail, stop the sorting', detail: `Switch off ${assistant ? assistant.name : 'your assistant'} for your inbox. Your mail still arrives; nothing is sorted for you.` },
+            ...(sorting ? [{ icon: <ICONS.ai />, title: 'Keep the mail, stop the sorting', detail: 'Turn off Sort my inbox in Assistant settings. Your mail still arrives.' }] : []),
           ]}
         />
       ),
@@ -172,8 +180,8 @@ export default function MyInboxGuide() {
             { term: 'Forwarding address', meaning: 'The private address the app gives you to forward to. Only your copies arrive there.' },
             { term: 'Receiving', meaning: 'Mail is arriving. The app shows since when.' },
             { term: 'Your inbox', meaning: 'Your forwarded email inside the app, in the Inbox under your name.' },
-            { term: 'Suggestion', meaning: 'Something your assistant thinks you should do. Nothing happens until you say yes.' },
-            { term: 'Undo', meaning: 'Puts back anything your assistant did, right where it did it.' },
+            ...(sorting ? [{ term: 'Suggestion', meaning: 'Something your assistant thinks you should do. Nothing happens until you say yes.' }] : []),
+            ...(sorting ? [{ term: 'Undo', meaning: 'Puts back anything your assistant did, right where it did it.' }] : []),
           ]}
         />
       ),
@@ -185,7 +193,7 @@ export default function MyInboxGuide() {
       hero={(
         <GuideHero
           icon={<Mail />}
-          lead="Forward your email here and your assistant turns it into tasks, reminders and replies for you."
+          lead="Forward a copy of each new message to see it alongside your work."
           live={<LiveState loading={read.loading} failed={read.failed} onRetry={read.reload} inbox={inbox} />}
         >
           <p>You don&apos;t give us access to your email. You set up a forwarder, and only what you forward comes here.</p>

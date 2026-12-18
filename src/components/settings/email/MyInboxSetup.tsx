@@ -3,10 +3,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ASSISTANT_SETUP_RETURN, EMAIL_GUIDES } from '@/components/settings/email/email-links';
-import { assistantIssue, wizardHandler } from './handler-readiness';
-import { HandlerNotice } from './HandlerNotice';
 import { WorkspaceRelayRepair } from './WorkspaceRelayRepair';
-import { Bot, Inbox, ShieldCheck } from 'lucide-react';
+import { Inbox, ShieldCheck } from 'lucide-react';
 import { EmailJourney } from '@/components/guides/EmailJourney';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -14,19 +12,16 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { InboxSorting } from '@/components/ai/assistant/InboxSorting';
-import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
 import { CopyAddress, ForwardingGuide, ReceivingNotReady, ReceivingStatus, RelayPreviewNotice, receivingState } from '@/components/settings/email/ForwardingGuide';
 import { configuredRelay, forwardingAddress } from '@/lib/communications/email/relay';
-import { aiHomeHref } from '@/lib/ai-home';
 import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-groups';
-import { useRead } from '@/lib/query-cache';
-import { myAssistantRead } from '@/lib/reads';
+import { useAiHub } from '@/lib/use-ai-hub';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
-import { OWNERS_READ_PERSONAL_LINE, type InboxSettings, type MyInboxList } from '@/lib/communications/inbox-types';
+import { OWNERS_READ_PERSONAL_LINE, type InboxSettings } from '@/lib/communications/inbox-types';
 
 /**
  * Connect your own mailbox, guided: your address, forwarding it here (Gmail,
@@ -71,7 +66,6 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
   /** Where turning email on (receiving setup) comes back to: this wizard's page (an allowed receivingNext path). */
   returnTo?: string;
 }) {
-  const steps = intro ? STEPS : STEPS.filter((s) => s.key !== 'how');
   const { isDemoMode } = useDemo();
   const { team } = useApp();
   const { access } = useAuth();
@@ -79,8 +73,8 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
   const myId = access?.member_id ?? null;
   const me = team.find((m) => m.id === myId) ?? null;
   // The person's own assistant, from the same cached read the sidebar uses.
-  const assistantView = useRead(myAssistantRead(isDemoMode));
-  const assistant = assistantView.data?.assistant ?? null;
+  const assistantView = useAiHub().assistant;
+  const assistant = assistantView?.assistant;
   const client = useMemo(() => inboxSettingsClient(isDemoMode), [isDemoMode]);
 
   const [loaded, setLoaded] = useState(false);
@@ -89,23 +83,13 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
   const [ownersRead, setOwnersRead] = useState(false);
   /** The company's mail address: '' until an Owner sets it up. */
   const [relay, setRelay] = useState<string | null>(null);
-  const [step, setStep] = useState<StepKey>(intro ? 'how' : 'address');
+  const [selected, setStep] = useState<StepKey>(intro ? 'how' : 'address');
+  // When embedded, the next outer step already offers sorting.
+  const offerSorting = returnTo !== ASSISTANT_SETUP_RETURN && !!assistant && !!assistantView?.capabilities?.configurable.includes('sort_inbox');
+  const steps = STEPS.filter(s => (intro || s.key !== 'how') && (offerSorting || s.key !== 'assistant'));
+  const step = selected === 'assistant' && !offerSorting ? 'done' : selected;
   const [address, setAddress] = useState('');
   const [addressError, setAddressError] = useState<string | undefined>();
-  const [sorts, setSorts] = useState<boolean | null>(null);
-  const [sorting, setSorting] = useState<Pick<MyInboxList, 'inbox_sorting' | 'sorting_agents'>>({});
-  const recorded = sorting.inbox_sorting?.agent_id === assistant?.id ? sorting.inbox_sorting : assistant?.inbox_sorting;
-  const candidate = sorting.sorting_agents?.find(agent => agent.agent_id === assistant?.id);
-  const inboxState = recorded?.inboxes.find(item => item.inbox_id === inbox?.id)?.state;
-  const issue = assistant ? assistantIssue({
-    state: assistant.state, reason: assistant.reason,
-    enabled: assistant.preferences.switches.sort_inbox && (recorded?.enabled ?? true),
-  }, inboxState, candidate?.state ?? (sorting.sorting_agents ? 'unavailable' : undefined)) : null;
-  // A current server exposes the person's own access status. The shared switch
-  // grants access explicitly and leaves any existing primary handler in place.
-  const directSorting = !isDemoMode && returnTo !== ASSISTANT_SETUP_RETURN
-    && assistant?.inbox_sorting?.inboxes.some(row => row.inbox_id === inbox?.id);
-  const ready = !!assistant && !assistantView.loading && !assistantView.failed && !issue;
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -117,7 +101,6 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
     setInbox(item);
     setAddress(item.address);
     const receiving = receivingState(item) === 'receiving';
-    setSorts(null);
     setStep(receiving ? 'assistant' : 'forward');
   };
 
@@ -126,7 +109,6 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
     try {
       const list = await client.myInboxes();
       if (request !== generation.current) return;
-      setSorting({ inbox_sorting: list.inbox_sorting, sorting_agents: list.sorting_agents });
       setOwnersRead(list.owners_read_personal);
       setRelay(list.relay_domain);
       if (list.inboxes.length === 1) resume(list.inboxes[0]);
@@ -163,7 +145,6 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
       try {
         const list = await client.myInboxes();
         if (cancelled) return;
-        setSorting({ inbox_sorting: list.inbox_sorting, sorting_agents: list.sorting_agents });
         const item = list.inboxes.find((row) => row.id === inboxId);
         if (item) setInbox(item);
         else setLoadFailed(true);
@@ -214,47 +195,10 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
       announceInboxChange();
       toast('success', `${inbox.address} removed`);
       setInbox(null);
-      setSorts(null);
       setAddress(me?.email ?? '');
       setStep(intro ? 'how' : 'address');
     } catch (error) {
       setServerError(errorMessage(error, 'Could not remove it'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const saveAssistant = async () => {
-    if (busy || !inbox) return;
-    if (directSorting || isDemoMode) { setStep('done'); return; }
-    const handler = wizardHandler(inbox.handler_member_id, assistant?.id ?? null, sorts, ready);
-    if (handler === inbox.handler_member_id) { setStep('done'); return; }
-    setBusy(true);
-    setServerError(null);
-    try {
-      const latest = await client.myInboxes();
-      const fresh = latest.inboxes.find(item => item.id === inbox.id);
-      setSorting({ inbox_sorting: latest.inbox_sorting, sorting_agents: latest.sorting_agents });
-      if (!fresh) throw new Error('This inbox is no longer available.');
-      setInbox(fresh);
-      if (fresh.handler_member_id !== inbox.handler_member_id) {
-        setSorts(null);
-        throw new Error('The handler changed. Review the current selection before saving.');
-      }
-      if (handler && latest.sorting_agents && !latest.sorting_agents.some(agent => agent.agent_id === handler && agent.state === 'configured')) {
-        setSorts(null);
-        throw new Error('Sorting is unavailable. Continue without changing the handler.');
-      }
-      const saved = await client.updateMine(inbox.id, {
-        address: fresh.address, handler_member_id: handler, enabled: fresh.enabled,
-        access_member_ids: fresh.access_member_ids.filter(id => id !== fresh.handler_member_id && id !== handler),
-      });
-      setInbox(saved);
-      announceInboxChange();
-      toast('success', 'Inbox settings saved');
-      setStep('done');
-    } catch (error) {
-      setServerError(errorMessage(error, 'Could not save'));
     } finally {
       setBusy(false);
     }
@@ -286,7 +230,7 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
         {step === 'how' && (
           <StepPanel stepKey="my-how" title="How this works" description="You keep using your own email. The app gets a copy of new mail, so you can sort it next to your work.">
             <div className="max-w-3xl space-y-6">
-              <EmailJourney variant="personal" compact domain={domain} address={inbox?.address ?? (address || undefined)} agentName={assistant?.name} />
+              <EmailJourney variant="personal" compact domain={domain} address={inbox?.address ?? (address || undefined)} />
               <ul className="space-y-2.5">
                 {PROMISES.map((line) => (
                   <li key={line} className="flex items-start gap-2.5 text-sm text-zinc-300">
@@ -329,35 +273,10 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
           </StepPanel>
         )}
 
-        {step === 'assistant' && inbox && (
+        {step === 'assistant' && assistant && inbox && (
           <StepPanel stepKey="my-assistant" title="Should your assistant sort it?" description="Optional. You can receive mail without automatic sorting.">
-            <div className="max-w-2xl">
-              {assistantView.loading ? (
-                <div aria-busy="true" aria-label="Loading your assistant" className="h-20 rounded-xl bg-white/[0.03] motion-safe:animate-pulse" />
-              ) : assistantView.failed ? (
-                <EmptyState variant="error" title="Could not check your assistant" description="Continue without changing who sorts your mail." onRetry={assistantView.reload} />
-              ) : isDemoMode ? (
-                <p className="text-sm text-zinc-300">Sorting is off in this preview. In your workspace, turn on Sort my inbox to let your assistant read and sort your personal mail.</p>
-              ) : directSorting && assistant ? (
-                <InboxSorting assistant={assistant} isDemo={false} busy={busy} onSaving={setBusy} />
-              ) : issue ? (
-                <HandlerNotice issue={issue} personal embedded={returnTo === ASSISTANT_SETUP_RETURN} />
-              ) : assistant && inboxState === 'configured' && assistant.id !== inbox.handler_member_id ? (
-                <p className="text-sm text-zinc-300">{assistant.name} already has access and can sort this inbox alongside the main handler.</p>
-              ) : assistant ? (
-                <div className="rounded-xl bg-white/[0.03] p-4 ring-1 ring-inset ring-white/[0.06]">
-                  <Toggle checked={sorts ?? inbox.handler_member_id === assistant.id} onChange={setSorts} label={`Let ${assistant.name} sort my inbox`}
-                    description={inbox.handler_member_id && inbox.handler_member_id !== assistant.id
-                      ? 'This replaces the current handler and gives your assistant access to this inbox.'
-                      : 'Your assistant can read this inbox and suggest how to file new mail.'} />
-                </div>
-              ) : (
-                <EmptyState compact icon={<Bot />} title="You don't have an assistant yet"
-                  description="Your inbox works without one. Once you have an assistant, you can let it sort this inbox here."
-                  action={<Button size="sm" variant="secondary" href={aiHomeHref('assistant')}>Set up your assistant</Button>} />
-              )}
-            </div>
-            <StepFooter onBack={() => setStep('forward')} onNext={() => void saveAssistant()} nextLabel={ready || directSorting || isDemoMode ? 'Next' : 'Continue without changes'} busy={busy} error={serverError} />
+            <InboxSorting assistant={assistant} isDemo={isDemoMode} busy={busy} onSaving={setBusy} />
+            <StepFooter onBack={() => setStep('forward')} onNext={() => setStep('done')} busy={busy} />
           </StepPanel>
         )}
 

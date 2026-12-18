@@ -125,6 +125,11 @@ export async function assistantsArea(h: Harness) {
     const paused = await tool(memberKey, 'update_my_assistant', { paused: true });
     const pausedRow = (await q<{ status: string; suspended_by: string | null }>('SELECT status, suspended_by FROM pm.team_members WHERE id = $1', [members.personal]))[0];
     check('my assistant mcp: update_my_assistant pauses it, by the member', paused.listed && paused.result.ok === true && pausedRow.status === 'suspended' && pausedRow.suspended_by === members.member, { result: paused.result, pausedRow });
+    const unavailable = await tool(memberKey, 'update_my_assistant', { paused: false, tone: 'warm', switches: { create_tasks: true } });
+    check('my assistant mcp: a key without create cannot enable it or partially resume', !unavailable.result.ok
+      && unavailable.result.error?.reason === 'assistant_action_unavailable'
+      && (await q<{ status: string }>('SELECT status FROM pm.team_members WHERE id = $1', [members.personal]))[0].status === 'suspended', unavailable.result);
+    await key(members.personal, ['tasks.read', 'tasks.create']);
     const resumed = await tool(memberKey, 'update_my_assistant', { paused: false, tone: 'warm', switches: { create_tasks: true } });
     check('my assistant mcp: and the member resumes their own pause', resumed.result.ok === true
       && (await q<{ status: string }>('SELECT status FROM pm.team_members WHERE id = $1', [members.personal]))[0].status === 'active', resumed.result);

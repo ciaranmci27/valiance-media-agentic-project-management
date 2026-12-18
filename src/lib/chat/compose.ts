@@ -70,9 +70,17 @@ export const SLASH_ACTIONS: readonly SlashAction[] = [
 ];
 
 /** The quick actions matching what follows the /, in their order. New topic only while one can start (something was said since the last). /new names it first. */
-export function slashMatches(query: string, options: { newTopic?: boolean } = {}): SlashAction[] {
+export function slashMatches(query: string, options: { newTopic?: boolean; assistantActions?: readonly string[] } = {}): SlashAction[] {
   const q = query.trim().toLowerCase();
-  const offered = SLASH_ACTIONS.filter((action) => action.id !== 'new_topic' || options.newTopic);
+  const { assistantActions } = options;
+  const offered = SLASH_ACTIONS.filter(({ id }) => {
+    if (id === 'new_topic') return options.newTopic;
+    if (!assistantActions) return true; // Company agent.
+    if (id === 'create_task') return assistantActions.includes('tasks.create');
+    if (id === 'reminder') return assistantActions.includes('reminders.create');
+    if (id === 'next') return assistantActions.includes('tasks.read');
+    return id === 'summarize' && (assistantActions.includes('tasks.read') || assistantActions.includes('projects.read'));
+  });
   if (!q) return offered;
   const found = offered.filter((action) => action.label.toLowerCase().split(/\s+/).some((word) => word.startsWith(q)) || action.label.toLowerCase().includes(q));
   return 'new'.startsWith(q) ? [...found.filter((action) => action.id === 'new_topic'), ...found.filter((action) => action.id !== 'new_topic')] : found;

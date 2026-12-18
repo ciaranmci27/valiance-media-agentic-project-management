@@ -16,6 +16,7 @@ type Props = {
   onDirtyChange: (dirty: boolean) => void;
   onReload: () => void;
   isDemo: boolean;
+  allowEmail: boolean;
 };
 
 function pictureData(blob: Blob) {
@@ -32,12 +33,20 @@ export function ProfileEditor(props: Props) {
   return <ProfileForm key={[agent_id, can_edit, can_edit_style, can_edit_timezone, props.isDemo].join('/')} {...props} />;
 }
 
-function ProfileForm({ view, onSave, onDirtyChange, onReload, isDemo }: Props) {
+function ProfileForm({ view, onSave, onDirtyChange, onReload, isDemo, allowEmail }: Props) {
   const [state, setState] = useState(() => startEditing(view));
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<{ message: string; conflict: boolean; fields: Record<string, string> }>();
   const mounted = useRef(false);
   const { draft, picture, base } = state;
+  // If access changes mid-edit, keep the other fields and discard only the hidden edits.
+  if (!allowEmail) {
+    const { emailTone, emailLength, greeting, signature, avoid, example } = base.draft;
+    const saved = { emailTone, emailLength, greeting, signature, avoid, example };
+    if (Object.entries(saved).some(([key, value]) => draft[key as keyof typeof saved] !== value)) {
+      setState({ ...state, draft: { ...draft, ...saved } });
+    }
+  }
   const dirty = hasChanges(state);
   const changedElsewhere = view.revision !== base.revision && !saving;
   if (changedElsewhere && !dirty) setState(startEditing(view));
@@ -107,9 +116,9 @@ function ProfileForm({ view, onSave, onDirtyChange, onReload, isDemo }: Props) {
         {view.can_edit_style && <PersonalityCard {...fields} />}
       </CardRow>
       {view.can_edit_style && (
-        <CardRow className="lg:grid-cols-2">
-          <EmailCard {...fields} />
-          <ProfilePreview view={view} draft={draft} blocked={blocked} isDemo={isDemo} />
+        <CardRow className={allowEmail ? 'lg:grid-cols-2' : ''}>
+          {allowEmail && <EmailCard {...fields} />}
+          <ProfilePreview key={String(allowEmail)} allowEmail={allowEmail} view={view} draft={draft} blocked={blocked} isDemo={isDemo} />
         </CardRow>
       )}
       {(conflict || failure) && (

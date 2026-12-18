@@ -9,6 +9,30 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.140 (2026-12-18)
+
+### Added
+
+- Personal assistants can report the tools they have installed. Settings show the controls available to you in this workspace. Your assistant checks access again before acting on queued work.
+- With the right permissions and tools, you can request an unsent invoice draft in private chat. Review the project, lines and amount in My Tasks before anything is saved. To opt in for an existing assistant, open Settings, then Permissions and keys. Allow Prepare invoice drafts for that assistant and its active key. Enable it in assistant settings after the runtime reports support.
+
+### Changed
+
+- Turning off a workspace feature removes it from personal assistant settings, prompts and tools. If you only request replies, your assistant can read the requested message while automatic sorting stays off.
+- Sending a client project summary or publishing a portal update through a personal assistant requires approval in the app.
+- The company agent view and filter buttons now share a height. Switching views keeps the toolbar in place.
+- Existing Inbox sorting can still use approved defaults and eligible mail actions. Direct comments, uploads and time tracking have separate switches.
+
+### Breaking
+
+- Older personal assistant repeats and template schedules without a verified key and person pause at the next run. Recreate those schedules and any older pending assistant template drafts or Inbox proposals. Check for prior results first.
+- Ask a company agent to request any pending delegated approval again if PM cannot verify who submitted it.
+- Unregistered runtimes, including plain MCP clients, keep only the original supported actions. Enable the relevant personal settings and register installed tools to use new actions.
+
+### Database
+
+- `20261217230055_assistant_workspace_access.sql`
+
 ## 2.0.139 (2026-12-17)
 
 ### Changed

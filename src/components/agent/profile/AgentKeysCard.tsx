@@ -2,12 +2,14 @@
 
 import { useState } from 'react';
 import { Ban, KeyRound, Loader2, Pencil, PauseCircle, PlayCircle, RefreshCw } from 'lucide-react';
+import { EditApiKeyModal } from '@/components/settings/EditApiKeyModal';
+import { useAuth } from '@/lib/auth-context';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
 import { invalidateTables } from '@/lib/query-cache';
 import { activeKeys, endedKeys, keyState } from '@/lib/agent-profile';
 import { REPLACE_OVERLAP_HOURS, liveKeyOf } from '@/lib/agent-access-ui';
-import { AGENT_KEYS_WHO, keyExpiry, keyPauseAction } from '@/lib/developers-settings';
+import { AGENT_KEYS_WHO, canEditOwnAssistantKey, keyExpiry, keyPauseAction } from '@/lib/developers-settings';
 import { workspaceApi, type AgentDetail, type AgentKeyView } from '@/lib/agent-workspace';
 import { appLocale } from '@/lib/region';
 import { formatAgo, formatInZone } from '@/lib/time-format';
@@ -31,8 +33,9 @@ import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
  * Never used flag), and one menu: Edit name, Pause or Resume (with Undo in
  * place), Replace key (one click: a new secret with the same name and
  * powers, shown once; the old one keeps working for an hour so the host
- * swaps it in), Revoke (one confirm). What a key may do is not edited here:
- * the agent's one list ("What it may do") sets it on every key. New key asks
+ * swaps it in), Revoke (one confirm). A company key follows the agent:
+ * "What it may do" sets access on every key. An Owner edits their own
+ * assistant's key individually. New key asks
  * "This agent already has a key. Replace it instead?" when a live key exists.
  * Keys are hashed: an existing secret is never shown again.
  */
@@ -58,12 +61,15 @@ export function AgentKeysCard({ detail, powers, suspended, held }: {
   held: string[];
 }) {
   const { isDemoMode } = useDemo();
+  const { access } = useAuth();
+  const editAccess = !isDemoMode && powers.edit && canEditOwnAssistantKey(access, detail.agent.delegate_of);
   const { rotateApiKey, updateApiKey } = useApp();
   const [now] = useState(() => Date.now());
   const [making, setMaking] = useState(false);
   const [askReplace, setAskReplace] = useState(false);
   const [revoking, setRevoking] = useState<AgentKeyView | null>(null);
   const [renaming, setRenaming] = useState<AgentKeyView | null>(null);
+  const [editing, setEditing] = useState<ApiKey | null>(null);
   const [replaced, setReplaced] = useState<{ name: string; secret: string; oldEnds: string } | null>(null);
   const [replacing, setReplacing] = useState<string | null>(null);
   const [pausedHere, setPausedHere] = useState<{ id: string; name: string } | null>(null);
@@ -132,7 +138,15 @@ export function AgentKeysCard({ detail, powers, suspended, held }: {
     const pauseAction = keyPauseAction(asApiKey(key, agentId), new Date(now));
     return [
       ...(powers.edit && (state === 'active' || state === 'disabled')
-        ? [{ label: 'Edit name', icon: <Pencil size={14} aria-hidden="true" />, onClick: () => { if (!demoStops()) setRenaming(key); } }]
+        ? [{
+          label: editAccess && state === 'active' ? 'Edit name and access' : 'Edit name',
+          icon: <Pencil size={14} aria-hidden="true" />,
+          onClick: () => {
+            if (demoStops()) return;
+            if (editAccess && state === 'active') setEditing(asApiKey(key, agentId));
+            else setRenaming(key);
+          },
+        }]
         : []),
       ...(powers.pause && pauseAction === 'pause' ? [{ label: 'Pause', icon: <PauseCircle size={14} aria-hidden="true" />, onClick: () => void setPaused(key, true) }] : []),
       ...(powers.pause && pauseAction === 'resume' ? [{ label: 'Resume', icon: <PlayCircle size={14} aria-hidden="true" />, onClick: () => void setPaused(key, false) }] : []),
@@ -150,7 +164,9 @@ export function AgentKeysCard({ detail, powers, suspended, held }: {
       title="Keys"
       icon={<KeyRound />}
       id="access-keys"
-      description={person ? `${person.name || 'Its person'} makes its keys on Your assistant.` : 'How its host signs in. Each key does what "What it may do" allows.'}
+      description={editAccess
+        ? working.length ? 'Open the menu on the key your assistant uses and choose Edit name and access.' : undefined
+        : person ? `${person.name || 'Its person'} makes its keys on Your assistant.` : 'How its host signs in. Each key does what "What it may do" allows.'}
       action={powers.mint ? <Button size="sm" variant="secondary" icon={<KeyRound size={13} aria-hidden="true" />} onClick={newKey}>New key</Button> : undefined}
       bodyClassName="pb-1"
     >
@@ -228,6 +244,9 @@ export function AgentKeysCard({ detail, powers, suspended, held }: {
         )}
       </Modal>
 
+      {editAccess && editing && (
+        <EditApiKeyModal apiKey={editing} memberName={name} onClose={() => setEditing(null)} />
+      )}
       <RenameKeyDialog
         apiKey={renaming}
         onClose={() => setRenaming(null)}

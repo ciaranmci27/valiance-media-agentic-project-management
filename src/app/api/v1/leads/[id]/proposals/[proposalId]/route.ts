@@ -6,7 +6,7 @@ import { logAudit } from '@/lib/api/audit';
 import { trashForApi } from '@/lib/api/trash';
 
 export const GET = withApi(async ({ supabase, params }) => {
-  const { id, proposalId } = params as any;
+  const { id, proposalId } = params;
   const { data, error } = await supabase
     .from('lead_proposals')
     .select('*')
@@ -20,19 +20,20 @@ export const GET = withApi(async ({ supabase, params }) => {
   return success(data);
 }, { permission: 'leads.read' });
 
-export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId }) => {
-  const { id, proposalId } = params as any;
+export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId, principalPersonal }) => {
+  const { id, proposalId } = params;
   const { data: before } = await supabase.from('lead_proposals').select('*').eq('id', proposalId).eq('lead_id', id).is('deleted_at', null).maybeSingle();
   if (!before) throw notFound('Proposal');
 
-  const { data, error } = await supabase
+  let update = supabase
     .from('lead_proposals')
     .update(body)
     .eq('id', proposalId)
     .eq('lead_id', id)
-    .is('deleted_at', null)
-    .select()
-    .maybeSingle();
+    .is('deleted_at', null);
+  // The proposal may have been sent since approval or even since the read above.
+  if (principalPersonal) update = update.eq('status', 'draft').is('sent_at', null);
+  const { data, error } = await update.select().maybeSingle();
 
   if (error) throw error;
   if (!data) throw notFound('Proposal');
@@ -41,7 +42,7 @@ export const PATCH = withApi(async ({ supabase, params, body, apiKeyId, teamMemb
 }, { schema: updateLeadProposalSchema, permission: 'leads.manage' });
 
 export const DELETE = withApi(async ({ supabase, params, apiKeyId, teamMemberId }) => {
-  const { id, proposalId } = params as any;
+  const { id, proposalId } = params;
   const { data: before } = await supabase.from('lead_proposals').select('*').eq('id', proposalId).eq('lead_id', id).is('deleted_at', null).maybeSingle();
   if (!before) throw notFound('Proposal');
 

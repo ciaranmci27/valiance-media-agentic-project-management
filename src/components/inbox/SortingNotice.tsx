@@ -1,4 +1,7 @@
 import Link from 'next/link';
+import { useDemo } from '@/lib/demo-context';
+import { useRead } from '@/lib/query-cache';
+import { myAssistantRead } from '@/lib/reads';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { aiHomeHref } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
@@ -10,7 +13,10 @@ export function SortingNotice({ state, personal, own, id }: {
   state?: InboxSortingState; personal: boolean; own: boolean; id: string;
 }) {
   const { access } = useAuth();
+  const { isDemoMode } = useDemo();
   const issue = sortIssue(state);
+  const view = useRead(own && issue && isModuleEnabled(access, 'agents') ? myAssistantRead(isDemoMode) : null).data;
+  if (own && !view?.capabilities?.configurable.includes('sort_inbox')) return null;
   if (!issue || !isModuleEnabled(access, 'agents') || !isModuleEnabled(access, 'inbox')) return null;
   const assistant = own && state !== 'no_handler';
   const link = assistant ? aiHomeHref('assistant', {}, 'sort-inbox')

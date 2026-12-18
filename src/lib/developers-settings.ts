@@ -1,4 +1,4 @@
-import { API_ENDPOINT_PERMISSIONS, PERMISSION_GROUPS, type PermissionKey } from '@/lib/access-control';
+import { hasPermission, isModuleEnabled, type AccessContext, API_ENDPOINT_PERMISSIONS, PERMISSION_GROUPS, type PermissionKey } from '@/lib/access-control';
 import { SENSITIVE_SCOPES, type ScopeGroup } from '@/lib/agents-ui';
 import { isAiSetupKey } from '@/lib/ai-setup';
 import { NEW_AGENT_KEY_DAYS } from '@/lib/agent-defaults';
@@ -211,6 +211,13 @@ export function seesDevelopers(input: { isOwner: boolean; isGuest: boolean; canM
  */
 export function agentKeyRow(input: { agentsOn: boolean; canManageAgents: boolean; canManageAllKeys: boolean }): { listed: true; revoke: true; openConnect: boolean } {
   return { listed: true, revoke: true, openConnect: input.agentsOn && input.canManageAgents && input.canManageAllKeys };
+}
+
+// Personal keys gain scopes only from their person. The editor also
+// checks the key's own state and reads current scope options on opening.
+export function canEditOwnAssistantKey(viewer: AccessContext | null | undefined, delegate: string | null | undefined) {
+  return viewer?.role === 'owner' && !!delegate && viewer.member_id === delegate
+    && isModuleEnabled(viewer, 'agents') && hasPermission(viewer, 'api_keys.manage_all');
 }
 
 /** Who makes and rotates an agent's keys, for someone who cannot. */

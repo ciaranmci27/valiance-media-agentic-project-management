@@ -33,6 +33,7 @@ import { UndoLine } from '@/components/ui/UndoLine';
 import { toast } from '@/components/ui/Toast';
 import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
+import { canEditOwnAssistantKey } from '@/lib/developers-settings';
 import { AgentKeysCard, type KeyPowers } from '@/components/agent/profile/AgentKeysCard';
 import { AgentPowersPanel } from '@/components/agent/profile/AgentPowersPanel';
 import { ToolProfileCard } from '@/components/agent/profile/ToolProfileCard';
@@ -89,6 +90,8 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
   const canManageAccess = !isDemoMode && (viewer?.role === 'owner' || hasPermission(viewer, 'access.manage'));
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const person = detail.agent.delegate_of ? detail.person ?? null : null;
+  const ownKeys = keyPowers.edit && canEditOwnAssistantKey(viewer, detail.agent.delegate_of)
+    && team.some(member => member.id === agentId && member.role === 'agent');
   const held = powers.data?.scopes ?? [];
   // On its own, not inside "What it may do": that card needs its keys, this needs only the right to manage access.
   const permissionsCard = canManageAccess ? (
@@ -96,7 +99,9 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
       title="Agent permissions"
       icon={<SlidersHorizontal />}
       id="access-permissions"
-      description={`Deny ${name} something, or change what every agent gets by default.`}
+      description={ownKeys
+        ? `Choose Allow or Deny for ${name} under One agent. For a new permission, update the key too. Check Assistant settings for available controls.`
+        : `Deny ${name} something, or change what every agent gets by default.`}
       action={<Button size="sm" variant="secondary" onClick={() => setPermissionsOpen(true)}>Open</Button>}
       bodyClassName="pb-1"
     >
@@ -114,7 +119,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
           <>
             <Card title="Who it works for" icon={<Users />} id="access-person">
               <p className="text-sm text-zinc-300">
-                {person.name || 'One person'}&apos;s personal assistant. Only they can use it. They control “Sort my inbox” under Your assistant in AI.
+                {person.name || 'One person'}&apos;s personal assistant. Only they can use it. They control its settings under Your assistant in AI.
               </p>
             </Card>
             <AssistantRunsOnCard agentId={agentId} name={name} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'} />

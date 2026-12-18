@@ -486,6 +486,44 @@ async function main() {
       && switchOutcome.occurrence.reason === 'assistant_switch_off' && switchOutcome.schedule.paused_reason === 'assistant_switch_off' && switchOutcome.told === 1
       && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title = 'Assistant switched off'") === 1, switchOutcome);
 
+    // A worker may find a pre-existing repeat after the runtime lost its key.
+    await s.q(`UPDATE pm.assistant_preferences SET switches = '{"create_tasks":true,"manage_schedules":true,"assign_tasks":true,"edit_tasks":true}', updated_by = $2 WHERE agent_id = $1`, [pal, s.nina]);
+    const staleRepeat = await agentRepeat('Assistant without a live key', pal);
+    await api.runDueSchedules(service, at('2026-12-07T05:10:00Z'));
+    const staleOutcome = await outcomeOf(staleRepeat.scheduleId);
+    check('personal repeat without current authority pauses without making a copy', staleOutcome.occurrence?.status === 'skipped'
+      && staleOutcome.schedule.status === 'paused'
+      && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title = 'Assistant without a live key'") === 1, staleOutcome);
+
+    // The real key and its capability declaration are both needed, including on the next occurrence.
+    await s.q('UPDATE pm.business_settings SET assistants_enabled = true, api_enabled = true');
+    const scopes = ['tasks.create', 'tasks.manage_assigned', 'tasks.read', 'projects.read'];
+    for (const permission of scopes) {
+      await s.q("INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect) VALUES ($1, $2, 'api', 'allow') ON CONFLICT DO NOTHING", [pal, permission]);
+    }
+    const palKey = (await one<{ id: string }>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, created_by, scopes, permissions)
+      VALUES ('Pal', 'pk_live', $1, $2, $3, $4, 'scoped') RETURNING id`, [createHash('sha256').update(randomUUID()).digest('hex'), pal, s.owner, scopes])).id;
+    const actions = ['recurring.edit', 'tasks.create', 'tasks.assign', 'subtasks.edit'];
+    await s.q('INSERT INTO pm.assistant_key_support (agent_id, api_key_id, person_id, actions) VALUES ($1, $2, $3, $4)', [pal, palKey, s.nina, actions]);
+    const palTask = (await one<{ id: string }>("INSERT INTO pm.tasks (project_id, title, status, priority, due_date) VALUES ($1, 'Bound repeat', 'todo', 'low', '2026-12-06') RETURNING id", [s.projectId])).id;
+    await s.q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [palTask, pal]);
+    const palCaller = { ...await callerFor(pal), scopes };
+    const { apiRequestContext } = await import('../src/lib/api/request-context');
+    const bound = await apiRequestContext.run({ via: 'rest', personal: true, keyId: palKey, principalId: s.nina }, () =>
+      api.setTaskRepeat(service, palCaller, palTask, { recurrence: { freq: 'daily', interval: 1 }, mode: 'schedule' }, at('2026-12-06T15:00:00Z')));
+    const binding = await one<Loose>('SELECT assistant_key_id, assistant_person_id FROM pm.schedules WHERE id = $1', [bound.repeat.id]);
+    await api.runDueSchedules(service, at('2026-12-07T05:10:00Z'));
+    const liveOutcome = await outcomeOf(bound.repeat.id);
+    check('a personal repeat with its original person, key and full support creates exactly one copy',
+      liveOutcome.occurrence?.status === 'created' && binding.assistant_key_id === palKey && binding.assistant_person_id === s.nina
+      && !('assistant_key_id' in bound.repeat) && !('assistant_person_id' in bound.repeat)
+      && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title = 'Bound repeat'") === 2, liveOutcome);
+    await s.q("UPDATE pm.assistant_key_support SET actions = array_remove(actions, 'tasks.assign') WHERE api_key_id = $1", [palKey]);
+    await api.runDueSchedules(service, at('2026-12-08T05:10:00Z'));
+    const narrowed = await outcomeOf(bound.repeat.id);
+    check('losing support for one composite action pauses the next occurrence', narrowed.occurrence?.status === 'skipped'
+      && narrowed.schedule.status === 'paused' && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title = 'Bound repeat'") === 2, narrowed);
+
     // Reading: someone who sees only their own tasks sees only their own tasks' repeats.
     const rita = (await one<{ id: string }>("INSERT INTO pm.team_members (name, email, role, timezone) VALUES ('Rita', 'rita@studio.example', 'member', 'America/New_York') RETURNING id")).id;
     await s.q('INSERT INTO pm.project_members (project_id, member_id) VALUES ($1, $2)', [s.projectId, rita]);
@@ -579,6 +617,8 @@ async function main() {
       && mcpResume.ok && mcpResume.data.status === 'active' && mcpCreate.ok && mcpCreate.data.recurrence_label === 'Every month on the first Monday',
     { mcpSet: mcpSet.error ?? mcpSet.ok, mcpList: mcpList.ok, mcpPause: mcpPause.error, mcpResume: mcpResume.error, mcpCreate: mcpCreate.error ?? mcpCreate.data });
   } finally {
+    // The last MCP call queues a webhook check outside the response.
+    await new Promise(resolve => setTimeout(resolve, 100));
     await server.close();
     await db.close();
   }

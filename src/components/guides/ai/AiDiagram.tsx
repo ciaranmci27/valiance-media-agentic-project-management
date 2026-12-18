@@ -41,8 +41,8 @@ export function AiDiagram({ assistantName, leadAgentName, focus, compact = false
 
   const assistantFacts: Fact[] = [
     { icon: <Lock />, title: 'Works for you only', detail: 'It acts as you, with what you may see and do. Nobody else gives it work.' },
-    { icon: <CheckSquare />, title: 'Your tasks, reminders and inbox', detail: 'It plans your day, reminds you and sorts your own email if you let it.' },
-    { icon: <BookCheck />, title: 'Private to you', detail: 'What it remembers about you is yours. You see all of it and can delete any of it.' },
+    { icon: <CheckSquare />, title: 'You choose what it does', detail: 'Its settings reflect the work you have access to here.' },
+    { icon: <BookCheck />, title: 'Your own profile', detail: 'Choose its name, photo and writing style.' },
     { icon: <MessageCircle />, title: 'Talks to you in chat', detail: 'In the app, and in your chat app if your workspace connected one.' },
   ];
   const companyFacts: Fact[] = [

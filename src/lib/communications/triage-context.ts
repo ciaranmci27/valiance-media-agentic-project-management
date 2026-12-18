@@ -1,3 +1,4 @@
+import { filterAssistantMail } from '@/lib/communications/assistant-mail';
 /**
  * What a triage agent reads before planning a message, in one call: the
  * message as the agent API shows it, who is speaking and how it reached us,
@@ -226,7 +227,7 @@ export async function triageContext(supabase: SupabaseClient, message: Accessibl
       // Finished in the last RECENT_DAYS, newest first: not to be suggested again.
       recently_done: doneRows.filter((t) => t.project_id === project.id).map((t) => ({ id: t.id, title: t.title, completed_at: t.completed_at })),
       // What triage did on it lately, from any conversation and channel.
-      recent: recentItems.filter((i) => i.project_id === project.id && (mode === 'live' || i.conversation_id !== conversationId || !ownCreated.has(i.task_id as string)))
+      recent: recentItems.filter((i) => (!narrow || i.conversation_id === conversationId) && i.project_id === project.id && (mode === 'live' || i.conversation_id !== conversationId || !ownCreated.has(i.task_id as string)))
         .slice(0, 20).map((i) => ({ ...brief(i), conversation_id: i.conversation_id, created_at: i.created_at })),
     })),
   };
@@ -246,11 +247,11 @@ export async function inboxModes(supabase: SupabaseClient, inboxIds: string[]): 
  * inboxes the old triage already handled, with no shadow plan yet, from the
  * last 14 days.
  */
-export async function triageQueue(supabase: SupabaseClient, inboxIds: string[], mode: 'plans' | 'shadow', limit = 50): Promise<Row[]> {
+export async function triageQueue(supabase: SupabaseClient, inboxIds: string[], mode: 'plans' | 'shadow', limit = 50, access?: AccessContext): Promise<Row[]> {
   const modes = await inboxModes(supabase, inboxIds);
   const wanted = inboxIds.filter((id) => modes.get(id) === mode);
   if (mode === 'plans') {
-    return (await readyToPlan(supabase, inboxIds, wanted, limit))
+    return (await readyToPlan(supabase, inboxIds, wanted, limit, access))
       .map((m) => ({ id: m.id, inbox_id: m.inbox_id, conversation_id: m.thread_id, subject: m.subject, received_at: m.received_at }));
   }
   if (!wanted.length) return [];
@@ -262,7 +263,7 @@ export async function triageQueue(supabase: SupabaseClient, inboxIds: string[], 
     .in('inbox_id', wanted).eq('channel', 'email').in('status', ['handled', 'needs_human']).gte('received_at', since);
   if (planned.length) query = query.not('id', 'in', `(${planned.join(',')})`);
   const handled = await rows<Row>(query.order('received_at').limit(limit));
-  return handled
+  return (await filterAssistantMail(supabase, access, handled, m => m.thread_id))
     .map((m) => ({ id: m.id, inbox_id: m.inbox_id, conversation_id: m.thread_id, subject: m.subject, received_at: m.received_at }));
 }
 
@@ -272,7 +273,7 @@ export async function triageQueue(supabase: SupabaseClient, inboxIds: string[], 
  * database before 20261125000200_followups.sql). wanted: the plan inboxes
  * among inboxIds; a meeting is always planned, whatever its inbox's mode.
  */
-async function readyToPlan(supabase: SupabaseClient, inboxIds: string[], wanted: string[], limit: number): Promise<Row[]> {
+async function readyToPlan(supabase: SupabaseClient, inboxIds: string[], wanted: string[], limit: number, access?: AccessContext): Promise<Row[]> {
   if (!inboxIds.length) return [];
   // Muted conversations are left out in the query, so they never fill the window.
   const muted = (await rows<{ id: string }>(comms(supabase).from('conversations').select('id').in('inbox_id', inboxIds).not('muted_at', 'is', null))).map((c) => c.id);
@@ -292,13 +293,14 @@ async function readyToPlan(supabase: SupabaseClient, inboxIds: string[], wanted:
     .select('id, last_message_at, muted_at').in('id', [...new Set(candidates.map((m) => m.thread_id as string))]));
   const byId = new Map(conversations.map((c) => [c.id, c]));
   const quietBefore = Date.now() - QUIET_MINUTES * 60_000;
-  return candidates.filter((m) => {
+  const ready = candidates.filter((m) => {
     const conversation = byId.get(m.thread_id as string);
     if (!conversation || conversation.muted_at) return false;
     // A meeting arrives whole (one package), so it never waits for its conversation to go quiet.
     const urgent = m.channel === 'meeting' || (m.kind === 'notification' && URGENT_TOPICS.includes(m.topic as string));
     return urgent || !conversation.last_message_at || Date.parse(conversation.last_message_at) <= quietBefore;
-  }).slice(0, limit);
+  });
+  return (await filterAssistantMail(supabase, access, ready, m => m.thread_id)).slice(0, limit);
 }
 
 /** The latest of these times, or null. */
@@ -314,7 +316,7 @@ function latestOf(times: (string | null | undefined)[]): string | null {
  * answered), so a dispatcher that wakes on a newer time also wakes for an
  * old message sent back to it.
  */
-export async function planSignal(supabase: SupabaseClient, inboxIds: string[]): Promise<{
+export async function planSignal(supabase: SupabaseClient, inboxIds: string[], access?: AccessContext): Promise<{
   plans_new_count: number;
   plans_newest_received_at: string | null;
   plans_newest_queued_at: string | null;
@@ -322,8 +324,8 @@ export async function planSignal(supabase: SupabaseClient, inboxIds: string[]): 
 }> {
   const modes = await inboxModes(supabase, inboxIds);
   const [ready, shadow] = await Promise.all([
-    readyToPlan(supabase, inboxIds, inboxIds.filter((id) => modes.get(id) === 'plans'), 200),
-    triageQueue(supabase, inboxIds, 'shadow', 200),
+    readyToPlan(supabase, inboxIds, inboxIds.filter((id) => modes.get(id) === 'plans'), 200, access),
+    triageQueue(supabase, inboxIds, 'shadow', 200, access),
   ]);
   // The newest ready message, so the dispatcher wakes for one that arrives as another is planned.
   const newest = latestOf(ready.map((m) => m.received_at as string | null));

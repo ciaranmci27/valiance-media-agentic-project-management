@@ -164,7 +164,8 @@ async function verify() {
     const own = await pack(personal, personal, ['tasks.manage_assigned']);
     assert.equal(own.member.description, null);
     assert.ok(!JSON.stringify(own.profile).includes(legacyPurpose));
-    assert.deepEqual(own.profile?.says, profileLines(afterIdentity.draft));
+    assert.deepEqual(own.profile?.says, profileLines(afterIdentity.draft, false));
+    assert.ok(!JSON.stringify(own.profile).includes('A private example'), 'a task-only key never receives the private email writing sample');
     assert.deepEqual((await pack(owner, company, ['team.manage'])).profile?.says, profileLines(edited.draft));
     const hidden = await pack(me, company, ['tasks.manage_assigned']);
     assert.equal(hidden.profile, undefined);

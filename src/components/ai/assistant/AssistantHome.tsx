@@ -20,7 +20,8 @@ import { ICONS } from '@/lib/icons';
 import { useApp } from '@/lib/store';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { ExamplePrompts } from '@/components/ai/HowToUseMe';
-import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { canEditOwnAssistantKey } from '@/lib/developers-settings';
+import { hasPermission } from '@/lib/access-control';
 import { ASSISTANT_VIEWS, ASSISTANT_VIEW_LABELS, aiHomeHref, type AssistantView } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
@@ -34,7 +35,6 @@ import {
 } from '@/lib/assistant';
 import { EMPTY_SETUP, assistantExamples, setupProgress } from '@/lib/assistant-setup';
 import { InboxSorting } from './InboxSorting';
-import { sortingFor } from './inbox-status';
 import { AssistantMemoryCard } from './AssistantMemoryCard';
 import { AssistantSetupWizard } from './AssistantSetupWizard';
 
@@ -89,10 +89,13 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
   // Your AI budget this month (you with your assistants): shown from 80%.
   const budget = useRead(myAiBudgetRead(isDemoMode)).data?.budget ?? null;
   const label = view.label || 'Assistant';
-  const switches = { ...assistant.preferences.switches, sort_inbox: sortingFor(assistant).ready };
+  const { capabilities } = view;
+  const sorting = !!capabilities?.configurable.includes('sort_inbox');
+  const examples = assistantExamples(capabilities);
   const progress = setupProgress(assistant.setup ?? EMPTY_SETUP, {
     hasInbox: assistant.has_personal_inbox,
-    inboxAvailable: isModuleEnabled(access, 'inbox') && hasPermission(access, 'inbound_email.personal'),
+    inboxAvailable: !!capabilities?.inboxSetup || sorting,
+    hasControls: !!capabilities?.configurable.length || !!capabilities?.revocable.length,
     chatLinked: view.connections.some((connection) => connection.enabled && !!linkedFor(connection, identities ?? [])),
   });
   const [savingSort, setSavingSort] = useState(false);
@@ -148,7 +151,7 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
   const overview = (
     <div className="space-y-6">
       <Card>
-        <div className={working ? 'grid items-center gap-4 lg:grid-cols-2 lg:gap-6' : ''}>
+        <div className={working && examples.length ? 'grid items-center gap-4 lg:grid-cols-2 lg:gap-6' : ''}>
           <div className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" aria-label={`Edit ${assistant.name}’s profile`} onClick={() => change('profile')}
@@ -170,14 +173,14 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
               </div>
             </div>
             <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} />
-            {assistant.has_personal_inbox ? (
+            {sorting ? (
               <InboxSorting assistant={assistant} isDemo={isDemoMode} anchored busy={savingSort} onSaving={setSavingSort} className="border-t border-white/[0.06] pt-4" />
             ) : working && (
-              <p className="text-sm text-zinc-400">Ask about your projects, tasks and deadlines. Your assistant can only see what you can.</p>
+              <p className="text-sm text-zinc-400">Your assistant can only see what you can.</p>
             )}
           </div>
           {working && (
-            <ExamplePrompts agentId={assistant.id} examples={assistantExamples(switches)} chatWorks={!isDemoMode} />
+            <ExamplePrompts agentId={assistant.id} examples={examples} chatWorks={!isDemoMode} />
           )}
         </div>
       </Card>
@@ -193,8 +196,13 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
     preview: { available: false, reason: null, delivery: '' },
   } : undefined;
   const settings = (
-    <AssistantSettingsCard assistant={assistant} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort} action={isDemoMode ? undefined : (
-      <Button size="sm" variant="ghost" onClick={restart} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>Run setup again</Button>
+    <AssistantSettingsCard assistant={assistant} capabilities={capabilities} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort} action={isDemoMode ? undefined : (
+      <>
+        {member?.status === 'active' && canEditOwnAssistantKey(access, member.delegate_of) && (
+          <Button size="sm" variant="ghost" href={`/ai/agents/${assistant.id}?tab=access`}>Permissions and keys</Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={restart} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>Run setup again</Button>
+      </>
     )} />
   );
   return (
@@ -203,16 +211,19 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
         overview={overview} settings={settings} connections={tools}
         profile={(
           <div id="assistant-profile" className="scroll-mt-24">
-            <AgentProfilePanel key={profileKey} agentId={assistant.id} onDirtyChange={setDirty} demo={demo} />
+            <AgentProfilePanel key={profileKey} agentId={assistant.id} allowEmail={capabilities?.configurable.includes('draft_replies')} onDirtyChange={setDirty} demo={demo} />
           </div>
         )}
         activity={(
           <div className="space-y-6">
-            <DraftReviews isDemo={isDemoMode} />
-            <AssistantActivityBand assistantName={assistant.name} isDemo={isDemoMode} />
+            {capabilities?.configurable.includes('draft_replies') && <DraftReviews isDemo={isDemoMode} />}
+            <AssistantActivityBand showInbox={sorting} assistantName={assistant.name} isDemo={isDemoMode} />
           </div>
         )}
-        memory={<AssistantMemoryCard assistantName={assistant.name} isDemo={isDemoMode} onOpenSettings={() => change('settings')} />} />
+        memory={capabilities?.configurable.includes('remember') ? (
+          <AssistantMemoryCard assistantName={assistant.name} canWrite={capabilities.actions.includes('memory.write')}
+            isDemo={isDemoMode} onOpenSettings={() => change('settings')} />
+        ) : null} />
       {guard.dialog}
     </>
   );

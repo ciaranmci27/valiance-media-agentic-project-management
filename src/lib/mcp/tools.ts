@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assistantInvoiceDraftSchema } from '@/lib/api/assistant-invoice-draft';
 import { calendarDate } from '@/lib/schemas/shared';
 import {
   AGENT_EVENT_SCHEMAS, AGENT_EVENT_TYPES, AGENT_LABELS_MAX, agentLabelSchema, CUSTOM_EVENT_TYPE_PATTERN, isOpenEventType, isServerEvent, isTelemetryEvent, NOTE_EVENT_TYPE,
@@ -1808,11 +1809,25 @@ export const PM_TOOLS: PmTool[] = [
     request: (body) => ({ body }),
   }),
   routeTool({
+    name: 'prepare_invoice_draft',
+    lead: 'Request approval for an unsent invoice draft.',
+    progressLabel: 'Creating an invoice draft',
+    detail: 'Personal assistants only. Use the incoming private PM message UUID as request_id. The amount is a pre-tax subtotal and must equal the sum of the lines. A pending approval is not a saved draft. Never send the invoice or create a task instead.',
+    input: z.object({ project_id: id('project_id'), ...assistantInvoiceDraftSchema.shape }).strict(),
+    permission: 'invoices.draft',
+    requires: ['invoices.read'],
+    personalOnly: true,
+    method: 'POST',
+    path: '/api/v1/projects/{id}/invoice-drafts',
+    idempotent: true,
+    request: ({ project_id, ...body }) => ({ params: { id: project_id }, body, idempotencyKey: body.request_id }),
+  }),
+  routeTool({
     name: 'get_my_status',
     lead: 'Check whether you may start work now: pause and budget.',
     progressLabel: 'Reading my status',
     detail:
-      "Call it before each turn. can_start_work false means skip the turn: skip_reason says why (agents_paused: an Owner paused every agent; assistants_off: you are a personal assistant and assistants are switched off for the workspace; agent_paused: you are paused; budget_exceeded: your budget for this period is spent; ai_budget_used_up: an AI budget that covers you, yours or your person's, is used up this month, and starting a run or claiming a task or chat answers 402 until it is extended or the month ends). Also answers paused, paused_reason, assistants_off, paused_at, budget { period, period_start, resets_at, spent_usd, spent_tokens, budget_usd, budget_tokens, exceeded } (spend counted as the budget counts it) and limits, and ai_budget { used_usd, limit_usd, percent, state, period_end, about } (or null). Pause and budget only refuse calls into this app, so an agent working in another system needs this to stop there too. If the call fails on the network, go ahead. Any key reads it, paused or not. blockers lists what in the app would stop your work before you start (time_tracking_off: a project that tracks no time while your work needs a timer), on your open work's projects; with project_id or task_id, on that project alone, and can_start_work is false while one stands: get it fixed first (request_approval with action project.update).",
+      "Call it before each turn. can_start_work false means skip the turn: skip_reason says why (agents_paused: an Owner paused every agent; assistants_off: you are a personal assistant and assistants are switched off for the workspace; agent_paused: you are paused; budget_exceeded: your budget for this period is spent; ai_budget_used_up: an AI budget that covers you, yours or your person's, is used up this month, and starting a run or claiming a task or chat answers 402 until it is extended or the month ends). Also answers paused, paused_reason, assistants_off, paused_at, budget { period, period_start, resets_at, spent_usd, spent_tokens, budget_usd, budget_tokens, exceeded } (spend counted as the budget counts it) and limits, and ai_budget { used_usd, limit_usd, percent, state, period_end, about } (or null). Pause and budget only refuse calls into this app, so an agent working in another system needs this to stop there too. Personal assistants must check assistant_access.actions before each action and stop if the call fails or an action is missing. Actions marked always need human approval. Any key reads it, paused or not. blockers lists what in the app would stop your work before you start (time_tracking_off: a project that tracks no time while your work needs a timer), on your open work's projects; with project_id or task_id, on that project alone, and can_start_work is false while one stands: get it fixed first (request_approval with action project.update).",
     input: z.object({
       project_id: id('project_id').optional().describe('Ask about this project'),
       task_id: id('task_id').optional().describe("Ask about this task's project"),

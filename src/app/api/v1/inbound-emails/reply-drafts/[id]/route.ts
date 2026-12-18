@@ -1,3 +1,5 @@
+import { draftOnly } from '@/lib/communications/assistant-drafts';
+import { assertAssistantThread } from '@/lib/communications/assistant-mail';
 import { z } from 'zod';
 import { withApi } from '@/lib/api/middleware';
 import { requireAssistantSwitch } from '@/lib/api/assistant';
@@ -23,19 +25,23 @@ type DraftResult = z.infer<typeof draftResultSchema>;
  * sent. A written draft notifies the inbox's primary handler when a person,
  * else its decision recipient, else the Owners.
  */
-export const PUT = withApi<DraftResult, { id: string }>(async ({ supabase, params, body, teamMemberId, apiKeyId, access }) => {
+export const PUT = withApi<DraftResult, { id: string }>(async ({ supabase, params, body, teamMemberId, apiKeyId, access, assistantActions }) => {
   const id = assertUuid(params.id, 'id');
   // A personal assistant whose person turned off "Draft replies" writes none.
   await requireAssistantSwitch(supabase, teamMemberId, access, 'draft_replies');
   const { data: draft, error } = await comms(supabase).from('reply_drafts').select(DRAFT_COLUMNS).eq('id', id).maybeSingle();
   if (error) throw error;
+  const limited = draftOnly(assistantActions);
+  if (limited && draft?.status !== 'requested') throw notFound('Reply draft');
   const { data: message, error: messageError } = draft
-    ? await comms(supabase).from('messages').select('inbox_id').eq('id', draft.message_id).maybeSingle()
+    ? await comms(supabase).from('messages').select('inbox_id, thread_id, status').eq('id', draft.message_id).maybeSingle()
     : { data: null, error: null };
   if (messageError) throw messageError;
   // A draft in an inbox the key cannot read is 404, like one that does not exist.
   const granted = await memberInboxIds(supabase, teamMemberId, access);
   if (!draft || !message || !granted.includes(message.inbox_id)) throw notFound('Reply draft');
+  if (limited && (message.thread_id !== draft.thread_id || message.status === 'receiving')) throw notFound('Reply draft');
+  await assertAssistantThread(supabase, access, draft.thread_id);
   // Answering a draft acts on the inbox: read only under the Owners switch, or without triage on someone else's personal inbox.
   if (!(await memberTriageInboxIds(supabase, teamMemberId, access)).includes(message.inbox_id)) throw inboxTriageDenied();
   if (draft.status !== 'requested') {
@@ -68,5 +74,5 @@ export const PUT = withApi<DraftResult, { id: string }>(async ({ supabase, param
     afterSnapshot: updated,
     statusCode: 200,
   }, { draft_id: id, message_id: draft.message_id, status: (updated as { status?: string } | null)?.status ?? null });
-  return success(updated);
+  return success(limited ? { id, status: updated.status } : updated);
 }, { schema: draftResultSchema, permission: 'inbound_email.triage' });

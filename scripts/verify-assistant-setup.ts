@@ -34,7 +34,8 @@ import { startFakePostgrest } from './fake-postgrest';
 import {
   applySetupChange, assistantExamples, assistantRequestHint, readSetup, setupChangeSchema, setupProgress, EMPTY_SETUP,
 } from '../src/lib/assistant-setup';
-import { DEFAULT_SWITCHES } from '../src/lib/assistant';
+import type { MyAssistantView } from '../src/lib/assistant';
+import { slashMatches } from '../src/lib/chat/compose';
 
 let passed = 0;
 const failures: string[] = [];
@@ -122,9 +123,27 @@ function pureRules() {
   check('rules: odd stored values read as not started', readSetup({ steps: { meet: 'maybe', may_do: 'skipped', try: 'done' }, finished_at: 'not a date' }).steps.try === 'done'
     && readSetup({ steps: { meet: 'maybe', may_do: 'skipped' } }).steps.meet === undefined && readSetup({ steps: { may_do: 'skipped' } }).steps.may_do === undefined
     && readSetup('nonsense').finished_at === null);
-  const examples = assistantExamples(DEFAULT_SWITCHES);
-  check('rules: three examples, fitted to its switches', examples.length === 3 && examples[0].startsWith('Add a task')
-    && !assistantExamples({ ...DEFAULT_SWITCHES, create_tasks: false }).some((line) => line.startsWith('Add a task')), examples);
+  const restricted = setupProgress(EMPTY_SETUP, { ...facts, hasInbox: true, inboxAvailable: false, hasControls: false });
+  check('rules: an old inbox cannot bring back a hidden step or empty controls', restricted.steps.map(s => s.key).join(',') === 'meet,chat,try', restricted);
+  const completed = readSetup({ ...stored, steps: { meet: 'done', chat: 'done', try: 'done' } });
+  check('rules: restored access never forces a completed setup to restart', setupProgress(completed, facts).finished);
+  const caps: NonNullable<MyAssistantView['capabilities']> = {
+    configurable: ['create_tasks', 'remind_me', 'read_work', 'remember'], enabled: ['create_tasks', 'read_work', 'remind_me'],
+    actions: ['tasks.create', 'tasks.read', 'reminders.create'], revocable: [], inboxSetup: false,
+  };
+  const examples = assistantExamples(caps);
+  check('rules: three examples, fitted to allowed work', examples.length === 3 && examples[0].startsWith('Add a task'), examples);
+  check('rules: disabled switches, missing tools and absent access never suggest work',
+    !assistantExamples({ ...caps, enabled: [] }).length && !assistantExamples({ ...caps, actions: [] }).length && !assistantExamples(undefined).length);
+  check('rules: task creation still works alone without inbox or a task list',
+    assistantExamples({ ...caps, actions: ['tasks.create'] }).join('') === examples[0]);
+  check('rules: reading projects alone does not imply reading tasks',
+    assistantExamples({ ...caps, actions: ['projects.read'] }).every(line => !/task|plate|remind|mail|inbox/i.test(line)));
+  check('rules: the chat menu filters private actions independently and keeps new topics',
+    !slashMatches('', { assistantActions: [] }).length
+    && slashMatches('', { assistantActions: ['tasks.create'] }).map(action => action.id).join() === 'create_task'
+    && slashMatches('', { assistantActions: [], newTopic: true }).map(action => action.id).join() === 'new_topic'
+    && slashMatches('').length === 4);
 }
 
 /**

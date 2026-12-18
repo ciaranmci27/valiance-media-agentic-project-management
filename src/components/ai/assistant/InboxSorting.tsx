@@ -43,26 +43,22 @@ export function InboxSorting({ assistant, isDemo, busy, onSaving, anchored, clas
       onSaving?.(false);
     }
   };
-  const blocked = !available ? 'Inbox is off for this workspace. Ask an owner to enable it.'
-    : !manage ? 'Ask an admin for permission to connect your own inbox.' : null;
-  const description = blocked && (!enabled || !available || action)
-    ? enabled ? `On. ${blocked} You can still turn sorting off.` : blocked
-    : message;
+  if (!manage || !assistant.has_personal_inbox) return null;
   return (
     <div id={anchored ? undefined : 'sort-inbox'} tabIndex={anchored ? undefined : -1} className={`scroll-mt-24 space-y-2 ${className}`}>
       <Toggle
         label={SWITCH_WORDS.sort_inbox.label}
         checked={enabled}
         onChange={(value) => void save(value)}
-        disabled={disabled || (!enabled && (!manage || !assistant.has_personal_inbox))}
-        description={<span role="status">{saving ? 'Saving inbox sorting…' : description}</span>}
+        disabled={disabled}
+        description={<span role="status">{saving ? 'Saving inbox sorting' : message}</span>}
         error={error ?? undefined}
       />
-      {action === 'repair' && manage && (
+      {action === 'repair' && (
         <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void save(true)}>Repair inbox access</Button>
       )}
-      {(action === 'review' || action === 'connect') && manage && !isDemo && (
-        <Button size="sm" variant="secondary" href={EMAIL_PAGES.mine}>{action === 'connect' ? 'Connect your inbox' : 'Check inbox settings'}</Button>
+      {action === 'review' && !isDemo && (
+        <Button size="sm" variant="secondary" href={EMAIL_PAGES.mine}>Check inbox settings</Button>
       )}
     </div>
   );

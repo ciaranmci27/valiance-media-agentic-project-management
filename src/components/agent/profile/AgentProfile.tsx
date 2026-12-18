@@ -18,7 +18,7 @@ import { invalidateTables, loadRead, optimistic, useRead } from '@/lib/query-cac
 import { agentChanges } from '@/lib/agent-optimistic';
 import {
   agentActivityRead, agentAutonomyRead, agentContextRead, agentDetailRead, agentRunFeedRead, agentTemplatesRead, allGroupsRead,
-  appChatsRead,
+  appChatsRead, myAssistantRead,
 } from '@/lib/reads';
 import { autonomyPill, mayChangeAutonomy, type AutonomyLevel } from '@/lib/autonomy-levels';
 import { saveAgentAutonomy } from '@/components/agent/autonomy-api';
@@ -173,6 +173,8 @@ export function AgentProfile({ agentId }: { agentId: string }) {
     rules: data.rules,
   }) : null), [data]);
   const ownAssistant = !!teamMemberId && data?.agent.delegate_of === teamMemberId;
+  const personalView = useRead(ownAssistant ? myAssistantRead(isDemoMode) : null).data;
+  const capabilities = personalView?.assistant?.id === agentId ? personalView.capabilities : undefined;
   const canOpenProfile = isDemoMode || (access?.status === 'active' && access.role !== 'guest' && access.role !== 'agent'
     && (manageAgents || canManage || ownAssistant));
   const canEditProfile = canOpenProfile && (canManage || ownAssistant);
@@ -422,8 +424,8 @@ export function AgentProfile({ agentId }: { agentId: string }) {
                   {person && (
                     <p className="mt-1 text-xs text-zinc-400">
                       Works for <span className="font-medium text-zinc-200">{person.name || 'one person'}</span>. {person.id === teamMemberId ? (
-                        <Link href={aiHomeHref('assistant', {}, 'sort-inbox')} className="font-medium text-brand-300 hover:text-brand-200">Manage inbox sorting</Link>
-                      ) : 'They control inbox sorting and keys under Your assistant in AI.'}
+                        <Link href={aiHomeHref('assistant', { view: 'settings' })} className="font-medium text-brand-300 hover:text-brand-200">Manage your assistant</Link>
+                      ) : 'They control their assistant settings in AI.'}
                     </p>
                   )}
                   <p className="mt-3 text-sm text-zinc-200">
@@ -509,7 +511,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         {panel('profile', (
           <div id="rp-identity" className="scroll-mt-6">
             {isDemoMode && !demoProfile ? (detail.loading ? <LoadingRows /> : <Failed onRetry={detail.reload} what="its profile" />) : (
-              <AgentProfilePanel agentId={agentId} onDirtyChange={setProfileDirty} demo={demoProfile} />
+              <AgentProfilePanel agentId={agentId} allowEmail={capabilities?.configurable.includes('draft_replies')} onDirtyChange={setProfileDirty} demo={demoProfile} />
             )}
           </div>
         ))}

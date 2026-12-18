@@ -10,10 +10,12 @@ import { Button } from '@/components/ui/Button';
 import { Pill } from '@/components/ui/Pill';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { AiDiagram } from '@/components/guides/ai/AiDiagram';
+import { useAssistantAccessRefresh } from '@/lib/reads';
+import { assistantExamples } from '@/lib/assistant-setup';
 import { sortingFor } from '@/components/ai/assistant/inbox-status';
 import { useAiGuide, withArticle, type AiGuideData } from '@/components/guides/ai/ai-guide-data';
 import {
-  GuideCallout, GuideFacts, GuideGlossary, GuideHero, GuideLiveState, GuidePage, GuidePrompts, GuideRows, GuideSteps, GuideText, type GuideSection,
+  GuideCallout, GuideGlossary, GuideHero, GuideLiveState, GuidePage, GuidePrompts, GuideRows, GuideSteps, GuideText, type GuideSection,
 } from '@/components/guides/GuidePage';
 import { GUIDE_SETUP_HREFS, guideHref } from '@/components/guides/registry';
 import { BROKEN_WORDS, HOLD_WORDS, SWITCH_WORDS, fixerWords, type BrokenReason, type HoldReason } from '@/lib/assistant';
@@ -31,14 +33,18 @@ import { CHAT_PROVIDERS, chatProviderLabel } from '@/lib/chat/types';
 export default function YourAssistantGuide() {
   const data = useAiGuide();
   const { assistant, word, lead, isOwner, ask } = data;
+  useAssistantAccessRefresh(!!assistant);
   const name = assistant?.name ?? null;
   const it = name ?? `your ${word.toLowerCase()}`;
   const It = name ?? `Your ${word.toLowerCase()}`;
   const switches = assistant?.preferences.switches ?? null;
+  const capabilities = assistant ? data.hub.assistant?.capabilities : undefined;
+  const configurable = capabilities?.configurable ?? [];
+  const examples = assistant?.state === 'working' ? assistantExamples(capabilities) : [];
   const connections = (data.hub.assistant?.connections ?? []).filter((connection) => connection.enabled);
   // Example prompts open the chat with the words typed, to the assistant itself when it is reachable.
-  const pick = data.canChat && data.assistantChat ? (text: string) => ask(text, data.assistantChat!.id) : undefined;
-  const openPage = (label: string, anchor: 'draft-replies' | 'assistant-memory' | 'assistant-profile') => (
+  const pick = assistant?.state === 'working' && data.canChat && data.assistantChat ? (text: string) => ask(text, data.assistantChat!.id) : undefined;
+  const openPage = (label: string, anchor: 'assistant-memory' | 'assistant-profile') => (
     <Button href={`${GUIDE_SETUP_HREFS.assistant}#${anchor}`} variant="secondary" size="sm">{label}</Button>
   );
   const switchPill = (on: boolean | undefined) => (switches ? <Pill tone={on ? 'good' : 'neutral'} dot>{on ? 'On' : 'Off'}</Pill> : null);
@@ -51,8 +57,8 @@ export default function YourAssistantGuide() {
       children: (
         <GuideRows
           rows={[
-            { icon: <Lock />, title: 'It works for you, and only you', detail: `${It} acts as you, with exactly what you may see and do here. Nobody else gives it work.` },
-            { icon: <CheckSquare />, title: 'It handles the small things', detail: 'Tasks, reminders, reply drafts and sorting your own email, when you switch those on.' },
+            { icon: <Lock />, title: 'It works for you, and only you', detail: `${It} acts as you, within your access here. Nobody else gives it work.` },
+            { icon: <CheckSquare />, title: 'You choose what it does', detail: 'Your workspace sets the limits. You can narrow them in your assistant settings.' },
             { icon: <Hand />, title: 'It asks before anything that matters', detail: 'Review questions and approvals in My Tasks.' },
           ]}
         />
@@ -71,43 +77,29 @@ export default function YourAssistantGuide() {
               shared by the people who work with them and run under your company&apos;s rules.
             </p>
             <p>
-              Ask {it} for something that is company work, like a report for the whole team, and it hands it to the right
-              company agent. Both send questions and approvals to My Tasks.
+              Questions and approvals from both appear in My Tasks.
             </p>
           </GuideText>
         </div>
       ),
     },
-    {
+    ...(configurable.length ? [{
       id: 'what-it-does',
       title: 'What it can do for you',
       icon: <ICONS.ai />,
-      action: assistant ? openPage('Change what it does', 'draft-replies') : undefined,
+      action: <Button href={`${GUIDE_SETUP_HREFS.assistant}&view=settings`} variant="secondary" size="sm">Change what it does</Button>,
       children: (
         <div className="space-y-5">
-          <GuideRows
-            rows={[
-              { icon: <CheckSquare />, title: SWITCH_WORDS.create_tasks.label, aside: switchPill(switches?.create_tasks), detail: SWITCH_WORDS.create_tasks.help },
-              { icon: <BellRing />, title: SWITCH_WORDS.remind_me.label, aside: switchPill(switches?.remind_me), detail: SWITCH_WORDS.remind_me.help },
-              { icon: <MessageCircle />, title: SWITCH_WORDS.draft_replies.label, aside: switchPill(switches?.draft_replies), detail: `${SWITCH_WORDS.draft_replies.help} It never sends them. Review drafts in Inbox or choose Manage on your assistant and open Activity.` },
-              { icon: <Inbox />, title: SWITCH_WORDS.sort_inbox.label, aside: switchPill(switches?.sort_inbox), detail: assistant ? sortingFor(assistant).message : SWITCH_WORDS.sort_inbox.help },
-            ]}
-          />
-          <div>
-            <p className="mb-3 text-sm font-medium text-white">{pick ? 'Try one: it opens the chat with the words typed, ready to change or send' : 'Things to try'}</p>
-            <GuidePrompts
-              onPick={pick}
-              prompts={[
-                'What should I focus on today?',
-                'Remind me to follow up on this on Friday at 9',
-                'Turn my notes into tasks: call the printer, send the quote, book the venue',
-                'What is overdue on my plate?',
-              ]}
-            />
-          </div>
+          <GuideRows rows={configurable.map(key => ({
+            icon: key === 'sort_inbox' ? <Inbox /> : key === 'remind_me' ? <BellRing /> : <CheckSquare />,
+            title: SWITCH_WORDS[key].label,
+            aside: switchPill(switches?.[key]),
+            detail: key === 'sort_inbox' && assistant ? sortingFor(assistant).message : SWITCH_WORDS[key].help,
+          }))} />
+          {examples.length > 0 && <GuidePrompts onPick={pick} prompts={examples} />}
         </div>
       ),
-    },
+    }] : []),
     {
       id: 'where-to-talk',
       title: 'Where you talk to it',
@@ -159,13 +151,13 @@ export default function YourAssistantGuide() {
       action: assistant ? openPage('Edit profile', 'assistant-profile') : undefined,
       children: (
         <GuideText>
-          <p>In AI Agents, choose Manage on your assistant. Open Profile to change the name, picture or initials. Choose a preset for chat, then set a different tone for email if you like. Settings controls what your assistant can do.</p>
+          <p>In AI Agents, choose Manage on your assistant. Open Profile to change the name, picture or initials. Choose a preset for chat. Settings controls what your assistant can do.</p>
           <p>Show guidance lets you read the instructions before saving. A live preview uses AI budget and sends the draft preferences and sample request to the model. It has no chat history or tools.</p>
-          <p>Workspace Owners can read preferences. Keep client details out of writing samples.</p>
+          <p>Workspace Owners can read preferences. Keep client details out of your preferences.</p>
         </GuideText>
       ),
     },
-    {
+    ...(configurable.includes('remember') ? [{
       id: 'memory',
       title: 'What it remembers',
       icon: <BookHeart />,
@@ -189,26 +181,16 @@ export default function YourAssistantGuide() {
           </GuideCallout>
         </div>
       ),
-    },
+    }] : []),
     {
       id: 'asks-first',
-      title: 'What it never does without asking',
+      title: 'When it asks for approval',
       icon: <ShieldCheck />,
       children: (
-        <GuideFacts
-          yesTitle="It does on its own"
-          yes={[
-            'Small, safe things you switched on, like a reminder or a task for you. Each one has Undo.',
-            'Answers your questions about your own work.',
-          ]}
-          noTitle="It always asks you first"
-          no={[
-            'Sending anything to anyone outside the app. Replies stay drafts until you send them.',
-            'Anything about money, accounts or people it doesn’t know.',
-            'Deleting your work, or changing who can see what.',
-            'Doing anything you could not do yourself.',
-          ]}
-        />
+        <GuideText>
+          <p>Open Settings on your assistant and check How much it asks. Workspace rules can require approval even when you allow an action.</p>
+          <p>Review requests in My Tasks. Approving a request cannot give your assistant access you don’t have.</p>
+        </GuideText>
       ),
     },
     ...(isOwner ? [ownerSection(data)] : []),
@@ -222,8 +204,6 @@ export default function YourAssistantGuide() {
             { term: word, meaning: 'Your own AI helper. One per person, working only for you.' },
             { term: 'Company AI', meaning: 'The team’s agents, each with a job, shared by the people who work with them.' },
             { term: 'My Tasks', meaning: 'Check Needs you for blockers and due work. Other questions and approvals wait in Ready for review.' },
-            { term: 'Draft', meaning: 'A reply written for you. Nothing is sent until you send it.' },
-            { term: 'Undo', meaning: 'Puts back anything your assistant did, right where it did it.' },
             { term: 'Paused', meaning: 'It stops working until it is resumed. Nothing is lost.' },
           ]}
         />
@@ -276,7 +256,7 @@ function ownerSection(data: AiGuideData): GuideSection {
           ]}
         />
         <GuideText>
-          <p>Each person then names theirs, picks how it talks and switches on what it may do. You never see what it remembers about them.</p>
+          <p>Each person then names theirs, picks how it talks and switches on what it may do.</p>
         </GuideText>
       </div>
     ),

@@ -369,7 +369,16 @@ async function chainChecks({ s, service, start, tree, delegate, brief, reason, c
   // 1. Ana asks Ashley (her personal agent, Pip here); Ashley hands the whole task to the company agent.
   const ashley = await start(keys.pip, { title: 'Fix pricing for Ana' });
   const ashleyRun: string = ashley.body?.data?.id;
-  const handed = await delegate(keys.pip, pricing, { mode: 'assign', agent_id: alexa, run_id: ashleyRun, reassign: true });
+  const handoff = { mode: 'assign', agent_id: alexa, run_id: ashleyRun, reassign: true };
+  const disabled = await delegate(keys.pip, pricing, handoff);
+  check('chain: assignment requires the person to turn it on', disabled.status === 403 && reason(disabled) === 'assistant_switch_off', disabled.body);
+  await s.q(`UPDATE pm.assistant_preferences SET switches = switches || '{"assign_tasks": true}'::jsonb, updated_by = $2 WHERE agent_id = $1`, [s.pip, s.ana]);
+  const unavailable = await delegate(keys.pip, pricing, handoff);
+  check('chain: assignment also needs installed support', unavailable.status === 403 && reason(unavailable) === 'assistant_action_unavailable', unavailable.body);
+  await s.q(`INSERT INTO pm.assistant_key_support (api_key_id, agent_id, person_id, actions)
+    SELECT id, team_member_id, $2, ARRAY['tasks.read','tasks.edit','tasks.assign'] FROM pm.api_keys WHERE key_hash = $1`,
+  [createHash('sha256').update(keys.pip).digest('hex'), s.ana]);
+  const handed = await delegate(keys.pip, pricing, handoff);
   const handedLink = (await s.q<Loose>('SELECT run_id, delegated_by, delegated_to, mode, from_task_id FROM pm.task_delegations WHERE task_id = $1', [pricing]))[0];
   check('chain: a whole top-level task is handed over (mode assign), not a subtask', handed.status === 200 && handed.body?.data?.mode === 'assign' && handed.body.data.task_id === pricing
     && JSON.stringify(await assignees(pricing)) === JSON.stringify([alexa]) && handed.body.data.parent_task_id === null, [handed.status, handed.body]);

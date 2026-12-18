@@ -10,6 +10,7 @@ import {
 } from '@/lib/task-templates';
 import { accessAllows, accessAllowsProject, resolveMemberAccess } from './access';
 import { callerChannel, callerHolds, type AgentCaller } from './agent-owners';
+import { assistantJobOrigin, checkAssistantJob } from './assistant-jobs';
 import { currentActorVia } from './request-context';
 import { ApiError, forbidden, notFound } from './errors';
 import { answerQuestion, expireDueQuestions, requestApproval, type QuestionsContext } from './questions';
@@ -60,7 +61,7 @@ import {
 type Row = Record<string, any>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DRAFT_COLUMNS = 'id, template_id, template_version, snapshot, project_id, proposal, note, status, proposed_by, principal_id, question_id, decided_by, decided_at, run_id, idempotency_key, created_at, updated_at';
+const DRAFT_COLUMNS = 'id, template_id, template_version, snapshot, project_id, proposal, note, status, proposed_by, principal_id, assistant_key_id, assistant_person_id, question_id, decided_by, decided_at, run_id, idempotency_key, created_at, updated_at';
 /** The approval's action type: the decide path knows a draft by it. */
 export const TEMPLATE_DRAFT_ACTION = 'template_run';
 /** A draft's approval lasts this long unless the proposer says otherwise. */
@@ -410,11 +411,15 @@ function stepIssues(snapshot: TemplateSnapshot, combined: TemplateTask[], extraF
  */
 export async function draftTemplateRun(service: SupabaseClient, caller: AgentCaller, templateId: string, input: DraftTemplateRunInput): Promise<{ draft: TemplateDraftDetail; replayed: boolean }> {
   requireRead(caller);
+  const origin = await assistantJobOrigin(service, caller.access);
   if (input.idempotency_key) {
     const { data, error } = await service.from('task_template_run_drafts').select(DRAFT_COLUMNS)
       .eq('proposed_by', caller.memberId).eq('idempotency_key', input.idempotency_key).is('deleted_at', null).maybeSingle();
     if (error) fail(error);
     if (data) {
+      if (data.assistant_person_id !== origin.assistant_person_id || data.assistant_key_id !== origin.assistant_key_id) {
+        throw forbidden('This draft belongs to another assistant session.', { reason: 'assistant_action_unavailable' });
+      }
       if ((data as Row).template_id !== templateId) {
         throw new ApiError(409, 'CONFLICT', 'That idempotency_key already drafted a run of another template', {
           reason: 'idempotency_conflict', draft_id: (data as Row).id, hint: 'Send a new idempotency_key for a new draft.',
@@ -506,6 +511,7 @@ export async function draftTemplateRun(service: SupabaseClient, caller: AgentCal
     project_id: projectId,
     proposal,
     note: input.note ?? '',
+    ...origin,
     proposed_by: caller.memberId,
     principal_id: caller.access.principal_id ?? null,
     question_id: approval.id,
@@ -596,6 +602,13 @@ export async function decideDraftForApproval(ctx: QuestionsContext, questionId: 
   const prepared = await prepareRun(service, caller, row.template_id, input, { draft: source }).catch((error: unknown) => { throw goneAtApprove(error, row); });
   if (prepared.errors.length) {
     throw templateErrors(prepared.errors, prepared.errors.some((issue) => issue.code === 'cannot_assign_others') ? 403 : 422);
+  }
+  // Approval cannot supply access the originating assistant no longer holds.
+  const assistant = await checkAssistantJob(service, row.proposed_by, row, 'POST',
+    '/api/v1/task-templates/{id}/drafts', input, row.project_id);
+  if (assistant) {
+    const own = await prepareRun(service, assistant, row.template_id, input, { draft: source });
+    if (own.errors.length) throw templateErrors(own.errors, 403);
   }
   // The decision first: a cancelled or expired approval stops here, before anything is claimed or made.
   await store.record();

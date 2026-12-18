@@ -1,5 +1,6 @@
 import { comms } from '@/lib/communications/db';
-import { readableInboxIdsFor } from '@/lib/communications/inbox-visibility';
+import { filterAssistantMail, assertAssistantThread } from '@/lib/communications/assistant-mail';
+import { actingForOf, readableInboxIdsFor } from '@/lib/communications/inbox-visibility';
 import { createHash, randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext, PermissionKey } from '@/lib/access-control';
@@ -92,6 +93,7 @@ export interface TaskFilesContext {
   channel: 'app' | 'api';
   /** API only: the key's scopes. A permission must be on both the key and the member. */
   scopes?: string[];
+  assistantActions?: string[];
 }
 
 interface TaskRow { id: string; project_id: string }
@@ -273,6 +275,7 @@ async function loadFile(ctx: TaskFilesContext, task: TaskRow, fileId: string): P
  * (or manage) on both sides, as the email API reads.
  */
 async function readableInboxes(ctx: TaskFilesContext): Promise<Set<string>> {
+  if (actingForOf(ctx.access) && !ctx.assistantActions?.includes('inbox.read')) return new Set();
   if (!can(ctx, 'inbound_email.read') && !can(ctx, 'inbound_email.manage') && !(ctx.channel === 'app' && can(ctx, 'inbound_email.personal'))) return new Set();
   return new Set(await readableInboxIdsFor(ctx.db, ctx.memberId, ctx.access, ctx.channel));
 }
@@ -295,14 +298,21 @@ async function views(ctx: TaskFilesContext, rows: FileRow[]): Promise<TaskFileVi
 
   const messageIds = [...new Set([...attachmentById.values()].map((row) => row.message_id))];
   const messages = new Map<string, { id: string; inbox_id: string; thread_id: string; subject: string | null }>();
-  if (messageIds.length) {
+  const readable = messageIds.length ? await readableInboxes(ctx) : new Set<string>();
+  if (messageIds.length && readable.size) {
     const { data, error } = await comms(ctx.db).from('messages').select('id, inbox_id, thread_id, subject').in('id', messageIds);
     if (error) throw error;
-    for (const message of data ?? []) messages.set(message.id, message);
+    const scoped = (data ?? []).filter(message => readable.has(message.inbox_id));
+    const visible = await filterAssistantMail(ctx.db, ctx.access, scoped, message => message.thread_id);
+    for (const message of visible) messages.set(message.id, message);
   }
-  const readable = messageIds.length ? await readableInboxes(ctx) : new Set<string>();
 
-  return rows.map((row) => {
+  const visible = actingForOf(ctx.access) ? rows.filter(row => {
+    if (row.kind !== 'email_attachment') return true;
+    const attachment = row.email_attachment_id && attachmentById.get(row.email_attachment_id);
+    return attachment && messages.has(attachment.message_id);
+  }) : rows;
+  return visible.map((row) => {
     let source: TaskFileView['source'] = null;
     let available = true;
     if (row.kind === 'email_attachment' && row.email_attachment_id) {
@@ -353,7 +363,9 @@ export async function listTaskFiles(ctx: TaskFilesContext, taskId: string): Prom
 export async function getTaskFile(ctx: TaskFilesContext, taskId: string, fileId: string): Promise<TaskFileView> {
   requirePermission(ctx, 'files.read', 'Seeing task files needs permission to read files');
   const task = await loadTask(ctx, taskId);
-  return (await views(ctx, [await loadFile(ctx, task, fileId)]))[0];
+  const [file] = await views(ctx, [await loadFile(ctx, task, fileId)]);
+  if (!file) throw notFound('Task file');
+  return file;
 }
 
 /**
@@ -610,13 +622,14 @@ async function addEmailAttachment(ctx: TaskFilesContext, task: TaskRow, attachme
     .eq('id', attachmentId).maybeSingle();
   if (error) throw error;
   const { data: message, error: messageError } = attachment
-    ? await comms(ctx.db).from('messages').select('id, inbox_id, status, received_at').eq('id', (attachment as AttachmentRow).message_id).maybeSingle()
+    ? await comms(ctx.db).from('messages').select('id, inbox_id, thread_id, status, received_at').eq('id', (attachment as AttachmentRow).message_id).maybeSingle()
     : { data: null, error: null };
   if (messageError) throw messageError;
   // An attachment the person cannot open reads as missing, as it does in the Inbox.
   if (!attachment || !message || message.status === 'receiving' || !(await readableInboxes(ctx)).has(message.inbox_id)) {
     throw notFound('Email attachment');
   }
+  await assertAssistantThread(ctx.db, ctx.access, message.thread_id);
   const row = attachment as AttachmentRow;
   if (row.skipped_reason || !row.storage_path || !row.uploaded_at) {
     throw new ApiError(409, 'CONFLICT', 'This attachment was not stored (it was over the size limit), so there is nothing to add', { reason: row.skipped_reason ?? 'not_stored' });
@@ -714,6 +727,7 @@ export async function taskFileLink(ctx: TaskFilesContext, taskId: string, fileId
   requirePermission(ctx, 'files.read', 'Opening task files needs permission to read files');
   const task = await loadTask(ctx, taskId);
   const file = await loadFile(ctx, task, fileId);
+  if (actingForOf(ctx.access) && file.kind === 'email_attachment' && !(await views(ctx, [file])).length) throw notFound('Task file');
   const preview = file.kind === 'link' ? null : previewOf(file.mime_type, file.name);
   if (options.inline && !preview) throw new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'This file cannot be opened in the browser. Download it instead.');
   if (file.kind === 'link') return { url: file.url!, name: file.name, mime_type: file.mime_type, expires_in: null };
@@ -764,8 +778,8 @@ export async function taskFileLink(ctx: TaskFilesContext, taskId: string, fileId
 }
 
 /** The context for a v1 route: its actor client, the key's member and scopes. */
-export function apiContext(ctx: { supabase: SupabaseClient; access: AccessContext; teamMemberId: string; scopes: string[] }): TaskFilesContext {
-  return { db: ctx.supabase, access: ctx.access, memberId: ctx.teamMemberId, channel: 'api', scopes: ctx.scopes };
+export function apiContext(ctx: { supabase: SupabaseClient; access: AccessContext; teamMemberId: string; scopes: string[]; assistantActions?: string[] }): TaskFilesContext {
+  return { db: ctx.supabase, access: ctx.access, memberId: ctx.teamMemberId, channel: 'api', scopes: ctx.scopes, assistantActions: ctx.assistantActions };
 }
 
 export interface TaskFileCandidates {
@@ -828,9 +842,9 @@ export async function taskFileCandidates(ctx: TaskFilesContext, taskId: string):
     const { data: messages, error } = await comms(ctx.db).from('messages')
       .select('id, inbox_id, thread_id, subject, received_at, status').in('id', messageIds);
     if (error) throw error;
-    const open = new Map((messages ?? [])
-      .filter((message) => message.status !== 'receiving' && readable.has(message.inbox_id))
-      .map((message) => [message.id, message]));
+    const scoped = (messages ?? []).filter(message => message.status !== 'receiving' && readable.has(message.inbox_id));
+    const visible = await filterAssistantMail(ctx.db, ctx.access, scoped, message => message.thread_id);
+    const open = new Map(visible.map(message => [message.id, message]));
     if (open.size) {
       const { data: attachments, error: attachmentError } = await comms(ctx.db).from('attachments')
         .select('id, message_id, position, filename, content_type, size_bytes, sha256, storage_path, uploaded_at, skipped_reason')

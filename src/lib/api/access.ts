@@ -136,14 +136,18 @@ export function personalAgentAccess(agent: AccessContext, person: AccessContext)
     (list.includes('projects.read') && !list.includes('projects.read_all') ? [...list, 'projects.read_all'] : list);
   const withOwn = (theirs: AccessContext['api_permissions'], mine: AccessContext['api_permissions']): AccessContext['api_permissions'] =>
     [...theirs, ...PERSONAL_AGENT_OWN_PERMISSIONS.filter((permission) => mine.includes(permission) && !theirs.includes(permission))];
+  // A draft-only scope is distinct from managing invoices on the agent.
+  // The person must already be allowed to create invoices on both channels.
+  const personApi = hasPermission(person, 'invoices.manage') && hasPermission(person, 'invoices.manage', 'api')
+    ? [...person.api_permissions, 'invoices.draft' as const] : person.api_permissions;
   return intersectAccess(
     { ...agent, app_permissions: reachAll(agent.app_permissions), api_permissions: reachAll(agent.api_permissions) },
-    { ...person, app_permissions: withOwn(person.app_permissions, agent.app_permissions), api_permissions: withOwn(person.api_permissions, agent.api_permissions) },
+    { ...person, app_permissions: withOwn(person.app_permissions, agent.app_permissions), api_permissions: withOwn(personApi, agent.api_permissions) },
   );
 }
 
 /** What a personal agent keeps of its own when its access meets its person's: writing its own activity, and the Inbox (narrowed to its person's own inboxes they shared with it). */
-export const PERSONAL_AGENT_OWN_PERMISSIONS: readonly PermissionKey[] = ['agent_activity.write', 'inbound_email.read', 'inbound_email.triage'];
+export const PERSONAL_AGENT_OWN_PERMISSIONS: readonly PermissionKey[] = ['agent_activity.write', 'inbound_email.read', 'inbound_email.triage', 'inbound_email.signal'];
 
 /**
  * The permission half of resolveMemberAccess, for a caller that has already

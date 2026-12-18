@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import type { BriefSectionKey } from '@/lib/project-brief';
-import type { AssistantSwitches } from '@/lib/assistant';
+import type { MyAssistantView } from '@/lib/assistant';
 
 /**
- * Setting up your own assistant, in plain words: the five steps of the
+ * Setting up your own assistant, in plain words: the steps of the
  * wizard on AI > Your assistant, where each person's progress is kept
  * (assistant_preferences.setup, so it resumes on any device), what it does
  * and does not do, the example requests to try, asking an Owner for one, and
@@ -14,9 +14,9 @@ import type { AssistantSwitches } from '@/lib/assistant';
  * - inbox: connect your own inbox (optional: skip it, or it is done once you
  *   have one; left out when the workspace has no Inbox). It comes before
  *   may_do, so Sort my inbox can be turned on there;
- * - may_do: what it may do for you (the five switches, plain words);
+ * - may_do: what it may do for you (eligible switches, plain words);
  * - chat: where you talk to it: the app always, and a chat app if linked;
- * - try: three example requests that open the chat with the words filled in.
+ * - try: example requests that open the chat with the words filled in.
  */
 
 export const SETUP_STEPS = ['meet', 'inbox', 'may_do', 'chat', 'try'] as const;
@@ -82,8 +82,9 @@ export function applySetupChange(current: AssistantSetupStored, change: SetupCha
 export interface SetupFacts {
   /** They have a personal inbox already (the inbox step is done). */
   hasInbox: boolean;
-  /** The workspace has the Inbox: without it the inbox step is not shown. */
+  /** Connected or eligible to connect, according to the assistant policy. */
   inboxAvailable: boolean;
+  hasControls?: boolean;
   /** They linked a chat account the assistant answers on. */
   chatLinked: boolean;
 }
@@ -105,7 +106,12 @@ export interface SetupProgress {
  * Setup is finished once every step is done or skipped.
  */
 export function setupProgress(stored: AssistantSetupStored, facts: SetupFacts): SetupProgress {
-  const keys = SETUP_STEPS.filter((step) => step !== 'inbox' || facts.inboxAvailable || facts.hasInbox);
+  // Newly available options belong in Settings once setup is complete.
+  const keys = SETUP_STEPS.filter((step) => {
+    if (step === 'inbox') return facts.inboxAvailable && (!stored.finished_at || !!stored.steps.inbox || facts.hasInbox);
+    if (step === 'may_do') return facts.hasControls !== false && (!stored.finished_at || !!stored.steps.may_do);
+    return true;
+  });
   const steps = keys.map((key) => {
     let state: SetupStepState | null = stored.steps[key] ?? null;
     if (key === 'inbox' && facts.hasInbox) state = 'done';
@@ -122,38 +128,18 @@ export function setupProgress(stored: AssistantSetupStored, facts: SetupFacts): 
 /** The one line on how a personal assistant differs from the company's agents. */
 export const ASSISTANT_VS_COMPANY = 'It works only for you, inside what you can see. Company AI works for the whole team.';
 
-/**
- * What a person's assistant does and does not do, from their switches, in
- * short plain lines for "How to use me".
- */
-export function assistantDoesLines(switches: AssistantSwitches): { does: string[]; doesNot: string[] } {
-  const does = ['Answers questions about your work'];
-  const doesNot: string[] = [];
-  if (switches.create_tasks) does.push('Turns what you ask for into tasks');
-  else doesNot.push('Create tasks (it suggests them to you instead)');
-  if (switches.remind_me) does.push('Sets reminders so nothing slips');
-  else doesNot.push('Set reminders');
-  if (switches.draft_replies) does.push('Drafts replies for you to check');
-  else doesNot.push('Draft replies');
-  if (switches.sort_inbox) does.push('Sorts your own inbox');
-  if (switches.remember) does.push('Remembers what you ask it to');
-  else doesNot.push('Remember things about you');
-  doesNot.push("See anything you can't see", 'Send an email without you');
-  return { does, doesNot };
-}
-
-/** Three things to ask it, fitted to what it may do: the first steps of "Try it" and "How to use me". */
-export function assistantExamples(switches: AssistantSwitches): string[] {
-  const all = [
-    switches.create_tasks ? 'Add a task to call the bank on Friday' : null,
-    switches.remind_me ? 'Remind me tomorrow at 9 to send the weekly update' : null,
-    "What's on my plate this week?",
-    switches.draft_replies && switches.sort_inbox ? 'Draft a reply to my latest email' : null,
-    switches.remember ? 'Remember that I prefer short updates' : null,
-    'Which of my tasks are overdue?',
-    'Summarize what changed on my projects today',
-  ].filter((line): line is string => !!line);
-  return all.slice(0, 3);
+/** Examples describe actual tools. A single switch can cover several unrelated read actions. */
+export function assistantExamples(capabilities: MyAssistantView['capabilities']): string[] {
+  if (!capabilities) return [];
+  const { enabled, actions } = capabilities;
+  const examples: string[] = [];
+  if (enabled.includes('create_tasks') && actions.includes('tasks.create')) examples.push('Add a task to call the bank on Friday');
+  if (enabled.includes('remind_me') && actions.includes('reminders.create')) examples.push('Remind me tomorrow at 9 to send the weekly update');
+  if (enabled.includes('read_work') && actions.includes('tasks.read')) examples.push("What's on my plate this week?");
+  if (enabled.includes('draft_replies') && actions.includes('inbox.read') && actions.includes('inbox.drafts')) examples.push('Draft a reply to my latest email');
+  if (enabled.includes('remember') && actions.includes('memory.write')) examples.push('Remember that I prefer short updates');
+  if (enabled.includes('read_work') && actions.includes('projects.read')) examples.push('Which projects can I see?');
+  return examples.slice(0, 3);
 }
 
 // ── Asking for one ────────────────────────────────────────────────────────

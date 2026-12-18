@@ -152,7 +152,7 @@ function orPart(part: string, params: unknown[], exists: Map<string, string>): s
 }
 
 /** maxRows plays PostgREST's db-max-rows: no select returns more rows than this. */
-export async function startFakePostgrest(db: PGlite, options: { maxRows?: number; handle?: ExtraHandler; userHeader?: string; strictColumns?: boolean } = {}) {
+export async function startFakePostgrest(db: PGlite, options: { maxRows?: number; handle?: ExtraHandler; userHeader?: string; strictColumns?: boolean; keepAliveTimeout?: number } = {}) {
   const maxRows = options.maxRows ?? 1000;
   let queue: Promise<unknown> = Promise.resolve();
   const serialized = <T>(work: () => Promise<T>): Promise<T> => {
@@ -489,6 +489,9 @@ export async function startFakePostgrest(db: PGlite, options: { maxRows?: number
   }
 
   const server = createServer((request, response) => void handle(request, response));
+  // A cold import between local requests can outlast an idle socket.
+  // A fixture may keep it alive until the suite closes the server.
+  if (options.keepAliveTimeout !== undefined) server.keepAliveTimeout = options.keepAliveTimeout;
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return {

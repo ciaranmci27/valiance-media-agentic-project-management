@@ -21,5 +21,5 @@ export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, t
     throw forbidden('API scope required: tasks.read', { reason: 'missing_key_scope', required: ['tasks.read'] });
   }
   const inboxIds = await memberInboxIds(supabase, teamMemberId, access);
-  return success(await taskEmails(supabase, inboxIds, params.id));
+  return success(await taskEmails(supabase, inboxIds, params.id, access));
 }, { permission: 'inbound_email.read' });

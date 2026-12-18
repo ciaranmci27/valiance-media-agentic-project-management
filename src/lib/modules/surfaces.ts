@@ -34,14 +34,14 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
   },
   billing: {
     tables: [
-      'project_invoices', 'invoice_payments', 'invoice_time_entry_allocations',
+      'project_invoices', 'invoice_payments', 'invoice_time_entry_allocations', 'assistant_invoice_requests',
       'project_billing_plans', 'project_billing_runs', 'billing_draft_notices', 'project_budget_history',
       'project_hourly_rates', 'project_retainers', 'project_retainer_amounts', 'project_retainer_periods',
       // How an agent's time is billed (its Billing tab).
       'agent_billing_settings', 'agent_billing_projects',
     ],
     rpcs: [
-      'invoice_hours_draft', 'save_project_invoice_with_allocations', 'suggest_project_invoice_number',
+      'invoice_hours_draft', 'assistant_invoice_draft', 'save_project_invoice_with_allocations', 'suggest_project_invoice_number',
       'schedule_retainer_amount', 'generate_retainer_period', 'retainer_due_periods',
       'save_project_retainer', 'retainer_accruing_lines', 'save_project_billing_plan', 'billing_forecast',
       'remove_invoice_payment', 'project_invoice_payments', 'record_invoice_payment',
@@ -49,7 +49,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
     ],
     routes: [
       'api/v1/invoices', 'api/v1/billing', 'api/v1/projects/[id]/invoices', 'api/v1/projects/[id]/hourly-rates',
-      'api/v1/projects/[id]/retainers', 'api/v1/projects/[id]/billing-plan',
+      'api/v1/projects/[id]/retainers', 'api/v1/projects/[id]/billing-plan', 'api/v1/projects/[id]/invoice-drafts',
       'api/projects/[id]/invoices', 'api/projects/[id]/budget-change', 'api/projects/[id]/budget-history',
       // Budget emails also need the Client portal and Contacts; the route checks all three.
       'api/projects/[id]/budget-alerts',
@@ -151,7 +151,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       // Personal agents by role or group.
       'assistant_setups',
       // The personal Assistant: a person's settings for theirs, and the chat switchboard.
-      'assistant_preferences', 'ai_setup_sessions', 'chat_connections', 'chat_messages', 'chat_rate_limits', 'chat_answer_tokens',
+      'assistant_preferences', 'assistant_key_support', 'ai_setup_sessions', 'chat_connections', 'chat_messages', 'chat_rate_limits', 'chat_answer_tokens',
       // Short-lived writing samples for personal and company profiles.
       'profile_previews',
       // The company bot: the agents a company connection reaches, and channel mappings.

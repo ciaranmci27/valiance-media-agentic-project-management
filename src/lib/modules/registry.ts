@@ -200,6 +200,7 @@ export const PERMISSION_MODULE: Record<PermissionKey, ModuleId | 'core'> = {
   'credentials.reveal_shared': 'credentials',
   'credentials.manage': 'credentials',
   'invoices.read': 'billing',
+  'invoices.draft': 'billing',
   'invoices.manage': 'billing',
   'invoices.record_payments': 'billing',
   'billing.manage': 'billing',

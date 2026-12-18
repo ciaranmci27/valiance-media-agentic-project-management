@@ -1,22 +1,33 @@
 import { z } from 'zod';
+import { approvedDelivery } from '@/lib/api/assistant-delivery';
+import { badRequest } from '@/lib/api/errors';
+import { assistantClientUpdate } from '@/lib/schemas/assistant-delivery';
+import { sendAssistantClientUpdate } from '@/lib/email/assistant-client-update';
 import { withApi } from '@/lib/api/middleware';
 import { success, errorResponse } from '@/lib/api/response';
 import { sendPortalWelcome, sendProjectSummary } from '@/lib/email/client-notifications';
 import { logAudit } from '@/lib/api/audit';
 
 const schema = z.object({
+  ...assistantClientUpdate.omit({ type: true }).partial().shape,
   type: z.enum(['portal_welcome', 'project_summary']),
 });
 
 export const dynamic = 'force-dynamic';
 
-export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId }) => {
-  const { id } = params as any;
-  const { type } = body as z.infer<typeof schema>;
+export const POST = withApi(async ({ supabase, params, body, apiKeyId, teamMemberId, principalPersonal, principalId, approvedWriteId }) => {
+  const { id } = params;
+  const { type } = body;
 
   let result: { success: boolean; error?: string };
 
-  if (type === 'portal_welcome') {
+  if (principalPersonal) {
+    const writeId = await approvedDelivery(supabase, teamMemberId, principalId, approvedWriteId);
+    await sendAssistantClientUpdate(supabase, id, teamMemberId, writeId, assistantClientUpdate.parse(body));
+    result = { success: true };
+  } else if (body.summary !== undefined || body.contact_id !== undefined || body.recipient !== undefined) {
+    throw badRequest('The reviewed summary fields are only available to personal assistants.');
+  } else if (type === 'portal_welcome') {
     result = await sendPortalWelcome(id);
   } else {
     result = await sendProjectSummary(id);

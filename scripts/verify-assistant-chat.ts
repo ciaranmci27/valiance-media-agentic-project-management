@@ -123,7 +123,7 @@ function pureChecks() {
   check('switches: sort my inbox and remember start off, the rest on', !DEFAULT_SWITCHES.sort_inbox && DEFAULT_SWITCHES.create_tasks && DEFAULT_SWITCHES.draft_replies && DEFAULT_SWITCHES.remind_me && !DEFAULT_SWITCHES.remember);
   const on = preferencesToContext(DEFAULT_PREFERENCES, 'Ana').join('\n');
   check('context: the defaults in words', /warmly/.test(on) && /Sort my inbox is off/.test(on) && /Create tasks for me is on/.test(on) && /Remind me is on/.test(on), on);
-  const off = preferencesToContext({ tone: 'brief', personality: 'No meetings on Fridays.', avatar_tone: 3, switches: { sort_inbox: true, create_tasks: false, draft_replies: false, remind_me: false, remember: false } }, 'Ana').join('\n');
+  const off = preferencesToContext({ tone: 'brief', personality: 'No meetings on Fridays.', avatar_tone: 3, switches: { ...DEFAULT_SWITCHES, sort_inbox: true, create_tasks: false, draft_replies: false, remind_me: false, remember: false } }, 'Ana').join('\n');
   check('context: each switch off says what the app refuses; the tone and note are there', /Keep every message short/.test(off) && /No meetings on Fridays/.test(off)
     && /Sort my inbox is on: you handle Ana's own inbox/.test(off) && /never create tasks \(the app refuses them\)/.test(off)
     && /do not write reply drafts/.test(off) && /do not set reminders/.test(off), off);
@@ -504,7 +504,7 @@ async function main() {
     const offWrite = await v1(v1Tasks.POST, 'POST', '/api/v1/tasks', {}, s.keys.anaAgent.secret, { project_id: s.project, title: 'While assistants are off' });
     check('assistants off: its writes stop, 423 assistants_off', offWrite.status === 423 && reason(offWrite) === 'assistants_off', offWrite.body);
     const offRead = await v1(v1Projects.GET, 'GET', '/api/v1/projects', {}, s.keys.anaAgent.secret);
-    check('assistants off: it still reads', offRead.status === 200, offRead.body);
+    check('assistants off: personal work reads stop too', offRead.status === 403 && reason(offRead) === 'assistant_action_unavailable', offRead.body);
     const offFleet = await v1(v1Tasks.POST, 'POST', '/api/v1/tasks', {}, s.keys.jeff.secret, { project_id: s.project, title: 'Fleet work while assistants are off' });
     check('assistants off: a company agent is not held', offFleet.status === 201, offFleet.body);
     const anaEnables = await session(settingsRoute.PATCH, 'PATCH', '/api/workspace/assistants/settings', {}, { enabled: true });
@@ -555,7 +555,8 @@ async function main() {
     check('guard: remind me off refuses its reminder', refusedReminder.status === 403 && reason(refusedReminder) === 'assistant_switch_off', refusedReminder.body);
     const jeffTask = await v1(v1Tasks.POST, 'POST', '/api/v1/tasks', {}, s.keys.jeff.secret, { project_id: s.project, title: 'Fleet work' });
     check('guard: the live fleet is never checked', jeffTask.status === 201, jeffTask.body);
-    await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { create_tasks: true } });
+    const restoredTasks = await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { create_tasks: true } });
+    check('settings: the owner can turn task creation back on', restoredTasks.status === 200, restoredTasks.body);
     const made = await v1(v1Tasks.POST, 'POST', '/api/v1/tasks', {}, s.keys.anaAgent.secret, { project_id: s.project, title: 'Book the venue' });
     check('guard: switched back on, it creates again', made.status === 201, made.body);
 
@@ -615,6 +616,7 @@ async function main() {
     const disabled = await inboxSortingReport({ ...ownContext, access: { ...ownContext.access, modules: ['inbox'] } }, [ownRow], 'summary');
     check('sort my inbox: disabled agents do not leave a sorting prompt', !disabled.states);
     const sortOn = await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: true } });
+    check('settings: the owner can grant sorting', sortOn.status === 200, sortOn.body);
     const handlerRows = await s.q<Loose>('SELECT inbox_id, is_primary FROM pm.inbox_handlers WHERE handler_member_id = $1', [s.anaAgent]);
     check('sort my inbox: on makes it a handler of her own inbox, never the primary', sortOn.body?.data?.assistant?.has_personal_inbox === true
       && handlerRows.length === 1 && handlerRows[0].inbox_id === anaInbox && handlerRows[0].is_primary === false, handlerRows);
@@ -668,6 +670,59 @@ async function main() {
     await s.q("INSERT INTO pm.message_candidates (message_id, project_id, reason) VALUES ($1, $2, 'domain')", [mail, s.secret]);
     await s.q("INSERT INTO pm.tasks (id, project_id, title, created_by) VALUES ($1, $2, 'Ben only plan', $3)", [benTask, s.secret, s.ben]);
     await s.q("INSERT INTO pm.task_links (message_id, task_id, relation, linked_by) VALUES ($1, $2, 'related', $3)", [mail, benTask, s.ben]);
+    // Exercise the installed plugin protocol through the actual route wrappers.
+    const { actionRules } = await import('../src/lib/assistant-actions');
+    const supportRoute = await import('../src/app/api/v1/agents/me/assistant-support/route');
+    const selfStatus = await import('../src/app/api/v1/agents/me/status/route');
+    const installed = Object.keys(actionRules).sort();
+    const reportTools = (actions: string[]) => v1(supportRoute.PUT, 'PUT', '/api/v1/agents/me/assistant-support', {}, s.keys.anaAgent.secret, { version: 1, actions });
+    const statusOf = async (key = s.keys.anaAgent) => (await v1(selfStatus.GET, 'GET', '/api/v1/agents/me/status', {}, key.secret)).body?.data?.assistant_access;
+    const can = (view: Loose, id: string) => view?.actions?.some((item: Loose) => item.id === id);
+    const initial = await statusOf();
+    check('support: previous runtime keeps eligible actions until the first report', initial?.person_id === s.ana && initial.support_refresh_due
+      && initial.support_reported === false && initial.supported_actions.length === 0 && can(initial, 'inbox.read'), initial);
+    const declared = await reportTools(installed);
+    const current = await statusOf();
+    check('support: the declaration remains visible even when the scopes do not grant an action', declared.status === 200 && current?.support_reported && !current.support_refresh_due
+      && JSON.stringify(current.supported_actions) === JSON.stringify(installed) && !can(current, 'invoices.draft') && can(current, 'inbox.read'), [declared.body, current]);
+    const sibling = await statusOf(await s.key(s.anaAgent, ['tasks.read']));
+    check('support: a sibling key cannot borrow a declaration', sibling?.actions?.length === 0 && sibling.supported_actions.length === 0 && sibling.support_refresh_due, sibling);
+    await s.q("UPDATE pm.assistant_key_support SET reported_at = now() - interval '25 hours' WHERE api_key_id = $1", [s.keys.anaAgent.id]);
+    const due = await statusOf();
+    check('support: refresh after 24 hours with no interruption', due?.support_reported && due.support_refresh_due && can(due, 'inbox.read'), due);
+    await s.q("UPDATE pm.assistant_key_support SET reported_at = now() - interval '49 hours' WHERE api_key_id = $1", [s.keys.anaAgent.id]);
+    const expired = await statusOf();
+    check('support: a stale declaration cannot power a tool', expired?.actions?.length === 0 && expired.support_refresh_due && !expired.support_reported
+      && JSON.stringify(expired.supported_actions) === JSON.stringify(installed), expired);
+    await reportTools([]);
+    check('support: an explicit withdrawal disables work', (await statusOf())?.actions?.length === 0);
+    await reportTools(installed);
+    await s.q("UPDATE pm.workspace_modules SET enabled = false WHERE module_id = 'inbox'");
+    const disabledStatus = await statusOf();
+    const mcpCatalog = await import('../src/app/api/v1/mcp/tools/route');
+    const catalog = () => v1(mcpCatalog.GET, 'GET', '/api/v1/mcp/tools', {}, s.keys.anaAgent.secret);
+    const mailTool = (tool: Loose) => tool.routes.some((route: Loose) => /\/v1\/(inbound-emails|inbox)(\/|$)/.test(route.path));
+    const noMailTools = await catalog();
+    check('modules: stale discovery no longer advertises Inbox', noMailTools.status === 200
+      && noMailTools.body.data.tools.length > 0 && !noMailTools.body.data.tools.some(mailTool), noMailTools.status);
+    const settingsOff = (await session(assistantRoute.GET, 'GET', '/api/workspace/assistant')).body?.data;
+    const disabledContext = await v1(v1MyContext.GET, 'GET', '/api/v1/agents/me/context', {}, s.keys.anaAgent.secret);
+    const staleRead = await v1(v1Detail.GET, 'GET', `/api/v1/inbound-emails/${mail}`, { id: mail }, s.keys.anaAgent.secret);
+    const staleWrite = await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: true } });
+    check('modules: turning off Inbox drops controls and blocks stale work without losing tasks',
+      can(disabledStatus, 'tasks.read') && !can(disabledStatus, 'inbox.read') && !can(disabledStatus, 'inbox.drafts')
+      && settingsOff?.capabilities?.configurable.every((key: string) => !['draft_replies', 'sort_inbox'].includes(key))
+      && !settingsOff.assistant.inbox_sorting && staleRead.status === 403 && staleWrite.status === 403,
+    [disabledStatus, settingsOff?.capabilities, staleRead.status, staleWrite.status]);
+    check('modules: no disabled Inbox actions in context', disabledContext.status === 200
+      && !/sort_inbox|draft_replies|inbox\.(read|triage|drafts)|Sort my inbox/.test(JSON.stringify(disabledContext.body?.data)),
+    disabledContext.body?.data?.pack?.works_for);
+    await s.q("UPDATE pm.workspace_modules SET enabled = true WHERE module_id = 'inbox'");
+    check('modules: the saved choice returns only when the workspace allows it again', can(await statusOf(), 'inbox.read'));
+    const restoredCatalog = await catalog();
+    check('modules: enabled Inbox tools return in the same session', restoredCatalog.body?.data?.tools?.some(mailTool), restoredCatalog.status);
+    await s.q('DELETE FROM pm.assistant_key_support WHERE api_key_id = $1', [s.keys.anaAgent.id]);
+
     const detail = await v1(v1Detail.GET, 'GET', `/api/v1/inbound-emails/${mail}`, { id: mail }, s.keys.anaAgent.secret);
     const detailText = JSON.stringify(detail.body?.data ?? {});
     check('reach: the message detail drops every project Ana cannot open', detail.status === 200 && detail.body.data.project?.id !== s.secret
@@ -708,7 +763,8 @@ async function main() {
     check('plan: switched-off items are problems, and nothing is applied', plan.status === 422 && planReasons.includes('assistant_switch_off_create_tasks')
       && planReasons.includes('assistant_switch_off_remind_me') && await count('SELECT count(*)::int AS n FROM pm.plans WHERE message_id = $1', [mail]) === 0
       && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title = 'Book the venue' AND deleted_at IS NULL") === 0, plan.body);
-    await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { create_tasks: true, remind_me: true, draft_replies: false } });
+    const disableDraft = await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { create_tasks: true, remind_me: true, draft_replies: false } });
+    check('settings: enabling reminders again and revoking draft replies in one save', disableDraft.status === 200, disableDraft.body?.error);
     const draftId = randomUUID();
     await s.q("INSERT INTO pm.reply_drafts (id, thread_id, message_id, requested_by) VALUES ($1, $2, $3, $4)", [draftId, conversation, mail, s.ana]);
     const disabledDraft = await session(threadRoute.GET, 'GET', `/api/workspace/inbox/threads/${conversation}`, { id: conversation });
@@ -753,6 +809,29 @@ async function main() {
     const independent = await session(threadRoute.GET, 'GET', `/api/workspace/inbox/threads/${conversation}`, { id: conversation });
     check('drafts: an explicitly shared primary may draft while sorting is off', independent.body?.data?.reply_drafter?.id === s.anaAgent
       && independent.body?.data?.inbox?.sorting_state === 'off', independent.body?.data?.inbox);
+    const requestedOnly = await session(askDraftRoute.POST, 'POST', `/api/workspace/inbox/threads/${conversation}/draft`, { id: conversation }, {});
+    const isolatedId = requestedOnly.body?.data?.id;
+    const signalKey = await s.key(s.anaAgent, [...TEMPLATE_SCOPES, 'inbound_email.signal']);
+    const signalRoute = await import('../src/app/api/v1/inbox/signal/route');
+    for (const family of ['inbox', 'inbound-emails']) {
+      const signal = await v1(signalRoute.GET, 'GET', `/api/v1/${family}/signal?handled=me`, {}, signalKey.secret);
+      check('draft-only: ' + family + ' signal reveals the one pending request and no mailbox activity', signal.status === 200
+        && signal.body.data.drafts_requested === 1 && Object.entries(signal.body.data).every(([key, value]) =>
+          key === 'drafts_requested' || value === null || value === 0), signal.body);
+    }
+    const requestedRoute = await import('../src/app/api/v1/inbound-emails/reply-drafts/route');
+    const answerRoute = await import('../src/app/api/v1/inbound-emails/reply-drafts/[id]/route');
+    const requestedList = await v1(requestedRoute.GET, 'GET', '/api/v1/inbound-emails/reply-drafts?status=requested', {}, s.keys.anaAgent.secret);
+    const readPending = () => v1(v1Detail.GET, 'GET', `/api/v1/inbound-emails/${mail}`, { id: mail }, s.keys.anaAgent.secret);
+    const source = await readPending();
+    const noBrowse = await v1(v1Context.GET, 'GET', `/api/v1/inbox/messages/${mail}/context`, { id: mail }, s.keys.anaAgent.secret);
+    check('draft-only: only a pending source and its own words are available',
+      !!isolatedId && requestedList.body?.data?.some((row: Loose) => row.id === isolatedId && row.message_id === mail)
+      && source.status === 200 && source.body.data.new_text === 'Can we book the venue?'
+      && Object.keys(source.body.data).every(k => ['id', 'subject', 'new_text', 'new_text_truncated'].includes(k)) && noBrowse.status === 403,
+    [requestedList.body, source.body, noBrowse.status]);
+    const answeredOnly = await v1(answerRoute.PUT, 'PUT', `/api/v1/inbound-emails/reply-drafts/${isolatedId}`, { id: isolatedId }, s.keys.anaAgent.secret, { body: 'I will check the dates.' });
+    check('draft-only: answering ends access to the source', answeredOnly.status === 200 && (await readPending()).status === 404, answeredOnly.body);
     await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: true } });
     await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: false } });
     const cannotDraft = await session(askDraftRoute.POST, 'POST', `/api/workspace/inbox/threads/${conversation}/draft`, { id: conversation }, {});

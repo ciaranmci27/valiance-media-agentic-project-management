@@ -20,6 +20,7 @@ import { useSettingsAccess } from '@/components/settings/settings-groups';
 import { forwardingAddress, RELAY_REQUIRED } from '@/lib/communications/email/relay';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
+import { useAiHub } from '@/lib/use-ai-hub';
 import { useDemo } from '@/lib/demo-context';
 import { announceInboxChange, inboxSettingsClient } from '@/lib/communications/inbox-client';
 import { AUTO_APPLY_WORDS, OWNERS_READ_PERSONAL_LINE, type InboxSettings, type MyInboxInput } from '@/lib/communications/inbox-types';
@@ -105,7 +106,9 @@ export function PersonalInboxSection() {
   const [offTarget, setOffTarget] = useState<InboxSettings | null>(null);
   const [removeTarget, setRemoveTarget] = useState<InboxSettings | null>(null);
 
-  const agents = useMemo(() => team.filter((m) => m.role === 'agent' && (!m.delegate_of || m.delegate_of === myId)).sort(byName), [team, myId]);
+  const { assistant } = useAiHub();
+  const sorter = assistant?.capabilities?.enabled.includes('sort_inbox') ? assistant.assistant?.id : null;
+  const agents = useMemo(() => team.filter((m) => m.role === 'agent' && (!m.delegate_of || m.id === sorter)).sort(byName), [team, sorter]);
 
   // ─── Fetch ──────────────────────────────────────────────────────────────────
 
@@ -245,7 +248,7 @@ export function PersonalInboxSection() {
     <SettingsSectionHeader
       icon={Inbox}
       title="Your inbox"
-      description="Forward your own email here and your agent sorts it with your projects: colleagues, partners, clients. Only you and the people you choose can read it. Replies are never sent from here."
+      description="Forward your own email here to read it alongside your project work. You choose who else can read it."
       action={relay && !formOpen && !loading && !loadError ? (
         <Button id={connectButtonId} size="sm" className="flex-shrink-0 whitespace-nowrap" onClick={() => openForm(null)} icon={<Plus size={14} aria-hidden="true" />}>
           <span className="sm:hidden">{inboxes.length ? 'Add' : 'Connect'}</span>
@@ -392,7 +395,7 @@ function MyInboxForm({
   const issue = form.handler && form.handler !== NOBODY ? handlerIssue(handler ?? undefined, sorting.sorting_agents) : null;
   const blocked = !!issue && form.handler !== editing?.handler_member_id;
   const own = sorting.inbox_sorting?.agent_id;
-  const ownIssue = own && !handler ? handlerIssue(team.find(m => m.id === own), sorting.sorting_agents) : null;
+  const ownIssue = own && !handler && agents.some(agent => agent.id === own) ? handlerIssue(team.find(m => m.id === own), sorting.sorting_agents) : null;
   const notice = issue ?? ownIssue;
   const handlerOptions = useMemo<SelectOption[]>(() => {
     const options: SelectOption[] = [{ value: NOBODY, label: 'Nobody, I read it myself' }, ...agents.map(m => handlerOption(m, sorting.sorting_agents))];
@@ -404,9 +407,11 @@ function MyInboxForm({
   const accessOptions = useMemo(
     () => [...team]
       .filter((m) => m.id !== myId && m.id !== handler?.id && m.status !== 'suspended')
+      // Existing grants stay removable, including after the assistant loses access.
+      .filter(m => !m.delegate_of || agents.includes(m) || editing?.access_member_ids.includes(m.id))
       .sort(byName)
       .map((m) => ({ value: m.id, label: m.role === 'agent' ? `${m.name} (agent)` : m.name })),
-    [team, myId, handler],
+    [team, myId, handler, agents, editing],
   );
 
   return (
@@ -456,7 +461,7 @@ function MyInboxForm({
           placeholder={handler ? `Only you and ${handler.name}` : 'Only you'}
           searchable
         />
-        <p className="text-xs text-zinc-400">Optional, for example an assistant. Nobody else sees it.</p>
+        <p className="text-xs text-zinc-400">Optional. Choose who else can read this inbox.</p>
       </div>
 
       {handler && (

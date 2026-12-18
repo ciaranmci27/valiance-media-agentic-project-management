@@ -47,18 +47,18 @@ export const GET = withApi(async ({ supabase, searchParams, access }) => {
 
   if (error) throw error;
 
-  const projects = (data || []).map((p: any) => sanitizeProjectForAccess({
+  const projects = (data || []).map((p) => sanitizeProjectForAccess({
     ...p,
-    member_ids: (p.project_members || []).map((pm: any) => pm.member_id),
+    member_ids: (p.project_members || []).map((pm: { member_id: string }) => pm.member_id),
     project_members: undefined,
   }, access, 'api'));
 
   return paginated(projects, { page, limit, total: count || 0 });
 }, { permission: 'projects.read' });
 
-export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, access, scopes }) => {
+export const POST = withApi(async ({ supabase, body, apiKeyId, teamMemberId, access, scopes, principalPersonal }) => {
   // The one create path (lib/api/project-create.ts), also behind project setup.
-  const project = await createProjectFromApi(supabase, { access, scopes, teamMemberId }, body as Record<string, unknown>);
+  const project = await createProjectFromApi(supabase, { access, scopes, teamMemberId, principalPersonal }, body as Record<string, unknown>);
   logAudit(supabase, { method: 'POST', endpoint: '/api/v1/projects', entityType: 'project', entityId: project.id, apiKeyId, teamMemberId, requestBody: body, afterSnapshot: project, statusCode: 201 });
   return created(project);
 }, { schema: createProjectSchema, permission: 'projects.manage' });

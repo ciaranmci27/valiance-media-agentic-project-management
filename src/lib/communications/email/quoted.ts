@@ -50,12 +50,12 @@ function cutIndex(lines: string[]): number {
   return lines.length;
 }
 
-export function extractNewText(text: string | null | undefined): string {
+export function extractNewText(text: string | null | undefined, fallbackToWhole = true): string {
   const source = (text ?? '').replace(/\r\n?/g, '\n');
   const lines = source.split('\n');
   const kept = lines.slice(0, cutIndex(lines)).filter((line) => !/^\s*>/.test(line));
   const result = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-  return result || source.trim();
+  return result || (fallbackToWhole ? source.trim() : '');
 }
 
 /** A forward: a forward prefix in the subject, or a forwarded-message marker in the body. */

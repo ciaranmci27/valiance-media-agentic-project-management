@@ -13,7 +13,9 @@ import { agentRulesOf, type AgentRules } from '@/lib/agent-rules';
 import { resolveAgentProfile, resolveAgentTemplate } from './agent-registries';
 import { getBrand } from '@/lib/brand/server';
 import { personalAgentBrief } from '@/lib/personal-agents';
-import type { AssistantPreferences } from '@/lib/assistant';
+import type { AssistantCapabilities, AssistantPreferences } from '@/lib/assistant';
+import { actionRules, type AssistantAccess } from '@/lib/assistant-actions';
+import { keyAssistantPolicy } from './assistant-access';
 import { preferenceLinesFor, readStylePreferences } from './assistant';
 import { profileDraftOf, profileLines } from '@/lib/agent-personalization';
 import { IDEMPOTENCY_KEY_ARGUMENT } from '@/lib/mcp/core';
@@ -105,6 +107,7 @@ export interface PackKey {
 }
 
 export interface ContextPack {
+  assistant_access?: Omit<AssistantAccess, 'supported_actions'>;
   format: 'pm-agent-context';
   /** Wording only, separate from the tool profile and the owner's rules. */
   profile?: { says: string[] };
@@ -130,7 +133,7 @@ export interface ContextPack {
    * (tone, a note, the switches) and those settings in words. Absent
    * otherwise.
    */
-  works_for?: { id: string; name: string; says: string; preferences?: AssistantPreferences; preferences_say?: string[] };
+  works_for?: { id: string; name: string; says: string; preferences?: Omit<AssistantPreferences, 'switches'> & { switches: Partial<AssistantPreferences['switches']> }; preferences_say?: string[] };
   key: { id: string | null; name: string | null; read_only: boolean; source: PackKey['source']; note?: string } | null;
   scopes: { scope: string; label: string; says: string }[] | null;
   /** Scopes on the key that the member does not hold, so they do nothing. */
@@ -526,26 +529,38 @@ export async function buildContextPack(
   const omitted = [...(input.omitted ?? [])];
 
   const key = input.key;
-  const effective = key ? API_ENDPOINT_PERMISSIONS.filter((scope) => apiKeyAllows(access, key.scopes, scope as PermissionKey)) : null;
-  const profileDefinition = isAgent ? await resolveAgentProfile(service, profile) : undefined;
-  const tools = key ? toolsFor({ access, scopes: key.scopes, readOnly: key.readOnly, profile, profileDefinition }) : null;
+  const personal = isAgent && typeof row.delegate_of === 'string';
+  const [policy, profileDefinition] = await Promise.all([
+    personal && key?.id ? keyAssistantPolicy(service, access, { ...key, id: key.id }) : null,
+    isAgent ? resolveAgentProfile(service, profile) : undefined,
+  ]);
+  const capabilities: AssistantCapabilities | undefined = personal
+    ? policy?.capabilities ?? { actions: [], configurable: [], enabled: [], revocable: [], inboxSetup: false }
+    : undefined;
+  const actions = capabilities?.actions;
+  const allowed = (id: string) => !actions || actions.includes(id);
+  const personalScopes = actions && new Set(actions.flatMap(id => actionRules[id].any));
+  const effective = key ? API_ENDPOINT_PERMISSIONS.filter((scope) =>
+    (!personalScopes || personalScopes.has(scope)) && apiKeyAllows(access, key.scopes, scope as PermissionKey)) : null;
+  const tools = key ? toolsFor({ access, scopes: key.scopes, readOnly: key.readOnly, profile, profileDefinition, assistantActions: actions }) : null;
   // Without its tools, the conventions are the general ones, for every tool.
-  const toolNames = new Set((tools ?? PM_TOOLS).map((tool) => tool.name));
+  const offered = tools ?? (personal ? [] : PM_TOOLS);
+  const toolNames = new Set(offered.map((tool) => tool.name));
 
   const rules = agentRulesOf(isAgent ? row : null);
   const [escalation, levels, projects, healthRow, templateKey, brand, owners, assignments, limitState, scoped, workspacePause] = await Promise.all([
     isAgent ? escalationRecipient(service, row.id) : Promise.resolve(null),
     resolveProjectAccessLevels(service, [{ id: row.id, role: row.role, status: row.status }]),
-    agentProjects(service, viewer, row.id),
+    allowed('projects.read') ? agentProjects(service, viewer, row.id) : { projects: [], hidden_count: 0 },
     isAgent
       ? service.from('agent_health').select('*').eq('member_id', row.id).maybeSingle().then((result) => (result.error ? null : (result.data as Row | null)))
       : Promise.resolve(null),
-    appliedTemplateKey(service, row.id),
+    personal ? null : appliedTemplateKey(service, row.id),
     getBrand(),
     isAgent ? ownersOf(service, [row.id]).then((map) => map.get(row.id) ?? []) : Promise.resolve(null),
-    isAgent ? packAssignments(service, viewer, row.id) : Promise.resolve(null),
+    isAgent && allowed('projects.read') && allowed('project_context.read') ? packAssignments(service, viewer, row.id) : Promise.resolve(null),
     isAgent ? loadLimitState(service, row.id, true) : Promise.resolve(null),
-    isAgent ? pinnedForAgent(service, row.id, { withMemory: input.mode === 'self' && row.id === viewer.memberId }) : Promise.resolve([] as PinnedScope[]),
+    isAgent && allowed('memory.read') ? pinnedForAgent(service, row.id, { withMemory: input.mode === 'self' && row.id === viewer.memberId }) : Promise.resolve([] as PinnedScope[]),
     isAgent
       ? service.from('business_settings').select('agents_paused_at').limit(1).maybeSingle()
         .then((result) => (result.error ? null : ((result.data as Row | null)?.agents_paused_at as string | null) ?? null))
@@ -613,14 +628,14 @@ export async function buildContextPack(
     // itself, its person and an Owner read them; anyone else setting it up
     // sees whose it is, not what they asked of it.
     const seesPreferences = input.mode === 'self' || viewer.memberId === row.delegate_of || viewer.access.role === 'owner';
-    const settings = seesPreferences ? await preferenceLinesFor(service, row.id, name) : null;
+    const settings = seesPreferences ? await preferenceLinesFor(service, row.id, name, capabilities) : null;
     // Only an explicit writing style replaces the runtime's short reply
     // default. Legacy tone and notes already travel in preferences_say.
     if (!settings || settings.style) description = null;
     if (settings?.style) {
       const draft = profileDraftOf({ ...identity, timezone: person?.timezone ?? 'UTC' },
         { ...settings.preferences, writing_style: settings.style }, true);
-      writing = { says: profileLines(draft) };
+      writing = { says: profileLines(draft, allowed('inbox.drafts')) };
     }
     if (!seesPreferences) omitted.push({ part: 'preferences', needs: `${name} or an Owner` });
     worksFor = { id: row.delegate_of, name, says: personalAgentBrief(name), ...(settings ? { preferences: settings.preferences, preferences_say: settings.says } : {}) };
@@ -630,11 +645,15 @@ export async function buildContextPack(
       writing = { says: profileLines(profileDraftOf(identity, { ...preferences, writing_style: style }, false)) };
     }
   }
-  const conventions = conventionsFor(toolNames, health, (tools ?? PM_TOOLS).some((tool) => tool.write && IDEMPOTENCY_KEY_ARGUMENT in tool.input.shape),
+  const conventions = conventionsFor(toolNames, health, offered.some((tool) => tool.write && IDEMPOTENCY_KEY_ARGUMENT in tool.input.shape),
     !worksFor && !!effective?.includes('agents.act_for'));
   const pack: ContextPack = {
     format: 'pm-agent-context',
     version: 1,
+    ...(policy && input.mode === 'self' ? { assistant_access: {
+      version: policy.access.version, person_id: policy.access.person_id, actions: policy.access.actions,
+      support_reported: policy.access.support_reported, support_refresh_due: policy.access.support_refresh_due,
+    } } : {}),
     generated_at: new Date().toISOString(),
     workspace: brand.name,
     member: {
@@ -661,7 +680,7 @@ export async function buildContextPack(
         says: SCOPE_WORDS.get(scope)?.description ?? '',
       }))
       : null,
-    inactive_scopes: key && effective ? key.scopes.filter((scope) => !(effective as string[]).includes(scope)) : null,
+    inactive_scopes: personal ? [] : key && effective ? key.scopes.filter((scope) => !(effective as string[]).includes(scope)) : null,
     rules: isAgent
       ? {
         self_assign: rules.agent_self_assign,
@@ -674,7 +693,7 @@ export async function buildContextPack(
       }
       : null,
     projects: {
-      access: levels.get(row.id) ?? 'none',
+      access: allowed('projects.read') ? levels.get(row.id) ?? 'none' : 'none',
       list: projects.projects.slice(0, PACK_LIMITS.projects),
       more: Math.max(0, projects.projects.length - PACK_LIMITS.projects),
       hidden_count: projects.hidden_count,
@@ -711,6 +730,11 @@ export function renderContextPack(pack: ContextPack, as: 'agents' | 'skill' = 'a
 
   const you = [`You act as ${pack.member.name}, a team member with the role ${pack.member.role}${pack.member.is_agent ? ` and the agent profile ${pack.member.profile}` : ''}. Everything you do is recorded under that name.`];
   if (pack.works_for) you.unshift(pack.works_for.says);
+  if (pack.assistant_access) {
+    you.push('Check your status before each action. Stop if access is missing or has changed.');
+    const actions = pack.assistant_access.actions.map(({ id, approval }) => approval === 'always' ? id + ' (requires approval)' : id);
+    if (actions.length) you.push('Available actions include ' + actions.join(', ') + '.');
+  }
   if (pack.member.agent_role) you.push(`Your role: ${pack.member.agent_role}.`);
   if (pack.member.description) you.push(pack.member.description.replace(/\s+/g, ' ').trim());
   if (pack.owners) {

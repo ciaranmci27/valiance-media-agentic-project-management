@@ -14,7 +14,11 @@ import { homeProjectError } from './home-project';
 import { errorResponse } from './response';
 import { JSON_BODY_LIMIT, assertDeclaredBodySize, readBodyText } from './body-limit';
 import { accessAllows, accessAllowsProject, moduleOffFor, resolveMemberAccess } from './access';
-import { autonomyGate, pendingResponse } from './autonomy';
+import { requireAssistantRoute } from './assistant-access';
+import { guardAssistantMailWrite } from '@/lib/communications/assistant-mail-write';
+import { checkAssistantInvoiceDraft } from './assistant-invoice-draft';
+import { success } from './response';
+import { assertApprovalReplay, autonomyGate, pendingResponse } from './autonomy';
 import { apiRequestContext } from './request-context';
 import { lookupActFor, verifyActFor } from './delegation';
 import { resolveConnection, type ConnectionContext } from './connect-ai';
@@ -81,7 +85,10 @@ export interface ApiContext<TBody = unknown, TParams = Record<string, string>> {
    * principal), not someone a company agent acts for with X-Act-For. Routes
    * that read what is the agent's own by grant (inboxes) refuse the latter.
    */
+  /** In-process replay only. Never accepted from a caller or header. */
+  approvedWriteId?: string;
   principalPersonal?: boolean;
+  assistantActions?: string[];
   /** This request's origin, for links the answer carries (NEXT_PUBLIC_APP_URL wins where it is set). */
   origin: string;
   /** Aborted when the caller goes away: a long-poll wait (lib/api/long-poll.ts) ends early on it. */
@@ -328,6 +335,9 @@ async function resolveReplayKey(replay: { keyId: string; principalId: string | n
   if (keyError || !keyRow) throw unauthorized('The key this write came with was revoked', { reason: 'invalid_api_key' });
   const access = await checkLiveKey(supabase, keyRow);
   if (access.role !== 'agent') throw forbidden('Only an agent\'s write waits on an approval', { reason: 'not_an_agent' });
+  if (access.principal_id && replay.principalId !== access.principal_id) {
+    throw forbidden('This assistant now works for a different person.', { reason: 'principal_changed' });
+  }
   if (access.principal_id) return { supabase, keyRow, access, principal: { id: access.principal_id, tokenId: null, personal: true } };
   if (!replay.principalId) return { supabase, keyRow, access, principal: null };
   const scopes = Array.isArray(keyRow.scopes) ? keyRow.scopes : [];
@@ -381,6 +391,7 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         replay: replay ? { keyId: replay.keyId, principalId: replay.principalId } : null,
       });
       service = supabase;
+      if (replay) await assertApprovalReplay(supabase, replay.pendingWriteId, keyRow.id, keyRow.team_member_id, principal?.id ?? null, !!principal?.personal);
 
       // An AI setup session (lib/ai-setup.ts) reaches the setup routes only.
       // There its calls carry the person's API powers as of its start, still
@@ -705,6 +716,26 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
       // A session's call changes agents only (lib/api/ai-setup.ts).
       if (setupGrant) await assertAiSetupCall(supabase, { method, pathname: request.nextUrl.pathname, body, memberId: keyRow.team_member_id });
 
+      // Check the current workspace, personal choices and installed actions
+      // before replaying any response, including a queued approval.
+      const path = request.nextUrl.pathname;
+      const draft = method === 'POST' && /^\/api\/v1\/projects\/[^/]+\/invoice-drafts\/?$/.test(path);
+      if (draft && (!principal?.personal || actFor !== null)) throw forbidden('A direct personal assistant request is required.');
+      const assistantDecision = principal?.personal ? await requireAssistantRoute(supabase, access, {
+        id: keyRow.id, scopes, readOnly: keyRow.permissions === 'read_only',
+      }, {
+        method, path: path + request.nextUrl.search, body,
+        running: gate.agent && !gate.assistantsOff && !gate.workspacePausedAt && !gate.agentPausedAt,
+      }) : null;
+      if (principal?.personal && isWrite) await guardAssistantMailWrite(supabase, access, path, body);
+      if (draft && principal?.personal) {
+        if (!replay && idempotencyKey !== (body as { request_id: string }).request_id) {
+          throw badRequest('Use the private message ID as the Idempotency-Key.');
+        }
+        const existing = await checkAssistantInvoiceDraft(supabase, keyRow.team_member_id, principal.id, projectId, body);
+        if (existing) return applyRateLimitHeaders(success(existing), rateInfo);
+      }
+
       // Last, once the request is known to be valid and allowed: a refused
       // request claims nothing. A replay answers without running the handler.
       if (idempotencyKey) {
@@ -728,12 +759,14 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
           agentId: keyRow.team_member_id,
           keyId: keyRow.id,
           principalId: principal?.id ?? null,
+          principalPersonal: !!principal?.personal,
           delegationTokenId: principal?.tokenId ?? null,
           method,
           pathname: request.nextUrl.pathname,
           search: request.nextUrl.search,
           bodyText: () => (parsesBody || idempotencyKey ? Promise.resolve(text) : readBodyText(request.clone(), bodyLimit)),
-          permissions: configuredPermissions,
+          permissions: draft ? ['invoices.manage'] : configuredPermissions,
+          requireApproval: assistantDecision?.requireApproval,
           via: apiRequestContext.getStore()?.via ?? 'rest',
           replay,
           caller: { memberId: keyRow.team_member_id, access, scopes },
@@ -748,6 +781,10 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         }
       }
 
+      if (assistantDecision?.requireApproval && !replay) {
+        throw forbidden('A verified approval is required.', { reason: 'approval_required' });
+      }
+
       afterResponse('last_used_at update', async () => {
         await supabase
           .from('api_keys')
@@ -760,7 +797,7 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
       const principalId = principal?.id ?? null;
       const pausedProjectIds = gate.agent ? gate.pausedProjectIds : [];
       const aiSetupContext = setupGrant ? { sessionId: setupGrant.sessionId, memberId: setupGrant.memberId, clientName: setupGrant.clientName } : null;
-      const response = await apiRequestContext.run({ via, keyId: keyRow.id, principalId, actFor, pausedProjectIds, connection: !!connection, aiSetup: aiSetupContext }, () => handler({
+      const response = await apiRequestContext.run({ via, keyId: keyRow.id, principalId, personal: !!principal?.personal, actFor, pausedProjectIds, connection: !!connection, aiSetup: aiSetupContext }, () => handler({
         // Writes are logged as the key's member (agents are left out by the
         // database), and a task it creates records the key itself.
         supabase: getActorClient(keyRow.team_member_id, via === 'mcp' ? 'mcp' : 'api', keyRow.id),
@@ -774,6 +811,8 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         scopes,
         principalId,
         principalPersonal: principal?.personal ?? false,
+        assistantActions: assistantDecision?.actions,
+        approvedWriteId: replay?.pendingWriteId,
         origin: request.nextUrl.origin,
         headers: request.headers,
         signal: request.signal,

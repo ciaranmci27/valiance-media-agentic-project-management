@@ -147,6 +147,9 @@ tag(3, "change {project}'s client portal", 'PUT /projects/{id}/portal', 'POST /p
 tag(3, 'import data from another tool', 'POST /imports/asana/jobs', 'POST /imports/asana/jobs/{id}/cancel', 'POST /imports/asana/jobs/{id}/pause', 'POST /imports/asana/jobs/{id}/resume',
   'PUT /imports/asana/people/{id}');
 
+tag(1, 'report installed assistant tools', 'PUT /agents/me/assistant-support');
+tag(4, 'save an unsent invoice draft for {project}', 'POST /projects/{id}/invoice-drafts');
+
 // ── 4. Money ──────────────────────────────────────────────────────────────
 tag(4, 'create an invoice for {project}', 'POST /projects/{id}/invoices');
 tag(4, 'edit an invoice for {project}', 'PATCH /projects/{id}/invoices/{invoiceId}');

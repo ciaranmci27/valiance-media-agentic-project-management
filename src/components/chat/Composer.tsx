@@ -135,6 +135,7 @@ function useFields(initialRef: AppChatRef | null) {
 export const Composer = forwardRef<ComposerHandle, {
   onScreen: boolean;
   agent: AppChatAgent | null;
+  assistantActions?: readonly string[];
   liveStop: LiveStop | null;
   queue: ReactNode;
   queueing: boolean;
@@ -169,7 +170,7 @@ export const Composer = forwardRef<ComposerHandle, {
   onArrowUpEmpty?: () => void;
   /** Starts a new topic (/new, or New topic in the / menu); left out while the topic is still empty, so /new does nothing. */
   onNewTopic?: () => void;
-}>(function Composer({ onScreen, agent, liveStop, queue, queueing, canInterrupt, edit, draftFileCount, memberId, initialRef = null, pageRef = null, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, onAttach, files, onArrowUpEmpty, onNewTopic }, handle) {
+}>(function Composer({ onScreen, agent, assistantActions, liveStop, queue, queueing, canInterrupt, edit, draftFileCount, memberId, initialRef = null, pageRef = null, onClearContext, prefill = null, onPrefillUsed, onSend, onRefsChange, autoFocus, tray, onFiles, attach, onAttach, files, onArrowUpEmpty, onNewTopic }, handle) {
   const [pendingStop, setPendingStop] = useState<string | null>(null);
   const stopping = liveStop && (liveStop.stopping || pendingStop === liveStop.key);
   const stopLabel = stopping ? 'Stopping' : `Stop ${agent?.name ?? 'the agent'}'s answer`;
@@ -317,8 +318,8 @@ export const Composer = forwardRef<ComposerHandle, {
 
   // ── The @ picker and the / menu.
   const [composing, setComposing] = useState(false);
-  const { anchor, mention, slash, triggerStart, menu, active, setActive, setDismissedAt, query, found, options, actions, count, full, menuWidth } = useRefMenu({
-    text, caret, composing: composing || dictation.listening, refs, agentId, box, holder, newTopic: !!onNewTopic,
+  const { anchor, mention, slash, hasActions, triggerStart, menu, active, setActive, setDismissedAt, query, found, options, actions, count, full, menuWidth } = useRefMenu({
+    text, caret, composing: composing || dictation.listening, refs, agentId, box, holder, assistantActions, newTopic: !!onNewTopic,
   });
 
   const place = (next: string, nextCaret: number) => {
@@ -593,7 +594,7 @@ export const Composer = forwardRef<ComposerHandle, {
     ...(onAttach ? [{ label: 'Attach a file', icon: <Paperclip size={14} aria-hidden="true" className="text-zinc-400" />, onClick: onAttach }] : []),
     ...(full ? [] : [{ label: 'Mention', icon: <AtSign size={14} aria-hidden="true" className="text-zinc-400" />, onClick: insertMention }]),
     // A quick action starts the message: / goes first and its menu opens (what is written stays after the action's words).
-    ...(text.startsWith('/') ? [] : [{ label: 'Quick action', icon: <Slash size={14} aria-hidden="true" className="text-zinc-400" />, onClick: () => place(`/${text}`, 1) }]),
+    ...(!hasActions || text.startsWith('/') ? [] : [{ label: 'Quick action', icon: <Slash size={14} aria-hidden="true" className="text-zinc-400" />, onClick: () => place(`/${text}`, 1) }]),
   ];
   const takeFiles = (list: FileList | null | undefined) => {
     const files = list ? [...list] : [];
@@ -646,12 +647,12 @@ export const Composer = forwardRef<ComposerHandle, {
             {dropped.length === 1 ? `Took off "${dropped[0].name}": you can't open it any more.` : `Took off ${dropped.length} things you can't open any more.`}
           </UndoLine>
         )}
-        {!edit && lostNames.length > 0 && (
+        {!edit && onAttach && lostNames.length > 0 && (
           <p className="mb-2 text-xs text-zinc-400" role="status">
             {lostNames.length === 1 ? `${lostNames[0]} was` : `${lostNames.slice(0, -1).join(', ')} and ${lostNames[lostNames.length - 1]} were`} not kept with your message. Attach {lostNames.length === 1 ? 'it' : 'them'} again to send.
           </p>
         )}
-        {!edit && lostFiles > 0 && (
+        {!edit && onAttach && lostFiles > 0 && (
           <p className="mb-2 text-xs text-zinc-400" role="status">
             {lostFiles === 1 ? 'The file you attached was' : `The ${lostFiles} files you attached were`} not kept with your draft. Attach {lostFiles === 1 ? 'it' : 'them'} again to send.
           </p>
@@ -692,7 +693,7 @@ export const Composer = forwardRef<ComposerHandle, {
           aria-describedby={hintId}
           ref={box}
           aria-label={edit ? 'Edit queued message' : agent ? `Message ${agent.name}` : 'Message'}
-          placeholder={narrow ? SHORT_PLACEHOLDER : PLACEHOLDER}
+          placeholder={narrow || !hasActions ? SHORT_PLACEHOLDER : PLACEHOLDER}
           role="combobox"
           aria-expanded={!!menu}
           aria-controls={menu ? listId : undefined}

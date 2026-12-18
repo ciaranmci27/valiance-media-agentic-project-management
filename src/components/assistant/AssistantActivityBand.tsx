@@ -40,13 +40,13 @@ const WINDOW = 10;
  * finished goes back to the status it had, an email it sorted is put back
  * through the Inbox's own undo.
  */
-export function AssistantActivityBand({ assistantName, isDemo = false }: { assistantName: string; isDemo?: boolean }) {
+export function AssistantActivityBand({ assistantName, showInbox, isDemo = false }: { assistantName: string; showInbox: boolean; isDemo?: boolean }) {
   const read = useRead(myAssistantActivityRead(isDemo));
   const [shown, setShown] = useState(WINDOW);
   const [undoing, setUndoing] = useState<string | null>(null);
   const [undone, setUndone] = useState<Record<string, string>>({});
   const [restored, setRestored] = useState<Record<string, true>>({});
-  const items = read.data?.items ?? [];
+  const items = read.data?.items.filter(item => showInbox || item.kind !== 'inbox_sorted') ?? [];
 
   const restore = async (item: AssistantActivityItem, restoreUndo: NonNullable<AssistantActivityItem['restore']>) => {
     setUndoing(item.id);

@@ -36,9 +36,10 @@ function caretPoint(box: HTMLTextAreaElement, position: number): { left: number;
   return point;
 }
 
-export function useRefMenu({ text, caret, composing, refs, agentId, box, holder, newTopic = false }: {
+export function useRefMenu({ text, caret, composing, refs, agentId, box, holder, assistantActions, newTopic = false }: {
   /** New topic is offered in the / menu (something was said since the last topic started). */
   newTopic?: boolean;
+  assistantActions?: readonly string[];
   text: string;
   caret: number;
   composing: boolean;
@@ -51,7 +52,8 @@ export function useRefMenu({ text, caret, composing, refs, agentId, box, holder,
   const anchor = useRef<HTMLSpanElement>(null);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const mention = composing ? null : mentionAt(text, caret);
-  const slash = composing || mention ? null : slashAt(text, caret);
+  const hasActions = !!slashMatches('', { newTopic, assistantActions }).length;
+  const slash = composing || mention || !hasActions ? null : slashAt(text, caret);
   const triggerStart = mention ? mention.start : slash ? 0 : null;
   const menu: 'mention' | 'slash' | null = triggerStart === null || triggerStart === dismissedAt ? null : mention ? 'mention' : 'slash';
   const menuKey = `${menu}:${mention?.query ?? ''}:${slash?.query ?? ''}`;
@@ -73,7 +75,7 @@ export function useRefMenu({ text, caret, composing, refs, agentId, box, holder,
     return () => window.clearTimeout(timer);
   }, [menu, query, agentId]);
   const options = useMemo(() => (found?.items ?? []).filter((item) => !refs.some((ref) => sameRef(ref, item))), [found, refs]);
-  const actions = useMemo(() => (slash ? slashMatches(slash.query, { newTopic }) : []), [slash, newTopic]);
+  const actions = useMemo(() => (slash ? slashMatches(slash.query, { newTopic, assistantActions }) : []), [slash, newTopic, assistantActions]);
   const count = menu === 'mention' ? options.length : menu === 'slash' ? actions.length : 0;
   // A closed menu opens again for the next @ or /, never for the one closed.
   if (triggerStart === null && dismissedAt !== null) setDismissedAt(null);
@@ -100,7 +102,7 @@ export function useRefMenu({ text, caret, composing, refs, agentId, box, holder,
     setMenuWidth(width);
   }, [menu, triggerStart, text, box, holder]);
 
-  return { anchor, mention, slash, triggerStart, menu, active, setActive, setDismissedAt, query, found, options, actions, count, full, menuWidth };
+  return { anchor, mention, slash, hasActions, triggerStart, menu, active, setActive, setDismissedAt, query, found, options, actions, count, full, menuWidth };
 }
 
 /** IME composition (Japanese, Chinese, Korean) and caret moves by keys: the menus wait for the finished word. */

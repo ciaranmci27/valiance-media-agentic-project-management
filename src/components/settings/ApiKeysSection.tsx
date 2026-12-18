@@ -24,7 +24,7 @@ import { HostKeyServes } from '@/components/ai/HostKeyServes';
 import { isHostKeyRow } from '@/lib/host-keys-ui';
 import { EndedKeyList, KeyHolderList, KeyList, KeyRow, holderSummary } from '@/components/settings/keys/KeyRows';
 import { canEditApiKey, hasPermission, isModuleEnabled } from '@/lib/access-control';
-import { AGENT_KEYS_WHO, agentKeyRow, browseKeys, keyEnded, keyPauseAction, keysInScope, replacedKeyIds, type KeyGroup, type KeyHolder, type KeyListScope } from '@/lib/developers-settings';
+import { AGENT_KEYS_WHO, agentKeyRow, canEditOwnAssistantKey, browseKeys, keyEnded, keyPauseAction, keysInScope, replacedKeyIds, type KeyGroup, type KeyHolder, type KeyListScope } from '@/lib/developers-settings';
 import { useRead } from '@/lib/query-cache';
 import { connectAiSettingRead } from '@/lib/reads';
 import { useDemo } from '@/lib/demo-context';
@@ -51,7 +51,7 @@ function stateCounts(keys: readonly ApiKey[], now: number): Record<KeyTab, numbe
  * name, key count, last use); picking one shows their keys beside the list on
  * desktop, or in its place on phones with a way back. An agent's keys link to
  * its Access tab, where agent keys are made and replaced (what it may do is
- * one list there, so Edit here changes an agent key's name only).
+ * one list for company agents). Owners edit their own assistant's keys individually.
  *
  * Your own keys: New key is a short guided dialog, and each key can be
  * edited, rotated (with an overlap), paused or revoked. Anyone else's can be
@@ -168,11 +168,16 @@ export function ApiKeysSection({ scope, expanded = true, onToggle }: {
   // Agent keys: always listed, editable and revocable; Open Connect only where the profile opens.
   const agentRow = agentKeyRow({ agentsOn, canManageAgents: hasPermission(access, 'agents.manage'), canManageAllKeys });
 
+  const editLabel = (key: ApiKey) => {
+    const member = memberOf(key.team_member_id);
+    return member?.role === 'agent' && (member.status !== 'active' || key.disabled_at || !canEditOwnAssistantKey(access, member.delegate_of))
+      ? 'Edit name' : 'Edit name and access';
+  };
+
   const actionsFor = (key: ApiKey, own: boolean): RowAction[] => [
     ...(servesAgents(key) ? [{ label: 'Edit agents', icon: <Server size={14} aria-hidden="true" />, onClick: () => setHostTarget(key) }] : []),
     ...(canEditApiKey(access, teamMemberId, key)
-      // An agent key's powers are the agent's one list (its Access tab): here only its name.
-      ? [{ label: key.team_member_id && agentIds.has(key.team_member_id) ? 'Edit name' : 'Edit name and access', icon: <Pencil size={14} aria-hidden="true" />, onClick: () => setEditTarget(key) }]
+      ? [{ label: editLabel(key), icon: <Pencil size={14} aria-hidden="true" />, onClick: () => setEditTarget(key) }]
       : []),
     // Rotating is for your own keys (an agent's rotate on its profile), and a key is replaced once: rotate its newest key.
     ...(own && !replaced.has(key.id) ? [{ label: 'Rotate', icon: <RefreshCw size={14} aria-hidden="true" />, onClick: () => setRotateTarget(key) }] : []),

@@ -1,3 +1,4 @@
+import { filterAssistantMail } from '@/lib/communications/assistant-mail';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { inboxScope } from '@/lib/communications/agent-access';
@@ -12,7 +13,7 @@ export const dynamic = 'force-dynamic';
 const MAX_MESSAGES = 3000;
 const CHUNK = 100;
 
-interface MessageRow { id: string; kind: string | null; topic: string | null; sort_action: string | null; received_at: string }
+interface MessageRow { id: string; thread_id: string; kind: string | null; topic: string | null; sort_action: string | null; received_at: string }
 
 /**
  * Patterns for sender rules: who sent mail to the key's inboxes in the last
@@ -27,10 +28,11 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access
   if (inboxIds.length === 0) return success({ days, senders: [] });
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
 
-  const messages = (await fetchAllRows<MessageRow>((from, to, count) =>
-    comms(supabase).from('messages').select('id, kind, topic, sort_action, received_at', { count })
+  const rawMessages = (await fetchAllRows<MessageRow>((from, to, count) =>
+    comms(supabase).from('messages').select('id, thread_id, kind, topic, sort_action, received_at', { count })
       .in('inbox_id', inboxIds).neq('status', 'receiving').gte('received_at', since)
       .order('received_at', { ascending: false }).range(from, to))).slice(0, MAX_MESSAGES);
+  const messages = await filterAssistantMail(supabase, access, rawMessages, m => m.thread_id);
   const ids = messages.map((message) => message.id);
   const senders: { message_id: string; address: string; name: string }[] = [];
   const triage: { message_id: string; outcome: string; created_at: string }[] = [];

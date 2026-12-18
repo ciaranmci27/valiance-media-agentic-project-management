@@ -1,3 +1,4 @@
+import { filterAssistantMail, isVerificationMail } from '@/lib/communications/assistant-mail';
 import { inboxSortingReport } from './inbox-sorting-status';
 import { inboxAgentName, syncWaitingNotification, type PlanMessage } from './plans';
 import { realMessageId } from '@/lib/communications/email/reply-link';
@@ -396,7 +397,7 @@ interface ThreadEntry {
 }
 
 /** Every thread in the given inboxes with its messages' states, newest activity first. */
-async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], projectId: string | null): Promise<ThreadEntry[]> {
+async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], projectId: string | null, access: AccessContext): Promise<ThreadEntry[]> {
   if (inboxIds.length === 0) return [];
   // One round: threads and their emails both read by inbox, each email with
   // its triage and its From in the same request.
@@ -420,7 +421,7 @@ async function loadThreadEntries(service: SupabaseClient, inboxIds: string[], pr
   ]);
   const agentIds = new Set(members.filter((member) => member.role === 'agent').map((member) => member.id));
   const memberName = new Map(members.map((member) => [member.id, member.name]));
-  const threads = threadRows.filter((thread) => !onProject || onProject.has(thread.id));
+  const threads = await filterAssistantMail(service, access, threadRows.filter((thread) => !onProject || onProject.has(thread.id)), t => t.id);
   if (threads.length === 0) return [];
   const threadIds = new Set(threads.map((thread) => thread.id));
   const messages = messageRows.filter((message) => threadIds.has(message.thread_id));
@@ -668,7 +669,7 @@ export async function listThreads(ctx: InboxContext, filters: ThreadListFilters)
   const search = filters.search.trim();
   // Read alongside the threads: what the waiting rule needs, and a search's matches in email text.
   const [entries, waitingRead, bodyRead] = await Promise.all([
-    loadThreadEntries(ctx.service, scope, projectId),
+    loadThreadEntries(ctx.service, scope, projectId, ctx.access),
     waitingContext(ctx, triaged),
     search ? bodyMatches(ctx.service, scope, search) : Promise.resolve(new Map<string, Set<string>>()),
   ]);
@@ -716,7 +717,7 @@ export async function listThreads(ctx: InboxContext, filters: ThreadListFilters)
     projectNames(ctx, page.map((entry) => entry.thread.project_id)),
     searchFiled ?? threadProjects(ctx, page.map((entry) => entry.thread.id)),
     // A search or a task looks for something else; the pinned code is for the plain list.
-    search || filters.taskId ? null : freshCode(ctx, inTask),
+    actingForOf(ctx.access) || search || filters.taskId ? null : freshCode(ctx, inTask),
     pageDetails(ctx, page),
     memberNames(ctx.service, page.map((entry) => entry.meeting?.dismissed_by)),
   ]);
@@ -821,7 +822,7 @@ async function repeatPitchSenders(service: SupabaseClient, pitches: { id: string
 export async function attentionCount(ctx: InboxContext): Promise<InboxAttention> {
   if (!canReadInbox(ctx)) return attentionCounts([]);
   const { readable, triaged } = await waitingScope(ctx);
-  const [entries, waiting] = await Promise.all([loadThreadEntries(ctx.service, readable, null), waitingContext(ctx, triaged)]);
+  const [entries, waiting] = await Promise.all([loadThreadEntries(ctx.service, readable, null, ctx.access), waitingContext(ctx, triaged)]);
   return attentionCounts(entries.map((entry) => entryWaiting(entry, waiting)));
 }
 
@@ -832,6 +833,7 @@ export async function loadReadableThread(ctx: InboxContext, threadId: string): P
     .select('id, inbox_id, channel, subject_normalized, project_id, project_source, project_address_id, summary, last_message_at').eq('id', id).maybeSingle());
   // An inbox the member cannot read looks like no thread at all.
   if (!thread || !(await inboxStanding(ctx, thread.inbox_id)).reads) throw new InboxError(404, 'Thread not found');
+  if (!(await filterAssistantMail(ctx.service, ctx.access, [thread], t => t.id)).length) throw new InboxError(404, 'Thread not found');
   return thread;
 }
 
@@ -982,6 +984,7 @@ export async function threadDetail(ctx: InboxContext, threadId: string): Promise
   const messages = await many<Row>(comms(service).from('messages')
     .select(`id, channel, status, subject, received_at, sent_at, text_body, html_body, new_text, is_forward, internet_message_id, auth, auto_mail_reason, kind, topic, sort_action, sort_reason, sender_rule_id, superseded_by, reviewed_at, reviewed_by, forwarded_by_member_id, ${ROUTING_COLUMNS}`)
     .eq('thread_id', thread.id).neq('status', 'receiving').order('received_at', { ascending: true }).order('id'));
+  if (actingForOf(ctx.access) && messages.some(isVerificationMail)) throw new InboxError(404, 'Thread not found');
   const ids = messages.map((message) => message.id as string);
   const [inbox] = await inboxSummaries(ctx, [thread.inbox_id]);
   // Looked up alongside the reads below; a slow DNS answer is just "not known".

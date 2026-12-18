@@ -26,13 +26,17 @@ import { ApiError, moduleOff, notFound } from '@/lib/api/errors';
 import { createTaskAs, suggestInstead } from '@/lib/api/create-task';
 import { loadMemberRules } from '@/lib/api/agent-rules';
 import { createReminder } from '@/lib/api/reminders';
+import { assistantJobOrigin, checkAssistantJob } from '@/lib/api/assistant-jobs';
+import { withRequestMemo } from '@/lib/api/request-memo';
+import { callerHolds, type AgentCaller } from '@/lib/api/agent-owners';
 import { assistantSwitchesOff } from '@/lib/api/assistant';
 import { upsertNotification } from '@/lib/api/notifications';
 import { insertComment, patchTask } from '@/lib/supabase/queries';
 import { moveToTrash, restoreFromTrash } from '@/lib/supabase/trash';
 import { addTaskFile, type TaskFilesContext } from '@/lib/task-files/service';
+import { assertAssistantThread } from './assistant-mail';
 import { comms } from './db';
-import { inboxPeopleIds } from './inbox-visibility';
+import { inboxPeopleIds, memberTriagesInbox } from './inbox-visibility';
 import { normalizeAddress, isHostname } from './email/addresses';
 import { defaultAssigneeIds, defaultAssigneesForProject, defaultProjectForMessage, inboxDecisionRecipients, inboxDefaults, isMissingSchema } from './inbox-handlers';
 import { messageFacts, type MessageFacts } from './speaker';
@@ -495,8 +499,11 @@ async function prepare(actor: PlanActor, message: PlanMessage, facts: MessageFac
 // Applying one item
 // ---------------------------------------------------------------------------
 
-function filesContext(actor: PlanActor): TaskFilesContext {
-  return { db: actor.db, access: actor.access, memberId: actor.memberId, channel: actor.channel, scopes: actor.scopes };
+function filesContext(actor: PlanActor, assistant: AgentCaller | null): TaskFilesContext {
+  return {
+    db: actor.db, access: actor.access, memberId: actor.memberId, channel: actor.channel, scopes: actor.scopes,
+    assistantActions: assistant ? ['inbox.read'] : undefined,
+  };
 }
 
 async function link(actor: PlanActor, message: PlanMessage, taskId: string, relation: 'created' | 'updated' | 'related') {
@@ -507,11 +514,54 @@ async function link(actor: PlanActor, message: PlanMessage, taskId: string, rela
   return data as Row;
 }
 
+const planDenied = () => new PlanError(403, 'FORBIDDEN', 'The original assistant cannot apply this plan.');
+
+function samePlanOrigin(row: Row, actor: PlanActor, origin: Row) {
+  if (row.assistant_person_id !== origin.assistant_person_id || row.assistant_key_id !== origin.assistant_key_id
+    || (origin.assistant_person_id && row.member_id !== actor.memberId)) throw planDenied();
+}
+
+/** Keep the proposing key's authority separate from the accepting person's. */
+async function planAssistant(db: SupabaseClient, message: PlanMessage, origin: Row, items: PlanItemRequest[]): Promise<AgentCaller | null> {
+  // The item read already checked who proposed it. Only skip the extra
+  // lookup for a confirmed non-personal author with no assistant binding.
+  const proposer = origin.proposer as { delegate_of: string | null } | null;
+  if (!origin.assistant_person_id && !origin.assistant_key_id && proposer?.delegate_of === null) return null;
+  const assistant = await checkAssistantJob(db, origin.member_id as string | null, origin, 'POST',
+    '/api/v1/inbox/messages/{id}/plan', { items });
+  if (!assistant) return null;
+  if (!await withRequestMemo(() => memberTriagesInbox(db, assistant.memberId, assistant.access, 'api', message.inbox_id))) throw planDenied();
+  await assertAssistantThread(db, assistant.access, message.thread_id);
+  return assistant;
+}
+
 /** Applies one item; returns what it did (ids created, values replaced) for undo. */
-export async function applyItem(actor: PlanActor, message: PlanMessage, item: PlanItemRequest, existing: Row = {}): Promise<Row> {
-  const { db, memberId, access } = actor;
-  if (leadsOff(access, item.type)) throw moduleOff('sales');
-  const owner = await ownerId(db);
+export async function applyItem(actor: PlanActor, message: PlanMessage, item: PlanItemRequest, existing: Row = {}, source?: Row): Promise<Row> {
+  if (leadsOff(actor.access, item.type)) throw moduleOff('sales');
+  const { db, memberId } = actor;
+  if (!source && existing.plan_id) {
+    const loaded = existing.plan as Row | undefined;
+    if (loaded?.message_id === message.id && loaded.id === existing.plan_id && 'member_id' in loaded) source = loaded;
+  }
+  if (!source && existing.plan_id) {
+    const { data, error } = await comms(db).from('plans').select('member_id, assistant_key_id, assistant_person_id')
+      .eq('id', existing.plan_id as string).eq('message_id', message.id).single();
+    if (error) throw error;
+    source = data as Row;
+  }
+  if (!source && actor.access.principal_id) {
+    source = { ...await assistantJobOrigin(db, actor.access, actor.apiKeyId), member_id: memberId };
+  }
+  const assistant = source ? await planAssistant(db, message, source, [item]) : null;
+  if (assistant) {
+    if (!actor.asPerson) {
+      if (memberId !== assistant.memberId || actor.apiKeyId !== source?.assistant_key_id) throw planDenied();
+      actor = { ...actor, access: assistant.access, scopes: assistant.scopes ?? [] };
+    }
+    if (await reachOf(db, { ...assistant, channel: 'api' }, item, assistant) !== 'ok') throw planDenied();
+  }
+  const { access } = actor;
+  const owner = assistant?.access.principal_id ?? await ownerId(db);
   // The inbox's defaults, used only where an item leaves the field out; unset, the Owner as before.
   const defaults = await inboxDefaults(db, message.inbox_id);
   // A retry of this item: what an earlier try already did, and since when to look.
@@ -528,7 +578,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
       if (prior.suggestion_id) return { ...prior, task_id: null };
       let taskId = (prior.task_id as string | undefined) ?? null;
       if (!taskId) {
-        const canAssignOthers = accessAllows(access, 'tasks.manage_all', actor.channel);
+        const canAssignOthers = accessAllows(access, 'tasks.manage_all', actor.channel) && (!assistant || callerHolds(assistant, 'tasks.manage_all'));
         // Who does it: a person adding it gives it to the member the agent suggested, when that member
         // can open the project. Otherwise (and always when the agent applies it) the inbox's default
         // assignees who can open the project, else the Owner.
@@ -568,7 +618,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
       await link(actor, message, task.id, 'created');
       const files: string[] = [];
       for (const attachmentId of item.attachment_ids ?? []) {
-        const { file } = await addTaskFile(filesContext(actor), task.id, { email_attachment_id: attachmentId });
+        const { file } = await addTaskFile(filesContext(actor, assistant), task.id, { email_attachment_id: attachmentId });
         files.push(file.id);
       }
       return { task_id: task.id, task_file_ids: files, suggested_assignee_id: item.suggested_assignee_id ?? null };
@@ -598,7 +648,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
     case 'attach_file': {
       const files: string[] = [];
       for (const attachmentId of item.attachment_ids) {
-        const { file } = await addTaskFile(filesContext(actor), item.task_id, { email_attachment_id: attachmentId });
+        const { file } = await addTaskFile(filesContext(actor, assistant), item.task_id, { email_attachment_id: attachmentId });
         files.push(file.id);
       }
       await link(actor, message, item.task_id, 'updated');
@@ -607,17 +657,18 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
     case 'add_reminder': {
       const { data: earlier } = await db.from('reminders').select('id').eq('source_message_id', message.id).eq('title', item.title).is('deleted_at', null).limit(1);
       const found = ((earlier ?? []) as { id: string }[])[0];
-      // Whose reminder: the inbox's default assignee, else the Owner. Its project when it names neither a task nor a project:
-      // the inbox's default, when the agent reaches it and the email may touch it (else none, as before).
-      const reminderOwner = ((await defaultAssigneeIds(db, defaults)) ?? [])[0] ?? owner;
+      // Personal reminders stay with that person. Shared inboxes use the default assignee or the Owner.
+      const reminderOwner = assistant?.access.principal_id ?? ((await defaultAssigneeIds(db, defaults)) ?? [])[0] ?? owner;
       const fallbackProject = !item.task_id && !item.project_id ? await defaultProjectForMessage(db, defaults, message.id) : null;
       let reminderProject: string | null = null;
       if (fallbackProject && accessAllowsProject(access, fallbackProject, actor.channel)) {
         const { data: inScope, error: scopeError } = await comms(db).rpc('scope_source', { p_message_id: message.id, p_project_id: fallbackProject });
         if (scopeError) throw scopeError;
+        if (assistant && inScope && await reachOf(db, { ...assistant, channel: 'api' },
+          { ...item, project_id: fallbackProject }, assistant) !== 'ok') throw planDenied();
         reminderProject = inScope ? fallbackProject : null;
       }
-      // An inbox assignee who cannot open its project gives way to the Owner, as when the inbox names none.
+      // Only shared inbox defaults may fall back to the workspace Owner.
       const reminder = found ?? await createReminder(db, access, memberId, {
         title: item.title,
         notes: item.notes,
@@ -627,7 +678,7 @@ export async function applyItem(actor: PlanActor, message: PlanMessage, item: Pl
         project_id: item.task_id ? null : item.project_id ?? reminderProject,
         ...(reminderOwner && reminderOwner !== memberId && access.role === 'agent' ? { owner_id: reminderOwner } : {}),
         source_message_id: message.id,
-      }, actor.channel, { fallbackOwnerId: owner ?? undefined });
+      }, actor.channel, { fallbackOwnerId: assistant ? undefined : owner ?? undefined });
       return { reminder_id: (reminder as { id: string }).id };
     }
     case 'update_reminder':
@@ -936,6 +987,8 @@ async function readPlan(db: SupabaseClient, planId: string): Promise<SubmittedPl
   if (itemError) throw itemError;
   const visible = { ...(plan as Row) };
   delete visible.request_hash;
+  delete visible.assistant_key_id;
+  delete visible.assistant_person_id;
   return { plan: visible, items: (items ?? []) as Row[], replayed: false };
 }
 
@@ -1067,7 +1120,7 @@ function underParent(payload: PlanItemRequest, parentTaskId: string | null): Pla
 /** Why a group's piece did not apply when its parent made no task. */
 const PARENT_FAILED_ERROR = 'Its parent task was not added, so this was not either.';
 
-async function applyPending(actor: PlanActor, message: PlanMessage, planId: string): Promise<void> {
+async function applyPending(actor: PlanActor, message: PlanMessage, planId: string, source: Row): Promise<void> {
   const { data: rows, error } = await comms(actor.db).from('plan_items').select('*').eq('plan_id', planId).in('state', ['applying', 'failed']).order('position');
   if (error) throw error;
   const mark = async (row: Row, fields: Row) => {
@@ -1076,7 +1129,7 @@ async function applyPending(actor: PlanActor, message: PlanMessage, planId: stri
   };
   const apply = async (row: Row, item: PlanItemRequest) => {
     try {
-      const result = await applyItem(actor, message, item, row);
+      const result = await applyItem(actor, message, item, row, source);
       const taskId = (result.task_id as string | undefined) ?? (row.task_id as string | null);
       await mark(row, { state: 'done', result, error: null, task_id: taskId ?? null });
     } catch (applyError) {
@@ -1128,9 +1181,11 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
   const mode: 'live' | 'shadow' = body.mode === 'live' && planLive ? 'live' : 'shadow';
   const key = body.idempotency_key ?? null;
   const hash = planHash(body);
+  const origin = await assistantJobOrigin(db, actor.access, actor.apiKeyId);
   if (key) {
-    const { data: prior, error } = await comms(db).from('plans').select('id, status, request_hash, created_at').eq('message_id', message.id).eq('mode', mode).eq('idempotency_key', key).maybeSingle();
+    const { data: prior, error } = await comms(db).from('plans').select('id, status, request_hash, created_at, member_id, assistant_person_id, assistant_key_id').eq('message_id', message.id).eq('mode', mode).eq('idempotency_key', key).maybeSingle();
     if (error) throw error;
+    if (prior) samePlanOrigin(prior as Row, actor, origin);
     // A plan from before the message went back to New (sent back, or its
     // question answered) is not this request's: the key is released and the
     // request plans afresh, so a re-plan never gets the old plan back.
@@ -1165,6 +1220,7 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
     message_id: message.id,
     conversation_id: message.thread_id,
     member_id: actor.memberId,
+    ...origin,
     mode,
     status: mode === 'shadow' ? 'applied' : 'applying',
     summary: body.summary,
@@ -1178,7 +1234,10 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
   if (planError) {
     // A concurrent retry with the same key stored it first: that request applies it.
     if ((planError as { code?: string }).code === '23505' && key) {
-      const { data: winner } = await comms(db).from('plans').select('id').eq('message_id', message.id).eq('mode', mode).eq('idempotency_key', key).single();
+      const { data: winner, error } = await comms(db).from('plans').select('id, member_id, assistant_person_id, assistant_key_id, request_hash').eq('message_id', message.id).eq('mode', mode).eq('idempotency_key', key).single();
+      if (error) throw error;
+      samePlanOrigin(winner as Row, actor, origin);
+      if ((winner as Row).request_hash !== hash) throw new PlanError(409, 'CONFLICT', 'This idempotency_key belongs to a different plan.');
       return { ...(await readPlan(db, (winner as Row).id as string)), replayed: true };
     }
     throw planError;
@@ -1218,11 +1277,16 @@ export async function submitPlan(actor: PlanActor, message: PlanMessage, body: P
 /** Applies a live plan's items, records its triage and notifies; safe to run again on a partial plan. */
 async function finishLive(actor: PlanActor, message: PlanMessage, planId: string, body: PlanRequest, agentName: string): Promise<void> {
   const { db } = actor;
-  await applyPending(actor, message, planId);
+  const { data: planRow, error: planError } = await comms(db).from('plans')
+    .select('triage_id, member_id, assistant_person_id, assistant_key_id').eq('id', planId).eq('message_id', message.id).single();
+  if (planError) throw planError;
+  const source = planRow as Row;
+  await planAssistant(db, message, source, body.items);
+  await applyPending(actor, message, planId, source);
   const { items } = await readPlan(db, planId);
   const failed = items.some((i) => i.state === 'failed');
 
-  const { data: planRow } = await comms(db).from('plans').select('triage_id').eq('id', planId).single();
+  if (source.assistant_person_id) await planAssistant(db, message, source, body.items);
   if (!(planRow as Row | null)?.triage_id) {
     const shape = triageOf(body, items);
     const links = items.filter((i) => i.state === 'done' && i.task_id).map((i) => ({
@@ -1262,13 +1326,14 @@ async function finishLive(actor: PlanActor, message: PlanMessage, planId: string
 export async function loadPlanItem(db: SupabaseClient, itemId: string): Promise<{ item: Row; message: PlanMessage }> {
   // The item with its message, and its plan's other items (a group's pieces), in one read.
   const { data, error } = await comms(db).from('plan_items')
-    .select('*, plan:plans!inner(message_id, message:messages!inner(id, thread_id, inbox_id, subject, channel), items:plan_items(id, position, type, state, payload))').eq('id', itemId).maybeSingle();
+    .select('*, plan:plans!inner(id, message_id, member_id, assistant_person_id, assistant_key_id, proposer:team_members!plans_member_id_fkey(delegate_of), message:messages!inner(id, thread_id, inbox_id, subject, channel), items:plan_items(id, position, type, state, payload))').eq('id', itemId).maybeSingle();
   if (error) throw error;
   if (!data) throw notFound('Plan item');
-  const { plan, ...row } = data as unknown as Row & { plan: { message_id: string; message: PlanMessage | PlanMessage[]; items?: Row[] } };
-  const message = Array.isArray(plan.message) ? plan.message[0] : plan.message;
+  const { plan, ...row } = data as unknown as Row & { plan: Row & { message_id: string; message: PlanMessage | PlanMessage[]; items?: Row[] } };
+  const { message: linked, items, ...origin } = plan;
+  const message = Array.isArray(linked) ? linked[0] : linked;
   if (!message) throw notFound('Plan item');
-  return { item: { ...row, plan: { message_id: plan.message_id }, siblings: plan.items ?? null }, message };
+  return { item: { ...row, plan: origin, siblings: items ?? null }, message };
 }
 
 /**
@@ -1277,22 +1342,36 @@ export async function loadPlanItem(db: SupabaseClient, itemId: string): Promise<
  * Accepting a proposal needs it; so does a personal inbox's person's
  * instruction that would apply at once (prepare).
  */
-async function reachOf(db: SupabaseClient, person: { access: AccessContext; memberId: string; channel: 'api' | 'app' }, item: PlanItemRequest): Promise<'ok' | 'denied' | 'task_gone' | 'reminder_gone'> {
-  const taskId = itemTaskId(item);
+async function reachOf(db: SupabaseClient, person: { access: AccessContext; memberId: string; channel: 'api' | 'app' }, item: PlanItemRequest, assistant?: AgentCaller): Promise<'ok' | 'denied' | 'task_gone' | 'reminder_gone'> {
+  const taskId = itemTaskId(item) ?? (assistant && item.type === 'create_task' ? item.parent_task_id : null);
   const tasks = await loadTasks(db, taskId ? [taskId] : []);
+  const projects = new Set<string>();
   if (taskId) {
     const task = tasks.get(taskId);
     if (!task) return 'task_gone';
+    projects.add(task.project_id);
+    if (assistant && item.type === 'update_task' && !callerHolds(assistant, 'tasks.manage_all')
+      && (!callerHolds(assistant, 'tasks.manage_assigned') || !task.assignees.includes(assistant.memberId))) return 'denied';
     if (!accessAllowsProject(person.access, task.project_id, person.channel)) return 'denied';
   }
   const projectId = itemProject(item, tasks);
+  if (projectId) projects.add(projectId);
   if (projectId && !accessAllowsProject(person.access, projectId, person.channel)) return 'denied';
   if ('reminder_id' in item) {
     const { data: reminder } = await db.from('reminders').select('owner_id, created_by, project_id').eq('id', item.reminder_id).is('deleted_at', null).maybeSingle();
     const row = reminder as { owner_id: string; created_by: string | null; project_id: string | null } | null;
     if (!row) return 'reminder_gone';
-    const reach = row.owner_id === person.memberId || row.created_by === person.memberId || (!!row.project_id && accessAllowsProject(person.access, row.project_id, person.channel));
+    if (assistant && row.owner_id !== assistant.access.principal_id && row.owner_id !== assistant.memberId) return 'denied';
+    if (assistant && row.project_id && !accessAllowsProject(person.access, row.project_id, person.channel)) return 'denied';
+    if (row.project_id) projects.add(row.project_id);
+    const reach = (assistant && row.owner_id === assistant.access.principal_id) || row.owner_id === person.memberId || row.created_by === person.memberId || (!!row.project_id && accessAllowsProject(person.access, row.project_id, person.channel));
     if (!reach) return 'denied';
+  }
+  if (assistant && projects.size) {
+    const { data, error } = await db.from('project_agents').select('project_id').eq('agent_id', assistant.memberId)
+      .in('project_id', [...projects]).eq('status', 'paused').limit(1);
+    if (error) throw error;
+    if (data?.length) return 'denied';
   }
   return 'ok';
 }

@@ -1,3 +1,4 @@
+import { filterAssistantMail } from '@/lib/communications/assistant-mail';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { badRequest } from '@/lib/api/errors';
@@ -32,8 +33,8 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access
     .eq('mode', 'shadow').gte('created_at', since).order('created_at', { ascending: false }).limit(200));
   if (!plans.length) return success({ messages: [] });
   const messageIds = [...new Set(plans.map((p) => p.message_id as string))];
-  const [messages, items, triage, links, reminders] = await Promise.all([
-    rows(comms(supabase).from('messages').select('id, inbox_id, subject, received_at').in('id', messageIds).in('inbox_id', inboxIds)),
+  const [rawMessages, items, triage, links, reminders] = await Promise.all([
+    rows(comms(supabase).from('messages').select('id, thread_id, inbox_id, subject, received_at').in('id', messageIds).in('inbox_id', inboxIds)),
     rows(comms(supabase).from('plan_items').select('plan_id, position, type, intent, decision, decision_reason, project_id, task_id, payload')
       .in('plan_id', plans.map((p) => p.id as string)).order('position')),
     rows(comms(supabase).from('triage').select('message_id, outcome, summary, question_for_human, plan_id, created_at').in('message_id', messageIds).is('plan_id', null)),
@@ -48,6 +49,7 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access
   const projects = projectIds.length ? await rows(supabase.from('projects').select('id, name').in('id', projectIds)) : [];
   const projectName = (id: unknown) => (projects.find((p) => p.id === id)?.name as string | undefined) ?? null;
   const taskOf = (id: unknown) => tasks.find((t) => t.id === id);
+  const messages = await filterAssistantMail(supabase, access, rawMessages, m => m.thread_id);
   const visible = new Set(messages.map((m) => m.id as string));
 
   return success({

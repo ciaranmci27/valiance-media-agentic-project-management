@@ -27,6 +27,7 @@ import { CompanyKnowledge } from './CompanyKnowledge';
 import { SetupTab } from './SetupTab';
 import { BudgetsTab } from './budgets/BudgetsTab';
 import { AssistantCard, YourAssistantTab } from './YourAssistantTab';
+import { useAssistantAccessRefresh } from '@/lib/reads';
 import { CompanySetupCard, useAiServerLive } from './company/CompanySetupCard';
 import { DecidedList } from '@/components/agent/NeedsYouView';
 import { SuggestionsTab } from './SuggestionsTab';
@@ -106,6 +107,7 @@ export function AiHomePage() {
   const guest = access?.role === 'guest';
   const guestWithout = guest && !hub.assistant?.assistant;
   const personal = active === 'assistant';
+  useAssistantAccessRefresh((personal || active === 'agents') && !!hub.assistant?.assistant);
   const assistantLabel = assistantTabLabel(hub.access.assistantContent && !guestWithout, hub.assistant?.label);
   const pageTitle = personal ? hub.assistant?.assistant?.name || assistantLabel : guest ? assistantLabel : 'AI Agents';
   const subtitle = guest && active === 'agents' ? 'Your assistant and connected tools.' : active ? SUBTITLES[active] : '';

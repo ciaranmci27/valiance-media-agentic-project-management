@@ -603,7 +603,7 @@ export const NEVER_AGENT_SCOPES: readonly PermissionKey[] = [
   'agents.autonomy',
 ];
 /** Scopes that let a key set up other keys and webhooks: shown with a warning. */
-export const SENSITIVE_SCOPES: readonly PermissionKey[] = ['api_keys.manage_all', 'webhooks.manage', 'credentials.manage', 'credentials.reveal_shared', 'invoices.manage', 'invoices.record_payments'];
+export const SENSITIVE_SCOPES: readonly PermissionKey[] = ['api_keys.manage_all', 'webhooks.manage', 'credentials.manage', 'credentials.reveal_shared', 'invoices.draft', 'invoices.manage', 'invoices.record_payments'];
 
 export interface ScopeGroup {
   id: string;

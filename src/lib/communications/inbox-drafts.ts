@@ -6,6 +6,8 @@ import { comms } from '@/lib/communications/db';
 import { inboxDecisionRecipients, primaryPersonHandler } from './inbox-handlers';
 import { grantedInboxIds, inboxOwnerOf } from './inbox-visibility';
 import { avoidedPhrases } from '@/lib/agent-personalization';
+import { assistantCapabilities } from '@/lib/api/assistant-access';
+import { resolveMemberAccess } from '@/lib/api/access';
 import { findPersonalAgent, readAssistantSettings, readStylePreferences } from '@/lib/api/assistant';
 import { isModuleEnabled, type AccessContext } from '@/lib/access-control';
 
@@ -160,7 +162,18 @@ export async function draftWriter(service: SupabaseClient, access: AccessContext
 async function writerOf(service: SupabaseClient, agent: { id: string; name: string; delegate_of: string | null }): Promise<DraftWriter> {
   const writer = { id: agent.id, name: agent.name };
   if (!agent.delegate_of) return { writer, refusal: null };
-  const { preferences, style } = await readStylePreferences(service, agent.id);
+  const [{ preferences, style }, person] = await Promise.all([
+    readStylePreferences(service, agent.id, true, agent.delegate_of),
+    resolveMemberAccess(service, agent.delegate_of),
+  ]);
+  if (preferences.switches.draft_replies) {
+    const capabilities = person && await assistantCapabilities(service, agent.id, person, {
+      switches: preferences.switches,
+    });
+    if (!capabilities?.actions.includes('inbox.drafts')) {
+      return { writer: null, refusal: 'This assistant is unavailable for reply drafts.' };
+    }
+  }
   const avoid = typeof style?.avoid === 'string' ? style.avoid : '';
   const checkDraft = (memberId: string, draft: InboxReplyDraft) =>
     memberId === agent.delegate_of && draft.drafted_by?.id === agent.id && draft.status === 'ready' && draft.body

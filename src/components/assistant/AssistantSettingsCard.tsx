@@ -2,15 +2,11 @@
 
 import { useState, type ReactNode } from 'react';
 import { Pause, Play, SlidersHorizontal } from 'lucide-react';
-import { InboxSorting } from '@/components/ai/assistant/InboxSorting';
+import { AssistantControls } from './AssistantControls';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { Toggle } from '@/components/ui/inputs/Toggle';
 import { toast } from '@/components/ui/Toast';
-import {
-  ASSISTANT_SWITCHES, SWITCH_WORDS,
-  type AssistantSwitch, type MyAssistantView,
-} from '@/lib/assistant';
+import type { MyAssistantView } from '@/lib/assistant';
 import { saveMyAssistant } from './assistant-api';
 import { Select } from '@/components/ui/inputs/Select';
 import { UndoLine } from '@/components/ui/UndoLine';
@@ -25,8 +21,9 @@ import { AutonomyRequest } from '@/components/agent/AutonomyRequest';
 type Assistant = NonNullable<MyAssistantView['assistant']>;
 
 /** Work switches, approvals and availability. Each change saves in place. */
-export function AssistantSettingsCard({ assistant, isDemo, action, savingSort, onSavingSort }: {
+export function AssistantSettingsCard({ assistant, capabilities, isDemo, action, savingSort, onSavingSort }: {
   assistant: Assistant;
+  capabilities: MyAssistantView['capabilities'];
   isDemo: boolean;
   action?: ReactNode;
   savingSort: boolean;
@@ -37,10 +34,10 @@ export function AssistantSettingsCard({ assistant, isDemo, action, savingSort, o
   const pausedByYou = assistant.state === 'paused';
   const pausedByAdmin = assistant.state === 'on_hold' && assistant.reason === 'paused_by_admin';
 
-  const save = async (key: string, patch: Parameters<typeof saveMyAssistant>[1], optimistic?: Parameters<typeof saveMyAssistant>[2], done?: string) => {
+  const save = async (key: string, patch: Parameters<typeof saveMyAssistant>[1], done?: string) => {
     setBusy(key);
     try {
-      await saveMyAssistant(isDemo, patch, optimistic);
+      await saveMyAssistant(isDemo, patch);
       if (done) toast('success', done);
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not save. Try again.');
@@ -48,10 +45,6 @@ export function AssistantSettingsCard({ assistant, isDemo, action, savingSort, o
       setBusy(null);
     }
   };
-
-  const flip = (key: AssistantSwitch, value: boolean) => save(key, { switches: { [key]: value } }, (view) => (view.assistant
-    ? { ...view, assistant: { ...view.assistant, preferences: { ...view.assistant.preferences, switches: { ...view.assistant.preferences.switches, [key]: value } } } }
-    : view));
 
   // How much it asks: absent while the server has no levels.
   const autonomy = useRead(agentAutonomyRead(assistant.id, isDemo)).data ?? null;
@@ -79,8 +72,8 @@ export function AssistantSettingsCard({ assistant, isDemo, action, savingSort, o
 
   return (
     <Card id="assistant-settings-heading" title="Assistant settings" icon={<SlidersHorizontal />} action={action}>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="min-w-0 space-y-4">
+      <div className="space-y-6">
+        <div className="grid items-start gap-6 lg:grid-cols-2">
           {autonomy && level && (
             <div className="space-y-2">
               <div className="flex flex-wrap items-start gap-3">
@@ -104,7 +97,7 @@ export function AssistantSettingsCard({ assistant, isDemo, action, savingSort, o
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4 first:border-0 first:pt-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 only:col-span-full">
             <p className="min-w-40 flex-1 text-xs text-zinc-400">
               {pausedByAdmin
                 ? 'An admin paused it. They can resume it. Chat messages wait for it until then.'
@@ -113,36 +106,25 @@ export function AssistantSettingsCard({ assistant, isDemo, action, savingSort, o
                   : 'Pause it any time. Chat messages you send while it is paused reach it when you resume (the newest 20).'}
             </p>
             {pausedByYou ? (
-              <Button size="sm" icon={<Play size={13} aria-hidden="true" />} disabled={isDemo || busy === 'pause'}
-                onClick={() => void save('pause', { paused: false }, undefined, `${assistant.name} resumed`)}>
+              <Button size="sm" icon={<Play size={13} aria-hidden="true" />} disabled={isDemo || savingSort || !!busy}
+                onClick={() => void save('pause', { paused: false }, `${assistant.name} resumed`)}>
                 Resume
               </Button>
             ) : (
-              <Button size="sm" variant="secondary" icon={<Pause size={13} aria-hidden="true" />} disabled={isDemo || pausedByAdmin || busy === 'pause'}
-                onClick={() => void save('pause', { paused: true }, undefined, `${assistant.name} paused`)}>
+              <Button size="sm" variant="secondary" icon={<Pause size={13} aria-hidden="true" />} disabled={isDemo || pausedByAdmin || savingSort || !!busy}
+                onClick={() => void save('pause', { paused: true }, `${assistant.name} paused`)}>
                 Pause
               </Button>
             )}
           </div>
         </div>
-        <div className="min-w-0 space-y-4">
-          <div id="draft-replies" className="scroll-mt-24 space-y-3">
-            <h3 className="text-xs font-medium text-zinc-400">What it does for you</h3>
-            {ASSISTANT_SWITCHES.map((key) => {
-              if (key === 'sort_inbox') return <InboxSorting key={key} assistant={assistant} isDemo={isDemo} busy={savingSort} onSaving={onSavingSort} />;
-              return (
-                <Toggle
-                  key={key}
-                  checked={assistant.preferences.switches[key]}
-                  onChange={(value) => void flip(key, value)}
-                  disabled={isDemo || busy === key}
-                  label={SWITCH_WORDS[key].label}
-                  description={SWITCH_WORDS[key].help}
-                />
-              );
-            })}
+        {capabilities && (!!capabilities.configurable.length || !!capabilities.revocable.length || (capabilities.inboxSetup && !isDemo)) && (
+          <div className="space-y-3 border-t border-white/[0.06] pt-4">
+            <h3 className="text-sm font-medium text-zinc-200">What it does for you</h3>
+            <AssistantControls assistant={assistant} capabilities={capabilities} isDemo={isDemo}
+              busy={savingSort || !!busy} onSaving={onSavingSort} />
           </div>
-        </div>
+        )}
       </div>
     </Card>
   );

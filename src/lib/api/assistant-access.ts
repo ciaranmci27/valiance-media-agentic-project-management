@@ -1,0 +1,181 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { hasPermission, type AccessContext } from '@/lib/access-control';
+import { ASSISTANT_SWITCHES, readSwitches, type AssistantCapabilities, type AssistantSwitches } from '@/lib/assistant';
+import { actionRules, assistantPolicy, type AssistantAccess } from '@/lib/assistant-actions';
+import { grantedInboxIds } from '@/lib/communications/inbox-visibility';
+import { comms } from '@/lib/communications/db';
+import { resolveMemberAccess } from './access';
+import { loadAgentStatus } from './agent-status';
+import { assistantRouteActions, disabledAssistantPlanItems, isAssistantPlan } from './assistant-routes';
+import { ApiError, forbidden } from './errors';
+import { assertPersonCaller } from './people-only';
+import { successorPaused } from './key-manage';
+import { checkAssistantDelivery } from './assistant-delivery';
+
+type Key = { id: string; scopes: string[]; readOnly: boolean };
+type Report = { api_key_id: string; person_id: string; reported_at: string; actions: string[] };
+const MAX_REPORT_AGE = 48 * 60 * 60 * 1000;
+
+async function reportsFor(db: SupabaseClient, agentId: string): Promise<Report[]> {
+  const { data, error } = await db.from('assistant_key_support')
+    .select('api_key_id, person_id, reported_at, actions').eq('agent_id', agentId);
+  // A pre-update database only has the original operations.
+  if (error && ['42P01', 'PGRST205'].includes(error.code)) return [];
+  if (error) throw error;
+  return data ?? [];
+}
+
+function support(reports: Report[], keyId: string, personId: string) {
+  const report = reports.find(row => row.api_key_id === keyId && row.person_id === personId);
+  const age = report ? Date.now() - Date.parse(report.reported_at) : Infinity;
+  const reported = !!report && age < MAX_REPORT_AGE;
+  // After a runtime has registered, an old or rotated key cannot fall back
+  // to the original tool set. A fresh declaration is required on the new key.
+  return {
+    supported: reported ? report.actions : reports.length ? [] : null, reported,
+    supported_actions: report?.actions ?? [], support_refresh_due: !(age < MAX_REPORT_AGE / 2),
+  };
+}
+
+async function settingsFor(db: SupabaseClient, agent: AccessContext) {
+  const { data, error } = await db.from('assistant_preferences').select('switches, updated_by')
+    .eq('agent_id', agent.member_id).maybeSingle();
+  if (error) throw error;
+  return switchesForPerson(data?.switches, data?.updated_by, agent.principal_id);
+}
+
+export function switchesForPerson(stored: unknown, author?: string | null, person?: string | null) {
+  const switches = readSwitches(stored);
+  if (person && author !== person) {
+    // Never carry an opt-in across a rebind. Retain opt-outs.
+    const defaults = readSwitches(null);
+    for (const key of ASSISTANT_SWITCHES) switches[key] &&= defaults[key];
+  }
+  return switches;
+}
+
+async function inboxReach(db: SupabaseClient, person: AccessContext, agentId: string, ownedIds?: string[]) {
+  if (!hasPermission(person, 'inbound_email.personal') || ownedIds?.length === 0) {
+    return { hasInbox: false, sharedInbox: false };
+  }
+  const [ids, granted] = await Promise.all([
+    ownedIds ?? comms(db).from('inboxes').select('id').eq('owner_member_id', person.member_id)
+      .then(({ data, error }) => {
+        if (error) throw error;
+        return (data ?? []).map(row => row.id as string);
+      }),
+    grantedInboxIds(db, agentId),
+  ]);
+  return { hasInbox: ids.length > 0, sharedInbox: ids.some(id => granted.has(id)) };
+}
+
+/** The signed-in view combines complete decisions per key. Never pool
+ * scopes: two incomplete keys cannot add up to a working operation. */
+export async function assistantCapabilities(db: SupabaseClient, agentId: string, person: AccessContext,
+  options: { running?: boolean; inboxIds?: string[]; switches?: AssistantSwitches } = {}): Promise<AssistantCapabilities> {
+  const [agent, reports, keys, running, workspace, reach] = await Promise.all([
+    resolveMemberAccess(db, agentId), reportsFor(db, agentId),
+    db.from('api_keys').select('id, scopes, permissions, expires_at')
+      .eq('team_member_id', agentId).is('revoked_at', null).is('disabled_at', null).is('paused_at', null),
+    options.running ?? loadAgentStatus(db, agentId, { notify: false }).then(status => status.can_start_work),
+    db.from('business_settings').select('api_enabled').limit(1).maybeSingle(),
+    inboxReach(db, person, agentId, options.inboxIds),
+  ]);
+  if (workspace.error) throw workspace.error;
+  if (keys.error) throw keys.error;
+  if (!agent || agent.principal_id !== person.member_id) throw forbidden('Assistant access changed.');
+  const switches = options.switches ?? await settingsFor(db, agent);
+  const candidates = workspace.data?.api_enabled === false ? [] : (keys.data ?? []);
+  const check = await Promise.all(candidates.map(async key => !key.expires_at
+    || (Date.parse(key.expires_at) > Date.now() && !await successorPaused(db, key.id))));
+  const live = candidates.filter((key, index) => check[index] && !key.scopes?.includes('agents.host'));
+  const views = live.map(key => assistantPolicy({
+    person, agent: { ...agent, status: 'active' }, switches, ...reach, running: running && agent.status === 'active',
+    scopes: key.scopes ?? [], readOnly: key.permissions === 'read_only', supported: support(reports, key.id, person.member_id).supported,
+  }));
+  const configurable = ASSISTANT_SWITCHES.filter(s => views.some(view => view.configurable.includes(s)));
+  const defaults = readSwitches(null);
+  return {
+    configurable, enabled: ASSISTANT_SWITCHES.filter(s => views.some(view => view.enabled.includes(s))),
+    revocable: ASSISTANT_SWITCHES.filter(s => switches[s] && !defaults[s] && !configurable.includes(s)),
+    actions: [...new Set(views.flatMap(view => view.actions))], inboxSetup: views.some(view => view.inboxSetup),
+  };
+}
+
+/** Per-request state only. The same projection drives discovery and the
+ * execution gate, including queued replays before any idempotency answer. */
+export async function keyAssistantPolicy(db: SupabaseClient, agent: AccessContext, key: Key,
+  options: { running?: boolean; checkInbox?: boolean } = {}) {
+  if (!agent.principal_id || agent.role !== 'agent') throw forbidden('A personal assistant key is required.');
+  const [person, reports, switches, running] = await Promise.all([
+    resolveMemberAccess(db, agent.principal_id), reportsFor(db, agent.member_id), settingsFor(db, agent),
+    options.running ?? loadAgentStatus(db, agent.member_id, { notify: false }).then(status => status.can_start_work),
+  ]);
+  if (!person || person.status !== 'active') throw forbidden('Assistant access changed.');
+  const { supported, reported, supported_actions, support_refresh_due } = support(reports, key.id, person.member_id);
+  const reach = await inboxReach(db, person, agent.member_id, options.checkInbox === false ? [] : undefined);
+  const capabilities = assistantPolicy({ agent, person, scopes: key.scopes, readOnly: key.readOnly, switches, ...reach, running, supported });
+  const access: AssistantAccess = {
+    version: 1, person_id: person.member_id, support_reported: reported, supported_actions, support_refresh_due,
+    ...(capabilities.inboxPlanActions.length ? { inbox_plan_actions: capabilities.inboxPlanActions } : {}),
+    actions: capabilities.actions.map(id => ({ id, approval: actionRules[id].approval })),
+  };
+  return { access, capabilities, switches };
+}
+
+/** A job cannot move to a different person or borrow a different live key. */
+export async function requireAssistantJob(db: SupabaseClient, agentId: string, actions: string[],
+  keyId?: string | null, personId?: string | null, plan = false): Promise<string[] | undefined> {
+  const agent = await resolveMemberAccess(db, agentId);
+  if (agent && !agent.principal_id && !keyId && !personId) return;
+  const unavailable = () => forbidden('This assistant can no longer run the job.', { reason: 'assistant_switch_off' });
+  if (!agent || !keyId || !personId || agent.principal_id !== personId || !actions.length) throw unavailable();
+  const { data: key, error } = await db.from('api_keys').select('id, scopes, permissions, expires_at')
+    .eq('id', keyId).eq('team_member_id', agentId).is('revoked_at', null)
+    .is('disabled_at', null).is('paused_at', null).maybeSingle();
+  if (error) throw error;
+  if (!key || (key.expires_at && !(Date.parse(key.expires_at) > Date.now()))) throw unavailable();
+  const workspace = await db.from('business_settings').select('api_enabled').limit(1).maybeSingle();
+  if (workspace.error) throw workspace.error;
+  if (workspace.data?.api_enabled === false || (key.expires_at && await successorPaused(db, key.id))) throw unavailable();
+  const { capabilities } = await keyAssistantPolicy(db, agent, {
+    id: key.id, scopes: key.scopes ?? [], readOnly: key.permissions === 'read_only',
+  }, { checkInbox: actions.some(action => action.startsWith('inbox.')) });
+  const allowed = plan ? [...capabilities.actions, ...capabilities.inboxPlanActions] : capabilities.actions;
+  if (!actions.every(action => allowed.includes(action) && actionRules[action].approval !== 'always')) throw unavailable();
+  return key.scopes;
+}
+
+export async function requireAssistantRoute(db: SupabaseClient, agent: AccessContext, key: Key,
+  request: { method: string; path: string; body: unknown; running: boolean }) {
+  if (/^\/api\/v1\/(?:chat\/app(?:[/?]|$)|me\/assistant(?:[/?]|$)|inbox\/threads\/[^/]+\/handled(?:[/?]|$))/.test(request.path)) {
+    assertPersonCaller(agent);
+  }
+  const required = assistantRouteActions(request.method, request.path, request.body);
+  if (!required) throw forbidden('This operation is unavailable to a personal assistant.', { reason: 'assistant_action_unavailable' });
+  if (!required.length) return null;
+  const { capabilities, switches } = await keyAssistantPolicy(db, agent, key, {
+    running: request.running, checkInbox: required.some(id => id.startsWith('inbox.') || id.startsWith('files.')),
+  });
+  const effective = assistantRouteActions(request.method, request.path, request.body, capabilities.actions);
+  if (!effective) throw forbidden('This operation is unavailable to a personal assistant.');
+  const supplemental = isAssistantPlan(request.method, request.path) ? capabilities.inboxPlanActions : [];
+  const items = disabledAssistantPlanItems(request.method, request.path, request.body, switches, supplemental);
+  if (items.length && capabilities.actions.includes('inbox.triage')) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'Some items cannot be used as they are. Nothing was recorded.', { reason: 'invalid_items', items });
+  }
+  const missing = effective.filter(id => !capabilities.actions.includes(id) && !supplemental.includes(id));
+  // Respect explicit choices on a compound operation even if the runtime
+  // also lacks a prerequisite, such as reading a template before running it.
+  const disabled = missing.map(id => actionRules[id]?.setting).find(setting => setting && !switches[setting]);
+  if (disabled) throw forbidden('This action is turned off in your assistant settings.', {
+    reason: 'assistant_switch_off', switch: disabled,
+  });
+  if (missing.length) throw forbidden('This action is unavailable. Refresh your assistant status.', {
+    reason: 'assistant_action_unavailable', action: missing[0],
+  });
+  if (required.some(id => id === 'communications.send' || id === 'portal.publish')) {
+    await checkAssistantDelivery(db, request.path, request.body);
+  }
+  return { actions: capabilities.actions, requireApproval: required.some(id => actionRules[id].approval === 'always') };
+}

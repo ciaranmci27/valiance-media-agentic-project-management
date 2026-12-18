@@ -96,13 +96,16 @@ export async function createProjectFromSession(
  */
 export async function createProjectFromApi(
   supabase: SupabaseClient,
-  ctx: { access: AccessContext; scopes: string[]; teamMemberId: string },
+  ctx: { access: AccessContext; scopes: string[]; teamMemberId: string; principalPersonal?: boolean },
   body: Record<string, unknown>,
 ): Promise<Record<string, unknown> & { id: string }> {
   const { access, scopes, teamMemberId } = ctx;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the parsed body is read field by field
   const { member_ids, contact_id, contact, ...projectData } = body as any;
-  if (Array.isArray(member_ids) && !apiKeyAllows(access, scopes, 'project_members.manage')) {
+  // The create schema fills in [] when no members were requested. A
+  // personal assistant may create the project without a membership grant.
+  if (Array.isArray(member_ids) && (!ctx.principalPersonal || member_ids.length > 0)
+    && !apiKeyAllows(access, scopes, 'project_members.manage')) {
     throw forbidden('Assigning project members requires the project_members.manage API scope');
   }
   if (contact && !apiKeyAllows(access, scopes, 'contacts.manage')) {

@@ -19,5 +19,5 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access
   if (mode !== 'plans' && mode !== 'shadow') throw badRequest('mode must be plans or shadow');
   const limit = Math.min(Math.max(Number(searchParams.get('limit') ?? 20) || 20, 1), 100);
   const inboxIds = await narrowToHandled(supabase, teamMemberId, await inboxScope(supabase, teamMemberId, access, searchParams.get('inbox_id')), handledParam(searchParams));
-  return success({ mode, messages: await triageQueue(supabase, inboxIds, mode, limit) });
+  return success({ mode, messages: await triageQueue(supabase, inboxIds, mode, limit, access) });
 }, { permission: 'inbound_email.read' });

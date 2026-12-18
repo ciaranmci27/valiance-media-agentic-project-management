@@ -230,7 +230,11 @@ const DEFAULT_ACTION: Record<MailTopic, SortAction> = {
 };
 
 // One-time codes by their subject ("807155 is your verification code", "Your Shopify login code").
-const CODE_SUBJECT = /\b((verification|security|login|log-in|sign[- ]?in|one[- ]time|confirmation|access|authentication|two[- ]factor|2fa) code|pass ?code|one[- ]time pass(word|code)|otp)\b|\bis your\b.{0,40}\bcode\b/i;
+const VERIFICATION_LABEL = /\b((verification|security|login|log-in|sign[- ]?in|one[- ]time|confirmation|access|authentication|two[- ]factor|2fa) code|pass ?code|one[- ]time pass(word|code)|otp)\b/i;
+export function mentionsVerificationCode(text: string): boolean { return VERIFICATION_LABEL.test(text); }
+// This looser subject hint is for Inbox sorting. In message bodies it can
+// also mean "Is your code ready for review?" with no code to protect.
+const CODE_SUBJECT_HINT = /\bis your\b.{0,40}\bcode\b/i;
 // A security alert names a code too, but it is about the account: never Codes.
 const NOT_A_CODE = /\b(alert|new (sign[- ]?in|device|login)|password (was )?(changed|reset)|recovery|suspicious|unusual|blocked|locked)\b/i;
 // Google Calendar and Outlook replies to an invitation. A new invitation is not one: someone may need to act.
@@ -240,7 +244,7 @@ const REPLY_OR_FORWARD = /^\s*(re|fwd?|fw|aw|wg)\s*:/i;
 /** A code or a calendar reply, whoever sent it; null for anything else. */
 function readsTheSame(subject: string): 'code' | 'calendar' | null {
   if (REPLY_OR_FORWARD.test(subject)) return null;
-  if (CODE_SUBJECT.test(subject) && !NOT_A_CODE.test(subject)) return 'code';
+  if ((mentionsVerificationCode(subject) || CODE_SUBJECT_HINT.test(subject)) && !NOT_A_CODE.test(subject)) return 'code';
   if (CALENDAR_SUBJECT.test(subject)) return 'calendar';
   return null;
 }

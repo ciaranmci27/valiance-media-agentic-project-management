@@ -1,8 +1,10 @@
+import { draftOnly, requestedReplies } from '@/lib/communications/assistant-drafts';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
-import { ApiError } from '@/lib/api/errors';
-import { loadAccessibleMessage, loadLatestAccessibleThreadMessage } from '@/lib/communications/agent-access';
-import { messageDetail, readBudget } from '@/lib/communications/agent-read';
+import { noteOutsideRead } from '@/lib/api/autonomy';
+import { ApiError, notFound } from '@/lib/api/errors';
+import { assertUuid, memberInboxIds, loadAccessibleMessage, loadLatestAccessibleThreadMessage } from '@/lib/communications/agent-access';
+import { cutToFit, messageDetail, readBudget } from '@/lib/communications/agent-read';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,8 +24,17 @@ export const dynamic = 'force-dynamic';
  * 200000): new_text first, other messages by their own words, the oldest
  * left out first, payload_truncated when anything was cut.
  */
-export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, searchParams, teamMemberId, access }) => {
+export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, searchParams, teamMemberId, access, assistantActions }) => {
   const maxChars = readBudget(searchParams.get('max_chars'));
+  if (draftOnly(assistantActions)) {
+    const messageId = assertUuid(params.id, 'id');
+    const inboxIds = await memberInboxIds(supabase, teamMemberId, access);
+    const [request] = await requestedReplies(supabase, access, inboxIds, { messageId });
+    if (!request) throw notFound('Email');
+    const text = cutToFit(request.new_text ?? '', Math.max(0, maxChars - JSON.stringify(request.subject).length - 150));
+    noteOutsideRead(supabase, access, teamMemberId);
+    return success({ id: messageId, subject: request.subject, new_text: text.value, new_text_truncated: text.truncated });
+  }
   const message = await loadAccessibleMessage(supabase, teamMemberId, access, params.id).catch(async (error: unknown) => {
     if (!(error instanceof ApiError) || error.statusCode !== 404) throw error;
     const latest = await loadLatestAccessibleThreadMessage(supabase, teamMemberId, access, params.id);

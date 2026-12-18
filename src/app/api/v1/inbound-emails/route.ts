@@ -23,6 +23,6 @@ export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access
   }
   const projectParam = searchParams.get('project_id');
   const projectId = projectParam ? assertUuid(projectParam, 'project_id') : null;
-  const { data, total } = await listMessages(supabase, inboxIds, { status, projectId }, { offset, limit });
+  const { data, total } = await listMessages(supabase, inboxIds, { status, projectId }, { offset, limit }, access);
   return paginated(data, { page, limit, total });
 }, { permission: 'inbound_email.read' });

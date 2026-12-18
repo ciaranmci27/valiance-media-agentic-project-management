@@ -582,8 +582,8 @@ async function main() {
     check('approve: an agent never approves a draft, even one its approval names (403 draft_needs_person)', draft3?.status === 'pending' && rexApproves.status === 403
       && reason(rexApproves) === 'draft_needs_person' && (await s.q<Loose>('SELECT status FROM pm.task_template_run_drafts WHERE id = $1', [draft3?.id]))[0].status === 'pending', rexApproves.body);
     const piaApproves = await v1(v1Approve.POST, 'POST', `/api/v1/task-templates/drafts/${draft3?.id}/approve`, { draftId: draft3?.id }, s.keys.pia, {});
-    check('approve: a personal agent acting for its person (the Owner) cannot approve either (403 draft_needs_person)', piaApproves.status === 403
-      && reason(piaApproves) === 'draft_needs_person' && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title LIKE '%Lyra%'") === 0, piaApproves.body);
+    check('approve: a personal agent acting for its person (the Owner) cannot approve through its API key', piaApproves.status === 403
+      && reason(piaApproves) === 'assistant_action_unavailable' && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title LIKE '%Lyra%'") === 0, piaApproves.body);
     // Olivia rejects it with her own key.
     const rejected = await v1(v1Reject.POST, 'POST', `/api/v1/task-templates/drafts/${draft3?.id}/reject`, { draftId: draft3?.id }, s.keys.owner, { note: 'Not this quarter.' });
     const q3 = (await s.q<Loose>('SELECT status, answer_choice, answer_text, decided_via FROM pm.questions WHERE id = $1', [draft3?.question_id]))[0];
@@ -720,6 +720,16 @@ async function main() {
     const retry11 = await session(answerRoute.POST, 'POST', `/api/workspace/questions/${draft11?.question_id}/answer`, { id: draft11?.question_id }, { choice: 'approve' });
     check('decision order: approving it again then works once', retry11.status === 200
       && await count("SELECT count(*)::int AS n FROM pm.task_template_runs WHERE snapshot -> 'draft' ->> 'id' = $1", [draft11?.id]) === 1, retry11.body);
+
+    // A proposed run outlives its personal binding. The approver cannot replace it.
+    const unbound = (await v1(v1Draft.POST, 'POST', `/api/v1/task-templates/${T}/drafts`, { id: T }, s.keys.atlas,
+      { ...draftInput, idempotency_key: 'changed-owner', values: { product: 'Ursa' } })).body?.data;
+    await s.q(`UPDATE pm.task_template_run_drafts SET assistant_person_id = $2, assistant_key_id = (SELECT id FROM pm.api_keys WHERE team_member_id = $3 LIMIT 1)
+      WHERE id = $1`, [unbound?.id, s.owner, s.atlas]);
+    const denied = await session(approveRoute.POST, 'POST', `/api/workspace/task-templates/drafts/${unbound?.id}/approve`, { draftId: unbound?.id }, {});
+    check('an unbound agent cannot inherit a pending personal template run', !!unbound?.id && denied.status === 403
+      && await count("SELECT count(*)::int AS n FROM pm.tasks WHERE title LIKE '%Ursa%'") === 0
+      && (await s.q<Loose>('SELECT status FROM pm.questions WHERE id = $1', [unbound?.question_id]))[0]?.status === 'open', denied.body?.error);
   } finally {
     await server.close();
     await db.close();

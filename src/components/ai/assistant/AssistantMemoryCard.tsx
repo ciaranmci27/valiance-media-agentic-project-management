@@ -65,8 +65,9 @@ function withoutForgotten(view: View, ids: string[]): View {
  * reload and a second Forget, overall and per group. Only the person sees it;
  * never an Owner.
  */
-export function AssistantMemoryCard({ assistantName, isDemo, onOpenSettings }: {
+export function AssistantMemoryCard({ assistantName, canWrite, isDemo, onOpenSettings }: {
   assistantName: string;
+  canWrite: boolean;
   isDemo: boolean;
   onOpenSettings: () => void;
 }) {
@@ -139,7 +140,9 @@ export function AssistantMemoryCard({ assistantName, isDemo, onOpenSettings }: {
           compact
           icon={<BookHeart />}
           title="It doesn't remember anything about you yet"
-          description={data?.remembering
+          description={data?.remembering && !canWrite
+            ? 'New notes will appear here when your assistant can save them.'
+            : data?.remembering
             ? `Tell ${assistantName} what to remember, like "Remember that I prefer short updates".`
             : 'Turn on Remember things for me in Settings, then tell your assistant what to remember.'}
           action={settings}

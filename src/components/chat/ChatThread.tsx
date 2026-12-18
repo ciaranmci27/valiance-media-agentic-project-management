@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { useRead } from '@/lib/query-cache';
-import { appChatThreadRead, useOpenQuestions } from '@/lib/reads';
+import { assistantExamples } from '@/lib/assistant-setup';
+import { appChatThreadRead, myAssistantRead, useAssistantAccessRefresh, useOpenQuestions } from '@/lib/reads';
 import { useAuth } from '@/lib/auth-context';
 import { useApp } from '@/lib/store';
 import { useDemo } from '@/lib/demo-context';
@@ -107,6 +108,15 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   const outbox = useOutbox(agentId);
   const agent = thread?.agent ?? agentHint ?? null;
   const agentName = agent?.name ?? null;
+  const personal = agent?.kind === 'assistant';
+  useAssistantAccessRefresh(personal && onScreen);
+  const view = useRead(personal ? myAssistantRead(isDemoMode) : null).data;
+  const capabilities = view?.assistant?.id === agentId && view.assistant.state === 'working' ? view.capabilities : undefined;
+  const assistantActions = agent?.kind === 'company' ? undefined : capabilities?.actions ?? [];
+  const canAttach = !!agent && (!assistantActions || assistantActions.includes('chat.attachments.read'));
+  const canReference = (kind: string) => !assistantActions
+    || (kind === 'task' && assistantActions.includes('tasks.read'))
+    || (kind === 'project' && assistantActions.includes('projects.read'));
   const composer = useRef<ComposerHandle>(null);
   const attachInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -510,7 +520,9 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   const empty = !loading && !failed && items.length === 0;
   const pageRef = useMemo<AppChatRef | null>(() => (pageContext ? { ...pageContext, agent_can_open: true } : null), [pageContext]);
   const initialRef = useMemo<AppChatRef | null>(() => (context ? { ...context, agent_can_open: true } : null), [context]);
-  const about = composerRefs.find((ref) => ref.kind === 'task' || ref.kind === 'project') ?? null;
+  const about = composerRefs.find(ref => (ref.kind === 'task' || ref.kind === 'project') && canReference(ref.kind));
+  const examples = personal ? assistantExamples(capabilities) : thread?.examples ?? [];
+  const blockedFiles = !canAttach && trayFiles.length > 0;
 
   // ── Can't connect (agent.unavailable): no message box, and the conversation gives way to why and who fixes it.
   // Past messages show on request, or for a search; the agent's state is live, so it switches back on its own.
@@ -536,7 +548,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
   ) : null;
 
   return (
-    <ChatDropZone agentId={down || !agent ? null : queue.trayKey} agentName={agentName} className="relative flex h-full min-h-0 flex-col">
+    <ChatDropZone agentId={down || !canAttach ? null : queue.trayKey} agentName={agentName} className="relative flex h-full min-h-0 flex-col">
       <div
         ref={root}
         data-chat-thread=""
@@ -569,7 +581,7 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
             <AgentIntro
               agent={agent}
               person={person}
-              examples={about ? [`What's the latest on "${about.name}"?`, ...(thread?.examples ?? [])] : thread?.examples ?? []}
+              examples={about ? [`What's the latest on "${about.name}"?`, ...examples] : examples}
               onPick={(text) => composer.current?.sendNow(text)}
             />
           )}
@@ -658,8 +670,9 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
               onNewTopic={canStartTopic && !queue.edit ? () => { if (windowed) jumpToLatest(); void startTopic(); requestAnimationFrame(() => scrollToBottom(true)); } : undefined}
               agent={agent}
               memberId={teamMemberId}
-              initialRef={initialRef}
-              pageRef={pageRef}
+              assistantActions={assistantActions}
+              initialRef={initialRef && canReference(initialRef.kind) ? initialRef : null}
+              pageRef={pageRef && canReference(pageRef.kind) ? pageRef : null}
               onClearContext={onClearContext}
               prefill={prefill}
               onPrefillUsed={onPrefillUsed}
@@ -672,12 +685,18 @@ export function ChatThread({ agentId, agentHint, context, pageContext, onClearCo
                 last.scrollIntoView({ block: 'nearest' });
               }}
               autoFocus={autoFocus}
-              tray={<AttachTray agentId={agent ? queue.trayKey : null} />}
-              attach={<AttachInput ref={attachInput} agentId={agent ? queue.trayKey : null} />}
-              onAttach={agent ? () => attachInput.current?.click() : undefined}
-              files={{ count: trayFiles.length, ready: trayState.ready, blocked: trayState.uploading || trayState.failed }}
-              onFiles={(files) => { if (agent) addChatFiles(queue.trayKey, files, { pasted: true }); }}
+              tray={(
+                <>
+                  {blockedFiles && <p role="status" className="mb-2 text-xs text-zinc-400">Attachments are unavailable. Remove the files to send your message.</p>}
+                  <AttachTray agentId={agent ? queue.trayKey : null} canRetry={canAttach} />
+                </>
+              )}
+              attach={canAttach && <AttachInput ref={attachInput} agentId={queue.trayKey} />}
+              onAttach={canAttach ? () => attachInput.current?.click() : undefined}
+              files={{ count: trayFiles.length, ready: trayState.ready, blocked: blockedFiles || trayState.uploading || trayState.failed }}
+              onFiles={canAttach ? (files) => addChatFiles(queue.trayKey, files, { pasted: true }) : undefined}
               onSend={({ text, refs, quotes }, interrupt) => {
+                if (blockedFiles) return false;
                 // Every file is uploaded (Send waits otherwise): they go with this message and leave the tray.
                 const accepted = queue.submit(() => {
                   const attached = takeChatFiles(queue.trayKey);

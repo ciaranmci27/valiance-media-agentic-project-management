@@ -29,6 +29,7 @@ for (const key of ['executive', 'chief', 'organizer', 'creative', 'custom'] as c
   assert.ok(profileDraftSchema.safeParse(applied).success);
 }
 const lines = profileLines(draft);
+assert.ok(!profileLines(draft, false).some(line => /email|Best,|touch base|Never ask/i.test(line)));
 assert.ok(lines.some((line) => line.includes('warm') && line.includes('short')));
 assert.ok(lines.some((line) => line.includes('formal') && line.includes('detailed')));
 assert.ok(lines.every((line) => !/[\r\n]/.test(line)));

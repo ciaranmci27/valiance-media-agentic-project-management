@@ -516,6 +516,12 @@ async function main() {
       && alexaPip.status === 200 && anaPip.status === 200, [benPip.body, alexaPip.body, anaPip.body]);
 
     // ── A three-level chain, checked at every hop ──────────────────────
+    // Ana enables the assignment operation implemented by this particular key.
+    await s.q(`INSERT INTO pm.assistant_preferences (agent_id, switches, updated_by)
+      VALUES ($1, '{"assign_tasks": true}', $2)`, [s.pip, s.ana]);
+    await s.q(`INSERT INTO pm.assistant_key_support (api_key_id, agent_id, person_id, actions)
+      SELECT id, team_member_id, $2, ARRAY['tasks.read','tasks.edit','tasks.assign'] FROM pm.api_keys WHERE key_hash = $1`,
+    [createHash('sha256').update(s.keys.pip).digest('hex'), s.ana]);
     const t8 = await s.task('Ship the pricing page');
     await s.q('INSERT INTO pm.task_assignees (task_id, member_id) VALUES ($1, $2)', [t8, s.pip]);
     const pipRun: string = (await start(s.keys.pip, { task_id: t8, title: 'For Ana' })).body?.data?.id;

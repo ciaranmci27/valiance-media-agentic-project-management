@@ -1,3 +1,6 @@
+import { draftOnly, requestedReplies } from '@/lib/communications/assistant-drafts';
+import { actingForOf } from '@/lib/communications/inbox-visibility';
+import { filterAssistantMail } from '@/lib/communications/assistant-mail';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
 import { badRequest } from '@/lib/api/errors';
@@ -22,26 +25,40 @@ interface DraftRow {
  * Read the email with GET /api/v1/inbound-emails/:message_id first.
  * handled=me keeps only the inboxes the key's member handles.
  */
-export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access }) => {
+export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access, assistantActions }) => {
   const status = searchParams.get('status') ?? 'requested';
   if (!(STATUSES as readonly string[]).includes(status)) throw badRequest('status must be requested, ready or failed');
   const inboxIds = await narrowToHandled(supabase, teamMemberId, await inboxScope(supabase, teamMemberId, access, searchParams.get('inbox_id')), handledParam(searchParams));
   if (inboxIds.length === 0) return success([]);
+  if (draftOnly(assistantActions)) {
+    return success(status === 'requested' ? await requestedReplies(supabase, access, inboxIds) : []);
+  }
   // Scoped to the key's inboxes before any cap: the drafts on its threads only.
   const drafts: DraftRow[] = [];
   const newestFirst = status !== 'requested';
-  for (let from = 0; drafts.length < 50; from += 500) {
-    const { data, error } = await comms(supabase).from('reply_drafts').select(DRAFT_COLUMNS).eq('status', status)
-      .order('created_at', { ascending: !newestFirst }).range(from, from + 499);
+  const personal = !!actingForOf(access);
+  const size = personal ? 50 : 500;
+  for (let from = 0; drafts.length < 50;) {
+    let query = comms(supabase).from('reply_drafts')
+      .select(personal ? DRAFT_COLUMNS + ', message:messages!inner(thread_id)' : DRAFT_COLUMNS, { count: 'exact' })
+      .eq('status', status);
+    if (personal) query = query.in('message.inbox_id', inboxIds).neq('message.status', 'receiving');
+    const { data, error, count } = await query.order('created_at', { ascending: !newestFirst }).order('id').range(from, from + size - 1);
     if (error) throw error;
-    const page = (data ?? []) as DraftRow[];
-    if (page.length === 0) break;
-    const { data: owned, error: ownedError } = await comms(supabase).from('messages').select('id')
-      .in('id', [...new Set(page.map((draft) => draft.message_id))]).in('inbox_id', inboxIds);
-    if (ownedError) throw ownedError;
-    const mine = new Set(((owned ?? []) as { id: string }[]).map((row) => row.id));
-    drafts.push(...page.filter((draft) => mine.has(draft.message_id)));
-    if (page.length < 500) break;
+    const page = (data ?? []) as unknown as (DraftRow & { message?: { thread_id: string } })[];
+    if (!page.length) break;
+    if (personal) {
+      const scoped = page.filter(row => row.message?.thread_id === row.thread_id);
+      drafts.push(...await filterAssistantMail(supabase, access, scoped, draft => draft.thread_id));
+    } else {
+      const { data: owned, error: ownedError } = await comms(supabase).from('messages').select('id')
+        .in('id', [...new Set(page.map((draft) => draft.message_id))]).in('inbox_id', inboxIds);
+      if (ownedError) throw ownedError;
+      const mine = new Set(((owned ?? []) as { id: string }[]).map((row) => row.id));
+      drafts.push(...page.filter(draft => mine.has(draft.message_id)));
+    }
+    from += page.length;
+    if (count != null && from >= count) break;
   }
   if (drafts.length === 0) return success([]);
   const [{ data: messages, error: messageError }, { data: people, error: peopleError }] = await Promise.all([

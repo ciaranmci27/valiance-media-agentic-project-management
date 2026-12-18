@@ -2,7 +2,6 @@
 
 import { useId, type ReactNode } from 'react';
 import { ArrowDown, ArrowRight, Bot, CheckSquare, Inbox, Lock, Send, Users } from 'lucide-react';
-import { ICONS } from '@/lib/icons';
 import { AvatarGroup } from '@/components/ui/Avatar';
 import { StepNumber } from '@/components/ui/StepNumber';
 
@@ -29,7 +28,7 @@ export interface EmailJourneyProps {
   domain?: string;
   /** The exact address, when known (the person's own, or the team inbox's). */
   address?: string;
-  /** Who reads it in the app: the assistant's or agent's name. Left out, "Your assistant" or "The agent". */
+  /** The agent or teammate who reads a team inbox. */
   agentName?: string;
   /** The shared variant: whether a person, not an agent, sorts it. */
   handledByPerson?: boolean;
@@ -47,8 +46,8 @@ export function EmailJourney({
   const shared = variant === 'shared';
   const host = domain?.trim() || EXAMPLE_DOMAIN;
   const mailbox = address?.trim() || `${shared ? 'hello' : 'you'}@${host}`;
-  const reader = agentName?.trim() || (shared ? (handledByPerson ? 'A teammate' : 'The agent') : 'Your assistant');
-  const readerIcon = shared ? (handledByPerson ? <Users /> : <Bot />) : <ICONS.ai />;
+  const reader = agentName?.trim() || (shared ? (handledByPerson ? 'A teammate' : 'The agent') : 'You');
+  const readerIcon = shared ? (handledByPerson ? <Users /> : <Bot />) : <Inbox />;
 
   const outside: StopProps[] = [
     {
@@ -71,10 +70,10 @@ export function EmailJourney({
     {
       n: 3,
       icon: readerIcon,
-      title: `${reader} reads it`,
+      title: shared ? `${reader} reads it` : 'A copy arrives here',
       detail: shared
         ? (handledByPerson ? 'It is waiting in the Inbox for them to pick up.' : 'It files it on the right client and project, and works out what is needed.')
-        : 'It files it on the right project and works out what you need to do.',
+        : 'Only messages you forward appear in your inbox here.',
     },
     {
       n: 4,
@@ -82,7 +81,7 @@ export function EmailJourney({
       title: shared ? 'Your team sees the result' : 'You see the result',
       detail: shared
         ? 'Tasks, reminders and reply drafts in the Inbox, with who sorts each one.'
-        : 'Tasks, reminders and reply drafts, waiting for your OK.',
+        : 'Read and file each message alongside your work.',
     },
   ];
 
@@ -91,7 +90,7 @@ export function EmailJourney({
       <figcaption id={titleId} className="sr-only">
         {shared
           ? `How mail to ${mailbox} reaches the app: your team address keeps every email, a copy of what you forward comes to the app, ${reader.toLowerCase()} reads it and your team sees the result.`
-          : `How your email reaches the app: your mailbox keeps every email, a copy of what you forward comes to the app, ${reader.toLowerCase()} reads it and you see the result.`}
+          : `How your email reaches the app: your mailbox keeps every email, and a copy of what you forward comes to the app.`}
       </figcaption>
       <ol className="flex flex-col @xl:flex-row @xl:items-stretch">
         <Side

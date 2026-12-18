@@ -41,7 +41,7 @@ console.log('Profile editor preserves later edits, picture changes and server no
 
 function render(view: ProfileView, isDemo = false) {
   return renderToStaticMarkup(createElement(ProfileEditor, {
-    view, isDemo, onSave: async () => { throw new Error('Unexpected save'); },
+    view, isDemo, allowEmail: true, onSave: async () => { throw new Error('Unexpected save'); },
     onDirtyChange: () => {}, onReload: () => {},
   }));
 }

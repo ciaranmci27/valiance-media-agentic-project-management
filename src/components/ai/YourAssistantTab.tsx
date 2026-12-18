@@ -87,7 +87,9 @@ export function AssistantCard({ hub, onManage, onOpenSetup }: AssistantProps & {
                 {PERSON_STATE_WORDS[assistant.state]}
               </Pill>
             </span>
-            <span className="block text-xs text-zinc-400">{sortingFor(assistant).summary}</span>
+            {hub.assistant?.capabilities?.configurable.includes('sort_inbox') && (
+              <span className="block text-xs text-zinc-400">{sortingFor(assistant).summary}</span>
+            )}
           </span>
         </button>
         <div className="ml-auto flex items-center gap-2">

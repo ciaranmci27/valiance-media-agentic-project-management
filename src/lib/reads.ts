@@ -21,7 +21,7 @@ import {
   INBOX_TABLES, type InboxMembershipList, type InboxSettingsList, type InboxFilter, type InboxTab, type MyInboxList, type InboxThreadDetail, type InboxThreadList, type InboxThreadSummary, type TaskSourceEmails,
 } from '@/lib/communications/inbox-types';
 import { listTaskFiles, taskFileCandidates, type TaskFileCandidates, type TaskFileView } from '@/lib/task-files/client';
-import { invalidateTables, peekRead, useRead, warmReads, type Read } from '@/lib/query-cache';
+import { invalidateTables, peekRead, useRead, warmRead, warmReads, type Read } from '@/lib/query-cache';
 import type { HostKeyAgents } from '@/lib/host-keys-ui';
 import type { QuestionView } from '@/lib/questions';
 import type { BlockedCommentSignal, BlockedRunSignal } from '@/lib/autonomy';
@@ -1557,7 +1557,7 @@ export function projectSectionEntriesRead(projectId: string, initiativeId: strin
 // ── The personal Assistant ──────────────────────────────────────────────
 
 /** Tables whose changes make the person's assistant view stale. */
-export const ASSISTANT_TABLES = [...INBOX_SORTING_TABLES, 'chat_connections'] as const;
+export const ASSISTANT_TABLES = [...INBOX_SORTING_TABLES, 'chat_connections', 'workspace_modules', 'project_members', 'projects', 'assistant_key_support'] as const;
 
 /**
  * The signed-in person's own assistant: whether assistants are on, what the
@@ -1577,12 +1577,35 @@ export function myAssistantRead(isDemo: boolean): Read<MyAssistantView> {
   };
 }
 
+// Module and membership changes arrive through live sync. Key expiration
+// and support reports do not, so recheck while a personal surface is in use.
+export function useAssistantAccessRefresh(active: boolean) {
+  const { isDemoMode } = useDemo();
+  useEffect(() => {
+    if (!active || isDemoMode) return;
+    const read = myAssistantRead(false);
+    const refresh = (ttlMs: number) => {
+      if (document.visibilityState === 'visible') void warmRead({ ...read, ttlMs });
+    };
+    const resume = () => refresh(0);
+    const check = () => refresh(15_000);
+    check();
+    const timer = window.setInterval(check, 60_000);
+    window.addEventListener('focus', resume);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', resume);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [active, isDemoMode]);
+}
+
 /** What the person's assistant did lately, with each undo, and its ready reply drafts. */
 export function myAssistantActivityRead(isDemo = false): Read<AssistantActivity> {
   return {
     key: `my-assistant-activity${isDemo ? ':demo' : ''}`,
-    tables: ['tasks', 'task_events', 'agent_runs', 'agent_activities', 'communications.plans', 'communications.reply_drafts',
-      'communications.inboxes', 'communications.inbox_access', 'communications.messages'],
+    tables: [...ASSISTANT_TABLES, 'tasks', 'task_events', 'agent_runs', 'agent_activities', 'communications.plans', 'communications.reply_drafts', 'communications.messages'],
     ttlMs: 60_000,
     load: async () => (isDemo ? DEMO_MY_ASSISTANT_ACTIVITY : workspaceApi<AssistantActivity>('/api/workspace/assistant/activity')),
   };

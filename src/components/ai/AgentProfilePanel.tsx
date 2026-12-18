@@ -11,10 +11,11 @@ import { Bone, Skeleton } from '@/components/projects/TabLayout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ProfileEditor } from './profile/ProfileEditor';
 
-export function AgentProfilePanel({ agentId, onDirtyChange, demo }: {
+export function AgentProfilePanel({ agentId, onDirtyChange, demo, allowEmail }: {
   agentId: string;
   onDirtyChange: (dirty: boolean) => void;
   demo?: ProfileView;
+  allowEmail?: boolean;
 }) {
   const { teamMemberId, access } = useAuth();
   const { isDemoMode } = useDemo();
@@ -44,6 +45,6 @@ export function AgentProfilePanel({ agentId, onDirtyChange, demo }: {
   if (!view) return <EmptyState framed variant="error" title={result.failed ? 'Could not load the profile' : 'Profile unavailable'}
     description={result.failed ? 'Check your connection and try again.' : 'You need access to this agent to open its profile.'}
     onRetry={read ? result.reload : undefined} retrying={result.revalidating} />;
-  return <ProfileEditor key={viewer} view={view} onSave={save} onDirtyChange={onDirtyChange}
+  return <ProfileEditor key={viewer} view={view} allowEmail={!view.personal || !!allowEmail} onSave={save} onDirtyChange={onDirtyChange}
     onReload={result.reload} isDemo={isDemoMode} />;
 }

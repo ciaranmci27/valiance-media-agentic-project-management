@@ -1223,6 +1223,19 @@ async function main() {
       await q("UPDATE pm.team_members SET timezone = 'UTC' WHERE id = $1", [ids.owner]);
     }
 
+    // An old pending plan must not gain its decider's rights once its
+    // proposer no longer works for that person.
+    const approvalMessage = await message(db);
+    const pendingPlan = await plan(approvalMessage.message, { summary: 'Pending transfer', items: [
+      { type: 'create_task', intent: 'new_work', project_id: ids.birch, title: 'Task after transfer' },
+    ] });
+    const waitingItem = pendingPlan.body.data?.items?.[0];
+    await q(`UPDATE pm.plans SET assistant_person_id = $2, assistant_key_id = (SELECT id FROM pm.api_keys WHERE team_member_id = $3 LIMIT 1)
+      WHERE message_id = $1`, [approvalMessage.message, ids.owner, ids.planner]);
+    const blocked = await plans.acceptItem(person, waitingItem.id).then(() => false, (error) => error.statusCode === 403);
+    const [afterTransfer] = await q("SELECT count(*)::int AS n FROM pm.tasks WHERE title = 'Task after transfer'");
+    check('a pending inbox proposal cannot run after losing a personal binding', waitingItem.state === 'pending' && blocked && afterTransfer.n === 0, afterTransfer);
+
     // ---- Nobody signed in writes plans ------------------------------------------------------
     await db.exec(`RESET ROLE; INSERT INTO auth.users (id, email) VALUES ('${id(90)}', 'rae@agency.example')`);
     await db.query("SELECT set_config('request.jwt.claim.sub', $1, false)", [id(90)]);

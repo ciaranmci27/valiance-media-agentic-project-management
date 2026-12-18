@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled } from '@/lib/access-control';
+import { assistantCapabilities } from '@/lib/api/assistant-access';
 import { comms } from './db';
 import { inboxHandlerRows } from './inbox-handlers';
 import type { InboxContext } from './inbox-service';
@@ -134,6 +135,12 @@ export async function inboxSortingReport(ctx: InboxContext, inboxes: Inbox[], mo
       mailCapable(ctx.service, agents.map((agent) => agent.id)),
       assistant ? readPreferences(ctx.service, assistant.id) : null,
     ]);
+    if (assistant && preferences) {
+      const rights = await assistantCapabilities(ctx.service, assistant.id, ctx.access, {
+        switches: preferences.switches, running: health.get(assistant.id)?.state === 'working',
+      });
+      if (!rights.configurable.includes('sort_inbox')) capable.delete(assistant.id);
+    }
     const candidates: Candidate[] = agents.map((agent) => ({
       agent_id: agent.id, name: agent.name, personal: !!agent.delegate_of,
       state: agent.delegate_of && !preferences?.switches.sort_inbox ? 'off'

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { API_ENDPOINT_PERMISSIONS } from '@/lib/access-control';
 import { withApi } from '@/lib/api/middleware';
 import { mcpResource } from '@/lib/api/connect-ai';
+import { keyAssistantPolicy } from '@/lib/api/assistant-access';
 import { toolCatalog } from '@/lib/mcp/catalog';
 import { resolveAgentProfile } from '@/lib/api/agent-registries';
 import { currentVersion } from '@/lib/updates/config';
@@ -19,11 +20,14 @@ export const dynamic = 'force-dynamic';
  *
  * Permission: any API scope the key carries and its member holds.
  */
-export const GET = withApi(async ({ supabase, access, scopes, permissions, teamMemberId, origin }) => {
+export const GET = withApi(async ({ supabase, access, scopes, permissions, teamMemberId, origin, principalPersonal, apiKeyId }) => {
   const { data: member } = await supabase.from('team_members').select('agent_profile').eq('id', teamMemberId).maybeSingle();
   const profile = access.role === 'agent' && typeof member?.agent_profile === 'string' ? member.agent_profile : 'generic';
   const profileDefinition = await resolveAgentProfile(supabase, profile);
-  const catalog = toolCatalog({ access, scopes, readOnly: permissions === 'read_only', profile, profileDefinition });
+  const personal = principalPersonal ? await keyAssistantPolicy(supabase, access, {
+    id: apiKeyId, scopes, readOnly: permissions === 'read_only',
+  }) : null;
+  const catalog = toolCatalog({ assistantActions: personal?.capabilities.actions, access, scopes, readOnly: permissions === 'read_only', profile, profileDefinition });
   return NextResponse.json({
     success: true,
     data: { ...catalog, mcp_url: mcpResource(origin), app_version: currentVersion() },

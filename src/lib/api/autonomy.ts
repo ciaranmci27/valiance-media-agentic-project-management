@@ -130,6 +130,8 @@ export interface AutonomyGateInput {
   agentId: string;
   keyId: string;
   principalId: string | null;
+  /** A standing relationship is different from a company's X-Act-For. */
+  principalPersonal?: boolean;
   /** The X-Act-For token it came with, checked again when it runs. */
   delegationTokenId?: string | null;
   method: string;
@@ -139,6 +141,7 @@ export interface AutonomyGateInput {
   /** The request body as text (read only when the gate needs it). */
   bodyText: () => Promise<string>;
   /** The route's own permission(s), which a class 4 or 5 approver must hold. */
+  requireApproval?: boolean;
   permissions: PermissionKey[];
   via: 'rest' | 'mcp';
   replay: { pendingWriteId: string } | null;
@@ -346,6 +349,11 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
   if (route.class === 1 && !needsBody) return null;
   const agent = await loadAutonomy(db, input.agentId);
   if (!agent || agent.role !== 'agent') return null;
+  const personal = !!agent.delegate_of;
+  if ((input.principalPersonal !== undefined && input.principalPersonal !== personal)
+    || (personal && agent.delegate_of !== input.principalId)) {
+    throw forbidden('The assistant’s person changed.', { reason: 'principal_changed' });
+  }
   const outside = tainted(agent.outside_content_at);
   let text: string | null = null;
   let body: unknown = null;
@@ -358,7 +366,7 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
     if (await refusedAnyway(db, input, body)) return null;
   }
   const risk = needsBody ? riskOf(input.method, input.pathname, body) : route;
-  const needsApproval = asksFor(agent.autonomy, risk.class, outside);
+  const needsApproval = input.requireApproval || asksFor(agent.autonomy, risk.class, outside);
   const receipt = isDraftReceipt(input.method, input.pathname);
   // An older release held even routine receipts. Honour those pending decisions and recent declines.
   if (!needsApproval && !receipt) return null;
@@ -374,7 +382,7 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
       hint: 'Send it in smaller parts, or ask a person to raise how much this agent may do on its own.',
     });
   }
-  const review = risk.class >= 4 ? reviewRoute(input.method, input.pathname) : null;
+  const review = risk.class >= 4 || input.requireApproval ? reviewRoute(input.method, input.pathname) : null;
   // Different logo variants share a path and often an empty body. Preserve
   // older pending decisions and declines only for the same stored variant.
   const logo = review?.logo ? logoKind(input.search) : null;
@@ -383,26 +391,30 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
   }
   const legacy = bodySha(body);
   const sha = logo ? bodySha([logo, body]) : legacy;
-  const sameTarget = (row: Row) => !logo || logoKind(row.query) === logo;
+  const sameTarget = (row: Row) => row.principal_id === input.principalId && personalOrigin(row) === personal
+    && (!logo || logoKind(row.query) === logo);
 
   // The approved write, run again as the agent: it goes through, once.
   if (input.replay) {
-    const { data, error } = await db.from('agent_pending_writes').select('id, agent_id, method, path, query, body_sha, status').eq('id', input.replay.pendingWriteId).maybeSingle();
+    const { data, error } = await db.from('agent_pending_writes')
+      .select('id, agent_id, method, path, query, body_sha, status, principal_id, delegation_token_id, origin_personal')
+      .eq('id', input.replay.pendingWriteId).maybeSingle();
     if (error) throw error;
     const row = data as Row | null;
     if (row && row.status === 'running' && row.agent_id === agent.id && row.method === input.method && row.path === input.pathname
       && sameTarget(row) && (row.body_sha === sha || row.body_sha === legacy)) return null;
+    throw forbidden('The change no longer matches the approved request.', { reason: 'approval_changed' });
   }
 
   const same = () => {
-    const query = db.from('agent_pending_writes').select('id, question_id, query, status, risk_class, level, decided_at')
+    const query = db.from('agent_pending_writes').select('id, question_id, query, status, risk_class, level, decided_at, principal_id, delegation_token_id, origin_personal')
       .eq('agent_id', agent.id).eq('method', input.method).eq('path', input.pathname)
       .in('status', ['pending', 'declined']).order('created_at', { ascending: false }).limit(10);
     return logo ? query.in('body_sha', [sha, legacy]) : query.eq('body_sha', sha);
   };
   const { data: earlier, error: earlierError } = await same();
   if (earlierError) {
-    if (missingAutonomy(earlierError)) return null;
+    if (!personal && !/origin_personal/.test(earlierError.message) && missingAutonomy(earlierError)) return null;
     throw earlierError;
   }
   for (const row of (earlier ?? []) as Row[]) {
@@ -420,12 +432,13 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
 
   if (!needsApproval) return null;
   const { data: inserted, error: insertError } = await db.from('agent_pending_writes').insert({
-    agent_id: agent.id, api_key_id: input.keyId, principal_id: input.principalId, delegation_token_id: input.delegationTokenId ?? null,
+    agent_id: agent.id, api_key_id: input.keyId, principal_id: input.principalId, origin_personal: personal,
+    delegation_token_id: input.delegationTokenId ?? null,
     method: input.method, path: input.pathname, query: input.search.slice(0, 4000), body, body_sha: sha,
     risk_class: risk.class, level: agent.autonomy, status: 'pending',
   }).select('id, risk_class, level').single();
   if (insertError) {
-    if (missingAutonomy(insertError)) return null;
+    if (!personal && !/origin_personal/.test(insertError.message) && missingAutonomy(insertError)) return null;
     // The same write a moment ago (one pending row per write): answer its approval.
     if (insertError.code === '23505') {
       const { data: again } = await same();
@@ -448,23 +461,37 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
     const named = target && risk.does.includes('{project}') ? { ...target, project: null } : target;
     const does = receipt ? receiptSummary(body)
       : action ?? describeTarget(describeWrite(risk.does, { project: projectName }), named).slice(0, 300);
-    const preview = receipt ? RECEIPT_EFFECT : writePreview(body, risk.class >= 4);
+    const invoiceDraft = risk.template === '/api/v1/projects/{id}/invoice-drafts';
+    const personalDelivery = input.requireApproval && !invoiceDraft;
+    const preview = personalDelivery ? 'Review the project and exact message in My Tasks before it reaches the client.'
+      : invoiceDraft ? 'Review the project, amount and invoice lines in My Tasks. Nothing will be sent.'
+      : receipt ? RECEIPT_EFFECT : writePreview(body, risk.class >= 4);
     const details = {
       pending_write_id: write.id, agent_id: agent.id, agent_name: agent.name, risk_class: risk.class,
+      ...(personalDelivery ? { personal_delivery: true } : {}),
       does, method: input.method, path: input.pathname, permissions: input.permissions, via: input.via,
       ...(target ? { target: { type: target.type, id: target.id, title: target.title, project: target.project } } : {}),
       ...(preview ? { preview } : {}),
     };
     const performs: Performs = { type: AGENT_WRITE_ACTION, details, on_choice: 'approve', summary: does };
     const to = await approverFor(db, agent, performs, risk.class);
+    if (personal && to.asked_to !== input.principalId) throw forbidden('Only the original requester can review this action.');
     const access = await resolveMemberAccess(db, agent.id);
     if (!access) throw notFound('Agent');
     const { requestAppApproval } = await import('./questions');
+    let expires = Date.now() + PENDING_WRITE_DAYS * 86_400_000;
+    if (invoiceDraft) {
+      const { data: request, error } = await db.from('chat_messages').select('created_at')
+        .eq('id', (body as { request_id: string }).request_id).maybeSingle();
+      if (error) throw error;
+      expires = Date.parse(request?.created_at) + 86_400_000;
+      if (!(expires > Date.now())) throw forbidden('Ask for a new private invoice request.');
+    }
     const view = await requestAppApproval({ db, access, memberId: agent.id, channel: 'api', scopes: [], connection: false }, {
       action: { type: AGENT_WRITE_ACTION, summary: does.slice(0, 200), details },
       question: `${agent.name} wants to ${does}.${preview ? ` ${preview}` : ''}`.slice(0, 2000),
       ...(to.asked_to ? { asked_to: to.asked_to } : { asked_to_group: to.asked_to_group as string }),
-      expires_at: new Date(Date.now() + PENDING_WRITE_DAYS * 86_400_000).toISOString(),
+      expires_at: new Date(expires).toISOString(),
     });
     const { error: linkError } = await db.from('agent_pending_writes').update({ question_id: view.id }).eq('id', write.id);
     if (linkError) throw linkError;
@@ -516,6 +543,38 @@ function smallData(data: unknown): unknown {
   return { truncated: true, ...(id ? { id } : {}) };
 }
 
+// Older standing requests have a person and no token. A token could
+// accompany either kind of agent, so an unmarked token is ambiguous.
+function personalOrigin(row: Row): boolean | null {
+  if (row.delegation_token_id) return row.principal_id ? row.origin_personal ?? null : null;
+  // Only a standing relationship can supply a person without a token.
+  const standing = !!row.principal_id;
+  return row.origin_personal == null || row.origin_personal === standing ? standing : null;
+}
+
+/** Validate the approved identity even if a route no longer needs approval
+ * or an idempotency receipt would otherwise skip the autonomy gate. */
+export async function assertApprovalReplay(db: SupabaseClient, writeId: string, keyId: string, agentId: string,
+  principalId: string | null, personal: boolean) {
+  const { data, error } = await db.from('agent_pending_writes')
+    .select('principal_id, delegation_token_id, origin_personal, question_id')
+    .eq('id', writeId).eq('status', 'running').eq('agent_id', agentId).eq('api_key_id', keyId).maybeSingle();
+  if (error) throw error;
+  if (!data || personalOrigin(data) !== personal || data.principal_id !== principalId) {
+    throw forbidden('The assistant or its person changed.', { reason: 'principal_changed' });
+  }
+  if (!personal) return;
+  if (!principalId || !data.question_id) throw forbidden('Missing personal approval.');
+  const decision = await db.from('questions').select('action').eq('id', data.question_id)
+    .eq('asked_by', agentId).eq('asked_to', principalId).eq('answered_by', principalId)
+    .eq('kind', 'approval').eq('status', 'answered').eq('answer_choice', 'approve').is('deleted_at', null).maybeSingle();
+  if (decision.error) throw decision.error;
+  const action = decision.data?.action;
+  if (action?.type !== AGENT_WRITE_ACTION || action.details?.pending_write_id !== writeId || action.details.agent_id !== agentId) {
+    throw forbidden('The original person must approve this action.', { reason: 'approval_required' });
+  }
+}
+
 export interface PendingWriteOutcome {
   outcome: 'done' | 'failed';
   status: number;
@@ -548,7 +607,8 @@ export async function performPendingWrite(db: SupabaseClient, pendingWriteId: st
   try {
     // Made for a person (X-Act-For): it runs only while their delegation still stands.
     if (row.delegation_token_id) {
-      const { data: token, error: tokenError } = await db.from('delegation_tokens').select('revoked_at').eq('id', row.delegation_token_id).maybeSingle();
+      const { data: token, error: tokenError } = await db.from('delegation_tokens').select('revoked_at')
+        .eq('id', row.delegation_token_id).eq('agent_id', row.agent_id).eq('principal_id', row.principal_id).maybeSingle();
       if (tokenError) throw tokenError;
       const live = token as Row | null;
       // Only a revoke ends it: a delegation token lives 15 minutes and an approval can take days,
@@ -613,11 +673,22 @@ export async function performPendingWrite(db: SupabaseClient, pendingWriteId: st
  * Only an answer from someone who manages the agent counts (an Owner, its
  * managers, an assistant's own person). Answers why not, or null.
  */
-export async function writeApproverRefusal(db: SupabaseClient, agentId: string, memberId: string, access: AccessContext): Promise<string | null> {
-  if (access.role === 'agent') return 'not a manager';
-  if (access.role === 'owner' && access.status === 'active') return null;
-  const { data } = await db.from('team_members').select('delegate_of').eq('id', agentId).maybeSingle();
-  if ((data as Row | null)?.delegate_of === memberId) return null;
+export async function writeApproverRefusal(db: SupabaseClient, agentId: string, memberId: string, access: AccessContext,
+  writeId?: string): Promise<string | null> {
+  if (access.role === 'agent' || access.status !== 'active') return 'not a manager';
+  const { data, error } = await db.from('team_members').select('delegate_of').eq('id', agentId).maybeSingle();
+  if (error) throw error;
+  if (!data) return 'the agent no longer exists';
+  if (writeId) {
+    const write = await db.from('agent_pending_writes').select('principal_id, origin_personal, delegation_token_id')
+      .eq('id', writeId).eq('agent_id', agentId).eq('status', 'pending').maybeSingle();
+    if (write.error) throw write.error;
+    if (!write.data || personalOrigin(write.data) !== !!data.delegate_of
+      || (data.delegate_of && (write.data.principal_id !== data.delegate_of || data.delegate_of !== memberId))) {
+      return 'the assistant and the person must still match the original request';
+    }
+  }
+  if (access.role === 'owner' || data.delegate_of === memberId) return null;
   return (await memberManagesAgent(db, agentId, memberId)) ? null : 'not a manager';
 }
 
