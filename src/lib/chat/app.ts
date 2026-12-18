@@ -21,7 +21,7 @@ import { chatAdapter } from './providers';
 import { notRespondingAgents } from './unanswered';
 import { appChatFileViews, claimAppChatFiles, reuseAppChatFiles, signAppChatFiles } from './app-files';
 import { filesPreview } from './app-files-shared';
-import { chatProviderLabel, QUIET_WORDS, type ChatConnectionKind } from './types';
+import { APP_PILOT_PREFIX, chatProviderLabel, QUIET_WORDS, type ChatConnectionKind } from './types';
 import type { ChatStep } from './steps';
 import { guestPeerIds, isGuestReader } from '@/lib/team/guest-reach';
 import { taskPath } from '@/lib/task-path';
@@ -1403,7 +1403,8 @@ async function inOrder<T extends readonly unknown[]>(work: T): Promise<{ -readon
   return settled.map((result) => (result as PromiseFulfilledResult<unknown>).value) as { -readonly [K in keyof T]: Awaited<T[K]> };
 }
 
-export async function sendAppMessage(service: SupabaseClient, person: AppChatPerson, input: AppChatSendInput): Promise<AppChatSendResult> {
+export async function sendAppMessage(service: SupabaseClient, person: AppChatPerson, input: AppChatSendInput,
+  pilot?: { after: string | null }): Promise<AppChatSendResult> {
   assertAppPerson(person);
   // Reads that need only the request go at once, beside the agent check; the
   // agent's own refusal (404, 403, and a company agent that cannot act for
@@ -1418,6 +1419,7 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
     resolveQuote(service, person, input.agent_id, input.quote_of), heldChatOf(service, input.agent_id), hasTurnGuard(service),
   ] as const);
   const kind: ChatConnectionKind = target.kind === 'assistant' ? 'personal' : 'company';
+  if (pilot && (kind !== 'personal' || person.channel !== 'app' || person.access.role !== 'owner')) throw forbidden('Try your own assistant in PM.');
   if (input.quotes?.length && !quotesReady) throw quotesPending();
   const guarded = !!(input.interrupt_of || input.after_reply_to);
   if (guarded && !guardReady) throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Queued messages need the chat database update.', { reason: 'migration_pending' });
@@ -1444,7 +1446,8 @@ export async function sendAppMessage(service: SupabaseClient, person: AppChatPer
   if (quotes?.length && jsonbTextLength(quotes) > QUOTES_STORED_MAX) throw quotesTooLong();
   const appContext = appContextValue(context ? { ...context, agent_can_open: contextOpen } : null, refs, quoteOf);
   const conversationId = appConversationId(kind, person.id, target.row.id);
-  const dedupe = input.client_id ? `app:c:${person.id}:${input.client_id}` : null;
+  const dedupe = pilot ? `${APP_PILOT_PREFIX}${person.id}:${target.row.id}:${pilot.after ?? 'first'}`
+    : input.client_id ? `app:c:${person.id}:${input.client_id}` : null;
 
   const digest = guarded ? createHash('sha256').update(JSON.stringify(input)).digest('hex') : null;
   const verifyRetry = (row: Row) => {

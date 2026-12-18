@@ -406,38 +406,20 @@ async function requireMyAssistant(service: SupabaseClient, memberId: string, acc
   return agent;
 }
 
-/**
- * "Sort my inbox": the assistant as a handler of each of the person's
- * personal inboxes, with access to them, as if they had shared the inbox
- * with a helper (on), or neither (off). Answers how many inboxes it covers.
- */
-export async function setSortInbox(service: SupabaseClient, agentId: string, personId: string, on: boolean): Promise<number> {
-  const inboxes = await personalInboxIds(service, personId);
-  if (inboxes.length === 0) return 0;
-  if (on) {
-    const { data: granted, error: grantError } = await comms(service).from('inbox_access').select('inbox_id').in('inbox_id', inboxes).eq('member_id', agentId);
-    if (grantError) throw grantError;
-    const shared = new Set(((granted ?? []) as Row[]).map((row) => row.inbox_id as string));
-    const toShare = inboxes.filter((id) => !shared.has(id));
-    if (toShare.length) {
-      const { error: accessError } = await comms(service).from('inbox_access').insert(toShare.map((inbox_id) => ({ inbox_id, member_id: agentId, created_by: personId })));
-      if (accessError) throw accessError;
-    }
-    const { data: existing, error: readError } = await comms(service).from('inbox_handlers').select('inbox_id').in('inbox_id', inboxes).eq('handler_member_id', agentId);
-    if (readError) throw readError;
-    const have = new Set(((existing ?? []) as Row[]).map((row) => row.inbox_id as string));
-    const missing = inboxes.filter((id) => !have.has(id));
-    if (missing.length) {
-      const { error } = await comms(service).from('inbox_handlers').insert(missing.map((inbox_id) => ({ inbox_id, handler_member_id: agentId, is_primary: false })));
-      if (error) throw error;
-    }
-  } else {
-    const { error } = await comms(service).from('inbox_handlers').delete().in('inbox_id', inboxes).eq('handler_member_id', agentId).eq('is_primary', false);
-    if (error) throw error;
-    const { error: accessError } = await comms(service).from('inbox_access').delete().in('inbox_id', inboxes).eq('member_id', agentId);
-    if (accessError) throw accessError;
+/** The database reconciles the current switch with the person's latest
+ * mailbox choices under one lock, including explicit repair requests. */
+async function saveSorting(service: SupabaseClient, agentId: string, personId: string, on: boolean,
+  preferences: Record<string, unknown>, updated?: string) {
+  const { error } = await service.rpc('set_assistant_inboxes', {
+    p_agent_id: agentId, p_person_id: personId, p_sort: on,
+    p_inbox_ids: null, p_expected_at: updated ?? null, p_previous: null, p_preferences: preferences,
+  });
+  if (error?.message === 'ASSISTANT_INBOX_DENIED') throw forbidden('Assistant access changed.');
+  if (error?.message === 'ASSISTANT_INBOX_CHANGED') throw new ApiError(409, 'CONFLICT', 'Inbox settings changed. Refresh and try again.');
+  if (error && ['42883', 'PGRST202'].includes(error.code)) {
+    throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Inbox sorting needs the latest database update.', { reason: 'migration_pending' });
   }
-  return inboxes.length;
+  if (error) throw error;
 }
 
 /**
@@ -493,33 +475,28 @@ export async function updateMyAssistant(service: SupabaseClient, memberId: strin
       switches,
       updated_by: memberId,
     };
-    if (style && input.tone && updated) {
-      // Legacy clients put length and tone in one field. Preserve the rest of
-      // the profile and reject a concurrent save instead of undoing it.
-      const writing_style = {
-        ...style, preset: 'custom',
-        ...(input.tone === 'brief' ? { length: 'short' } : { tone: input.tone }),
-        ...(current.tone === 'brief' && input.tone !== 'brief' && style.length === 'short' ? { length: 'balanced' } : {}),
-      };
-      const { data, error } = await service.from('assistant_preferences').update({ ...fields, writing_style })
-        .eq('agent_id', agent.id).eq('updated_at', updated).select('agent_id').maybeSingle();
-      if (error) fail(error);
-      if (!data) throw new ApiError(409, 'CONFLICT', 'The profile changed. Refresh before saving.');
+    // A legacy tone edit must preserve the rest of the writing style.
+    const writingStyle = style && input.tone && updated ? {
+      ...style, preset: 'custom',
+      ...(input.tone === 'brief' ? { length: 'short' } : { tone: input.tone }),
+      ...(current.tone === 'brief' && input.tone !== 'brief' && style.length === 'short' ? { length: 'balanced' } : {}),
+    } : null;
+    const patch = writingStyle ? { ...fields, writing_style: writingStyle } : fields;
+    // Only a dedicated sorting request can repair a missing grant or handler.
+    const sort = input.switches?.sort_inbox;
+    const repair = sort && Object.keys(input).length === 1 && Object.keys(input.switches!).length === 1;
+    if (sort !== undefined && (repair || sort !== current.switches.sort_inbox)) {
+      await saveSorting(service, agent.id, memberId, sort, patch, updated);
     } else if (updated) {
-      const { data, error } = await service.from('assistant_preferences').update(fields)
-        .eq('agent_id', agent.id).eq('switches', JSON.stringify(storedSwitches)).select('agent_id').maybeSingle();
+      const update = service.from('assistant_preferences').update(patch).eq('agent_id', agent.id);
+      const unchanged = writingStyle ? update.eq('updated_at', updated) : update.eq('switches', JSON.stringify(storedSwitches));
+      const { data, error } = await unchanged.select('agent_id').maybeSingle();
       if (error) fail(error);
       if (!data) throw new ApiError(409, 'CONFLICT', 'Your settings changed. Refresh before saving.');
     } else {
-      const { error } = await service.from('assistant_preferences').insert({ agent_id: agent.id, ...fields });
+      const { error } = await service.from('assistant_preferences').insert({ agent_id: agent.id, ...patch });
       if (error?.code === '23505') throw new ApiError(409, 'CONFLICT', 'Your settings changed. Refresh before saving.');
       if (error) fail(error);
-    }
-    // A dedicated request to turn sorting on can repair a missing grant or
-    // handler. Saving unrelated preferences must never restore removed access.
-    const repair = input.switches?.sort_inbox === true && Object.keys(input).length === 1 && Object.keys(input.switches).length === 1;
-    if (input.switches?.sort_inbox !== undefined && (repair || input.switches.sort_inbox !== current.switches.sort_inbox)) {
-      await setSortInbox(service, agent.id, memberId, input.switches.sort_inbox);
     }
   }
   if (input.setup !== undefined) {

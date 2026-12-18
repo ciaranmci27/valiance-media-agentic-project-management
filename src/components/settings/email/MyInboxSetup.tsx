@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ASSISTANT_SETUP_RETURN, EMAIL_GUIDES } from '@/components/settings/email/email-links';
 import { WorkspaceRelayRepair } from './WorkspaceRelayRepair';
-import { Inbox, ShieldCheck } from 'lucide-react';
+import { Inbox, MailOpen, ShieldCheck } from 'lucide-react';
 import { EmailJourney } from '@/components/guides/EmailJourney';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -16,6 +16,10 @@ import { toast } from '@/components/ui/Toast';
 import { CopyAddress, ForwardingGuide, ReceivingNotReady, ReceivingStatus, RelayPreviewNotice, receivingState } from '@/components/settings/email/ForwardingGuide';
 import { configuredRelay, forwardingAddress } from '@/lib/communications/email/relay';
 import { EMAIL_PAGES, useSettingsAccess } from '@/components/settings/settings-groups';
+import { isModuleEnabled } from '@/lib/access-control';
+import { workspaceApi } from '@/lib/agent-workspace';
+import type { EmailSetupState } from '@/lib/communications/email-setup-request';
+import { setReadData, useRead } from '@/lib/query-cache';
 import { useAiHub } from '@/lib/use-ai-hub';
 import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
@@ -214,7 +218,15 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
     </div>
   );
 
-  if (!isDemoMode && !destination && !configuredRelay(relay ?? '')) return <ReceivingNotReady canSetUp={show.receiving} next={returnTo} />;
+  if (!isDemoMode && !destination && !configuredRelay(relay ?? '')) {
+    if (show.receiving) return <ReceivingNotReady canSetUp next={returnTo} />;
+    const source = returnTo === ASSISTANT_SETUP_RETURN ? 'assistant' : 'inbox';
+    if (myId && show.myInbox && access && access.role !== 'guest' && !access.principal_id
+      && (source !== 'assistant' || isModuleEnabled(access, 'agents'))) {
+      return <RequestReceiving key={myId} memberId={myId} source={source} onContinue={load} />;
+    }
+    return <ReceivingNotReady canSetUp={false} next={returnTo} />;
+  }
 
   if (needsRelay && inbox) return (
     <WorkspaceRelayRepair inbox={inbox} relay={relay ?? ''} onSaved={resume} />
@@ -303,6 +315,61 @@ export function MyInboxSetup({ onDone, doneLabel = 'Done', intro = true, guideLi
         confirmLabel="Remove"
         variant="danger"
       />
+    </div>
+  );
+}
+
+function RequestReceiving({ memberId, source, onContinue }: {
+  memberId: string;
+  source: 'assistant' | 'inbox';
+  onContinue: () => Promise<void>;
+}) {
+  const path = '/api/workspace/email-inboxes/setup-request';
+  const read = {
+    key: `email-setup-request:${memberId}:${source}`,
+    load: () => workspaceApi<EmailSetupState>(path + '?source=' + source),
+    tables: ['business_settings', 'workspace_modules', 'team_member_permissions', 'role_permissions'],
+  };
+  const { data, failed, reload, revalidating } = useRead(read);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const lock = useRef(false);
+  if (failed) return <EmptyState variant="error" title="Could not check email setup" onRetry={reload} />;
+  if (!data) return <p role="status" className="text-sm text-zinc-400">Checking email setup…</p>;
+
+  const request = async () => {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await workspaceApi<EmailSetupState>(path, { method: 'POST', body: { source } });
+      setReadData(read, () => result);
+      if (result.state === 'configured') await onContinue();
+    } catch (failure) {
+      setError(errorMessage(failure, 'Could not send the request. Try again.'));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+
+  const pending = data.state === 'pending';
+  const configured = data.state === 'configured';
+  const canAsk = data.state === 'available';
+  return (
+    <div className="space-y-3">
+      <EmptyState icon={<MailOpen />}
+        title={pending ? 'Email setup requested' : configured ? 'Continue your inbox setup' : 'Your workspace needs to receive mail first'}
+        description={pending ? 'We’ll notify you in PM when an owner saves the receiving domain. You can leave this page.'
+          : configured ? 'The receiving domain is saved. You still need to set up and test forwarding.'
+          : canAsk ? 'Ask an owner to set up receiving. Your request includes no email address or mail.'
+          : 'No owner is available. Check again later.'}
+        action={<Button size="sm" variant={canAsk || configured ? 'primary' : 'secondary'} disabled={busy || revalidating}
+          onClick={canAsk ? () => void request() : configured ? () => void onContinue() : reload}>
+          {busy ? 'Requesting' : canAsk ? 'Request email setup' : configured ? 'Continue' : 'Check again'}
+        </Button>} />
+      {error && <p role="alert" className="text-center text-xs text-input-error">{error}</p>}
     </div>
   );
 }

@@ -79,6 +79,8 @@ export interface AssistantAccess {
   support_reported: boolean;
   support_refresh_due: boolean;
   supported_actions: string[];
+  supported_routines?: string[];
+  reported_runtime?: 'stock' | 'custom' | null;
   inbox_plan_actions?: string[];
   actions: { id: string; approval: AssistantApproval }[];
 }
@@ -92,6 +94,8 @@ export interface AssistantPolicyInput {
   sharedInbox?: boolean;
   running: boolean;
   scopes: string[];
+  /** Extra permissions have exactly one action and never imply another. */
+  delegated?: { id: string; permission: PermissionKey }[];
   readOnly: boolean;
   /** Null only for legacy installations. Empty denies every action. */
   supported: string[] | null;
@@ -112,7 +116,7 @@ function available(access: AccessContext, moduleId: ModuleId): boolean {
   return isModuleEnabled(access, moduleId) && MODULES[moduleId].dependsOn.every(dep => available(access, dep));
 }
 
-export function assistantPolicy(input: AssistantPolicyInput): AssistantCapabilities & { inboxPlanActions: string[] } {
+export function assistantPolicy(input: AssistantPolicyInput): AssistantCapabilities & { inboxPlanActions: string[]; eligible: string[] } {
   const { agent, person, switches, scopes, supported } = input;
   const eligible = new Set<string>();
   const planEligible = new Set<string>();
@@ -123,11 +127,12 @@ export function assistantPolicy(input: AssistantPolicyInput): AssistantCapabilit
   const active = agent.role === 'agent' && agent.principal_id === person.member_id && person.role !== 'agent'
     && person.status === 'active' && available(agent, 'agents') && available(person, 'agents');
   const supportedIds = supported === null ? legacyActions : new Set(supported);
-  const allows = (permission: PermissionKey) => {
+  const allows = (id: string, permission: PermissionKey) => {
     const moduleId = moduleOfPermission(permission);
     if (moduleId !== 'core' && (!available(agent, moduleId) || !available(person, moduleId))) return false;
     const alternatives = [permission, ...PERMISSION_IMPLIED_BY[permission] ?? []];
-    if (!alternatives.some(p => scopes.includes(p) && hasPermission(agent, p, 'api'))) return false;
+    const added = !input.readOnly && !!supported && input.delegated?.some(a => a.id === id && a.permission === permission);
+    if (!added && !alternatives.some(p => scopes.includes(p) && hasPermission(agent, p, 'api'))) return false;
     // A person owns the inbox. The assistant has its own limited API scopes
     // and still needs a current share of that particular inbox at execution.
     if (permission.startsWith('inbound_email.')) return hasPermission(person, 'inbound_email.personal');
@@ -144,7 +149,7 @@ export function assistantPolicy(input: AssistantPolicyInput): AssistantCapabilit
       if ((id.startsWith('leads.') || id.startsWith('proposals.')) &&
         !(hasPermission(agent, 'leads.read_all', 'api') && hasPermission(person, 'leads.read_all', 'api')
           && hasPermission(person, 'leads.read_all'))) continue;
-      if (rule.any.length && !rule.any.some(allows)) continue;
+      if (rule.any.length && !rule.any.some(p => allows(id, p))) continue;
       if (planItem) planEligible.add(id);
       if (supportedIds.has(id)) eligible.add(id);
     }
@@ -173,7 +178,7 @@ export function assistantPolicy(input: AssistantPolicyInput): AssistantCapabilit
   }
   return {
     inboxPlanActions,
-    configurable: [...configurable], enabled: [...enabled], actions,
+    eligible: [...eligible], configurable: [...configurable], enabled: [...enabled], actions,
     inboxSetup: !input.hasInbox && eligible.has('inbox.read') && eligible.has('inbox.triage'),
     revocable: ASSISTANT_SWITCHES.filter(key => !configurable.has(key) && switches[key] && !DEFAULT_SWITCHES[key]),
   };

@@ -2,7 +2,7 @@
 
 import { useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, ChevronRight, Mail, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Clock, Mail, Loader2, PauseCircle, RotateCcw } from 'lucide-react';
 import { AgentAvatar } from '@/components/agent/AgentAvatar';
 import { AssistantActivityBand } from '@/components/assistant/AssistantActivityBand';
 import { AssistantSettingsCard } from '@/components/assistant/AssistantSettingsCard';
@@ -34,7 +34,8 @@ import {
   BROKEN_WORDS, fixerWords, linkedFor, HOLD_WORDS, HOST_DOWN_WORDS, PERSON_STATE_WORDS, type BrokenReason, type HoldReason, type MyAssistantView,
 } from '@/lib/assistant';
 import { EMPTY_SETUP, assistantExamples, setupProgress } from '@/lib/assistant-setup';
-import { InboxSorting } from './InboxSorting';
+import { AssistantAccessCard } from './AssistantAccessCard';
+import { AssistantRoutines } from './AssistantRoutines';
 import { AssistantMemoryCard } from './AssistantMemoryCard';
 import { AssistantSetupWizard } from './AssistantSetupWizard';
 
@@ -94,10 +95,12 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
   const examples = assistantExamples(capabilities);
   const progress = setupProgress(assistant.setup ?? EMPTY_SETUP, {
     hasInbox: assistant.has_personal_inbox,
-    inboxAvailable: !!capabilities?.inboxSetup || sorting,
+    inboxAvailable: !!capabilities?.inboxSetup || sorting || !!capabilities?.configurable.includes('draft_replies'),
     hasControls: !!capabilities?.configurable.length || !!capabilities?.revocable.length,
+    chatAvailable: view.connections.some(connection => connection.enabled),
     chatLinked: view.connections.some((connection) => connection.enabled && !!linkedFor(connection, identities ?? [])),
   });
+  const deferred = !!assistant.setup?.deferred && !progress.finished;
   const [savingSort, setSavingSort] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
@@ -106,7 +109,7 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
   // History and the outer AI tabs keep visited panels mounted. Explicit
   // discard also replaces the hidden editor so a return starts clean.
   const afterDiscard = useRef<() => void>(null);
-  const guard = useDiscardGuard(dirty && progress.finished, () => {
+  const guard = useDiscardGuard(dirty, () => {
     setDirty(false);
     setProfileKey((key) => key + 1);
     afterDiscard.current?.();
@@ -121,7 +124,7 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
   const again = async () => {
     setRestarting(true);
     try {
-      await saveMyAssistant(false, { setup: { reset: true } });
+      await saveMyAssistant(false, { setup: deferred ? { deferred: false } : { reset: true } });
       navigation.onChange('overview');
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not start again. Try again.');
@@ -136,15 +139,12 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
     guard.requestClose();
   };
 
-  if (!progress.finished) {
-    const setup = (
-      <div className="space-y-6">
-        <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} problemsOnly />
-        <AssistantSetupWizard view={view} assistant={assistant} progress={progress} label={label} isDemo={isDemoMode} />
-      </div>
-    );
-    return <AssistantSections {...navigation} overview={setup} connections={tools} />;
-  }
+  const setup = !progress.finished && !deferred ? (
+    <div className="space-y-6">
+      <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} problemsOnly />
+      <AssistantSetupWizard view={view} assistant={assistant} progress={progress} label={label} isDemo={isDemoMode} />
+    </div>
+  ) : null;
 
   const working = assistant.state === 'working';
   const Chat = ICONS.chats;
@@ -173,11 +173,11 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
               </div>
             </div>
             <StatusLines assistant={assistant} isOwner={isOwner} budget={budget} manageBudgets={manageBudgets} />
-            {sorting ? (
-              <InboxSorting assistant={assistant} isDemo={isDemoMode} anchored busy={savingSort} onSaving={setSavingSort} className="border-t border-white/[0.06] pt-4" />
-            ) : working && (
-              <p className="text-sm text-zinc-400">Your assistant can only see what you can.</p>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {deferred && <Button size="sm" disabled={restarting} onClick={restart}>Continue setup</Button>}
+              {sorting && <Button size="sm" variant="secondary" href={aiHomeHref('assistant', { view: 'settings' }, 'sort-inbox')}>Choose inboxes</Button>}
+              <Button size="sm" variant="ghost" onClick={() => change('settings')}>Manage access and routines</Button>
+            </div>
           </div>
           {working && (
             <ExamplePrompts agentId={assistant.id} examples={examples} chatWorks={!isDemoMode} />
@@ -196,19 +196,31 @@ export function AssistantHome({ view, assistant, tools, ...navigation }: Assista
     preview: { available: false, reason: null, delivery: '' },
   } : undefined;
   const settings = (
-    <AssistantSettingsCard assistant={assistant} capabilities={capabilities} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort} action={isDemoMode ? undefined : (
-      <>
-        {member?.status === 'active' && canEditOwnAssistantKey(access, member.delegate_of) && (
-          <Button size="sm" variant="ghost" href={`/ai/agents/${assistant.id}?tab=access`}>Permissions and keys</Button>
-        )}
-        <Button size="sm" variant="ghost" onClick={restart} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>Run setup again</Button>
-      </>
-    )} />
+    <div className="space-y-6">
+      {!isDemoMode && <AssistantAccessCard assistant={assistant} />}
+      <AssistantSettingsCard assistant={assistant} capabilities={capabilities} isDemo={isDemoMode} savingSort={savingSort} onSavingSort={setSavingSort}
+        action={!isDemoMode && (deferred || progress.finished) && (
+          <Button size="sm" variant="ghost" onClick={restart} disabled={restarting} icon={<RotateCcw size={13} aria-hidden="true" />}>
+            {deferred ? 'Continue setup' : 'Run setup again'}
+          </Button>
+        )} />
+      {!isDemoMode && (
+        <Card id="assistant-routines" title="Routines" icon={<Clock />}>
+          <AssistantRoutines assistant={assistant} />
+        </Card>
+      )}
+      {!isDemoMode && member?.status === 'active' && canEditOwnAssistantKey(access, member.delegate_of) && (
+        <details className="space-y-3">
+          <summary className="cursor-pointer text-sm font-medium text-zinc-300">Advanced</summary>
+          <Button size="sm" variant="secondary" href={`/ai/agents/${assistant.id}?tab=access`}>Permissions and keys</Button>
+        </details>
+      )}
+    </div>
   );
   return (
     <>
       <AssistantSections section={navigation.section} onChange={change}
-        overview={overview} settings={settings} connections={tools}
+        overview={setup ?? overview} settings={settings} connections={tools}
         profile={(
           <div id="assistant-profile" className="scroll-mt-24">
             <AgentProfilePanel key={profileKey} agentId={assistant.id} allowEmail={capabilities?.configurable.includes('draft_replies')} onDirtyChange={setDirty} demo={demo} />
@@ -306,7 +318,7 @@ function StatusLines({ assistant, isOwner, budget, manageBudgets, problemsOnly =
           <AlertTriangle size={16} className="mt-0.5 flex-shrink-0 text-amber-300" aria-hidden="true" />
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className="text-sm font-medium text-amber-300">{assistant.name} is not working.</p>
-            <p className="text-sm text-zinc-200">{BROKEN_WORDS[assistant.reason as BrokenReason]} {fixer}</p>
+            <p className="text-sm text-zinc-200">{assistant.reason === 'key_lapsed' ? 'Its connection expired or was removed.' : BROKEN_WORDS[assistant.reason as BrokenReason]} {fixer}</p>
           </div>
           {assistant.fixer === 'settings' && isOwner && <Button size="sm" variant="secondary" href={aiHomeHref('setup', {}, 'assistant-service')}>Check connection</Button>}
         </div>

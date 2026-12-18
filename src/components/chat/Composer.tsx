@@ -5,7 +5,7 @@ import { ArrowUp, AtSign, Loader2, Paperclip, Plus, Slash, Square } from 'lucide
 import { APP_CHAT_QUOTES_MAX, APP_CHAT_REFS_MAX, APP_CHAT_TEXT_MAX, isMacPlatform, type AppChatAgent, type AppChatRef, type AppChatRefItem } from '@/lib/chat/app-chat';
 import { chatMessageFrom, checkChatRefs, goneChatQuotes } from '@/lib/chat/app-chat-client';
 import {
-  DRAFT_SAVE_MS, addQuoteDraft, quoteDraftKey, arrowMove, clearDraft, draftKey, enterAction, isNewTopicCommand, readDraft, sendCheck, wholeMessageExcerpt, withoutTrigger, writeDraft,
+  DRAFT_SAVE_MS, addQuoteDraft, quoteDraftKey, arrowMove, clearDraft, draftKey, enterAction, isNewTopicCommand, readDraft, sendCheck, wholeMessageExcerpt, withAskContext, withoutTrigger, writeDraft,
   type AppChatQuoteDraft, type QuoteDraft, type SlashAction,
 } from '@/lib/chat/compose';
 import { Button } from '@/components/ui/Button';
@@ -229,6 +229,13 @@ export const Composer = forwardRef<ComposerHandle, {
 
   // ── The draft: restored once per agent, saved a moment after each change, gone on send.
   const [restoredKey, setRestoredKey] = useState<string | null>(null);
+  // Opening another record in an already docked conversation, or learning
+  // the assistant can read the record after its permissions load.
+  const [lastContext, setLastContext] = useState(initialRef);
+  if (initialRef !== lastContext) {
+    setLastContext(initialRef);
+    if (initialRef) setDraftRefs(current => withAskContext(current, initialRef));
+  }
   const [toCheck, setToCheck] = useState<AppChatRef[]>([]);
   const [quotesToCheck, setQuotesToCheck] = useState<QuoteDraft[]>([]);
   // Files the restored draft had: never kept, so the tray says to attach them again.
@@ -249,8 +256,7 @@ export const Composer = forwardRef<ComposerHandle, {
     setDroppedQuotes([]);
     if (draft) {
       setText(draft.text);
-      const withInitial = initialRef && !draft.refs.some((ref) => sameRef(ref, initialRef)) ? [initialRef, ...draft.refs] : draft.refs;
-      setRefs(withInitial.slice(0, APP_CHAT_REFS_MAX));
+      setRefs(withAskContext(draft.refs, initialRef));
       setToCheck(draft.refs);
     }
   }

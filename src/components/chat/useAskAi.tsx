@@ -2,14 +2,47 @@
 
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { isModuleEnabled } from '@/lib/access-control';
+import { canAccessProject, hasPermission, isModuleEnabled, type AccessContext } from '@/lib/access-control';
 import { useRead } from '@/lib/query-cache';
-import { appChatUnreadRead } from '@/lib/reads';
-import { openAsk } from '@/lib/chat/app-chat-client';
+import { appChatUnreadRead, myAssistantRead } from '@/lib/reads';
+import { openAsk, type OpenAskDetail } from '@/lib/chat/app-chat-client';
 import { ICONS } from '@/lib/icons';
 import { RowActionsMenu, type RowAction } from '@/components/ui/RowActionsMenu';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { PanelRight } from 'lucide-react';
+
+type Project = { id: string; name: string };
+
+export function canAskOnProject(access: AccessContext | null | undefined, projectId: string, invoice: boolean) {
+  return !!access && access.role !== 'agent' && isModuleEnabled(access, 'agents') && canAccessProject(access, projectId)
+    && (!invoice || (isModuleEnabled(access, 'time') && hasPermission(access, 'invoices.read')));
+}
+
+export function projectQuestion(agentId: string, project: Project, actions: string[], number?: string): OpenAskDetail | null {
+  if (!actions.includes('projects.read')) return null;
+  // Keep the question editable. No PDF, customer details or amounts are attached.
+  if (number !== undefined && (!actions.includes('invoices.read') || !/^[\p{L}\p{N}._/#-]{1,80}$/u.test(number))) return null;
+  return {
+    agentId, context: { kind: 'project', id: project.id, name: project.name },
+    text: number ? `What is the status of invoice ${number}?` : 'Summarize this project for me.',
+  };
+}
+
+/** One shared assistant read per panel, never a read per invoice. */
+export function useAskAboutProject(project: Project | null | undefined, invoice = false) {
+  const { access, teamMemberId } = useAuth();
+  const { isDemoMode } = useDemo();
+  const allowed = !isDemoMode && !!teamMemberId && !!project && canAskOnProject(access, project.id, invoice);
+  const { data, failed } = useRead(allowed ? myAssistantRead(false) : null);
+  const assistant = allowed && !failed && data?.enabled && data.agents_on && data.assistant?.state === 'working' ? data.assistant : null;
+  return (number?: string): RowAction[] => {
+    if (!assistant || !project || (invoice && !number)) return [];
+    const question = projectQuestion(assistant.id, project, data?.capabilities?.actions ?? [], number);
+    if (!question) return [];
+    const Icon = ICONS.ai;
+    return [{ label: 'Ask my assistant', icon: <Icon size={14} />, onClick: () => openAsk(question) }];
+  };
+}
 
 /**
  * "Ask AI" on a task's menu (board cards, list rows, the task panel): opens

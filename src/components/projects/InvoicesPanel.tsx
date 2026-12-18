@@ -35,6 +35,7 @@ import { invoiceOutstanding, invoicePaidTotal, invoiceTotal, isPartiallyPaid } f
 import { Bone, CardAction, EmptyCard, NoMatches, RailCard, RailLayout, Skeleton, SubNav, TabToolbar, ToolbarButton } from '@/components/projects/TabLayout';
 import { StatStrip } from '@/components/ui/StatStrip';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { useAskAboutProject } from '@/components/chat/useAskAi';
 import { Button } from '@/components/ui/Button';
 import { computeInvoiceSummary, hoursAtRatesNote } from '@/lib/invoice-summary';
 import {
@@ -232,6 +233,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
   const money = useMoney();
   const invoices = getInvoicesByProject(projectId);
   const project = getProject(projectId);
+  const askInvoice = useAskAboutProject(project, true);
   const primaryClient = getPrimaryClient(projectId);
   const hasPrimaryClientEmail = !!primaryClient?.contact?.email;
   const canEmailInvoices =
@@ -1949,6 +1951,7 @@ export default function InvoicesPanel({ projectId, projectColor }: InvoicesPanel
         label={`Actions for ${invoice.invoice_number}`}
         actions={[
           { label: 'Preview PDF', icon: <Eye size={14} />, onClick: () => setPreviewInvoiceId(invoice.id) },
+          ...askInvoice(invoice.invoice_number),
           ...(canEmailInvoices
             ? [{ label: 'Email to client', icon: <Send size={14} />, onClick: () => openInvoiceEmailPreview(invoice.id) }]
             : []),

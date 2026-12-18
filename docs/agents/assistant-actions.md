@@ -4,7 +4,7 @@ Use the current assistant access response to choose tools. A route in this inven
 
 The [action rules](../../src/lib/assistant-actions.ts) define each stable ID, personal setting, permissions, dependencies and approval mode. The [route policy](../../src/lib/api/assistant-routes.ts) checks all the IDs for a request together. Unlisted v1 operations are closed to personal assistants. Existing API checks still apply to everyone. Core MCP tools call the same v1 handlers. A custom runtime calling REST needs the same checks even when it doesn't use MCP.
 
-Every row requires **AI agents**, an active person and assistant, a working installation, appropriate current key scopes and agent and person permissions. Permissions below are the ordinary minimums, including the [usual implications](../../src/lib/access-control.ts). Project, task, contact, lead and inbox reach are checked separately. A task manager's rights on assigned work never grant rights on another project. The assistant needs a writable key for writes. Ordinary writes use the agent's approval policy and existing route rules. **Always** needs human approval, regardless of that policy. A queued write or suggestion has no completed result yet.
+Every row requires **AI agents**, an active person and assistant, a working installation, current access for the calling installation and the person. A person can opt into a missing action and its dependencies under workspace policy. This adds a decision for that installation only. It leaves the key and team permissions unchanged. Explicit restrictions still apply. Permissions below are the ordinary minimums, including the [usual implications](../../src/lib/access-control.ts). Project, task, contact, lead and inbox reach are checked separately. A task manager's rights on assigned work never grant rights on another project. The assistant needs a writable key for writes. Ordinary writes use the agent's approval policy and existing route rules. **Always** needs human approval, regardless of that policy. A queued write or suggestion has no completed result yet.
 
 The tables give representative core tools. REST paths omit `/api/v1`. Where a tool offers a wider operation, only the listed subset is available.
 
@@ -63,23 +63,33 @@ Plan items add the corresponding task, assignment, subtask, reminder, file, comm
 | `invoices.draft` | `draft_invoices` | Client invoicing and Time tracking. The person manages invoices. The assistant needs the narrow invoices.draft permission and invoice read access. **Always**. | POST /projects/{id}/invoice-drafts. Requires a private request. Report saved only with a verified ID and draft status. Never send or substitute a task. |
 | `retainers.read`, `reports.read` | `read_billing`, `read_reports` | Client invoicing and Time tracking. Both require invoices.read. | list_retainers, get_earned_work. The report only covers earned work. |
 
-## Enable invoice drafts for one existing assistant
+## Enable invoice drafts for one assistant
 
-Only a workspace Owner can edit their own assistant's key here. The person must be able to manage invoices. Billing and its dependencies must be on. The assistant and key must already have **View invoices**, and the runtime must report both invoice actions.
+The person must be able to manage invoices. Billing and its dependencies must be on. The installation must report invoice reading and drafting. These choices belong to signed-in people. Agents cannot approve their own access.
 
-1. In AI Agents, open your assistant's **Settings** and choose **Permissions and keys**.
-2. Open **Agent permissions**, select **One agent** and check the assistant's name.
-3. Under **Financial and sensitive**, allow **Prepare invoice drafts** for that agent's API access.
-4. From the active key's menu choose **Edit name and access**, add **Prepare invoice drafts** and save.
-5. Return to assistant settings. With **Read billing details** on, turn on **Prepare invoice drafts**.
+1. Open **AI Agents → Your assistant → Settings**.
+2. For an eligible manual connection, select **Use guided settings** to opt in. Renewal stays manual.
+3. Find **Prepare invoice drafts**. Review the included billing access. If PM offers **Request access**, an owner can decide under **AI Agents → Setup → Assistant access**.
+4. Choose **Enable** after approval. If the assistant already has the necessary access, use its existing switch instead.
+5. Ask for a draft in private chat. Check project, currency, lines and pre-tax amounts in **My Tasks**. Approval saves an unsent draft. It cannot send the invoice, collect money or edit a paid invoice.
 
-No key rotation or invoice management permission for the assistant is required. A draft request still needs your decision in **My Tasks**. Amounts are before tax. Approval creates an unsent draft only.
+For advanced manual configuration, an owner can still use **Settings → Advanced → Permissions and keys** for their own assistant. Explicit scope changes close additional guided grants. A replacement manual connection needs a new choice. Automatic renewal on the same server can retain a choice with identical permissions and a new support report.
+
+## Choose mail and schedules
+
+If your workspace cannot receive email yet, choose **Request email setup**. PM tells an owner you need a receiving domain. The request includes no mail or email address. When PM notifies you that the domain is saved, return to setup and verify that a forwarded message arrives.
+
+Starting a conversation in PM needs no external account. **Settings** lists your own inboxes. Choosing a specific set stops automatic sharing of future inboxes. Saving an empty set removes sharing. A request for a reply can work without background sorting. Select an inbox, allow sorting, then start the five-minute check under **Routines** if the installation has no schedule. Pausing a routine preserves custom timing. Removing a pause on a local default restores its installed timing. The last reported result can be older than the most recent empty poll.
 
 ## Registration and upgrades
 
 A personal runtime reports its exact installed action IDs with `PUT /api/v1/agents/me/assistant-support` and a JSON object containing `version` (1) and `actions` (an array of IDs, possibly empty). Send it at startup, when the installed set or key changes and daily. An empty array withdraws support. The declaration belongs to the key and the current person. It never changes a permission or preference.
 
+For standard PM tools, send `runtime` as `stock`, verify the echo and compare `reported_runtime` in status. Omitted runtime means `custom`. The status field is null before the first report. `key_management` on the server roster governs collection and rotation independently. A custom installation can use a server-managed credential. Stock uses `mcp_actions` and `mcp_routines`, independent of current user grants. Declare installed routine IDs in `routines` and refresh when the installation, `supported_routines` or runtime kind changes. Omitting routine IDs clears them.
+
 Read `data.assistant_access` from `GET /api/v1/agents/me/status` before discovery and each operation. Compare the installed IDs with `supported_actions` and refresh when `support_refresh_due` is true. Use only the current `actions` for direct work. Each entry has an `id` and `approval` of `none`, `policy` or `always`. The handler also checks the target and the operation's arguments. Report a 202 response as pending until the matching approval and result confirm completion.
+
+In a private conversation, `help` can link to a relevant personal setting. Links open a choice. They never replay a request. For schedules, `routines` returns only configured overrides. A routine has `id` and `enabled`. A custom clock also has `time` (24-hour HH:mm), `timezone` and `weekdays` (Sunday is 0). Triage uses the fixed interval. Apply pauses before falling back to local defaults and check current access again at execution. Report status and dates only at `PUT /agents/me/assistant-routines/{id}/outcome`. For direct PM delivery use `POST /chat/messages` with `provider` set to `app`, the current person's `person_id`, plain `text` and one `Idempotency-Key` per scheduled delivery.
 
 The optional `inbox_plan_actions` array supplements `actions` only for items inside a triage plan. It can contain `comments.create`, `files.upload`, `project_context.write` and `leads.edit`. It grants no separate tools. Check `inbox.read`, `inbox.triage` and the complete item requirements, including `files.read` for attachments. A reporting runtime must register and read fresh status before use, even if the initial response lists legacy actions.
 

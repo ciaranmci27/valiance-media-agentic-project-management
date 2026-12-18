@@ -122,11 +122,12 @@ export async function POST(request: NextRequest) {
     }) : null;
     caller = {
       assistantActions: personal?.capabilities.actions,
+      ...(personal ? { chatMessageId: request.headers.get('X-PM-Chat-Message-Id') } : {}),
       key: key as string,
       origin: request.nextUrl.origin,
       signal: request.signal,
-      access,
-      scopes: Array.isArray(keyRow.scopes) ? keyRow.scopes : [],
+      access: personal?.caller.access ?? access,
+      scopes: personal?.caller.scopes ?? (Array.isArray(keyRow.scopes) ? keyRow.scopes : []),
       readOnly: keyRow.permissions === 'read_only',
       member: { id: keyRow.team_member_id, name: member?.name ?? 'Unknown', role: access.role },
       // Before the migration adds the column, every agent is generic. A stored

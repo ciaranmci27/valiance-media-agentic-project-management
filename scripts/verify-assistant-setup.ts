@@ -101,6 +101,8 @@ function pureRules() {
   const facts = { hasInbox: false, inboxAvailable: true, chatLinked: false };
   const fresh = setupProgress(EMPTY_SETUP, facts);
   check('rules: a fresh setup has five steps, none done, starting at Meet it', fresh.total === 5 && fresh.handled === 0 && fresh.next === 'meet' && !fresh.finished, fresh);
+  check('rules: a mailbox record alone does not verify forwarding or consent', setupProgress(EMPTY_SETUP, { ...facts, hasInbox: true }).handled === 0);
+  check('rules: the PM-only path skips chat account linking', setupProgress(EMPTY_SETUP, { ...facts, chatAvailable: false }).steps.every(step => step.key !== 'chat'));
   const noInbox = setupProgress(EMPTY_SETUP, { ...facts, inboxAvailable: false });
   check('rules: without the Inbox the inbox step is left out', noInbox.total === 4 && !noInbox.steps.some((step) => step.key === 'inbox'), noInbox);
   let stored = applySetupChange(EMPTY_SETUP, { step: 'meet', state: 'done' });
@@ -110,6 +112,9 @@ function pureRules() {
     && afterMeet.steps.map((step) => step.key).join(',') === 'meet,inbox,may_do,chat,try', afterMeet);
   stored = applySetupChange(stored, { step: 'may_do', state: 'done' });
   stored = applySetupChange(stored, { step: 'inbox', state: 'skipped' });
+  const deferred = readSetup(applySetupChange(stored, { deferred: true }));
+  check('rules: leaving setup preserves choices without marking completion', deferred.deferred === true && !deferred.finished_at &&
+    setupProgress(applySetupChange(deferred, { deferred: false }), facts).next === 'chat');
   const half = setupProgress(readSetup(JSON.parse(JSON.stringify(stored))), facts);
   check('rules: half done resumes at the first open step, skipped counts as handled', half.handled === 3 && half.next === 'chat' && !half.finished, half);
   const linked = setupProgress(stored, { ...facts, chatLinked: true });
@@ -132,13 +137,17 @@ function pureRules() {
     actions: ['tasks.create', 'tasks.read', 'reminders.create'], revocable: [], inboxSetup: false,
   };
   const examples = assistantExamples(caps);
-  check('rules: three examples, fitted to allowed work', examples.length === 3 && examples[0].startsWith('Add a task'), examples);
+  check('rules: three examples, fitted to allowed work', examples.length === 3 && examples[0] === 'What needs my attention today?', examples);
+  check('rules: turning on a feature can offer a matching example without suggesting unrelated actions',
+    assistantExamples(caps, 'remind_me').join('') === examples[1] && !assistantExamples(caps, 'read_billing').length);
   check('rules: disabled switches, missing tools and absent access never suggest work',
     !assistantExamples({ ...caps, enabled: [] }).length && !assistantExamples({ ...caps, actions: [] }).length && !assistantExamples(undefined).length);
   check('rules: task creation still works alone without inbox or a task list',
-    assistantExamples({ ...caps, actions: ['tasks.create'] }).join('') === examples[0]);
+    assistantExamples({ ...caps, actions: ['tasks.create'] }).join('') === examples[2]);
   check('rules: reading projects alone does not imply reading tasks',
     assistantExamples({ ...caps, actions: ['projects.read'] }).every(line => !/task|plate|remind|mail|inbox/i.test(line)));
+  check('rules: inbox examples require enabled mail reading', !assistantExamples({ ...caps, actions: ['inbox.read'] }).length
+    && assistantExamples({ ...caps, actions: ['inbox.read'], enabled: ['sort_inbox'] }).some(text => /inbox/i.test(text)));
   check('rules: the chat menu filters private actions independently and keeps new topics',
     !slashMatches('', { assistantActions: [] }).length
     && slashMatches('', { assistantActions: ['tasks.create'] }).map(action => action.id).join() === 'create_task'
@@ -435,7 +444,7 @@ async function main() {
       && assistantRequestHint({ state: 'none', at: null, reason: null }).action === 'Get started');
     const sorting = { connected: true, enabled: true, state: 'working', inboxes: ['configured'] } as const;
     check('assistant card: sorting reflects actual inbox access and assistant state',
-      personalSorting(sorting).summary === 'Inbox sorting on'
+      personalSorting(sorting).summary === 'Sorting allowed'
       && personalSorting({ ...sorting, enabled: false }).summary === 'Inbox sorting off'
       && personalSorting({ ...sorting, state: 'paused' }).summary === 'Inbox sorting paused'
       && personalSorting({ ...sorting, connected: false }).summary === 'No inbox connected'
@@ -444,12 +453,15 @@ async function main() {
 
     // Setup leads the personal page until finished. Decisions stay in My Tasks.
     const home = readFileSync(join(process.cwd(), 'src/components/ai/assistant/AssistantHome.tsx'), 'utf8');
-    const setupView = home.slice(home.indexOf('if (!progress.finished) {'), home.indexOf('\n  }\n', home.indexOf('if (!progress.finished) {')));
+    const setupView = home.slice(home.indexOf('const setup = !progress.finished'), home.indexOf('const working = assistant.state'));
     check('setup: the wizard leads the page until setup is finished', setupView.includes('<AssistantSetupWizard')
       && !setupView.includes('updates') && setupView.includes('problemsOnly')
-      && setupView.includes('overview={setup} connections={tools}')
+      && home.includes('overview={setup ?? overview} settings={settings} connections={tools}')
       && !/AssistantActivityBand|AssistantMemoryCard|AssistantSettingsCard|AssistantChatCard|HowToUseMe/.test(setupView), setupView.length);
     const wizard = readFileSync(join(process.cwd(), 'src/components/ai/assistant/AssistantSetupWizard.tsx'), 'utf8');
+    check('setup: goals open an editable prompt, only Finish setup completes the last step',
+      wizard.includes('<ExamplePrompts') && !wizard.includes('onTry=') && wizard.match(/finishStep\('try'/g)?.length === 1
+      && wizard.includes('<AssistantInboxes') && wizard.includes('nextLabel="Finish setup"'));
     check('setup: the inbox step\'s guide comes back to AI > Your assistant', wizard.includes('guideLink={EMAIL_GUIDES.myInboxFromAssistant}')
       && guideBack(GUIDES.find((g) => g.slug === 'my-inbox')!, FROM_ASSISTANT_VALUE).href === '/ai?tab=assistant' && EMAIL_GUIDES.myInboxFromAssistant === '/guides/my-inbox?from=assistant');
     check('setup: a broken connection is a calm note during setup, the amber alarm only after', home.includes('{broken && assistant.reason && problemsOnly && (')

@@ -25,7 +25,7 @@ const nonempty = (value: unknown) => Array.isArray(value) && value.length > 0;
 // The agent's working connection, its own notifications, run reporting,
 // private replies and discovery. Their normal route guards still apply.
 allow([],
-  'GET agents/me/status', 'GET agents/me/context', 'PUT agents/me/assistant-support', 'GET mcp/tools',
+  'GET agents/me/status', 'GET agents/me/context', 'PUT agents/me/assistant-support', 'PUT agents/me/assistant-routines/:/outcome', 'GET mcp/tools',
   'GET workspace/projects-mode', 'GET team-members', 'GET team-members/:', 'GET groups', 'GET groups/:', 'GET groups/:/members',
   'GET ai-budgets/mine', 'POST agents/heartbeat', 'POST agent-activities',
   'GET agents/runs', 'GET agents/runs/:', 'GET agents/runs/:/tree', 'POST agents/runs', 'PATCH agents/runs/:', 'POST agents/runs/:/finish',
@@ -255,6 +255,7 @@ function routeFor(method: string, path: string) {
   // Keep legacy aliases explicit. Modern-only endpoints such as /plan
   // have no alias, even if a future handler has the same suffix.
   const key = `${method.toUpperCase()} ${route.replace(/^(chat\/messages\/:\/attachments\/)\d+$/, '$1:')}`;
+  if (/^PUT agents\/me\/assistant-routines\/(triage|open-asks|email-summary|invoice-drafts)\/outcome$/.test(key)) return 'PUT agents/me/assistant-routines/:/outcome';
   return mailAliases.get(key) ?? key;
 }
 

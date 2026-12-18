@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { BriefSectionKey } from '@/lib/project-brief';
-import type { MyAssistantView } from '@/lib/assistant';
+import type { AssistantSwitch, MyAssistantView } from '@/lib/assistant';
 
 /**
  * Setting up your own assistant, in plain words: the steps of the
@@ -10,9 +10,8 @@ import type { MyAssistantView } from '@/lib/assistant';
  * what it remembers about you. Client-safe: no server code here.
  *
  * The steps, one thing per screen (DESIGN.md Rule 18):
- * - meet: its name and what it is, and how it differs from company AI;
- * - inbox: connect your own inbox (optional: skip it, or it is done once you
- *   have one; left out when the workspace has no Inbox). It comes before
+ * - meet: choose a useful first request, without leaving PM;
+ * - inbox: verify forwarding and choose which mail to share. It comes before
  *   may_do, so Sort my inbox can be turned on there;
  * - may_do: what it may do for you (eligible switches, plain words);
  * - chat: where you talk to it: the app always, and a chat app if linked;
@@ -24,11 +23,11 @@ export type SetupStep = (typeof SETUP_STEPS)[number];
 export type SetupStepState = 'done' | 'skipped';
 
 export const SETUP_STEP_LABELS: Record<SetupStep, string> = {
-  meet: 'Meet it',
+  meet: 'Your goal',
   may_do: 'What it may do',
   inbox: 'Your inbox',
   chat: 'Where you talk',
-  try: 'Try it',
+  try: 'Review',
 };
 
 /** Which steps a step may be skipped from: only the optional ones. */
@@ -38,6 +37,7 @@ export const SKIPPABLE_STEPS: readonly SetupStep[] = ['inbox', 'chat'];
 export interface AssistantSetupStored {
   steps: Partial<Record<SetupStep, SetupStepState>>;
   finished_at: string | null;
+  deferred?: boolean;
 }
 
 export const EMPTY_SETUP: AssistantSetupStored = { steps: {}, finished_at: null };
@@ -52,7 +52,7 @@ export function readSetup(stored: unknown): AssistantSetupStored {
     if (state === 'done' || (state === 'skipped' && SKIPPABLE_STEPS.includes(step))) steps[step] = state;
   }
   const finished = typeof value.finished_at === 'string' && !Number.isNaN(Date.parse(value.finished_at)) ? value.finished_at : null;
-  return { steps, finished_at: finished };
+  return { steps, finished_at: finished, ...(value.deferred === true && !finished ? { deferred: true } : {}) };
 }
 
 /** PATCH /api/workspace/assistant's setup: one step marked done or skipped (null clears it), or the whole setup started again. */
@@ -65,12 +65,14 @@ export const setupChangeSchema = z.union([
     path: ['state'],
   }),
   z.object({ reset: z.literal(true) }).strict(),
+  z.object({ deferred: z.boolean() }).strict(),
 ]);
 export type SetupChange = z.infer<typeof setupChangeSchema>;
 
 /** A change applied to what is stored; finishing the last open step stamps finished_at (at `now`). */
 export function applySetupChange(current: AssistantSetupStored, change: SetupChange, now = new Date().toISOString()): AssistantSetupStored {
   if ('reset' in change) return { steps: {}, finished_at: null };
+  if ('deferred' in change) return { ...current, deferred: change.deferred };
   const steps = { ...current.steps };
   if (change.state === null) delete steps[change.step];
   else steps[change.step] = change.state;
@@ -80,13 +82,14 @@ export function applySetupChange(current: AssistantSetupStored, change: SetupCha
 
 /** What the wizard knows about the person beyond what they stored. */
 export interface SetupFacts {
-  /** They have a personal inbox already (the inbox step is done). */
+  /** The person has an address. This alone never verifies forwarding. */
   hasInbox: boolean;
   /** Connected or eligible to connect, according to the assistant policy. */
   inboxAvailable: boolean;
   hasControls?: boolean;
   /** They linked a chat account the assistant answers on. */
   chatLinked: boolean;
+  chatAvailable?: boolean;
 }
 
 export interface SetupProgress {
@@ -102,19 +105,19 @@ export interface SetupProgress {
 
 /**
  * Where the person stands: a step is done when they said so, or when the app
- * already sees it done (an inbox they have, a chat account they linked).
+ * already sees it done (a chat account they linked).
  * Setup is finished once every step is done or skipped.
  */
 export function setupProgress(stored: AssistantSetupStored, facts: SetupFacts): SetupProgress {
   // Newly available options belong in Settings once setup is complete.
   const keys = SETUP_STEPS.filter((step) => {
-    if (step === 'inbox') return facts.inboxAvailable && (!stored.finished_at || !!stored.steps.inbox || facts.hasInbox);
+    if (step === 'inbox') return facts.inboxAvailable && (!stored.finished_at || !!stored.steps.inbox);
+    if (step === 'chat') return facts.chatAvailable !== false && (!stored.finished_at || !!stored.steps.chat || facts.chatLinked);
     if (step === 'may_do') return facts.hasControls !== false && (!stored.finished_at || !!stored.steps.may_do);
     return true;
   });
   const steps = keys.map((key) => {
     let state: SetupStepState | null = stored.steps[key] ?? null;
-    if (key === 'inbox' && facts.hasInbox) state = 'done';
     if (key === 'chat' && facts.chatLinked) state = 'done';
     return { key, label: SETUP_STEP_LABELS[key], state };
   });
@@ -129,16 +132,18 @@ export function setupProgress(stored: AssistantSetupStored, facts: SetupFacts): 
 export const ASSISTANT_VS_COMPANY = 'It works only for you, inside what you can see. Company AI works for the whole team.';
 
 /** Examples describe actual tools. A single switch can cover several unrelated read actions. */
-export function assistantExamples(capabilities: MyAssistantView['capabilities']): string[] {
+export function assistantExamples(capabilities: MyAssistantView['capabilities'], feature?: AssistantSwitch): string[] {
   if (!capabilities) return [];
-  const { enabled, actions } = capabilities;
+  const { actions } = capabilities;
+  const enabled = capabilities.enabled.filter(key => !feature || key === feature);
   const examples: string[] = [];
-  if (enabled.includes('create_tasks') && actions.includes('tasks.create')) examples.push('Add a task to call the bank on Friday');
+  if (enabled.includes('read_work') && actions.includes('tasks.read')) examples.push('What needs my attention today?');
+  if (enabled.includes('sort_inbox') && actions.includes('inbox.read')) examples.push('Summarize my inbox now');
   if (enabled.includes('remind_me') && actions.includes('reminders.create')) examples.push('Remind me tomorrow at 9 to send the weekly update');
-  if (enabled.includes('read_work') && actions.includes('tasks.read')) examples.push("What's on my plate this week?");
-  if (enabled.includes('draft_replies') && actions.includes('inbox.read') && actions.includes('inbox.drafts')) examples.push('Draft a reply to my latest email');
-  if (enabled.includes('remember') && actions.includes('memory.write')) examples.push('Remember that I prefer short updates');
+  if (enabled.includes('create_tasks') && actions.includes('tasks.create')) examples.push('Add a task to send my weekly update on Friday');
   if (enabled.includes('read_work') && actions.includes('projects.read')) examples.push('Which projects can I see?');
+  if (enabled.includes('read_billing') && actions.includes('invoices.read')) examples.push('Which invoices need my attention?');
+  if (enabled.includes('remember') && actions.includes('memory.write')) examples.push('Remember that I prefer short updates');
   return examples.slice(0, 3);
 }
 

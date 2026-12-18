@@ -10,6 +10,8 @@ import type { MyAssistantView } from '@/lib/assistant';
 import { saveMyAssistant } from './assistant-api';
 import { Select } from '@/components/ui/inputs/Select';
 import { UndoLine } from '@/components/ui/UndoLine';
+import { hasPermission, isModuleEnabled } from '@/lib/access-control';
+import { useAuth } from '@/lib/auth-context';
 import { useRead } from '@/lib/query-cache';
 import { agentAutonomyRead } from '@/lib/reads';
 import {
@@ -31,6 +33,8 @@ export function AssistantSettingsCard({ assistant, capabilities, isDemo, action,
 }) {
   const [busy, setBusy] = useState<string | null>(null);
 
+  const { access } = useAuth();
+  const mail = !isDemo && isModuleEnabled(access, 'inbox') && hasPermission(access, 'inbound_email.personal');
   const pausedByYou = assistant.state === 'paused';
   const pausedByAdmin = assistant.state === 'on_hold' && assistant.reason === 'paused_by_admin';
 
@@ -118,7 +122,7 @@ export function AssistantSettingsCard({ assistant, capabilities, isDemo, action,
             )}
           </div>
         </div>
-        {capabilities && (!!capabilities.configurable.length || !!capabilities.revocable.length || (capabilities.inboxSetup && !isDemo)) && (
+        {capabilities && (!!capabilities.configurable.length || !!capabilities.revocable.length || (mail && (assistant.has_personal_inbox || capabilities.inboxSetup))) && (
           <div className="space-y-3 border-t border-white/[0.06] pt-4">
             <h3 className="text-sm font-medium text-zinc-200">What it does for you</h3>
             <AssistantControls assistant={assistant} capabilities={capabilities} isDemo={isDemo}

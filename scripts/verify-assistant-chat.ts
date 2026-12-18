@@ -681,9 +681,18 @@ async function main() {
     const initial = await statusOf();
     check('support: previous runtime keeps eligible actions until the first report', initial?.person_id === s.ana && initial.support_refresh_due
       && initial.support_reported === false && initial.supported_actions.length === 0 && can(initial, 'inbox.read'), initial);
+    const reportJobs = (routines: string[]) => v1(supportRoute.PUT, 'PUT', '/api/v1/agents/me/assistant-support', {}, s.keys.anaAgent.secret, { version: 1, actions: installed, routines, runtime: 'stock' });
+    check('support: only known routine IDs', (await reportJobs(['unknown'])).status === 422);
+    const jobs = await reportJobs(['triage', 'triage']);
+    const refreshed = await statusOf();
+    check('support: report echo and authenticated re-read', jobs.body?.data?.routines?.join() === 'triage'
+      && jobs.body?.data?.runtime === 'stock' && refreshed?.reported_runtime === 'stock'
+      && refreshed?.supported_routines?.join() === 'triage' && Array.isArray(refreshed.routines)
+      && Array.isArray(refreshed.mcp_actions) && Array.isArray(refreshed.mcp_routines), refreshed);
+    check('support: no enrollment hints before a declaration', initial?.help?.length === 0 && initial?.reported_runtime === null, initial?.help);
     const declared = await reportTools(installed);
     const current = await statusOf();
-    check('support: the declaration remains visible even when the scopes do not grant an action', declared.status === 200 && current?.support_reported && !current.support_refresh_due
+    check('support: the declaration remains visible even when the scopes do not grant an action', declared.status === 200 && current?.reported_runtime === 'custom' && current?.supported_routines?.length === 0 && current?.support_reported && !current.support_refresh_due
       && JSON.stringify(current.supported_actions) === JSON.stringify(installed) && !can(current, 'invoices.draft') && can(current, 'inbox.read'), [declared.body, current]);
     const sibling = await statusOf(await s.key(s.anaAgent, ['tasks.read']));
     check('support: a sibling key cannot borrow a declaration', sibling?.actions?.length === 0 && sibling.supported_actions.length === 0 && sibling.support_refresh_due, sibling);

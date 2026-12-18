@@ -28,7 +28,11 @@ interface DraftRow {
 export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access, assistantActions }) => {
   const status = searchParams.get('status') ?? 'requested';
   if (!(STATUSES as readonly string[]).includes(status)) throw badRequest('status must be requested, ready or failed');
-  const inboxIds = await narrowToHandled(supabase, teamMemberId, await inboxScope(supabase, teamMemberId, access, searchParams.get('inbox_id')), handledParam(searchParams));
+  const handled = handledParam(searchParams);
+  const granted = await inboxScope(supabase, teamMemberId, access, searchParams.get('inbox_id'));
+  // In draft-only mode the person's pending request assigns that single
+  // reply. There is intentionally no sorting handler on the mailbox.
+  const inboxIds = draftOnly(assistantActions) ? granted : await narrowToHandled(supabase, teamMemberId, granted, handled);
   if (inboxIds.length === 0) return success([]);
   if (draftOnly(assistantActions)) {
     return success(status === 'requested' ? await requestedReplies(supabase, access, inboxIds) : []);

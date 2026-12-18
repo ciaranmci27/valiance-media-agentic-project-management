@@ -36,7 +36,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * itself (so it is right after a resume too). Anything left shows on the
  * Dashboard's Getting started list.
  */
-export function DoneStep({ onFinish, onBack, finishing, error }: {
+export function DoneStep({ openAi, onFinish, onBack, finishing, error }: {
+  openAi: boolean;
   onFinish: () => void;
   onBack: () => void;
   finishing: boolean;
@@ -66,7 +67,7 @@ export function DoneStep({ onFinish, onBack, finishing, error }: {
       onBack={onBack}
       busy={finishing}
       busyLabel="Opening"
-      primaryLabel="Go to your Dashboard"
+      primaryLabel={openAi ? 'Finish and open AI setup' : 'Go to your Dashboard'}
       error={error}
     >
       <ul className="divide-y divide-white/[0.06]">
@@ -86,6 +87,8 @@ export function DoneStep({ onFinish, onBack, finishing, error }: {
         />
         <SummaryRow done={people > 0} title="Team" detail={people > 0 ? `${plural(people, 'person', 'people')} besides you.` : 'Just you for now.'} />
         <SummaryRow done={liveProjects > 0} title="Projects" detail={liveProjects > 0 ? `${plural(liveProjects, 'project')} ready.` : 'None yet.'} />
+        {enabled.includes('agents') && <SummaryRow done={false} title="AI setup (optional)"
+          detail={openAi ? 'Next, connect your server in AI setup.' : 'Start any time in AI Agents under Setup.'} />}
       </ul>
     </StepFrame>
   );

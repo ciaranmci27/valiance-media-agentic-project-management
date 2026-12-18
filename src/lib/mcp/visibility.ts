@@ -1,5 +1,5 @@
 import { isModuleEnabled, type AccessContext, type PermissionKey } from '@/lib/access-control';
-import { assistantRouteActions } from '@/lib/api/assistant-routes';
+import { assistantProfileSeesTool, assistantRoutesAllow } from './assistant-support';
 import { accessAllows } from '@/lib/api/access';
 import { permissionAlternatives } from '@/lib/api/middleware';
 import { checkAgentProfileTools, type AgentProfileDefinition } from '@/lib/extensions/agent-profiles';
@@ -48,21 +48,16 @@ export function toolVisible(tool: PmTool, caller: ToolViewer): boolean {
     return !aiSetup.only && toolVisible(tool, rest);
   }
   if (tool.profiles && !tool.profiles.includes(caller.profile)) return false;
-  if (tool.name !== GUIDE_TOOL && !profileSeesTool(caller.profile, tool.name, caller.profileDefinition)) return false;
+  const sees = caller.assistantActions && caller.access.role === 'agent' && caller.access.principal_id
+    ? assistantProfileSeesTool : profileSeesTool;
+  if (tool.name !== GUIDE_TOOL && !sees(caller.profile, tool.name, caller.profileDefinition)) return false;
   if (tool.agentsOnly && caller.access.role !== 'agent') return false;
   if (tool.personalOnly && !(caller.access.role === 'agent' && caller.access.principal_id)) return false;
   if (tool.peopleOnly && caller.access.role === 'agent') return false;
   if (tool.module && !isModuleEnabled(caller.access, tool.module)) return false;
   if (tool.write && caller.readOnly) return false;
   if (tool.name === GUIDE_TOOL) return true;
-  const actions = caller.assistantActions;
-  if (actions) {
-    // A personal runtime, never the model, reports its installed tools.
-    if (!tool.routes.length || !tool.routes.every(route => {
-      const required = assistantRouteActions(route.method, route.path, undefined, actions);
-      return required && required.every(id => actions.includes(id));
-    })) return false;
-  }
+  if (caller.assistantActions && !assistantRoutesAllow(tool, caller.assistantActions)) return false;
   const held = (permission: PermissionKey) => caller.scopes.includes(permission) && accessAllows(caller.access, permission, 'api');
   if (tool.chatAgentsOnly && !(caller.access.role === 'agent' && (caller.access.principal_id || held('agents.act_for')))) return false;
   const wanted = (Array.isArray(tool.permission) ? tool.permission : [tool.permission])

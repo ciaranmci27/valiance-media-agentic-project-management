@@ -32,7 +32,7 @@ export const PUT = withApi<DraftResult, { id: string }>(async ({ supabase, param
   const { data: draft, error } = await comms(supabase).from('reply_drafts').select(DRAFT_COLUMNS).eq('id', id).maybeSingle();
   if (error) throw error;
   const limited = draftOnly(assistantActions);
-  if (limited && draft?.status !== 'requested') throw notFound('Reply draft');
+  if (limited && (!access.principal_id || draft?.status !== 'requested' || draft.requested_by !== access.principal_id)) throw notFound('Reply draft');
   const { data: message, error: messageError } = draft
     ? await comms(supabase).from('messages').select('inbox_id, thread_id, status').eq('id', draft.message_id).maybeSingle()
     : { data: null, error: null };

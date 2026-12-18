@@ -1,5 +1,7 @@
+import { sameAssignments } from '@/lib/setup/assistant-onboarding';
 import { insertAuditRows } from './audit';
 import { auditDoorFields, type AuditDoor } from './audit-door';
+import { requireManagedConnection } from './assistant-connections';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { apiScopesFor, type AccessContext } from '@/lib/access-control';
 import { findAgentTemplate } from '@/lib/agent-templates';
@@ -13,7 +15,7 @@ import {
   type AssistantKeyInput,
   type AssistantSetupSettings,
   type CreateAssistantSetup,
-  type ProvisionAssistants,
+  type WorkspaceProvision,
   type UpdateAssistantSetup,
 } from '@/lib/personal-agents';
 import { API_KEY_COLUMNS } from '@/lib/supabase/queries';
@@ -340,7 +342,7 @@ export interface ProvisionResult {
  * with after), and a dry run writes nothing. Agents are made without keys:
  * their harness collects each one's key (claimAssistantKey).
  */
-export async function provisionAssistants(service: SupabaseClient, caller: AgentCaller, input: ProvisionAssistants): Promise<ProvisionResult> {
+export async function provisionAssistants(service: SupabaseClient, caller: AgentCaller, input: WorkspaceProvision): Promise<ProvisionResult> {
   requireAgentsEnabled(caller.access);
   requireOwner(caller.access, 'provisions personal agents');
   const modules = await enabledModuleSet(service);
@@ -371,6 +373,10 @@ export async function provisionAssistants(service: SupabaseClient, caller: Agent
   if (input.dry_run) {
     return { dry_run: true, setups: setupsOut, skipped_setups: skipped, agents: page.map((plan) => ({ ...plan, agent_id: null })),
       total_missing: totalMissing, remaining: totalMissing, next_after };
+  }
+  // Compare the exact rows passed to the RPC. Never reselect people after confirmation.
+  if (input.approved && (input.approved.remaining !== totalMissing || !sameAssignments(input.approved.agents, page))) {
+    throw new ApiError(409, 'CONFLICT', 'Recipients or rules changed. Preview recipients again.', { reason: 'preview_changed' });
   }
   const bySetup = new Map(usable.map(({ row, template, settings }) => [row.id as string, { template, settings }]));
   const made = await makeAgents(service, agentRows(page, bySetup), caller.memberId);
@@ -651,6 +657,8 @@ export async function claimAssistantKey(
       reason: 'key_exists', key_ids: liveKeys.map((key) => key.id),
     });
   }
+  // A lapsed or revoked hand-installed credential is still a manual installation.
+  if (harness.caller.scopes?.includes('agents.host')) await requireManagedConnection(service, agentId);
   const { scopes, left_out } = await keyScopesFor(service, harness.granter, agent, input.scopes);
   const granted = await checkKeyGrant(service, harness.granter, { memberId: agentId, scopes, harness: true });
   const made = await insertApiKey(service, {

@@ -2,7 +2,6 @@
 
 import type { Read } from '@/lib/query-cache';
 import { workspaceApi } from '@/lib/agent-workspace';
-import { draftKey, writeDraft } from '@/lib/chat/compose';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { NO_FORGOTTEN, type AssistantMemoryView, type AssistantRequestView } from '@/lib/assistant-setup';
 
@@ -33,16 +32,7 @@ export function assistantMemoryRead(isDemo: boolean): Read<AssistantMemoryView> 
   };
 }
 
-/**
- * Opens the Ask panel on an agent's conversation with `text` already in the
- * message box: it goes in as the conversation's saved draft, which the box
- * restores when it opens, so the person reads it and presses Send.
- */
+/** The composer appends the suggestion after restoring the person's draft. */
 export function askWithText(agentId: string, text: string, memberId: string | null | undefined) {
-  if (memberId) {
-    let store: Storage | null = null;
-    try { store = window.localStorage; } catch { store = null; }
-    writeDraft(store, draftKey(memberId, agentId), { text, refs: [] });
-  }
-  openAsk({ agentId, context: null });
+  if (memberId) openAsk({ agentId, context: null, text });
 }

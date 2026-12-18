@@ -539,10 +539,11 @@ export async function buildContextPack(
     : undefined;
   const actions = capabilities?.actions;
   const allowed = (id: string) => !actions || actions.includes(id);
+  const discovery = policy?.caller ?? { access, scopes: key?.scopes ?? [] };
   const personalScopes = actions && new Set(actions.flatMap(id => actionRules[id].any));
   const effective = key ? API_ENDPOINT_PERMISSIONS.filter((scope) =>
-    (!personalScopes || personalScopes.has(scope)) && apiKeyAllows(access, key.scopes, scope as PermissionKey)) : null;
-  const tools = key ? toolsFor({ access, scopes: key.scopes, readOnly: key.readOnly, profile, profileDefinition, assistantActions: actions }) : null;
+    (!personalScopes || personalScopes.has(scope)) && apiKeyAllows(discovery.access, discovery.scopes, scope as PermissionKey)) : null;
+  const tools = key ? toolsFor({ ...discovery, readOnly: key.readOnly, profile, profileDefinition, assistantActions: actions }) : null;
   // Without its tools, the conventions are the general ones, for every tool.
   const offered = tools ?? (personal ? [] : PM_TOOLS);
   const toolNames = new Set(offered.map((tool) => tool.name));

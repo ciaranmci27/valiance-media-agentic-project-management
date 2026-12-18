@@ -205,6 +205,12 @@ export interface ChatDraft {
 }
 
 export const DRAFT_SAVE_MS = 300;
+/** An Ask shortcut never replaces an existing attachment, even at the limit. */
+export function withAskContext(refs: AppChatRef[], context: AppChatRef | null): AppChatRef[] {
+  if (!context || refs.length >= APP_CHAT_REFS_MAX || refs.some(ref => ref.id === context.id && ref.kind === context.kind)) return refs;
+  return [context, ...refs];
+}
+
 export const draftKey = (memberId: string, agentId: string) => `chat-draft:${memberId}:${agentId}`;
 
 type DraftStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;

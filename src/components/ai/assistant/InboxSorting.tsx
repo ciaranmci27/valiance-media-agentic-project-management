@@ -7,15 +7,17 @@ import { Button } from '@/components/ui/Button';
 import { Toggle } from '@/components/ui/inputs/Toggle';
 import { hasPermission, isModuleEnabled } from '@/lib/access-control';
 import { SWITCH_WORDS, type MyAssistantView } from '@/lib/assistant';
+import { aiHomeHref } from '@/lib/ai-home';
 import { useAuth } from '@/lib/auth-context';
 import { invalidateTables } from '@/lib/query-cache';
 import { sortingFor } from './inbox-status';
 
-export function InboxSorting({ assistant, isDemo, busy, onSaving, anchored, className = '' }: {
+export function InboxSorting({ assistant, isDemo, busy, onSaving, anchored, onSaved, className = '' }: {
   assistant: NonNullable<MyAssistantView['assistant']>;
   isDemo: boolean;
   busy?: boolean;
   anchored?: boolean;
+  onSaved?: (enabled: boolean) => void;
   onSaving?: (saving: boolean) => void;
   className?: string;
 }) {
@@ -26,7 +28,8 @@ export function InboxSorting({ assistant, isDemo, busy, onSaving, anchored, clas
   const manage = available && hasPermission(access, 'inbound_email.personal');
   const enabled = assistant.preferences.switches.sort_inbox;
   const { message, action } = sortingFor(assistant);
-  const disabled = isDemo || saving || busy;
+  const needsChoice = !enabled && !assistant.inbox_sorting?.inboxes.some(row => row.selected === true);
+  const disabled = isDemo || saving || busy || needsChoice;
   const save = async (value: boolean) => {
     if (disabled) return;
     setSaving(true);
@@ -35,6 +38,7 @@ export function InboxSorting({ assistant, isDemo, busy, onSaving, anchored, clas
     try {
       // Sending true again explicitly restores missing access and handler assignments.
       await saveMyAssistant(false, { switches: { sort_inbox: value } });
+      onSaved?.(value);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save inbox sorting. Try again.');
     } finally {
@@ -54,8 +58,11 @@ export function InboxSorting({ assistant, isDemo, busy, onSaving, anchored, clas
         description={<span role="status">{saving ? 'Saving inbox sorting' : message}</span>}
         error={error ?? undefined}
       />
+      {needsChoice && !anchored && !isDemo && (
+        <Button size="sm" variant="secondary" href={aiHomeHref('assistant', { view: 'settings' }, 'sort-inbox')}>Choose inboxes</Button>
+      )}
       {action === 'repair' && (
-        <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void save(true)}>Repair inbox access</Button>
+        <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void save(true)}>{assistant.inbox_sorting?.inboxes.some(row => row.selected) ? 'Repair inbox access' : 'Restore all personal inboxes'}</Button>
       )}
       {action === 'review' && !isDemo && (
         <Button size="sm" variant="secondary" href={EMAIL_PAGES.mine}>Check inbox settings</Button>

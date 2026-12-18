@@ -1,39 +1,74 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Inbox, MessagesSquare, Send } from 'lucide-react';
-import { AgentAvatar } from '@/components/agent/AgentAvatar';
+import { Check, MessagesSquare } from 'lucide-react';
+import { ExamplePrompts } from '@/components/ai/HowToUseMe';
 import { AssistantChatCard } from '@/components/assistant/AssistantChatCard';
 import { saveMyAssistant } from '@/components/assistant/assistant-api';
 import { MyInboxSetup } from '@/components/settings/email/MyInboxSetup';
 import { ASSISTANT_SETUP_RETURN, EMAIL_GUIDES } from '@/components/settings/email/email-links';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Select } from '@/components/ui/inputs/Select';
 import { Pill } from '@/components/ui/Pill';
 import { StepFooter, StepPanel, Stepper } from '@/components/ui/Stepper';
-import { TextInput } from '@/components/ui/inputs/TextInput';
 import { AssistantControls } from '@/components/assistant/AssistantControls';
 import { useAuth } from '@/lib/auth-context';
-import { aiHomeHref } from '@/lib/ai-home';
+import { useRead } from '@/lib/query-cache';
+import { canChoosePersonalGoals, personalGoals } from '@/lib/setup/personal-goals';
 import { openAsk } from '@/lib/chat/app-chat-client';
 import { ICONS } from '@/lib/icons';
 import type { MyAssistantView } from '@/lib/assistant';
 import {
   ASSISTANT_VS_COMPANY, SETUP_STEPS, assistantExamples, type SetupChange, type SetupProgress, type SetupStep,
 } from '@/lib/assistant-setup';
-import { askWithText } from './assistant-setup-client';
+import { assistantAccessRead } from './AssistantAccessCard';
+import { AssistantInboxes } from './AssistantInboxes';
+import { AssistantRoutines } from './AssistantRoutines';
 
 type Assistant = NonNullable<MyAssistantView['assistant']>;
 
-/**
- * Setting up your own assistant, one thing per step, in the page body of AI >
- * Your assistant: meet it (its name), your inbox (optional, first so Sort my
- * inbox can be turned on next), what it may do (available switches), where you
- * talk to it, and things to try. Each
- * step is saved as it is done (assistant_preferences.setup), so it resumes
- * where the person left it, on any device. Switches save at once, as on the
- * settings card.
- */
+const destinations = {
+  review: 'Review settings', enable: 'Review feature', request: 'Review access request', connect: 'Review inbox setup',
+};
+
+/** Selecting a topic stays on this step. Settings owns confirmation and any changes. */
+function PersonalGoals({ agentId, capabilities, busy }: {
+  agentId: string;
+  capabilities: MyAssistantView['capabilities'];
+  busy: boolean;
+}) {
+  const { teamMemberId, access } = useAuth();
+  const [value, setValue] = useState('');
+  const member = canChoosePersonalGoals(access) && access.member_id === teamMemberId ? access : null;
+  const read = useRead(member ? assistantAccessRead(member.member_id, agentId) : null);
+  const goals = personalGoals(member, agentId, capabilities, read.data);
+  const goal = goals.find(item => item.value === value);
+  const retry = read.failed && (
+    <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-400" role="alert">
+      Couldn’t load extra features.
+      <Button size="sm" variant="ghost" onClick={read.reload} disabled={busy}>Try again</Button>
+    </div>
+  );
+  if (!goals.length) return read.loading ? <p role="status" className="text-sm text-zinc-400">Checking available features</p> : retry;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-0 grow basis-52">
+          <Select label="Choose a goal (optional)" placeholder="Choose a goal" options={goals} value={goal?.value ?? ''}
+            onChange={setValue} disabled={busy} />
+        </div>
+        {goal && !busy && <Button size="sm" variant="secondary" href={goal.href}>{destinations[goal.action]}</Button>}
+      </div>
+      {retry}
+      {goal && <p className="text-xs text-zinc-400">{goal.action === 'request'
+        ? 'An owner needs to approve this. You decide whether to send a request in Settings.'
+        : 'Review this in Settings. Choosing a goal here leaves your access unchanged.'}</p>}
+    </div>
+  );
+}
+
+/** Choosing a prompt opens an editable request. Only explicit navigation saves progress. */
 export function AssistantSetupWizard({ view, assistant, progress, label, isDemo }: {
   view: MyAssistantView;
   assistant: Assistant;
@@ -42,22 +77,16 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
   label: string;
   isDemo: boolean;
 }) {
-  const { access, teamMemberId } = useAuth();
-  const isOwner = access?.role === 'owner';
   const steps = progress.steps;
   // Keep the same step when another one appears or disappears during setup.
-  const [selected, setSelected] = useState<SetupStep>(() => {
-    const hash = typeof window === 'undefined' ? '' : window.location.hash;
-    if (hash === '#sort-inbox' || hash === '#draft-replies') return 'may_do';
-    return progress.next ?? 'meet';
-  });
+  const [selected, setSelected] = useState<SetupStep>(progress.next ?? 'meet');
   const current = steps.find(step => step.key === selected) ?? steps.find(step => step.key === progress.next) ?? steps[0];
   if (current.key !== selected) setSelected(current.key);
   const index = steps.indexOf(current);
   const [furthest, setFurthest] = useState(SETUP_STEPS.indexOf(current.key));
   const reached = Math.max(index, steps.filter(step => SETUP_STEPS.indexOf(step.key) <= furthest).length - 1);
   const [connecting, setConnecting] = useState(!assistant.has_personal_inbox);
-  const [name, setName] = useState(assistant.name);
+  const [inboxReady, setInboxReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const working = assistant.state === 'working';
@@ -70,18 +99,16 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
     const key = steps[clamped].key;
     setSelected(key);
     setFurthest((r) => Math.max(r, SETUP_STEPS.indexOf(key)));
-    if (key === 'inbox') setConnecting(!assistant.has_personal_inbox);
+    if (key === 'inbox') { setInboxReady(false); setConnecting(!assistant.has_personal_inbox); }
     setError(null);
   };
 
-  /** Saves a step's state (and anything else the step changed), then moves on. */
-  const finishStep = async (step: SetupStep, state: 'done' | 'skipped', extra: Parameters<typeof saveMyAssistant>[1] = {}) => {
-    const change: SetupChange = { step, state };
+  const save = async (change: SetupChange) => {
     setBusy(true);
     setError(null);
     try {
-      if (!isDemo) await saveMyAssistant(false, { ...extra, setup: change });
-      if (index < steps.length - 1) go(index + 1);
+      if (!isDemo) await saveMyAssistant(false, { setup: change });
+      if ('step' in change && index < steps.length - 1) go(index + 1);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save. Try again.');
     } finally {
@@ -90,30 +117,33 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
   };
 
   const back = index > 0 ? () => go(index - 1) : undefined;
-  const trimmed = name.trim();
+  const finishStep = (step: SetupStep, state: 'done' | 'skipped') => save({ step, state });
+  const prompts = <ExamplePrompts agentId={assistant.id} examples={examples} chatWorks={working && !isDemo && !busy} />;
+  const chat = working && !isDemo && <Button variant="ghost" disabled={busy}
+    onClick={() => openAsk({ agentId: assistant.id, context: null })}>Open chat</Button>;
 
   return (
     <Card
       id="assistant-setup"
       title={`Set up ${assistant.name}`}
       icon={<AiIcon size={16} />}
+      action={!isDemo && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void save({ deferred: true })}>Finish later</Button>}
       afterTitle={<Pill tone="info">Setup {progress.handled} of {progress.total}</Pill>}
     >
       <div className="space-y-6">
         <Stepper steps={steps} current={index} reached={reached} onJump={busy ? undefined : go} label={`Setting up ${assistant.name}`} />
 
         {current.key === 'meet' && (
-          <StepPanel stepKey="meet" title={`Meet ${assistant.name}`}
-            description={`Your own ${label.toLowerCase()}. You talk to it in chat. ${ASSISTANT_VS_COMPANY}`}>
-            <div className="flex items-start gap-4">
-              <AgentAvatar id={assistant.id} name={trimmed || assistant.name} src={assistant.avatar_url} tone={assistant.avatar_tone} size="lg" />
-              <div className="min-w-0 flex-1 max-w-sm">
-                <TextInput label="Its name" value={name} onChange={setName} maxLength={60} placeholder={label}
-                  description="Call it anything you like. You can change it later." />
-              </div>
+          <StepPanel stepKey="meet" title="What would you like help with?"
+            description={`Your personal ${label.toLowerCase()} works in PM. ${ASSISTANT_VS_COMPANY}`}>
+            <div className="max-w-2xl space-y-3">
+              {!isDemo && <PersonalGoals key={assistant.id} agentId={assistant.id} capabilities={view.capabilities} busy={busy} />}
+              {prompts}
+              <p className="text-sm text-zinc-400">{examples.length
+                ? 'Choose a request to edit in chat. You decide when to send it.'
+                : working ? 'Ask your own question in chat, or choose what to allow in Settings.' : 'You can choose settings while you wait.'}</p>
             </div>
-            <StepFooter onNext={() => void finishStep('meet', 'done', trimmed && trimmed !== assistant.name ? { name: trimmed } : {})}
-              nextDisabled={!trimmed} busy={busy} error={error} />
+            <StepFooter onNext={() => void finishStep('meet', 'done')} nextLabel="Continue setup" extra={chat} busy={busy} error={error} />
           </StepPanel>
         )}
 
@@ -123,31 +153,24 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
               ? 'Pick what it does for you. Each switch saves at once. You can change it later in Settings.'
               : 'Review saved access for features you can no longer use.'}>
             <AssistantControls setup assistant={assistant} capabilities={view.capabilities} isDemo={isDemo} busy={busy} onSaving={setBusy} />
+            {assistant.preferences.switches.sort_inbox && view.capabilities?.configurable.includes('sort_inbox') &&
+              <AssistantRoutines assistant={assistant} triageOnly />}
             <StepFooter onBack={back} onNext={() => void finishStep('may_do', 'done')} busy={busy} error={error} />
           </StepPanel>
         )}
 
         {current.key === 'inbox' && (
-          <StepPanel stepKey="inbox" title="Connect your inbox" description="Optional. Forward your own email here so it can help with it. You can skip this and do it later in Settings > Email.">
-            {assistant.has_personal_inbox && !connecting ? (
-              <>
-                <p className="flex items-center gap-2 text-sm text-zinc-200">
-                  <Inbox size={16} className="text-emerald-400" aria-hidden="true" />
-                  Your inbox is connected.
-                </p>
-                <StepFooter onBack={back} onNext={() => void finishStep('inbox', 'done')} busy={busy} error={error} />
-              </>
+          <StepPanel stepKey="inbox" title="Help with email" description="Optional. Forward a copy of your mail to PM, check that it arrives and choose which inboxes to share.">
+            {connecting ? isDemo ? (
+              <p className="text-sm text-zinc-400">Connecting an inbox is off in the demo.</p>
             ) : (
-              <>
-                {isDemo ? (
-                  <p className="text-sm text-zinc-400">Connecting an inbox is off in the demo.</p>
-                ) : (
-                  <MyInboxSetup onDone={() => void finishStep('inbox', 'done')} doneLabel="Next" guideLink={EMAIL_GUIDES.myInboxFromAssistant} returnTo={ASSISTANT_SETUP_RETURN} />
-                )}
-                <StepFooter onBack={back} busy={busy} error={error}
-                  extra={<Button variant="ghost" onClick={() => void finishStep('inbox', 'skipped')} disabled={busy}>Skip for now</Button>} />
-              </>
+              <MyInboxSetup onDone={() => setConnecting(false)} doneLabel="Choose inboxes" guideLink={EMAIL_GUIDES.myInboxFromAssistant} returnTo={ASSISTANT_SETUP_RETURN} />
+            ) : (
+              <AssistantInboxes assistant={assistant} onReadyChange={setInboxReady} busy={busy} onSaving={setBusy} />
             )}
+            <StepFooter onBack={back} busy={busy} error={error}
+              onNext={!connecting && inboxReady ? () => void finishStep('inbox', 'done') : undefined}
+              extra={<Button variant="ghost" onClick={() => void finishStep('inbox', 'skipped')} disabled={busy}>Skip for now</Button>} />
           </StepPanel>
         )}
 
@@ -165,42 +188,18 @@ export function AssistantSetupWizard({ view, assistant, progress, label, isDemo 
                 </div>
                 {working && <Pill tone="good" icon={<Check size={11} aria-hidden="true" />}>On</Pill>}
               </div>
-              {personal.length > 0 ? (
-                <AssistantChatCard setup connections={personal} assistantName={assistant.name} isDemo={isDemo} />
-              ) : isOwner ? (
-                <div className="rounded-lg bg-white/[0.04] px-3 py-3">
-                  <p className="text-sm font-medium text-zinc-100">Connect a chat app</p>
-                  <p className="mt-0.5 text-sm text-zinc-400">Add Telegram, Slack or Discord once in Setup, and everyone here can talk to their assistant there.</p>
-                  <Button size="sm" variant="secondary" className="mt-3" href={aiHomeHref('setup', {}, 'chat-connections')}>Connect a chat app</Button>
-                </div>
-              ) : (
-                <p className="text-sm text-zinc-400">No chat app is connected here yet, so for now you talk to it in the app. An Owner can add Telegram, Slack or Discord.</p>
-              )}
+              <AssistantChatCard setup connections={personal} assistantName={assistant.name} isDemo={isDemo} />
             </div>
-            <StepFooter onBack={back} onNext={() => void finishStep('chat', 'done')} busy={busy} error={error} />
+            <StepFooter onBack={back}
+              onNext={() => void finishStep('chat', current.state === 'done' ? 'done' : 'skipped')}
+              nextLabel={current.state === 'done' ? 'Next' : 'Continue in PM'} busy={busy} error={error} />
           </StepPanel>
         )}
 
         {current.key === 'try' && (
-          <StepPanel stepKey="try" title="Try it" description={examples.length ? 'Choose a request to open it in chat. You can edit it before sending.' : working ? 'Open the chat and say hello.' : 'Finish setup now and try chat when your assistant is ready.'}>
-            <ul className="max-w-2xl space-y-2">
-              {examples.map((example) => (
-                <li key={example}>
-                  <button
-                    type="button"
-                    disabled={isDemo || busy}
-                    onClick={() => { askWithText(assistant.id, example, teamMemberId); void finishStep('try', 'done'); }}
-                    className="group flex w-full items-center gap-3 rounded-lg bg-white/[0.04] px-3 py-3 text-left text-sm text-zinc-200 transition-colors hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <span className="min-w-0 flex-1">&ldquo;{example}&rdquo;</span>
-                    <Send size={14} className="flex-shrink-0 text-zinc-500 transition-colors group-hover:text-brand-300" aria-hidden="true" />
-                    <span className="sr-only">Opens the chat with this typed in</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <StepFooter onBack={back} onNext={() => void finishStep('try', 'done')} nextLabel="Finish setup" busy={busy} error={error}
-              extra={isDemo || !working ? undefined : <Button variant="ghost" onClick={() => openAsk({ agentId: assistant.id, context: null })}>Open the chat</Button>} />
+          <StepPanel stepKey="try" title="Ask in PM" description="Your choices are saved. Change them in Settings or choose a name and tone in Profile.">
+            {prompts}
+            <StepFooter onBack={back} onNext={() => void finishStep('try', 'done')} nextLabel="Finish setup" busy={busy} error={error} extra={chat} />
           </StepPanel>
         )}
       </div>

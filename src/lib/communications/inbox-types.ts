@@ -121,7 +121,7 @@ export interface PersonalInboxSorting {
   agent_id: string | null;
   name: string | null;
   enabled: boolean;
-  inboxes: { inbox_id: string; state: InboxSortingState }[];
+  inboxes: { inbox_id: string; state: InboxSortingState; selected?: boolean }[];
 }
 
 export interface InboxSortingAgent {

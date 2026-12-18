@@ -69,20 +69,20 @@ export function AssistantsConnection({ assistantsOn }: { assistantsOn: boolean }
 
   if (!assistantsOn) {
     return (
-      <AiServerLine headingId={headingId} title="Assistants" status="off"
+      <AiServerLine headingId={headingId} title="Separate assistant host" status="off"
         line={<>Assistants are off, so your AI server runs none and leaves them out of its counts. <a href="/ai?tab=setup#assistants-switch"
           className="rounded font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Turn them on</a></>} />
     );
   }
   if (read.loading && !view) {
     return (
-      <AiServerLine headingId={headingId} title="Assistants" status={null}
+      <AiServerLine headingId={headingId} title="Separate assistant host" status={null}
         line={<span className="inline-flex items-center gap-2" role="status"><Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />Checking</span>} />
     );
   }
   if (read.failed && !view) {
     return (
-      <AiServerLine headingId={headingId} title="Assistants" status={null} line={<span role="alert">Could not check the assistants connection.</span>}
+      <AiServerLine headingId={headingId} title="Separate assistant host" status={null} line={<span role="alert">Could not check the assistants connection.</span>}
         action={<Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button>} />
     );
   }
@@ -91,11 +91,11 @@ export function AssistantsConnection({ assistantsOn }: { assistantsOn: boolean }
     ? <>Running {view.collected} {view.collected === 1 ? 'assistant' : 'assistants'}.{key && <> {key.name} <span className="font-mono">{key.prefix}</span>{key.last_used_at ? `, last used ${timeAgo(key.last_used_at)}` : ', not used yet'}.</>}</>
     : state === 'waiting' && key
       ? <>Your AI server has its key ({key.name}, <span className="font-mono">{key.prefix}</span>) but has not collected an assistant&apos;s key yet. {key.last_used_at ? `It last called ${timeAgo(key.last_used_at)}.` : 'It has not called yet.'}</>
-      : 'Every assistant waits as Getting ready until your AI server connects.';
+      : 'Create a separate key only if you run your own assistant service outside the standard server.';
 
   return (
     <div className="space-y-4">
-      <AiServerLine headingId={headingId} title="Assistants" status={made ? 'waiting' : STATUS[state]} line={line}
+      <AiServerLine headingId={headingId} title="Separate assistant host" status={made ? 'waiting' : STATUS[state]} line={line}
         action={state === 'connected' ? <GuideLink>Guide</GuideLink> : undefined} />
       {made ? (
         <div className="space-y-4">
@@ -104,7 +104,7 @@ export function AssistantsConnection({ assistantsOn }: { assistantsOn: boolean }
             heading="Copy the assistants key now. It is not shown again."
             what="Assistants key"
             copyLabel="Copy key"
-            hint={<>Give it to your AI server. With it, the server collects each assistant&apos;s own key and starts it. No person handles those keys.</>}
+            hint={<>Store it only in the private settings of your separate host. It can collect each assistant’s key.</>}
           />
           <p className="text-sm text-zinc-300">This reads &quot;Waiting for your AI server&quot; until it collects its first assistant&apos;s key. <GuideLink>Setup guide</GuideLink></p>
           <div className="flex justify-end"><Button onClick={() => { setMade(null); read.reload(); }}>Done</Button></div>
@@ -119,7 +119,7 @@ export function AssistantsConnection({ assistantsOn }: { assistantsOn: boolean }
                 </Button>
               )}
             </Step>
-            <Step n={2} done={state !== 'none'} title="Give it to your AI server" line="The server that runs your agents, or any program that follows the guide.">
+            <Step n={2} done={state !== 'none'} title="Give it to your AI server" line="Use it only on your separate host. Keep it private.">
               <div className="mt-1.5"><GuideLink /></div>
             </Step>
             <Step n={3} done={false} title="Your AI server starts each assistant" line="It collects every assistant's own key and listens for their chat. Assistants read Getting ready until then." />

@@ -497,6 +497,39 @@ async function main() {
     const ownerAgain = await s.q("SELECT count(*)::int AS n FROM pm.team_member_notifications WHERE entity_id = $1 AND category = 'agent_offline'", [s.finance]);
     await s.q('UPDATE pm.chat_messages SET created_at = $2 WHERE id = (SELECT id FROM pm.chat_messages WHERE text = $1)', ['Just sent, give it a moment', ago(3 * 60_000)]);
 
+    // An explicit in-app report stays private even when away forwarding is on.
+    const reportRoute = await import('../src/app/api/v1/chat/messages/route');
+    const reportBody = { provider: 'app', person_id: s.ana, text: 'Your open questions today.' };
+    const report = (apiKey: string, body = {}, key: string | null = randomUUID()) =>
+      call(reportRoute.POST, 'POST', '/api/v1/chat/messages', apiKey, {
+        body: { ...reportBody, ...body }, headers: key ? { 'Idempotency-Key': key } : {},
+      });
+    await s.q("UPDATE pm.app_chat_settings SET seen_at = now() - interval '5 minutes' WHERE member_id = $1", [s.ana]);
+    before = calls.length;
+    const fire = 'cron:open-asks:2026-12-18T14:00Z';
+    const sent = await report(s.keys.nova, {}, fire);
+    const receipt = sent.body?.data;
+    check('report: the personal assistant reaches only its person', sent.status === 201 && !!receipt?.id
+      && receipt.status === 'sent' && receipt.provider === 'app' && receipt.direct === true && receipt.to.person_id === s.ana, sent.body);
+    const reportRetry = await report(s.keys.nova, {}, fire);
+    check('report: retry returns the first receipt', reportRetry.status === 201 && reportRetry.body?.data?.id === receipt?.id, reportRetry.body);
+    const afterReport = await thread(s.keys.ana, s.nova);
+    const reports = afterReport.body?.data?.messages.filter((m: Loose) => m.text === reportBody.text);
+    check('report: one private in-app message, never forwarded', reports?.length === 1 && reports[0].from === 'agent'
+      && reports[0].provider === 'app' && calls.length === before, reports);
+    for (const [label, response] of [
+      ['other person', await report(s.keys.nova, { person_id: s.ben })],
+      ['company agent', await report(s.keys.finance)],
+      ['person', await report(s.keys.ana)],
+    ] as const) check(`report: reject ${label}`, response.status === 403, response);
+    const byChannel = await report(s.keys.nova, { person_id: undefined, channel: 'elsewhere' });
+    const byConnection = await report(s.keys.nova, { connection_id: s.telegram });
+    check('report: reject delivery selectors before approval', byChannel.status === 422 && byConnection.status === 422, { byChannel, byConnection });
+    check('report: a per-fire key is required', (await report(s.keys.nova, {}, null)).status === 400);
+    await s.q('UPDATE pm.business_settings SET assistants_enabled = false');
+    check('report: disabled assistants cannot deliver', (await report(s.keys.nova)).status >= 400);
+    await s.q('UPDATE pm.business_settings SET assistants_enabled = true');
+
     // Try again: the same words go as a fresh request; the old one stays as it was.
     const retry = await send(s.keys.ana, { agent_id: s.finance, text: 'Is anyone there?', client_id: 'retry-after-unanswered-1' });
     const old = (await s.q('SELECT status FROM pm.chat_messages WHERE id = $1', [lonelyId]))[0];

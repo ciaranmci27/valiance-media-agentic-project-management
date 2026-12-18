@@ -25,6 +25,7 @@
  *   npx tsx --tsconfig tsconfig.mcp-test.json scripts/verify-chat-thread.ts
  */
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -384,7 +385,46 @@ async function refusedFiles() {
       === "This month's AI budget is used up. Olivia has been told. It gets your message when it's back.");
 }
 
-void readLayer().then(refusedFiles).then(() => {
+async function assistantShortcuts() {
+  const { askWithText } = await import('../src/components/ai/assistant/assistant-setup-client');
+  const { draftKey, readDraft, writeDraft, withAskContext } = await import('../src/lib/chat/compose');
+  const memory = new Map<string, string>();
+  const store = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => memory.set(k, v), removeItem: (k: string) => memory.delete(k) };
+  const key = draftKey('owner', 'assistant');
+  const task = { id: 't1', kind: 'task' as const, name: 'One', path: '/tasks/t1', agent_can_open: true };
+  const draft = { text: 'Keep this', refs: [task], quotes: [{ message_id: 'a', excerpt: 'Words', note: 'Reply', from: 'agent' as const, author: 'Alex' }], files: 1 };
+  writeDraft(store, key, draft);
+  const target = new EventTarget();
+  const requests: unknown[] = [];
+  target.addEventListener('pm:open-ask', event => requests.push((event as CustomEvent).detail));
+  Object.assign(globalThis, { window: Object.assign(target, { localStorage: store }) });
+  try {
+    askWithText('assistant', 'Question', 'owner');
+    check('setup: send the prompt to the composer, preserving the saved words, quotes, files and task',
+      isDeepStrictEqual(readDraft(store, key), draft)
+      && isDeepStrictEqual(requests, [{ agentId: 'assistant', context: null, text: 'Question' }]));
+  } finally { Reflect.deleteProperty(globalThis, 'window'); }
+  const project = { ...task, id: 'p1', kind: 'project' as const, name: 'Project' };
+  const full = Array.from({ length: 5 }, (_, i) => ({ ...task, id: String(i) }));
+  check('context: keep every saved reference and insert only once', withAskContext(full, project) === full
+    && withAskContext(withAskContext([task], project), project).map(r => r.id).join() === 'p1,t1');
+  const { canAskOnProject, projectQuestion } = await import('../src/components/chat/useAskAi');
+  const access: import('../src/lib/access-control').AccessContext = {
+    member_id: 'owner', role: 'owner', status: 'active', app_permissions: ['*'], api_permissions: [], project_ids: [],
+  };
+  check('context: disabled modules and inaccessible projects hide the shortcut', canAskOnProject(access, 'p1', true)
+    && !canAskOnProject({ ...access, modules: ['agents'] }, 'p1', true)
+    && !canAskOnProject({ ...access, modules: ['billing', 'time'] }, 'p1', false)
+    && !canAskOnProject({ ...access, app_permissions: ['projects.read'] }, 'p1', false));
+  const ask = projectQuestion('assistant', project, ['projects.read', 'invoices.read'], 'INV-24');
+  check('invoice: an editable number and a project, only with both reads', ask?.agentId === 'assistant'
+    && ask.context?.id === project.id && ask.text?.includes('INV-24') === true
+    && !projectQuestion('assistant', project, ['invoices.read'], 'INV-24')
+    && !projectQuestion('assistant', project, ['projects.read'], 'INV-24')
+    && !projectQuestion('assistant', project, ['projects.read', 'invoices.read'], 'A\nSend now'));
+}
+
+void readLayer().then(refusedFiles).then(assistantShortcuts).then(() => {
   if (failures.length) {
     console.error(`verify-chat-thread: ${failures.length} failed, ${passed} passed`);
     for (const failure of failures) console.error(`  x ${failure}`);

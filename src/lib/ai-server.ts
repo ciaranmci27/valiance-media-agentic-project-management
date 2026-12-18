@@ -50,10 +50,16 @@ export const AI_SERVER_KEY_CANNOT: readonly string[] = [
 
 export type RuntimeProvider = 'codex' | 'openai' | 'anthropic';
 
-export const RUNTIME_PROVIDERS: Record<RuntimeProvider, { title: string; line: string; logo: string; envKey: string | null; placeholder: string | null }> = {
-  codex: { title: 'ChatGPT login', line: 'Sign in once on the server with a ChatGPT account. No API key.', logo: 'chatgpt', envKey: null, placeholder: null },
-  openai: { title: 'OpenAI API key', line: 'Pay per use with an OpenAI API key.', logo: 'openai', envKey: 'OPENAI_API_KEY', placeholder: 'paste-your-openai-api-key-here' },
-  anthropic: { title: 'Anthropic API key', line: 'Pay per use with an Anthropic API key for Claude.', logo: 'anthropic', envKey: 'ANTHROPIC_API_KEY', placeholder: 'paste-your-anthropic-api-key-here' },
+export const RUNTIME_PROVIDERS: Record<RuntimeProvider, { title: string; line: string; logo: string; envKey: string | null; models: { value: string; label: string }[] }> = {
+  codex: { title: 'ChatGPT login', line: 'Sign in once on the server with a ChatGPT account. No API key.', logo: 'chatgpt', envKey: null, models: [] },
+  openai: { title: 'OpenAI API key', line: 'Pay per use with an OpenAI API key.', logo: 'openai', envKey: 'OPENAI_API_KEY', models: [
+    { value: 'gpt-5.4-mini', label: 'GPT-5.4 mini (recommended)' },
+    { value: 'gpt-5.4', label: 'GPT-5.4' },
+  ] },
+  anthropic: { title: 'Anthropic API key', line: 'Pay per use with an Anthropic API key for Claude.', logo: 'anthropic', envKey: 'ANTHROPIC_API_KEY', models: [
+    { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (recommended)' },
+    { value: 'claude-opus-4-6', label: 'Claude Opus 4.6' },
+  ] },
 };
 
 /** The app's base URL as the runtime reaches it: an origin, no trailing slash. */
@@ -86,14 +92,35 @@ export function runtimeComposeFile(input: { image: string; version: string }): s
   ].join('\n');
 }
 
-/**
- * .env for the standard runtime. The AI server key and the app's address
- * are filled in; a model API key is never sent to the app: it is a
- * placeholder the person fills on their server, or, when they typed it into
- * this browser, filled here and never stored or sent.
- */
-export function runtimeEnvFile(input: { pmUrl: string; key: string; provider: RuntimeProvider; providerKey?: string; timeZone?: string; backupPassphrase?: string }): string {
+// Same shape as generateApiKey in lib/api/crypto.ts. The server still verifies the full key.
+export const AI_SERVER_SECRET_PATTERN = /^pk_live_[a-f0-9]{48}$/;
+
+export interface RuntimeEnvInput {
+  pmUrl: string;
+  key: string;
+  provider: RuntimeProvider;
+  model?: string;
+  providerKey?: string;
+  /** Explicit manual template. Never insert a fake key the runtime would accept. */
+  keyOnServer?: boolean;
+  timeZone?: string;
+  backupPassphrase?: string;
+}
+
+/** Validate before download. Only emit literal values safe in unquoted Compose .env lines. */
+export function runtimeEnvFile(input: RuntimeEnvInput): string {
   const provider = RUNTIME_PROVIDERS[input.provider];
+  if (!Object.hasOwn(RUNTIME_PROVIDERS, input.provider)) throw new Error('Choose an AI provider.');
+  if (!URL.canParse(input.pmUrl) || !/^https?:\/\//.test(input.pmUrl) || new URL(input.pmUrl).origin !== input.pmUrl || /[$#]/.test(input.pmUrl)) {
+    throw new Error('Open setup from the PM address your server can reach.');
+  }
+  if (!AI_SERVER_SECRET_PATTERN.test(input.key)) throw new Error('Use the complete AI server key.');
+  if (input.timeZone && !/^[A-Za-z0-9_+./-]+$/.test(input.timeZone)) throw new Error('Check your device time zone.');
+  if (input.backupPassphrase && !/^[A-Za-z0-9_-]{16,}$/.test(input.backupPassphrase)) throw new Error('Use the generated backup passphrase.');
+  const model = input.provider === 'codex' ? 'auto' : input.model;
+  if (provider.envKey && !provider.models.some((choice) => choice.value === model)) {
+    throw new Error('Choose a model listed for this provider.');
+  }
   const lines = [
     '# The app this runtime works for.',
     `PM_URL=${input.pmUrl}`,
@@ -103,14 +130,17 @@ export function runtimeEnvFile(input: { pmUrl: string; key: string; provider: Ru
     `MODEL_PROVIDER=${input.provider}`,
   ];
   if (provider.envKey) {
-    const value = input.providerKey?.trim() || provider.placeholder;
-    lines.push(`# Your ${provider.title}. It stays on this server.`, `${provider.envKey}=${value}`);
+    const value = input.keyOnServer ? '' : input.providerKey ?? '';
+    if (!input.keyOnServer && (!/^[A-Za-z0-9._-]+$/.test(value) || value.startsWith('paste-your-') || value.startsWith('pk_live_'))) {
+      throw new Error(`Enter the ${provider.title} without spaces or choose to add it on the server.`);
+    }
+    lines.push(`# Required before starting. Keep the ${provider.title} private.`, `${provider.envKey}=${value}`);
   }
   lines.push(
     '# Opens the server\'s encrypted daily backups. Keep a copy in your password manager. Empty: backups are off.',
     `BACKUP_PASSPHRASE=${input.backupPassphrase?.trim() ?? ''}`,
-    '# Optional: a model name; left empty, the provider\'s default.',
-    'MODEL=',
+    '# Required. Only ChatGPT login supports automatic model selection.',
+    `MODEL=${model}`,
     'REASONING_EFFORT=medium',
     'CHAT_WORKERS=3',
     'CONTEXT_REFRESH_MINUTES=15',
@@ -137,7 +167,11 @@ export function makeBackupPassphrase(random: (bytes: Uint8Array) => Uint8Array =
 }
 
 /** The commands to run on the server, in order. */
-export function runtimeCommands(provider: RuntimeProvider): string[] {
+export function runtimeCommands(provider: RuntimeProvider, keyOnServer = false): string[] {
+  const { envKey } = RUNTIME_PROVIDERS[provider];
+  if (keyOnServer && envKey) {
+    return [`if grep -Eq '^${envKey}=[A-Za-z0-9._-]+$' .env; then docker compose up -d; else echo 'Add ${envKey} to .env first'; fi`];
+  }
   return provider === 'codex'
     ? ['docker compose up -d', 'docker compose exec runtime runtime login']
     : ['docker compose up -d'];
@@ -335,7 +369,7 @@ export function liveChecks(view: AiServerView | null, provider: RuntimeProvider 
   const beat = view?.heartbeat ?? null;
   const fresh = heartbeatFresh(beat, now);
   const reached: LiveCheck = !beat
-    ? { key: 'reached', title: 'Runtime reached the app', state: 'waiting', line: 'Waiting for the first heartbeat. Run docker compose up -d on your server.' }
+    ? { key: 'reached', title: 'Runtime reached the app', state: 'waiting', line: 'Start the server with docker compose up -d. If it stays offline, run docker compose logs runtime and check that MODEL is set in .env.' }
     : fresh
       ? { key: 'reached', title: 'Runtime reached the app', state: 'done', line: `Version ${beat.version ?? 'unknown'}, ${beat.agents_hosted} ${beat.agents_hosted === 1 ? 'agent' : 'agents'} running.` }
       : { key: 'reached', title: 'Runtime reached the app', state: 'problem', line: 'It stopped reporting. Check the server is on and run docker compose logs runtime.' };
@@ -360,10 +394,8 @@ export function liveChecks(view: AiServerView | null, provider: RuntimeProvider 
       : { key: 'keys', title: 'Collected agent keys', state: fresh ? 'problem' : 'waiting', line: fresh
         ? `${agents.needs_key} of ${agents.total} still without a key. They are collected within a minute; if not, check docker compose logs runtime.`
         : `${agents.needs_key} of ${agents.total} waiting for their key.` };
-  const typing: LiveCheck = fresh && beat?.feed_connected && beat.provider_ready
-    ? { key: 'typing', title: 'Typing works', state: 'done', line: 'Message an assistant or agent: it shows typing, then answers.', optional: true }
-    : { key: 'typing', title: 'Typing works', state: 'waiting', line: 'Try it once the checks above are done.', optional: true };
-  return [reached, providerCheck, listening, keys, typing];
+  // A heartbeat cannot prove typing or a reply. That needs a real conversation.
+  return [reached, providerCheck, listening, keys];
 }
 
 /** Whether the AI server is fully working: every required check done. */

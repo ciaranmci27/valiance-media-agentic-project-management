@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext } from '@/lib/access-control';
-import { accessAllowsProject, delegateOf, resolveMemberAccess } from './access';
+import { accessAllowsProject, delegateOf } from './access';
 import type { AgentCaller } from './agent-owners';
-import { requireAssistantJob } from './assistant-access';
+import { assistantJobCaller } from './assistant-access';
 import { assistantRouteActions, isAssistantPlan } from './assistant-routes';
 import { forbidden } from './errors';
 import { apiRequestContext, currentApiKeyId } from './request-context';
@@ -45,9 +45,9 @@ export function checkAssistantJob(
     if (!personId && !keyId && !await delegateOf(db, agentId)) return null;
     const actions = assistantRouteActions(method, path, body);
     if (!personId || !keyId || !actions?.length) throw denied();
-    const scopes = await requireAssistantJob(db, agentId, actions, keyId, personId, isAssistantPlan(method, path));
-    const access = await resolveMemberAccess(db, agentId);
-    if (!scopes || !access || access.principal_id !== personId) throw denied();
+    const caller = await assistantJobCaller(db, agentId, actions, keyId, personId, isAssistantPlan(method, path));
+    if (!caller || caller.access.principal_id !== personId) throw denied();
+    const { access, scopes } = caller;
     if (projectId) {
       if (!accessAllowsProject(access, projectId, 'api')) throw denied();
       const { data, error } = await db.from('project_agents').select('status')

@@ -7,7 +7,8 @@ import { useApp } from '@/lib/store';
 import { useAuth } from '@/lib/auth-context';
 import { useBrand } from '@/lib/brand/context';
 import { DEFAULT_BRAND } from '@/lib/brand';
-import { gettingStartedLeft, type GettingStartedItem } from '@/lib/setup/gate';
+import { Button } from '@/components/ui/Button';
+import { AI_SETUP_PATH, gettingStartedLeft, type GettingStartedItem } from '@/lib/setup/gate';
 import { useModuleSwitch } from '@/components/settings/workspace/workspace-modules';
 
 const ITEMS: Record<GettingStartedItem, { label: string; line: string; href: string }> = {
@@ -26,7 +27,7 @@ const dismissKey = (memberId: string | null) => `getting-started-dismissed:${mem
  * After the setup wizard: what the Owner skipped, as a short checklist at
  * the top of the Dashboard. Each item checks itself off from the workspace
  * (a brand, someone besides the Owners, a project, billing details with
- * Client invoicing on), the card leaves once all are done, and Hide puts
+ * Client invoicing on), an optional AI setup link while agents are enabled, and Hide puts
  * it away for good on this device.
  */
 export function GettingStartedCard() {
@@ -62,7 +63,8 @@ export function GettingStartedCard() {
     billingDetailsSet: !!businessSettings?.business_name?.trim(),
   };
   const left = new Set(gettingStartedLeft(input));
-  if (left.size === 0) return null;
+  const aiOn = enabled.includes('agents');
+  if (left.size === 0 && !aiOn) return null;
   const all: GettingStartedItem[] = ['brand', 'team', 'project', ...(billingOn ? ['billing' as const] : [])];
   const doneCount = all.length - left.size;
 
@@ -80,7 +82,8 @@ export function GettingStartedCard() {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 id="getting-started-title" className="font-semibold text-white">Getting started</h2>
-          <p className="mt-0.5 text-sm text-zinc-400">{doneCount} of {all.length} done. Finish setting up your workspace.</p>
+          <p className="mt-0.5 text-sm text-zinc-400">{left.size ? `${doneCount} of ${all.length} done. Finish setting up your workspace.` : 'Workspace setup complete. AI setup is optional.'}</p>
+          {aiOn && <Button className="mt-3" size="sm" variant="secondary" href={AI_SETUP_PATH}>Open AI setup</Button>}
         </div>
         <button
           type="button"
@@ -91,7 +94,7 @@ export function GettingStartedCard() {
           <X size={16} aria-hidden="true" />
         </button>
       </div>
-      <ul className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      {left.size > 0 && <ul className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {all.map((id) => {
           const item = ITEMS[id];
           const done = !left.has(id);
@@ -122,7 +125,7 @@ export function GettingStartedCard() {
             </li>
           );
         })}
-      </ul>
+      </ul>}
     </section>
   );
 }

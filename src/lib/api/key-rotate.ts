@@ -1,4 +1,5 @@
 import { insertAuditRows } from './audit';
+import { requireManagedConnection } from './assistant-connections';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { API_KEY_COLUMNS } from '@/lib/supabase/queries';
 import type { ApiKey } from '@/lib/types';
@@ -97,8 +98,10 @@ export async function rotateApiKey(
   const overlapHours = selfAgent
     ? Math.min(input.overlap_hours ?? SELF_ROTATION_OVERLAP_MAX_HOURS, SELF_ROTATION_OVERLAP_MAX_HOURS)
     : input.overlap_hours ?? ROTATION_OVERLAP_DEFAULT_HOURS;
-  const { data: target } = await service.from('team_members').select('delegate_of').eq('id', old.team_member_id).maybeSingle();
+  const { data: target, error: targetError } = await service.from('team_members').select('delegate_of').eq('id', old.team_member_id).maybeSingle();
   const delegate = (target as { delegate_of?: string | null } | null)?.delegate_of ?? null;
+  if (targetError) throw targetError;
+  if (delegate && options.aiServerAgent) await requireManagedConnection(service, old.team_member_id);
   // A harness key for personal agents rotates theirs (checkKeyGrant lets nobody else but the person).
   const harness = (caller.scopes !== null && callerHolds(caller, 'assistants.provision') && !!delegate) || options.aiServerAgent === true;
   if (!own && !callerHolds(caller, 'api_keys.manage_all')) {
@@ -121,9 +124,7 @@ export async function rotateApiKey(
   await revokeRotatedKeys(service);
   const secret = generateApiKey();
   const expiresAt = await rotatedKeyExpiry(service, { team_member_id: old.team_member_id, created_at: old.created_at, expires_at: old.expires_at }, actor.granter.access);
-  // The AI server key rotating an agent's key: the successor is its own from now on (a takeover of a
-  // hand-made key included), so revoking the AI server key or moving the agent off revokes it, and the
-  // runtime's beat owns the agent's health row.
+  // Preserve server lineage on renewal. Only company agents can be moved from a manual host.
   const { data: newId, error: rotateError } = await service.rpc(options.aiServerAgent ? 'rotate_api_key_with_lineage' : 'rotate_api_key', {
     p_key_id: keyId,
     p_key_prefix: secret.slice(0, 15),

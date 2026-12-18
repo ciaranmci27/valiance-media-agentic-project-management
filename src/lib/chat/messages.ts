@@ -6,7 +6,7 @@ import { assistantPending, missingAssistantSchema } from '@/lib/api/assistant';
 import { connectionKind, loadConnection, openCredentials, storeCredentials } from './connections';
 import { chatAdapter, ChatProviderError } from './providers';
 import type { ChatAdapter, ChatCredentials, OutboundMessage, SendResult, StreamDraft, StreamEdit } from './providers/adapter';
-import { CHAT_ATTACHMENT_KINDS, type AssistantChatMessage, type ChatActFor, type ChatAttachmentView, type ChatChannelInfo, type ChatConnectionKind, type ChatReplyInput } from './types';
+import { APP_PILOT_PREFIX, CHAT_ATTACHMENT_KINDS, type AssistantChatMessage, type ChatActFor, type ChatAttachmentView, type ChatChannelInfo, type ChatConnectionKind, type ChatReplyInput } from './types';
 import { assertChatLease, ensureConversation, messageLease } from './claims';
 import { clearWorkingAfter } from './working';
 import { APP_CHAT_PROVIDER, APP_CHAT_TEXT_MAX } from './app-chat';
@@ -247,6 +247,8 @@ function present(row: Row, found: Lookups): AssistantChatMessage {
   const quoteOf = context?.quoteOf ?? quotes[0]?.message_id ?? null;
   return {
     id: row.id,
+    ...(connection?.provider === APP_CHAT_PROVIDER && kind === 'personal' && row.direction === 'inbound'
+      && row.is_direct && row.is_request && row.dedupe_key?.startsWith(APP_PILOT_PREFIX) ? { assistant_pilot: true as const } : {}),
     status: row.status,
     // What an in-app message is about goes with its words, so a harness that reads only text knows it too.
     text: words,
@@ -988,7 +990,7 @@ async function replyInApp(service: SupabaseClient, agentId: string, message: Row
       message.member_id ? appTypingDone(service, message.member_id, agentId) : null,
     ]);
   }
-  if (message.member_id) {
+  if (message.member_id && !message.dedupe_key?.startsWith(APP_PILOT_PREFIX)) {
     const { forwardAnswerIfAway } = await import('./app');
     forwardAnswerIfAway(service, { personId: message.member_id, agentId, agentName: String((me as Row | null)?.name ?? 'Agent'), agentAvatar: (me as Row | null)?.avatar ?? null, text });
   }

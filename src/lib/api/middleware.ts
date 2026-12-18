@@ -14,7 +14,9 @@ import { homeProjectError } from './home-project';
 import { errorResponse } from './response';
 import { JSON_BODY_LIMIT, assertDeclaredBodySize, readBodyText } from './body-limit';
 import { accessAllows, accessAllowsProject, moduleOffFor, resolveMemberAccess } from './access';
-import { requireAssistantRoute } from './assistant-access';
+import { delegatedCaller } from './assistant-delegation';
+import { assistantRouteActions } from './assistant-routes';
+import { keyAssistantPolicy, requireAssistantRoute } from './assistant-access';
 import { guardAssistantMailWrite } from '@/lib/communications/assistant-mail-write';
 import { checkAssistantInvoiceDraft } from './assistant-invoice-draft';
 import { success } from './response';
@@ -386,10 +388,11 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
       const credential = request.headers.get('x-api-key') ?? (bearer && isConnectAccessToken(bearer) ? bearer : null);
       // An approved write run again as its agent (lib/api/autonomy.ts): set only in process.
       const replay = apiRequestContext.getStore()?.replay ?? null;
-      const { supabase, keyRow, access, principal, connection, aiSetup } = await resolveApiKey(credential, actFor, {
+      const { supabase, keyRow, access: baseAccess, principal, connection, aiSetup } = await resolveApiKey(credential, actFor, {
         connect: inConnection || !!options?.acceptsConnection, clientIp: trustedClientIp(request.headers),
         replay: replay ? { keyId: replay.keyId, principalId: replay.principalId } : null,
       });
+      let access = baseAccess;
       service = supabase;
       if (replay) await assertApprovalReplay(supabase, replay.pendingWriteId, keyRow.id, keyRow.team_member_id, principal?.id ?? null, !!principal?.personal);
 
@@ -448,7 +451,19 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         : [requiredPermission];
       const requiredPermissions = [...new Set(configuredPermissions.flatMap(permissionAlternatives))];
       const keyScopes = Array.isArray(keyRow.scopes) ? keyRow.scopes : [];
-      const scopes = setupGrant ? [...new Set([...keyScopes, ...setupGrant.scopes])] : keyScopes;
+      let scopes = setupGrant ? [...new Set([...keyScopes, ...setupGrant.scopes])] : keyScopes;
+      // Check an approved personal addition only when the stored key cannot
+      // do the job. Limit it to this route and recheck the parsed body below.
+      if (principal?.personal && !setupGrant && !requiredPermissions.some(p => keyScopes.includes(p) && accessAllows(baseAccess, p, 'api'))) {
+        const policy = await keyAssistantPolicy(supabase, baseAccess, {
+          id: keyRow.id, scopes: keyScopes, readOnly: keyRow.permissions === 'read_only',
+        });
+        const needed = assistantRouteActions(method, request.nextUrl.pathname + request.nextUrl.search, undefined, policy.capabilities.actions);
+        const current = (needed ?? []).filter(id => policy.capabilities.actions.includes(id));
+        const derived = delegatedCaller(baseAccess, keyScopes, policy.additions, current);
+        access = derived.access;
+        scopes = derived.scopes;
+      }
       // A host key (agents.host) does only what agents.host opens: the host
       // feed and leases in its agents' names. However else it is scoped, it
       // never replies, marks anything handled, reads content or acts for
@@ -719,10 +734,19 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
       // Check the current workspace, personal choices and installed actions
       // before replaying any response, including a queued approval.
       const path = request.nextUrl.pathname;
+      // The stock host attaches the private request id to each tool call.
+      // This header can only narrow an authenticated assistant's operations.
+      const messageId = request.headers.get('X-PM-Chat-Message-Id');
+      if (principal?.personal && messageId && !(method === 'GET' && /^\/api\/v1\/tasks\/?$/.test(path))) {
+        const { isPilotMessage } = await import('./assistant-pilot');
+        if (await isPilotMessage(supabase, access.member_id, principal.id, messageId)) {
+          throw forbidden('The setup check can only look up tasks.', { reason: 'pilot_read_only' });
+        }
+      }
       const draft = method === 'POST' && /^\/api\/v1\/projects\/[^/]+\/invoice-drafts\/?$/.test(path);
       if (draft && (!principal?.personal || actFor !== null)) throw forbidden('A direct personal assistant request is required.');
-      const assistantDecision = principal?.personal ? await requireAssistantRoute(supabase, access, {
-        id: keyRow.id, scopes, readOnly: keyRow.permissions === 'read_only',
+      const assistantDecision = principal?.personal ? await requireAssistantRoute(supabase, baseAccess, {
+        id: keyRow.id, scopes: keyScopes, readOnly: keyRow.permissions === 'read_only',
       }, {
         method, path: path + request.nextUrl.search, body,
         running: gate.agent && !gate.assistantsOff && !gate.workspacePausedAt && !gate.agentPausedAt,

@@ -20,6 +20,8 @@ export { callableToolsFor, toolsFor, toolVisible } from './visibility';
 /** Who the key acts as, resolved by resolveApiKey for this request. */
 export interface McpCaller {
   assistantActions?: string[];
+  /** Correlates a personal runtime's turn with its chat. Never grants access. */
+  chatMessageId?: string | null;
   key: string;
   origin: string;
   access: AccessContext;
@@ -82,7 +84,7 @@ export function refusal(status: number, code: string, message: string, details: 
  * as for REST.
  */
 export function routeCaller(
-  caller: Pick<McpCaller, 'key' | 'origin' | 'actFor' | 'connection' | 'signal'>,
+  caller: Pick<McpCaller, 'key' | 'origin' | 'actFor' | 'connection' | 'signal' | 'chatMessageId'>,
   /** Told about each route run, for narration: whether it wrote, and whether its answer was a replay. */
   observe?: (run: RouteRun) => void,
 ): CallRoute {
@@ -96,6 +98,7 @@ export function routeCaller(
       search.set(name, String(value));
     }
     const headers: Record<string, string> = { 'x-api-key': caller.key };
+    if (caller.chatMessageId) headers['X-PM-Chat-Message-Id'] = caller.chatMessageId;
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
     const response = await apiRequestContext.run({ via: 'mcp', actFor: caller.actFor ?? null, connection: caller.connection === true }, () => handler(

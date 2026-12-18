@@ -18,15 +18,19 @@ export function useSetupGate() {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
   const pathname = usePathname();
-  const preview = useSearchParams().get('preview') === '1';
+  const params = useSearchParams();
+  const preview = params.get('preview') === '1';
   const role = access?.role;
   const read = useRead(role === 'owner' && !isDemoMode ? workspaceModulesRead : null);
   const setupCompleted = read.data
     ? read.data.status !== 'ready' || read.data.setupCompleted
     : read.failed ? true : undefined;
+  // Completing setup updates the shared read before the wizard finishes saving.
+  // Both the shell and the wizard must choose the same destination.
+  const openAi = params.get('next') === 'ai' && read.data?.status === 'ready' && read.data.modules.includes('agents');
   const input = { role, setupCompleted, demo: isDemoMode };
   return {
     pending: setupPending(input),
-    redirect: setupRedirect({ ...input, pathname, preview }),
+    redirect: setupRedirect({ ...input, pathname, preview, openAi }),
   };
 }

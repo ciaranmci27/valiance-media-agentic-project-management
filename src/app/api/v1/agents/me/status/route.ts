@@ -1,6 +1,10 @@
 import { API_ENDPOINT_PERMISSIONS } from '@/lib/access-control';
 import { withApi } from '@/lib/api/middleware';
 import { success } from '@/lib/api/response';
+import { assistantMcpSupport } from '@/lib/mcp/assistant-support';
+import { readRoutines } from '@/lib/assistant-routines';
+import { actionHelp } from '@/lib/api/assistant-management';
+import { missingAssistantColumns } from '@/lib/api/assistant-schema';
 import { keyAssistantPolicy } from '@/lib/api/assistant-access';
 import { loadAgentStatus } from '@/lib/api/agent-status';
 import { autonomyStatus } from '@/lib/api/autonomy';
@@ -52,10 +56,23 @@ export const GET = withApi(async ({ supabase, teamMemberId, access, scopes, sear
     status.skip_reason = status.blockers[0].reason;
   }
   if (status.agent) status.autonomy = await autonomyStatus(supabase, teamMemberId);
-  const policy = principalPersonal && await keyAssistantPolicy(supabase, access, {
-    id: apiKeyId, scopes, readOnly: permissions === 'read_only',
-  }, { running: status.can_start_work });
-  const response = success(policy ? { ...status, assistant_access: policy.access } : status);
+  const personal = async () => {
+    const [policy, tools, choices] = await Promise.all([
+      keyAssistantPolicy(supabase, access, { id: apiKeyId, scopes, readOnly: permissions === 'read_only' }, { running: status.can_start_work }),
+      assistantMcpSupport(supabase, teamMemberId),
+      supabase.from('assistant_preferences').select('routines').eq('agent_id', teamMemberId)
+        .eq('routine_person_id', access.principal_id).maybeSingle(),
+    ]);
+    // Do not advertise stock registration or settings links before this
+    // installation can store them. Existing calls retain their own actions.
+    if (missingAssistantColumns(choices.error)) return { ...policy.access, routines: [], help: [] };
+    if (choices.error) throw choices.error;
+    const help = status.can_start_work
+      ? await actionHelp(supabase, access, { id: apiKeyId, scopes, readOnly: permissions === 'read_only' }, policy)
+      : [];
+    return { ...policy.access, ...tools, help, routines: readRoutines(choices.data?.routines) };
+  };
+  const response = success(principalPersonal ? { ...status, assistant_access: await personal() } : status);
   response.headers.set('Cache-Control', 'no-store');
   return response;
 }, { permission: [...API_ENDPOINT_PERMISSIONS] });

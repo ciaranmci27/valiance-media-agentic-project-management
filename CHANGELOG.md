@@ -9,6 +9,24 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.141 (2026-12-18)
+
+### Added
+
+- Owners can start assistant setup in Welcome or return to AI Agents → Setup. Connect a server, check costs, try a private task lookup and preview team assignments. Someone else can help prepare the server without receiving a credential.
+- People can start in PM, choose inboxes, request features and schedule or pause routines. Each installation reports what it supports. A private PM message can deliver a scheduled report without a linked chat account.
+- A teammate can ask an owner to set up incoming email. PM notifies them when the receiving domain is saved. Forwarding and mailbox sharing remain separate choices.
+- Owners can preview the defaults for a member or someone with task read access only. An owner can allow self-service, require review or stop extra access per feature. Existing connections retain their permissions. Each added feature needs the person's choice and a current permission check. Preparing an invoice still needs an explicit request and approval for that unsent draft.
+
+### Changed
+
+- Generated server settings use automatic model selection for Codex and require a valid model for other providers. Regenerate an older setup file with an empty model before starting the server.
+- Update the standard runtime after updating PM to get the trial, new tools and schedules. The trial requires a recent standard installation report and an eligible task lookup. Existing manual connections keep their own renewal process. Personal inbox sharing stays as configured until you choose specific inboxes.
+
+### Database
+
+- `20261218172748_assistant_onboarding.sql`
+
 ## 2.0.140 (2026-12-18)
 
 ### Added

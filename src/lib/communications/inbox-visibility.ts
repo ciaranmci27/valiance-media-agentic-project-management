@@ -127,19 +127,35 @@ export async function inboxOwnerOf(db: SupabaseClient, inboxId: string): Promise
 /** A table the database does not have yet (before 20261124001000_inbox_handlers.sql: groups, group handlers). */
 const isMissingTable = (error: unknown) => ['42P01', 'PGRST205', '42703', 'PGRST204'].includes((error as { code?: string } | null)?.code ?? '');
 
+/** Null is legacy sharing. Explicit consent also needs a current direct
+ * grant. A stale share or a newly joined group cannot widen that choice. */
+export async function assistantInboxSelection(db: SupabaseClient, agentId: string, personId?: string): Promise<Set<string> | null> {
+  const { data, error } = await db.from('assistant_preferences').select('inbox_ids, inbox_person_id').eq('agent_id', agentId).maybeSingle();
+  if (error && isMissingTable(error)) return null;
+  if (error) throw error;
+  if (data?.inbox_ids == null) return null;
+  return new Set(personId && personId !== data.inbox_person_id ? [] : data.inbox_ids);
+}
+
 /**
  * How a member is linked to inboxes, in as few reads as possible: the ones
  * they are in (inbox_access, a live group that is a member, a live group that
  * handles it) and the ones they handle (as a handler, or through a live
  * handler group). Groups and member groups before their migrations read as none.
  */
-export async function inboxLinks(db: SupabaseClient, memberId: string, { handles: wantHandles = true }: { handles?: boolean } = {}): Promise<{ granted: Set<string>; handles: Set<string> }> {
-  const [{ data: access, error: accessError }, { data: memberships, error: membershipError }] = await Promise.all([
+export async function inboxLinks(db: SupabaseClient, memberId: string, { handles: wantHandles = true, personId }: { handles?: boolean; personId?: string | null } = {}): Promise<{ granted: Set<string>; handles: Set<string> }> {
+  const [{ data: access, error: accessError }, { data: memberships, error: membershipError }, selection] = await Promise.all([
     comms(db).from('inbox_access').select('inbox_id').eq('member_id', memberId),
     db.from('group_members').select('group_id').eq('member_id', memberId),
+    personId ? assistantInboxSelection(db, memberId, personId) : null,
   ]);
   if (accessError) throw accessError;
   const direct = ((access ?? []) as { inbox_id: string }[]).map((row) => row.inbox_id);
+  if (selection) {
+    // Personal agents always need triage permission. A handler role alone
+    // is never authority for them.
+    return { granted: new Set(direct.filter(id => selection.has(id))), handles: new Set() };
+  }
   if (membershipError) {
     if (!isMissingTable(membershipError)) throw membershipError;
     // Before groups (and so before handler rows): the inbox's own handler column says who handles it.
@@ -173,8 +189,8 @@ export async function inboxLinks(db: SupabaseClient, memberId: string, { handles
 }
 
 /** The inboxes the member is in: granted, through a member group, or through a handler group. */
-export async function grantedInboxIds(db: SupabaseClient, memberId: string): Promise<Set<string>> {
-  return (await inboxLinks(db, memberId, { handles: false })).granted;
+export async function grantedInboxIds(db: SupabaseClient, memberId: string, personId?: string | null): Promise<Set<string>> {
+  return (await inboxLinks(db, memberId, { handles: false, personId })).granted;
 }
 
 /** The members of the live groups that handle an inbox (they read it through the group). */
@@ -232,7 +248,7 @@ export async function inboxGroupsApplied(db: SupabaseClient): Promise<boolean> {
 export async function inboxReader(db: SupabaseClient, memberId: string, access: AccessContext, channel: AccessChannel): Promise<InboxReader> {
   const manage = hasPermission(access, 'inbound_email.manage', channel);
   const [granted, ownersReadPersonal, applied] = await Promise.all([
-    grantedInboxIds(db, memberId),
+    grantedInboxIds(db, memberId, actingForOf(access)),
     manage ? ownersReadPersonalInboxes(db) : Promise.resolve(false),
     manage ? inboxGroupsApplied(db) : Promise.resolve(true),
   ]);
@@ -302,7 +318,7 @@ export async function inboxTriager(db: SupabaseClient, memberId: string, access:
     triage: hasPermission(access, 'inbound_email.triage', channel),
     personal: hasPermission(access, 'inbound_email.personal', 'app'),
     // Whoever triages or manages acts on every shared inbox they read; only someone without either needs their handler roles.
-    ...await inboxLinks(db, memberId, { handles: !(hasPermission(access, 'inbound_email.manage', channel) || hasPermission(access, 'inbound_email.triage', channel)) }),
+    ...await inboxLinks(db, memberId, { personId: actingForOf(access), handles: !(hasPermission(access, 'inbound_email.manage', channel) || hasPermission(access, 'inbound_email.triage', channel)) }),
     onlyOwnedBy: actingForOf(access),
   };
 }

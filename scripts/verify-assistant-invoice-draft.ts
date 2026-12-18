@@ -184,9 +184,9 @@ async function main() {
     const { POST } = await import('../src/app/api/v1/projects/[id]/invoice-drafts/route');
     const { answerQuestion, getQuestion } = await import('../src/lib/api/questions');
     const { resolveMemberAccess } = await import('../src/lib/api/access');
-    const post = async (idempotent = true, request = third, date = '2026-12-18') => {
+    const post = async (idempotent = true, request = third, date = '2026-12-18', credential = secret) => {
       const response = await POST(new NextRequest('http://localhost' + path, {
-        method: 'POST', headers: { 'x-api-key': secret, 'content-type': 'application/json', ...(idempotent ? { 'Idempotency-Key': request } : {}) },
+        method: 'POST', headers: { 'x-api-key': credential, 'content-type': 'application/json', ...(idempotent ? { 'Idempotency-Key': request } : {}) },
         body: JSON.stringify({ ...next, request_id: request, date }),
       }), { params: Promise.resolve({ id: project }) });
       return { status: response.status, json: await response.json() };
@@ -239,10 +239,10 @@ async function main() {
     await q(`INSERT INTO pm.team_member_permissions(member_id,permission_key,access_channel,effect)
       VALUES ($1,'invoices.manage','api','allow') ON CONFLICT DO NOTHING`, [agent]);
     const { PATCH } = await import('../src/app/api/v1/projects/[id]/invoices/[invoiceId]/route');
-    const edit = await PATCH(new NextRequest(`http://localhost/api/v1/projects/${project}/invoices/${paid}`, {
-      method: 'PATCH', headers: { 'x-api-key': secret, 'content-type': 'application/json' }, body: JSON.stringify({ status: 'draft' }),
+    const editPaid = (credential: string) => PATCH(new NextRequest(`http://localhost/api/v1/projects/${project}/invoices/${paid}`, {
+      method: 'PATCH', headers: { 'x-api-key': credential, 'content-type': 'application/json' }, body: JSON.stringify({ status: 'draft' }),
     }), { params: Promise.resolve({ id: project, invoiceId: paid }) });
-    assert.equal(edit.status, 403);
+    assert.equal((await editPaid(secret)).status, 403);
     assert.deepEqual(await q('SELECT status FROM pm.project_invoices WHERE id=$1', [paid]), [{ status: 'paid' }]);
     const fourth = randomUUID();
     await q(`INSERT INTO pm.chat_messages(id,connection_id,direction,status,conversation_id,external_user_id,member_id,agent_id,text,is_direct)
@@ -260,6 +260,85 @@ async function main() {
     await q(`UPDATE pm.assistant_preferences SET switches='{"read_billing":true,"draft_invoices":true,"edit_sales":true}' WHERE agent_id=$1`, [agent]);
     assert.equal((await again()).status, 409);
     assert.deepEqual(await q("SELECT id FROM pm.project_invoices WHERE date='2026-12-19'"), []);
+
+    // A managed assistant has only project read on its own key. Choosing
+    // invoice drafts authorizes one reviewed operation plus its dependency.
+    const { readPersonalOptions, chooseFeature, decideFeature, reviewFeatures } = await import('../src/lib/api/assistant-management');
+    const support = await import('../src/app/api/v1/agents/me/assistant-support/route');
+    const managed = randomUUID(), principal = randomUUID(), managedKey = randomUUID(), host = randomUUID();
+    const managedSecret = 'pk_live_' + randomUUID().replaceAll('-', '');
+    await q("INSERT INTO pm.team_members(id,name,email,role) VALUES ($1,'Alex','alex@example.test','owner')", [principal]);
+    await q(`INSERT INTO pm.team_members(id,name,email,role,delegate_of,agent_profile,autonomy)
+      VALUES ($1,'Managed','managed@example.test','agent',$2,'lean-assistant','autonomous')`, [managed, principal]);
+    await q(`INSERT INTO pm.api_keys(id,name,key_prefix,key_hash,team_member_id,scopes,permissions,ai_server)
+      VALUES ($1,'Server','pk_live',$2,$3,'{agents.host}','scoped',true)`, [host, randomUUID(), person]);
+    await q(`INSERT INTO pm.api_keys(id,name,key_prefix,key_hash,team_member_id,scopes,permissions,created_by_key_id)
+      VALUES ($1,'Managed','pk_live',$2,$3,'{projects.read}','scoped',$4)`,
+    [managedKey, createHash('sha256').update(managedSecret).digest('hex'), managed, host]);
+    await q(`INSERT INTO pm.team_member_permissions(member_id,permission_key,access_channel,effect)
+      VALUES ($1,'projects.read','api','allow') ON CONFLICT DO NOTHING`, [managed]);
+    const me = await resolveMemberAccess(service, principal);
+    assert.ok(me);
+    const managedContext = { db: service, memberId: principal, access: me, channel: 'app' as const };
+    const ask = async (date: string) => {
+      const message = randomUUID();
+      await q(`INSERT INTO pm.chat_messages(id,connection_id,direction,status,conversation_id,external_user_id,member_id,agent_id,text,is_direct)
+        VALUES ($1,$2,'inbound','pending',$3::text,$3::text,$3::uuid,$4,'Please prepare a draft',true)`, [message, app, principal, managed]);
+      return () => post(true, message, date, managedSecret);
+    };
+    const managedPost = await ask('2026-12-20');
+    const getOptions = () => readPersonalOptions(service, me);
+    const invoices = () => q('SELECT * FROM pm.project_invoices ORDER BY id');
+    const previousInvoices = await invoices();
+    const payments = () => q('SELECT * FROM pm.invoice_payments ORDER BY id');
+    const previousPayments = await payments();
+    assert.equal((await managedPost()).status, 403);
+    assert.ok(!(await getOptions()).options.some(option => option.setting === 'draft_invoices'));
+    const reported = await support.PUT(new NextRequest('http://localhost/api/v1/agents/me/assistant-support', {
+      method: 'PUT', headers: { 'x-api-key': managedSecret, 'content-type': 'application/json' },
+      body: JSON.stringify({ version: 1, actions: ['projects.read', 'invoices.read', 'invoices.draft', 'invoices.notices'] }),
+    }), { params: Promise.resolve({}) });
+    assert.equal(reported.status, 200);
+    const options = await getOptions();
+    assert.equal(options.adoption, false);
+    assert.equal(options.options.find(option => option.setting === 'draft_invoices')?.action, 'enable');
+    assert.equal((await managedPost()).status, 403, 'a support report cannot enable a missing grant');
+    await chooseFeature(service, me, { agent_id: managed, setting: 'draft_invoices', action: 'enable', version: options.version });
+    const hold = await managedPost();
+    assert.equal(hold.status, 202, JSON.stringify(hold.json));
+    assert.equal(hold.json.data.status, 'awaiting_approval');
+    assert.equal(hold.json.data.risk_class, 4);
+    assert.equal(hold.json.data.asked_to, principal);
+    assert.equal((await editPaid(managedSecret)).status, 403);
+    assert.deepEqual(await invoices(), previousInvoices);
+    assert.deepEqual(await q('SELECT scopes FROM pm.api_keys WHERE id=$1', [managedKey]), [{ scopes: ['projects.read'] }]);
+    assert.deepEqual(await q("SELECT permission_key FROM pm.team_member_permissions WHERE member_id=$1 AND permission_key LIKE 'invoices.%'", [managed]), []);
+    await answerQuestion(managedContext, hold.json.data.approval_id, { choice: 'approve' });
+    const madeDraft = (await managedPost()).json.data;
+    assert.equal(madeDraft?.status, 'draft');
+    assert.deepEqual(await q('SELECT id,status,created_by,paid_date FROM pm.project_invoices WHERE id=$1', [madeDraft.id]),
+      [{ id: madeDraft.id, status: 'draft', created_by: managed, paid_date: null }]);
+    assert.deepEqual(await q('SELECT * FROM pm.project_invoices WHERE id<>$1 ORDER BY id', [madeDraft.id]), previousInvoices);
+    const queued = await ask('2026-12-21');
+    const pending = await queued();
+    assert.equal(pending.status, 202, JSON.stringify(pending.json));
+    await q("UPDATE pm.assistant_key_support SET reported_at=now()-interval '49 hours' WHERE api_key_id=$1", [managedKey]);
+    assert.equal((await queued()).status, 403, 'a pending draft needs a current support report');
+    await q('UPDATE pm.assistant_key_support SET reported_at=now() WHERE api_key_id=$1', [managedKey]);
+    await q("UPDATE pm.team_members SET role='member' WHERE id=$1", [principal]);
+    assert.equal((await queued()).status, 403, 'the person must still be able to manage invoices');
+    await q("UPDATE pm.team_members SET role='owner' WHERE id=$1", [principal]);
+    assert.equal((await queued()).json.data?.approval_id, pending.json.data.approval_id);
+    const permission = (await reviewFeatures(service, access)).requests.find(row => row.state === 'enabled' && row.setting === 'draft_invoices');
+    assert.ok(permission);
+    const beforeRevoke = await invoices();
+    await decideFeature(service, access, { id: permission.id, decision: 'revoke' });
+    assert.equal((await managedPost()).status, 403, 'even a successful idempotency receipt requires current authority');
+    assert.equal((await queued()).status, 403);
+    await answerQuestion(managedContext, pending.json.data.approval_id, { choice: 'approve' });
+    assert.equal((await getQuestion(managedContext, pending.json.data.approval_id)).performed?.status, 'failed');
+    assert.deepEqual(await invoices(), beforeRevoke);
+    assert.deepEqual(await payments(), previousPayments);
 
     // Proposal edits use the same gates. Only new or still-unsent draft text can change.
     const lead = randomUUID();

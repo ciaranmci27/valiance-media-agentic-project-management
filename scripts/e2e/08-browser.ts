@@ -28,6 +28,7 @@ export async function runBrowserFlows(ctx: Ctx, found: BrowserFound = findBrowse
     step(`Browser (${found.source}): the Owner signed in through the login page`);
 
     await gotoReady(page, '/dashboard');
+    await ownerOnboarding(ctx, page);
     await mobileEdges(page);
     await answerInMyTasks(ctx, page);
     await hireStepByStep(ctx, page);
@@ -40,6 +41,55 @@ export async function runBrowserFlows(ctx: Ctx, found: BrowserFound = findBrowse
     await session.close();
   }
   return 'ran';
+}
+
+/** Preview never saves. Only the signed-in Owner’s own device remembers Setup goals. */
+async function ownerOnboarding(ctx: Ctx, page: Page) {
+  const { owner, requester } = ctx.people;
+  const state = dataOf(await owner.get('/api/workspace/modules'), 200, 'Owner reads the workspace setup state');
+  if (!state.setupCompleted) {
+    step('Owner preview skipped because first-run setup is incomplete');
+    return;
+  }
+  equal((await requester.get('/api/workspace/modules')).status, 403, 'A member cannot read Owner setup settings');
+  await gotoReady(page, '/welcome?preview=1');
+  const close = page.getByRole('button', { name: 'Close preview' });
+  await close.waitFor();
+  const steps = ['Create your account', 'Make it yours', 'How will you use it?',
+    ...(state.modules.includes('billing') ? ['Who invoices are from'] : []),
+    'Email', 'Invite your team', 'Add your first projects'];
+  for (const name of steps) {
+    const heading = page.getByRole('heading', { name, level: 1, exact: true });
+    await page.locator('form').filter({ has: heading }).locator('button[type="submit"]').click();
+  }
+  const agents = state.modules.includes('agents');
+  const goals = page.getByRole('group', { name: 'What would you like to set up?' });
+  const company = goals.getByText('Company agents', { exact: true });
+  if (agents) {
+    await company.click();
+    await page.getByRole('button', { name: 'Skip for now' }).click();
+  }
+  await page.getByRole('heading', { name: "You're all set", exact: true }).waitFor();
+  equal(await page.getByText('AI setup (optional)', { exact: true }).count(), agents ? 1 : 0, 'Welcome follows the Agents module');
+  await close.click();
+  await page.waitForURL(url => url.pathname === '/settings/workspace');
+  if (agents) {
+    await gotoReady(page, '/ai?tab=setup');
+    await company.waitFor();
+    const choice = goals.getByRole('checkbox', { name: /^Company agents/ });
+    check(!await choice.isChecked(), 'Skipping in preview did not persist the company goal');
+    await company.click();
+    const panel = page.locator('#setup-company-agents');
+    await panel.waitFor();
+    await gotoReady(page, '/dashboard');
+    await gotoReady(page, '/ai?tab=setup');
+    await panel.waitFor();
+    check(await choice.isChecked(), 'The Owner can leave and resume Setup with the same goal');
+    await company.click();
+    await panel.waitFor({ state: 'hidden' });
+  }
+  await gotoReady(page, '/dashboard');
+  step(agents ? 'Owner skipped AI in welcome preview and resumed Setup' : 'Welcome omitted AI while Agents was off');
 }
 
 /** A routine question goes to review. The same question must never badge the agent roster or the urgent list. */

@@ -61,20 +61,20 @@ function check(label: string, ok: boolean, detail?: unknown) {
 }
 {
   const base = { connected: true, enabled: true, state: 'working', inboxes: ['configured'] } as const;
-  check('sorting configured', personalSorting(base).ready);
+  check('sorting permission alone never promises a running routine', personalSorting(base).accessReady && personalSorting(base).summary === 'Sorting allowed');
   check('off stays off', /off/i.test(personalSorting({ ...base, enabled: false }).message));
   check('no inbox prompts connection', personalSorting({ ...base, connected: false }).action === 'connect');
   for (const state of ['paused', 'getting_ready', 'broken', 'on_hold'] as const) {
-    check(`sorting waits while ${state}`, !personalSorting({ ...base, state }).ready);
+    check(`sorting waits while ${state}`, !personalSorting({ ...base, state }).accessReady);
   }
   for (const state of ['missing_access', 'missing_handler'] as const) {
     check(`one inbox needs repair for ${state}`, personalSorting({ ...base, inboxes: ['configured', state] }).action === 'repair');
     check(`never offer repair while off for ${state}`, personalSorting({ ...base, enabled: false, inboxes: [state] }).action === null);
   }
   for (const state of ['unknown', 'unavailable', 'off', 'no_assistant', 'no_handler'] as const) {
-    check(`sorting unconfirmed for ${state}`, !personalSorting({ ...base, inboxes: [state] }).ready);
+    check(`sorting unconfirmed for ${state}`, !personalSorting({ ...base, inboxes: [state] }).accessReady);
   }
-  check('missing report is not proof of access', !personalSorting({ ...base, inboxes: [] }).ready);
+  check('missing report is not proof of access', !personalSorting({ ...base, inboxes: [] }).accessReady);
   check('no shared inbox guidance for unrelated powers', sharedSorting(['tasks.read']) === null);
   check('read alone cannot sort', sharedSorting(['inbound_email.read'])?.includes('Triage inbox email') === true);
   check('triage alone cannot read', sharedSorting(['inbound_email.triage'])?.includes('View inbox') === true);

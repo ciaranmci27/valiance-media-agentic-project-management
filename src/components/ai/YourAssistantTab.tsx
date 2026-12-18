@@ -119,7 +119,9 @@ export function YourAssistantTab({ hub, anchor, onOpenSetup, ...navigation }: As
   const [previousAnchor, setPreviousAnchor] = useState(anchor);
   const [showGuide, setShowGuide] = useState(anchor === 'connect-ai');
   const [showKeys, setShowKeys] = useState(anchor === 'my-keys');
+  const [advanced, setAdvanced] = useState(showKeys || showGuide);
   if (previousAnchor !== anchor) {
+    if (anchor === 'connect-ai' || anchor === 'my-keys') setAdvanced(true);
     setPreviousAnchor(anchor);
     if (anchor === 'connect-ai') setShowGuide(true);
     if (anchor === 'my-keys') setShowKeys(true);
@@ -128,9 +130,14 @@ export function YourAssistantTab({ hub, anchor, onOpenSetup, ...navigation }: As
     <div className="space-y-6">
       <SectionsAsCards>
         {view?.assistant && <AssistantChatCard connections={view.connections} assistantName={view.assistant.name} isDemo={isDemoMode} />}
-        <ConnectAiSection canMakeKeys={canMakeKeys} onlyWhenUsable={isGuest} showGuide={showGuide} onToggleGuide={() => setShowGuide(!showGuide)} />
-        {canMakeKeys && <ApiKeysSection scope="mine" expanded={showKeys} onToggle={() => setShowKeys(!showKeys)} />}
       </SectionsAsCards>
+      <details className="space-y-4" open={isGuest || advanced} onToggle={event => setAdvanced(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-medium text-zinc-300">Advanced</summary>
+        <SectionsAsCards>
+          <ConnectAiSection canMakeKeys={canMakeKeys} onlyWhenUsable={isGuest} showGuide={showGuide} onToggleGuide={() => setShowGuide(!showGuide)} />
+          {canMakeKeys && <ApiKeysSection scope="mine" expanded={showKeys} onToggle={() => setShowKeys(!showKeys)} />}
+        </SectionsAsCards>
+      </details>
     </div>
   );
 

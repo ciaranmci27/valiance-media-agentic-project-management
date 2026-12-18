@@ -271,7 +271,7 @@ async function seed(db: PGlite) {
     jeff: await key(jeff, ['tasks.read', 'projects.read', 'tasks.create']),
     anaOwn: await key(ana, ['tasks.read', 'projects.read']),
   };
-  return { q, owner, ana, ben, jeff, helper, anaOnly, benOnly, shared, keys, TEMPLATE_SCOPES };
+  return { q, member, owner, ana, ben, jeff, helper, anaOnly, benOnly, shared, keys, TEMPLATE_SCOPES };
 }
 
 async function main() {
@@ -396,8 +396,28 @@ async function main() {
     const anaProvision = await session(provisionRoute.POST, 'POST', '/api/workspace/assistants/provision', {}, {});
     check('provision: a member cannot provision', anaProvision.status === 403, anaProvision.body);
     as(LOGINS.owner);
-    const made = await session(provisionRoute.POST, 'POST', '/api/workspace/assistants/provision', {}, {});
-    check('provision: makes one each, keyless', made.status === 200 && made.body.data.agents.filter((a: Loose) => a.agent_id).length === 2 && made.body.data.remaining === 0
+    const first = dryPage.body.data.agents[0];
+    const second = dryNext.body.data.agents[0];
+    const confirmed = (row: Loose, remaining: number) => ({ limit: 1, approved: { remaining, agents: [row] } });
+    const assign = (row: Loose, remaining: number) =>
+      session(provisionRoute.POST, 'POST', '/api/workspace/assistants/provision', {}, confirmed(row, remaining));
+    const keyAttempt = await v1(v1Provision.POST, 'POST', '/api/v1/assistants/provision', {}, s.keys.harness.secret, confirmed(first, 2));
+    check('provision: only session requests accept a preview', keyAttempt.status === 422, keyAttempt.body);
+    for (const row of [second, { ...first, setup_id: randomUUID() }, { ...first, template_key: 'other' }]) {
+      const stale = await assign(row, 2);
+      check('provision: changed recipient, setup or template stops the whole page', stale.status === 409 && reason(stale) === 'preview_changed'
+        && await count('SELECT count(*)::int AS n FROM pm.team_members WHERE delegate_of IS NOT NULL') === 0, stale.body);
+    }
+    const madeFirst = await assign(first, 2);
+    check('provision: an approved first page assigns only that person', madeFirst.status === 200 && madeFirst.body.data.agents[0].agent_id
+      && madeFirst.body.data.remaining === 1, madeFirst.body);
+    const extra = await s.member('Extra recipient', 'member');
+    const changed = await assign(second, 1);
+    check('provision: a person joining between pages stops page two', changed.status === 409 && reason(changed) === 'preview_changed'
+      && await count('SELECT count(*)::int AS n FROM pm.team_members WHERE delegate_of IS NOT NULL') === 1, changed.body);
+    await s.q("UPDATE pm.team_members SET status = 'suspended' WHERE id = $1", [extra]);
+    const made = await assign(second, 1);
+    check('provision: an approved second page finishes keyless', made.status === 200 && made.body.data.agents[0].agent_id && made.body.data.remaining === 0
       && await count('SELECT count(*)::int AS n FROM pm.api_keys k JOIN pm.team_members m ON m.id = k.team_member_id WHERE m.delegate_of IS NOT NULL') === 0, made.body);
     const again = await session(provisionRoute.POST, 'POST', '/api/workspace/assistants/provision', {}, {});
     check('provision: idempotent, a second run makes nothing', again.status === 200 && again.body.data.agents.length === 0 && again.body.data.total_missing === 0
@@ -447,7 +467,7 @@ async function main() {
     const anaKeyId = claim.body?.data?.key?.id as string;
     check('harness: collects the key, once, narrowed to what Ana and her agent both hold', claim.status === 201 && /^pk_live_/.test(anaKey ?? '')
       // project_context.read Ana lacks; the Inbox scopes this harness key does not carry.
-      && claim.body.data.left_out.join() === 'project_context.read,inbound_email.read,inbound_email.triage' && claim.headers.get('cache-control') === 'no-store'
+      && claim.body.data.left_out.join() === 'project_context.read,inbound_email.read,inbound_email.triage,inbound_email.signal' && claim.headers.get('cache-control') === 'no-store'
       && (await s.q<Loose>('SELECT created_by_key_id FROM pm.api_keys WHERE id = $1', [anaKeyId]))[0]?.created_by_key_id === s.keys.harness.id, claim.body);
     const twice = await v1(v1Claim.POST, 'POST', `/api/v1/assistants/${anaAgent.id}/key`, { id: anaAgent.id }, s.keys.harness.secret, {});
     check('harness: a second collect is 409 key_exists', twice.status === 409 && reason(twice) === 'key_exists', twice.body);

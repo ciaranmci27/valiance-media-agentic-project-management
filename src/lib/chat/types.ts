@@ -347,9 +347,10 @@ export const chatSendSchema = z.object({
   person_id: z.uuid('person_id is a team member id').optional(),
   channel: z.string().trim().min(1).max(255).optional(),
   connection_id: z.uuid('connection_id is a chat connection id').optional(),
-  provider: z.enum(CHAT_PROVIDERS).optional(),
+  provider: z.enum([...CHAT_PROVIDERS, 'app']).optional(),
   link: chatLinkSchema.optional(),
-}).strict().refine((body) => !(body.person_id && body.channel), { message: 'Send person_id or channel, not both', path: ['channel'] });
+}).strict().refine((body) => !(body.person_id && body.channel), { message: 'Send person_id or channel, not both', path: ['channel'] })
+  .refine((body) => body.provider !== 'app' || !(body.channel || body.connection_id), { message: 'A private report in PM has no channel or connection selector.', path: ['provider'] });
 export type ChatSendInput = z.infer<typeof chatSendSchema>;
 
 /** What an inbound file is, as the agent reads it. */
@@ -388,9 +389,14 @@ export interface ChatActFor {
   body: { provider: string; external_id: string; workspace_id: string | null };
 }
 
+/** Reserved server namespace. A person's client_id always gets the separate app:c: prefix. */
+export const APP_PILOT_PREFIX = 'app:pilot:';
+
 /** What an agent reads for one inbound message (the poll and the webhook carry the same). */
 export interface AssistantChatMessage {
   id: string;
+  /** Private setup check. Use search_tasks only, then answer in this conversation. */
+  assistant_pilot?: true;
   status: string;
   text: string;
   created_at: string;

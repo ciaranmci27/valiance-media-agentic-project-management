@@ -224,7 +224,15 @@ export function AskHost() {
         agentId={agentId}
         choosing={choosing}
         onChoose={() => setChoosing(true)}
-        onAgent={(id) => { setAgentId(id); writeLast(id); setChoosing(false); }}
+        onAgent={(id) => {
+          if (agentId && id !== agentId && prefill) {
+            setPrefill(null);
+            setContext(null);
+          }
+          setAgentId(id);
+          writeLast(id);
+          setChoosing(false);
+        }}
         context={context}
         pageContext={pageContext}
         onClearContext={() => setContext(null)}

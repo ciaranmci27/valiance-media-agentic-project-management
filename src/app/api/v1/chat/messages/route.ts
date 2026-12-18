@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withApi } from '@/lib/api/middleware';
 import { badRequest } from '@/lib/api/errors';
+import { idempotencyKeyFrom } from '@/lib/api/idempotency';
 import { requireAgentsEnabled } from '@/lib/api/agents';
 import { success } from '@/lib/api/response';
 import { logAudit } from '@/lib/api/audit';
@@ -79,12 +80,14 @@ export const GET = withApi(async ({ supabase, access, teamMemberId, principalId,
  * act_for_mismatch, not_on_connection; 409 no_linked_chat, choose_connection,
  * assistants_off; 429 chat_rate_limited; 423 while paused; 502
  * provider_refused. Send an Idempotency-Key to make a retry safe.
+ * A personal assistant can explicitly use provider app with an
+ * Idempotency-Key to post privately in PM without away forwarding.
  *
  * Permission: notifications.manage_own, with the AI agents module on. Agents only.
  */
-export const POST = withApi<ChatSendInput>(async ({ supabase, body, access, teamMemberId, principalId, scopes, apiKeyId }) => {
+export const POST = withApi<ChatSendInput>(async ({ supabase, body, access, teamMemberId, principalId, scopes, apiKeyId, headers }) => {
   requireAgentsEnabled(access);
-  const sent = await sendChatMessage(supabase, { memberId: teamMemberId, access, principalId, scopes }, body);
+  const sent = await sendChatMessage(supabase, { memberId: teamMemberId, access, principalId, scopes }, body, idempotencyKeyFrom(headers));
   logAudit(supabase, {
     method: 'POST', endpoint: '/api/v1/chat/messages', entityType: 'chat_message', entityId: sent.id, apiKeyId, teamMemberId,
     requestBody: { connection_id: sent.connection_id, direct: sent.direct, to: sent.to, characters: body.text.length, link: !!body.link }, statusCode: 201,

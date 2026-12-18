@@ -19,12 +19,12 @@ interface Request {
 async function* requests(
   db: SupabaseClient, access: AccessContext, inboxIds: string[], messageId?: string,
 ) {
-  if (!inboxIds.length) return;
+  if (!inboxIds.length || !access.principal_id) return;
   for (let from = 0;;) {
     const fields = messageId ? 'thread_id, subject, new_text' : 'thread_id, subject';
     let query = comms(db).from('reply_drafts')
       .select(`id, message_id, thread_id, instructions, status, message:messages!inner(${fields})`, { count: 'exact' })
-      .in('message.inbox_id', inboxIds).neq('message.status', 'receiving').eq('status', 'requested');
+      .in('message.inbox_id', inboxIds).neq('message.status', 'receiving').eq('status', 'requested').eq('requested_by', access.principal_id);
     if (messageId) query = query.eq('message_id', messageId);
     const { data, count, error } = await query.order('created_at').order('id').range(from, from + 49);
     if (error) throw error;

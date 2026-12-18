@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isModuleEnabled } from '@/lib/access-control';
 import { assistantCapabilities } from '@/lib/api/assistant-access';
 import { comms } from './db';
+import { assistantInboxSelection } from './inbox-visibility';
 import { inboxHandlerRows } from './inbox-handlers';
 import type { InboxContext } from './inbox-service';
 import type { InboxSettings, InboxSortingAgent, InboxSortingState, PersonalInboxSorting } from './inbox-types';
@@ -9,7 +10,7 @@ import type { InboxSettings, InboxSortingAgent, InboxSortingState, PersonalInbox
 type Agent = { id: string; name: string; status: string; delegate_of: string | null; assistant_template: string | null };
 type Inbox = Pick<InboxSettings, 'id' | 'handler_member_id'> & Partial<Pick<InboxSettings, 'owner_member_id' | 'handlers' | 'access_member_ids'>>;
 type Links = { id: string; handlers: string[]; readers: string[]; group: boolean };
-type Candidate = InboxSortingAgent & { personal: boolean };
+type Candidate = InboxSortingAgent & { personal: boolean; selection?: Set<string> | null };
 type Report = { sorting_agents?: InboxSortingAgent[]; inbox_sorting?: PersonalInboxSorting; states?: Map<string, InboxSortingState> };
 
 const REQUIRED = ['inbound_email.read', 'inbound_email.triage'];
@@ -35,7 +36,7 @@ async function mailCapable(db: SupabaseClient, ids: string[]): Promise<Set<strin
 }
 
 function linked(agent: Candidate, inbox: Links): InboxSortingState {
-  if (agent.state === 'off') return 'off';
+  if (agent.state === 'off' || (agent.selection && !agent.selection.has(inbox.id))) return 'off';
   if (!inbox.readers.includes(agent.agent_id)) return 'missing_access';
   if (!inbox.handlers.includes(agent.agent_id)) return 'missing_handler';
   return agent.state;
@@ -44,7 +45,10 @@ function linked(agent: Candidate, inbox: Links): InboxSortingState {
 function personalReport(inboxes: Links[], agent?: Candidate): PersonalInboxSorting {
   return {
     agent_id: agent?.agent_id ?? null, name: agent?.name ?? null, enabled: !!agent && agent.state !== 'off',
-    inboxes: inboxes.map((inbox) => ({ inbox_id: inbox.id, state: agent ? linked(agent, inbox) : 'no_assistant' })),
+    inboxes: inboxes.map((inbox) => ({
+      inbox_id: inbox.id, state: agent ? linked(agent, inbox) : 'no_assistant',
+      ...(agent?.selection ? { selected: agent.selection.has(inbox.id) } : {}),
+    })),
   };
 }
 
@@ -80,11 +84,13 @@ async function readLinks(db: SupabaseClient, inboxes: Inbox[]): Promise<Links[]>
 /** Reuse the already resolved assistant and its health. No chat delivery or alerts from an inbox read. */
 export async function assistantSorting(db: SupabaseClient, ids: string[], agent: { id: string; name: string }, enabled: boolean, working: boolean): Promise<PersonalInboxSorting | undefined> {
   try {
-    const [links, capable] = enabled && ids.length ? await Promise.all([
-      readLinks(db, ids.map((id) => ({ id, handler_member_id: null }))), mailCapable(db, [agent.id]),
-    ]) : [ids.map((id) => ({ id, handlers: [], readers: [], group: false })), new Set<string>()] as const;
+    const [links, capable, selection] = await Promise.all([
+      enabled ? readLinks(db, ids.map((id) => ({ id, handler_member_id: null }))) : ids.map(id => ({ id, handlers: [], readers: [], group: false })),
+      enabled && ids.length ? mailCapable(db, [agent.id]) : new Set<string>(),
+      assistantInboxSelection(db, agent.id),
+    ]);
     return personalReport(links, {
-      agent_id: agent.id, name: agent.name, personal: true,
+      agent_id: agent.id, name: agent.name, personal: true, selection,
       state: !enabled ? 'off' : working && capable.has(agent.id) ? 'configured' : 'unavailable',
     });
   } catch {
@@ -130,10 +136,11 @@ export async function inboxSortingReport(ctx: InboxContext, inboxes: Inbox[], mo
     const assistant = own.find((row) => row.assistant_template === 'personal-assistant') ?? own[0];
     const agents = rows.filter((row) => !row.delegate_of || row === assistant);
     const { statesOf, readPreferences } = await import('@/lib/api/assistant');
-    const [health, capable, preferences] = await Promise.all([
+    const [health, capable, preferences, selection] = await Promise.all([
       agents.length ? statesOf(ctx.service, agents) : new Map(),
       mailCapable(ctx.service, agents.map((agent) => agent.id)),
       assistant ? readPreferences(ctx.service, assistant.id) : null,
+      assistant ? assistantInboxSelection(ctx.service, assistant.id, ctx.memberId) : null,
     ]);
     if (assistant && preferences) {
       const rights = await assistantCapabilities(ctx.service, assistant.id, ctx.access, {
@@ -142,7 +149,7 @@ export async function inboxSortingReport(ctx: InboxContext, inboxes: Inbox[], mo
       if (!rights.configurable.includes('sort_inbox')) capable.delete(assistant.id);
     }
     const candidates: Candidate[] = agents.map((agent) => ({
-      agent_id: agent.id, name: agent.name, personal: !!agent.delegate_of,
+      agent_id: agent.id, name: agent.name, personal: !!agent.delegate_of, selection: agent.delegate_of ? selection : null,
       state: agent.delegate_of && !preferences?.switches.sort_inbox ? 'off'
         : agent.status === 'active' && health.get(agent.id)?.state === 'working' && capable.has(agent.id) ? 'configured' : 'unavailable',
     }));

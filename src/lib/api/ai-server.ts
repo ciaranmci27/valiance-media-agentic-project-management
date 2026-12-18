@@ -25,6 +25,9 @@ import { currentApiKeyId, currentAuditVia } from './request-context';
 import { hostKeyBinding } from './host-keys';
 import { upsertNotification } from './notifications';
 import { claimAssistantKey } from './personal-agents';
+import { missingAssistantColumns } from './assistant-schema';
+import { manualAssistantIds } from './assistant-connections';
+import { readRoutines, type RoutineSetting } from '@/lib/assistant-routines';
 import { readAll } from './read-all';
 import { agentsPauseState } from './workspace-controls';
 
@@ -265,6 +268,8 @@ export interface AiServerAgent {
   /** Refresh a hosted profile without sending any of its text in the roster. */
   profile_revision: string;
   kind: 'personal' | 'company';
+  key_management?: 'managed' | 'manual';
+  assistant_routines?: RoutineSetting[];
   name: string;
   /** Who a personal agent works for; null for a company agent. */
   person: { id: string; name: string } | null;
@@ -362,32 +367,43 @@ async function liveKeysOf(service: SupabaseClient, ids: string[]): Promise<Map<s
 
 async function presentAgents(service: SupabaseClient, rows: Row[]): Promise<AiServerAgent[]> {
   const personIds = [...new Set(rows.map((row) => row.delegate_of).filter(Boolean) as string[])];
-  const [people, keys, pause, preferences] = await Promise.all([
+  const [people, keys, pause, preferences, manual] = await Promise.all([
     personIds.length
       ? service.from('team_members').select('id, name, timezone').in('id', personIds).then(({ data }) => new Map(((data ?? []) as Row[]).map((p) => [p.id as string, p])))
       : Promise.resolve(new Map<string, Row>()),
     liveKeysOf(service, rows.map((row) => row.id as string)),
     agentsPauseState(service),
-    rows.length ? service.from('assistant_preferences').select('agent_id, updated_at').in('agent_id', rows.map((r) => r.id))
-      .then(({ data }) => new Map((data ?? []).map((p) => [p.agent_id, p.updated_at]))) : new Map<string, string>(),
+    readAll<Row>((from, to) => service.from('assistant_preferences')
+      .select('agent_id, updated_at, routine_person_id, routines').order('agent_id').range(from, to))
+      .catch(error => {
+        if (!missingAssistantColumns(error)) throw error;
+        return readAll<Row>((from, to) => service.from('assistant_preferences')
+          .select('agent_id, updated_at').order('agent_id').range(from, to));
+      })
+      .then(data => new Map(data.map(p => [p.agent_id, p]))),
+    manualAssistantIds(service, rows.filter(row => row.delegate_of).map(row => row.id)),
   ]);
   return rows.map((row) => {
     const retired = !!row.retired_at;
     const status = row.status === 'suspended' ? 'suspended' : 'active';
     const agentKeys = keys.get(row.id) ?? [];
+    const pref = preferences.get(row.id);
+    const routines = pref?.routine_person_id === row.delegate_of ? readRoutines(pref?.routines) : [];
+    const handInstalled = !!row.delegate_of && manual.has(row.id);
     return {
       id: row.id,
       kind: row.delegate_of ? 'personal' : 'company',
       name: row.name,
       profile_revision: createHash('sha256').update(JSON.stringify([
-        row.updated_at, preferences.get(row.id), people.get(row.delegate_of)?.timezone,
+        row.updated_at, pref?.updated_at, people.get(row.delegate_of)?.timezone, routines, handInstalled,
       ])).digest('hex'),
       person: row.delegate_of ? { id: row.delegate_of, name: people.get(row.delegate_of)?.name ?? '' } : null,
       template_key: row.assistant_template ?? row.agent_template_key ?? null,
       status,
       paused: !retired && (status === 'suspended' || !!row.agent_paused_at || !!row.delegate_paused_at || !!pause.paused_at),
       retired,
-      needs_key: status === 'active' && !retired && agentKeys.length === 0,
+      ...(row.delegate_of ? { key_management: handInstalled ? 'manual' as const : 'managed' as const, assistant_routines: routines } : {}),
+      needs_key: !handInstalled && status === 'active' && !retired && agentKeys.length === 0,
       // The newest live key that nothing replaced: the one the runtime holds now.
       expires_at: agentKeys.filter((key) => !key.replaced).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.expires_at ?? null,
       keys: agentKeys,

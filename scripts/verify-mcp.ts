@@ -15,6 +15,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import type { PGlite } from '@electric-sql/pglite';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { emptyDatabase } from './lib/pglite';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { startFakePostgrest } from './fake-postgrest';
@@ -170,6 +171,73 @@ async function leanProfileChecks() {
   }
   const plumbing = RUNTIME_PLUMBING.map((name) => byName.get(name)).filter((tool): tool is PmTool => !!tool);
   console.log(`Tool schemas per turn (JSON schema plus description, characters / 4):\n${lines.join('\n')}\n  runtime plumbing alone: ${plumbing.length} tools, ${sum(plumbing)} tokens`);
+}
+
+async function assistantProfileChecks(db: PGlite, url: string) {
+  const { createClient } = await import('@supabase/supabase-js');
+  const { API_ENDPOINT_PERMISSIONS } = await import('../src/lib/access-control');
+  const { actionRules, assistantPolicy } = await import('../src/lib/assistant-actions');
+  const { DEFAULT_SWITCHES } = await import('../src/lib/assistant');
+  const { CORE_AGENT_TEMPLATES } = await import('../src/lib/agent-templates');
+  const { toolsFor, callableToolsFor } = await import('../src/lib/mcp/visibility');
+  const access = { member_id: AGENT, role: 'agent' as const, status: 'active' as const, app_permissions: ['*' as const],
+    api_permissions: ['*' as const], project_ids: [], principal_id: OWNER };
+  const viewer = { access, profile: 'lean-assistant', scopes: [...API_ENDPOINT_PERMISSIONS], readOnly: false, assistantActions: Object.keys(actionRules) };
+  const actual = toolsFor(viewer).map(tool => tool.name);
+  for (const name of ['prepare_invoice_draft', 'list_invoices', 'get_invoice', 'list_billing_draft_notices', 'mark_billing_draft_notices_relayed',
+    'get_inbox_signal', 'get_triage_queue', 'submit_triage_plan', 'get_email', 'list_questions', 'list_task_templates', 'preview_task_template_run', 'draft_template_run',
+    'create_template_schedule', 'set_task_repeat', 'timer', 'list_context', 'add_task_file', 'update_lead', 'post_portal_update']) {
+    check(`personal: can discover ${name} when granted`, actual.includes(name));
+  }
+  check('personal: no destructive, restricted or deprecated tools', !['create_invoice', 'update_invoice', 'delete_task',
+    'record_invoice_payment', 'approve_template_run_draft', 'record_email_triage', 'search_workspace'].some(name => actual.includes(name)));
+  const denied = (name: string, changes: Partial<import('../src/lib/mcp/visibility').ToolViewer>) => {
+    const caller = { ...viewer, ...changes };
+    return [toolsFor, callableToolsFor].every(list => !list(caller).some(tool => tool.name === name));
+  };
+  check('personal: an acting-for company key gets no extra tools', denied('list_invoices', { assistantActions: undefined }));
+  check('personal: same profile without a person stays lean', denied('list_invoices', { access: { ...access, principal_id: undefined } }));
+  check('personal: no invoice drafting with a missing switch, scope, module, permission or write access', [
+    { assistantActions: ['invoices.read'] }, { scopes: ['invoices.draft'] }, { scopes: ['invoices.read'] },
+    { access: { ...access, modules: [] } }, { access: { ...access, api_permissions: [] } }, { readOnly: true },
+  ].every(change => denied('prepare_invoice_draft', change)));
+  check('personal: missing assignment closes the template run', denied('run_task_template',
+    { assistantActions: viewer.assistantActions.filter(id => id !== 'tasks.assign') }));
+  check('personal: no parent change without subtasks', denied('set_task_parent', { assistantActions: ['tasks.edit'] }));
+
+  const { assistantMcpSupport } = await import('../src/lib/mcp/assistant-support');
+  const service = createClient(url, 'fake-service-key', { auth: { persistSession: false }, db: { schema: 'pm' } }) as unknown as SupabaseClient;
+  const member = randomUUID();
+  await db.query("INSERT INTO team_members(id,name,role,agent_profile) VALUES ($1,'Assistant','agent','lean-assistant')", [member]);
+  const support = () => assistantMcpSupport(service, member);
+  const stock = await support();
+  check('personal: stock covers the MCP inventory and private chat downloads',
+    stock.mcp_actions.slice().sort().join() === Object.keys(actionRules).sort().join(), stock);
+  check('personal: stock supports all four routines', stock.mcp_routines.slice().sort().join() === 'email-summary,invoice-drafts,open-asks,triage', stock);
+  const scopes = [...CORE_AGENT_TEMPLATES.find(t => t.key === 'personal-assistant')!.scopes];
+  const starter = assistantPolicy({ agent: access, person: { ...access, role: 'owner', member_id: OWNER, principal_id: undefined },
+    switches: DEFAULT_SWITCHES, hasInbox: false, running: true, scopes, readOnly: false, supported: stock.mcp_actions });
+  const tools = toolsFor({ ...viewer, scopes, assistantActions: starter.actions });
+  const tokens = tools.reduce((sum, tool) => sum + toolTokens(tool), 0);
+  check('personal: a new assistant stays under its lean budget', tokens <= LEAN_ROLES.find(role => role.personal)!.budget, tokens);
+  check('personal: a new assistant sees no invoice, sorting or schedule writes',
+    !tools.some(tool => ['prepare_invoice_draft', 'submit_triage_plan', 'create_template_schedule'].includes(tool.name)));
+
+  await db.exec(`CREATE TABLE pm.mcp_profile_rows(value text PRIMARY KEY, tools text[], archived_at timestamptz);
+    GRANT SELECT ON pm.mcp_profile_rows TO service_role;
+    INSERT INTO pm.mcp_profile_rows(value, tools) VALUES ('limited', ARRAY['prepare_invoice_draft','get_earned_work',
+      'get_triage_queue','list_inbox_threads','search_tasks','create_template_schedule','list_billing_draft_notices']);`);
+  await db.query("UPDATE team_members SET agent_profile='limited' WHERE id=$1", [member]);
+  const limited = await support();
+  check('personal: profile cuts remove actions missing direct tools or prerequisites',
+    limited.mcp_actions.slice().sort().join() === 'inbox.read,tasks.read' && limited.mcp_routines.join() === 'email-summary', limited);
+  await db.exec("UPDATE pm.mcp_profile_rows SET tools=ARRAY['get_invoice','prepare_invoice_draft','list_billing_draft_notices'] WHERE value='limited'");
+  const changed = await support();
+  check('personal: an edited profile is read again', changed.mcp_actions.slice().sort().join() === 'invoices.draft,invoices.notices,invoices.read'
+    && changed.mcp_routines.join() === 'invoice-drafts', changed);
+  await db.exec("UPDATE pm.mcp_profile_rows SET archived_at=now() WHERE value='limited'");
+  const archived = await support();
+  check('personal: an archived profile supplies no support', !archived.mcp_actions.length && !archived.mcp_routines.length, archived);
 }
 
 async function main() {
@@ -636,6 +704,7 @@ async function main() {
     } finally {
       await Promise.allSettled([agent.close(), agentModern.close(), readOnly.close(), admin.close(), owner.close()]);
     }
+    await assistantProfileChecks(db, server.url);
   } finally {
     await server.close();
     await db.close();

@@ -182,7 +182,7 @@ async function main() {
     const { resolveMemberAccess } = await import('../src/lib/api/access');
     const { makeAiServerKey } = await import('../src/lib/api/ai-server');
     const { AGENT_TEMPLATES } = await import('../src/lib/agent-templates');
-    const { AI_SERVER_KEY_NEVER, liveChecks, runtimeComposeFile, runtimeEnvFile, runtimeCommands } = await import('../src/lib/ai-server');
+    const { AI_SERVER_KEY_NEVER, RUNTIME_PROVIDERS, liveChecks, runtimeComposeFile, runtimeEnvFile, runtimeCommands } = await import('../src/lib/ai-server');
     const { accessAllows } = await import('../src/lib/api/access');
     const { API_ENDPOINT_PERMISSION_SET } = await import('../src/lib/access-control');
     const service = createPmClient(server.url, 'fake-service-key');
@@ -321,14 +321,26 @@ async function main() {
     const tickedCollect = await collect(assistant);
     check('company only: an assistant ticked by name is listed and served (409 key_exists, not 404)', ticked.status === 200 && ticked.body.data.some((a: Loose) => a.id === assistant)
       && tickedCollect.status === 409 && reason(tickedCollect) === 'key_exists', { ticked: ticked.body, tickedCollect: tickedCollect.body });
-    // Taking over an assistant's hand-made key (a fleet move): the successor is the AI server key's, so its beat owns the health row.
+    // Never take over a personal installation. An overlapping manual key
+    // disqualifies rotation even when the newest key was server-collected.
     const [collected] = await q<Loose>('SELECT id, scopes FROM pm.api_keys WHERE team_member_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1', [assistant]);
+    const personalRoster = async () => (await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai)).body.data.find((a: Loose) => a.id === assistant);
+    const managedRoster = await personalRoster();
+    check('assistant: managed, no routine overrides', managedRoster.key_management === 'managed' && managedRoster.assistant_routines?.length === 0);
+    await q("INSERT INTO pm.assistant_preferences (agent_id,routine_person_id,routines) SELECT id,delegate_of,$2::jsonb FROM pm.team_members WHERE id = $1 ON CONFLICT (agent_id) DO UPDATE SET routine_person_id=EXCLUDED.routine_person_id,routines=EXCLUDED.routines",
+      [assistant, JSON.stringify([{ id: 'triage', enabled: false }])]);
+    const stoppedRoutine = await personalRoster();
+    check('assistant: stopped override survives, revision changes', stoppedRoutine.assistant_routines?.[0]?.enabled === false && stoppedRoutine.profile_revision !== managedRoster.profile_revision);
+    const [manualKey] = await q<Loose>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, created_at, expires_at)
+      VALUES ('Manual','pk_live',$1,$2,$3,'scoped',now()-interval '1 day',now()+interval '1 hour') RETURNING id`, [sha(randomUUID()), assistant, collected.scopes]);
+    check('assistant: a manual key in overlap protects the connection', (await personalRoster()).key_management === 'manual' && (await collect(assistant, { rotate: true })).status === 409);
     await q('UPDATE pm.api_keys SET revoked_at = now() WHERE id = $1', [collected.id]);
-    const handMade = keyRows.get(await key(assistant, collected.scopes))!;
     const assistantMove = await call(rotateRoute.POST, 'POST', `/api/v1/ai-server/agents/${assistant}/key/rotate`, { id: assistant }, ai, { overlap_hours: 0 });
-    const [movedRow] = await q<Loose>('SELECT created_by_key_id, rotated_from FROM pm.api_keys WHERE id = $1', [assistantMove.body?.data?.key?.id]);
-    check('company only: taking over a ticked assistant\'s hand-made key records the AI server key (created_by_key_id)', assistantMove.status === 201
-      && movedRow?.rotated_from === handMade && movedRow?.created_by_key_id === aiId, { assistantMove: assistantMove.body, movedRow });
+    check('assistant: a hand-made key cannot be taken over', assistantMove.status === 409 && reason(assistantMove) === 'manual_connection', assistantMove.body);
+    await q("UPDATE pm.api_keys SET revoked_at=now() WHERE id=$1", [manualKey.id]);
+    await q(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, created_at, expires_at)
+      VALUES ('Expired','pk_live',$1,$2,$3,'scoped',now(),now()-interval '1 minute')`, [sha(randomUUID()), assistant, collected.scopes]);
+    check('assistant: expiry does not authorize replacement', !(await personalRoster()).needs_key && (await collect(assistant)).status === 409);
     await q("UPDATE pm.api_keys SET host_agent_ids = '{}' WHERE id = $1", [aiId]);
     const noCompany = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
     check('company off too: nothing is listed', noCompany.status === 200 && noCompany.body.data.length === 0, noCompany.body);
@@ -406,6 +418,7 @@ async function main() {
       && status.body.data.keys.some((k: Loose) => k.id === aiId && k.heartbeat?.chat_workers === 3) && status.body.data.collected >= 2
       && status.body.data.agents.company >= 2 && typeof status.body.data.app_version === 'string', status.body);
     const checks = liveChecks(status.body.data, 'codex');
+    check('status: connection alone does not prove an assistant replied', !checks.some((c) => c.key === 'typing' && c.state === 'done'));
     check('status: the live check turns green from it', checks.filter((c) => !c.optional).every((c) => c.state === 'done' || c.key === 'keys'), checks);
     const adminKey = await key(admin, ['api_keys.manage_all']);
     const adminStatus = await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, adminKey);
@@ -780,13 +793,40 @@ async function main() {
     check('replace: the old key stops at once', oldUse.status === 401, oldUse.body);
 
     // ── The two files ───────────────────────────────────────────────────
-    const env = runtimeEnvFile({ pmUrl: 'https://pm.example.com', key: ai, provider: 'anthropic' });
+    const { AI_PRICES } = await import('../src/lib/ai-prices');
+    const base = { pmUrl: 'https://pm.example.com', key: ai };
     const compose = runtimeComposeFile({ image: 'ghcr.io/example/agent-runtime', version: '2.0.78' });
-    check('files: .env carries the key, the address and the provider', env.includes(`AI_SERVER_KEY=${ai}`) && env.includes('PM_URL=https://pm.example.com') && env.includes('MODEL_PROVIDER=anthropic'), env);
-    check('files: .env holds no other secret (a placeholder for the model key)', /ANTHROPIC_API_KEY=paste-your-anthropic-api-key-here/.test(env) && !/OPENAI_API_KEY/.test(env)
-      && env.split('\n').filter((line) => /pk_live_|sk-/.test(line)).length === 1, env);
-    const codexEnv = runtimeEnvFile({ pmUrl: 'https://pm.example.com', key: ai, provider: 'codex' });
-    check('files: ChatGPT login needs no API key line, and adds the login command', !/_API_KEY=/.test(codexEnv) && runtimeCommands('codex').includes('docker compose exec runtime runtime login'), codexEnv);
+    for (const provider of ['openai', 'anthropic'] as const) {
+      const { models, envKey } = RUNTIME_PROVIDERS[provider];
+      const model = models[0].value;
+      const providerKey = 'sk-synthetic-only';
+      const input = { ...base, provider, providerKey, model };
+      for (const choice of models) {
+        const file = runtimeEnvFile({ ...input, model: choice.value });
+        check(`files: ${provider} model is listed and exported`, AI_PRICES.some((p) => p.match === choice.value)
+          && file.includes(`MODEL=${choice.value}\n`) && file.includes(`${envKey}=${providerKey}\n`)
+          && file.includes(`MODEL_PROVIDER=${provider}\n`) && file.includes(`AI_SERVER_KEY=${ai}\n`)
+          && file.includes('PM_URL=https://pm.example.com\n') && file.match(/_API_KEY=/g)?.length === 1);
+      }
+      const manual = runtimeEnvFile({ ...base, provider, model, keyOnServer: true });
+      check(`files: ${provider} manual template prompts for the key`, manual.includes(`${envKey}=\n`)
+        && !manual.includes('paste-your-') && runtimeCommands(provider, true)[0].includes(envKey!));
+      for (const invalid of [
+        { model: undefined }, { model: 'AUTO' }, { model: 'bad\nMODEL=auto' },
+        { model: RUNTIME_PROVIDERS[provider === 'openai' ? 'anthropic' : 'openai'].models[0].value },
+        { providerKey: '' }, { providerKey: 'paste-your-anthropic-api-key-here' },
+        { providerKey: 'sk-test\nBAD=1' }, { providerKey: 'sk-${TOKEN}' }, { key: '' },
+        { pmUrl: 'https://pm.example.test\nBAD=1' }, { timeZone: 'UTC\nBAD=1' },
+        { backupPassphrase: 'too-short' }, { backupPassphrase: '0123456789abcdef\nBAD=1' },
+      ]) {
+        let rejected = false;
+        try { runtimeEnvFile({ ...input, ...invalid }); } catch { rejected = true; }
+        check(`files: ${provider} rejects invalid ${Object.keys(invalid)[0]}`, rejected);
+      }
+    }
+    const codexEnv = runtimeEnvFile({ ...base, provider: 'codex' });
+    check('files: ChatGPT uses auto, no API key and one login command', codexEnv.includes('MODEL=auto\n')
+      && !/_API_KEY=/.test(codexEnv) && runtimeCommands('codex').includes('docker compose exec runtime runtime login'));
     check('files: compose.yml is the v1 contract with no secret in it', compose.includes('image: ghcr.io/example/agent-runtime:2.0.78') && compose.includes('env_file: .env')
       && compose.includes('runtime-data:/data') && compose.includes('restart: unless-stopped') && compose.includes('"runtime", "health"') && !compose.includes(ai), compose);
 

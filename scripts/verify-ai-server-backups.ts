@@ -119,10 +119,10 @@ async function pureChecks() {
   check('passphrase: 24 random bytes as base64url (32 characters), different each time', /^[A-Za-z0-9_-]{32}$/.test(one) && one !== two, one);
   const fixed = makeBackupPassphrase((bytes) => bytes.fill(0xff));
   check('passphrase: base64url, no + / or =', fixed === '_'.repeat(32), fixed);
-  const env = runtimeEnvFile({ pmUrl: 'https://pm.example.com', key: 'pm_x', provider: 'codex', backupPassphrase: one });
-  check('.env: carries BACKUP_PASSPHRASE when the wizard made one', env.split('\n').includes(`BACKUP_PASSPHRASE=${one}`), env);
-  const bare = runtimeEnvFile({ pmUrl: 'https://pm.example.com', key: 'pm_x', provider: 'codex' });
-  check('.env: without one the line is empty (backups off), never a guessable placeholder', bare.split('\n').includes('BACKUP_PASSPHRASE='), bare);
+  const env = runtimeEnvFile({ pmUrl: 'https://pm.example.com', key: 'pk_live_' + 'a'.repeat(48), provider: 'codex', backupPassphrase: one });
+  check('.env: carries BACKUP_PASSPHRASE when the wizard made one', env.split('\n').includes(`BACKUP_PASSPHRASE=${one}`));
+  const bare = runtimeEnvFile({ pmUrl: 'https://pm.example.com', key: 'pk_live_' + 'a'.repeat(48), provider: 'codex' });
+  check('.env: without one the line is empty (backups off), never a guessable placeholder', bare.split('\n').includes('BACKUP_PASSPHRASE='));
   check('wizard: the password manager sentence', BACKUP_PASSPHRASE_NOTE === 'Keep a copy of BACKUP_PASSPHRASE in your password manager. Without it a backup cannot be opened.');
 }
 

@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccessContext } from '@/lib/access-control';
 import { apiKeyAllows } from '@/lib/api/access';
-import { ApiError, forbidden, notFound } from '@/lib/api/errors';
+import { apiRequestContext } from '@/lib/api/request-context';
+import { ApiError, badRequest, forbidden, notFound } from '@/lib/api/errors';
 import { missingAssistantSchema, readAssistantSettings } from '@/lib/api/assistant';
 import { connectionKind, CONNECTION_COLUMNS, openCredentials, storeCredentials } from './connections';
 import { chatAdapter, ChatProviderError, type ChatAdapter } from './providers';
@@ -25,8 +27,8 @@ async function memberWroteLately(service: SupabaseClient, agentId: string, membe
  * spam and privacy risk:
  *
  * - A personal assistant messages only its own person (delegate_of), in the
- *   DM of a personal connection where that person has a verified linked
- *   account. Never a channel, never anyone else.
+ *   app or by DM on a personal connection where they have a verified
+ *   linked account. Never a channel, never anyone else.
  * - A company agent works only on company connections that list it
  *   (chat_connection_agents).
  *   - A channel: only one mapped to it (chat_channel_routes) on that
@@ -119,8 +121,7 @@ const chooseConnection = (options: Row[]) => new ApiError(409, 'CONFLICT', 'More
 
 type Target = { connection: Row; adapter: ChatAdapter; personId: string | null; identity: Row | null; channel: Row | null };
 
-/** A personal assistant: its own person only, on a personal connection where they linked an account. */
-async function personalTarget(service: SupabaseClient, me: Row, input: ChatSendInput): Promise<Target> {
+async function checkPersonalRecipient(service: SupabaseClient, me: Row, input: ChatSendInput) {
   if (input.channel) {
     throw notAllowed('A personal assistant messages only its own person, by DM: never a channel', 'recipient_not_allowed');
   }
@@ -130,6 +131,11 @@ async function personalTarget(service: SupabaseClient, me: Row, input: ChatSendI
   if (!(await readAssistantSettings(service)).enabled) {
     throw new ApiError(409, 'CONFLICT', 'Assistants are switched off in this workspace', { reason: 'assistants_off' });
   }
+}
+
+/** A personal assistant: its own person only, on a personal connection where they linked an account. */
+async function personalTarget(service: SupabaseClient, me: Row, input: ChatSendInput): Promise<Target> {
+  await checkPersonalRecipient(service, me, input);
   const candidates: Target[] = [];
   for (const connection of await connectionsOfKind(service, 'personal', input)) {
     const adapter = chatAdapter(connection.provider)!;
@@ -226,7 +232,61 @@ async function directConversation(service: SupabaseClient, target: Target): Prom
   return target.adapter.openDirect(openCredentials(target.connection as { id: string; credentials: string }), externalId);
 }
 
-export async function sendChatMessage(service: SupabaseClient, caller: ChatSendCaller, input: ChatSendInput): Promise<ChatSendResult> {
+async function checkSendLimits(service: SupabaseClient, connectionId: string, agentId: string, recipient: string, channel: boolean) {
+  for (const [subject, limit, which] of [
+    [`out:agent:${agentId}`, CHAT_SEND_AGENT_LIMIT, 'agent'],
+    [`out:to:${recipient}`, CHAT_SEND_RECIPIENT_LIMIT, 'recipient'],
+  ] as const) {
+    const window = await allowed(service, connectionId, subject, limit);
+    if (!window.allowed) {
+      throw new ApiError(429, 'RATE_LIMIT_EXCEEDED', which === 'agent'
+        ? `You started ${limit} chat messages on this connection in the last hour. Try again later.`
+        : `This ${channel ? 'channel' : 'person'} got ${limit} started messages in the last hour. Try again later.`, {
+        reason: 'chat_rate_limited', limit: which, per_hour: limit, reset_at: window.reset_at,
+      });
+    }
+  }
+}
+
+/** The row itself is delivery. No linked identity, provider send or away forwarding. */
+async function sendAppReport(service: SupabaseClient, caller: ChatSendCaller, me: Row, input: ChatSendInput,
+  key: string | null): Promise<ChatSendResult> {
+  const request = apiRequestContext.getStore();
+  const personId = caller.principalId;
+  if (!request?.personal || request.actFor != null || !personId || personId !== me.delegate_of || input.connection_id) {
+    throw notAllowed('Only your own assistant can post a private report in PM.', 'recipient_not_allowed');
+  }
+  await checkPersonalRecipient(service, me, input);
+  if (!key) throw badRequest('Use a unique Idempotency-Key for each report.', { reason: 'idempotency_key_required' });
+  const { appConnection, appConversationId } = await import('./app');
+  const connection = await appConnection(service, 'personal');
+  if (!connection.enabled) throw new ApiError(409, 'CONFLICT', 'Private chat is disabled.', { reason: 'chat_disabled' });
+  const conversationId = appConversationId('personal', personId, caller.memberId);
+  await checkSendLimits(service, connection.id, caller.memberId, `member:${personId}`, false);
+
+  // A crash after insert but before the API records its response must not redeliver the report.
+  const dedupe = `app:report:${caller.memberId}:${personId}:${createHash('sha256').update(key).digest('hex')}`;
+  const text = recordedText(input);
+  const { data, error } = await service.from('chat_messages').insert({
+    connection_id: connection.id, direction: 'outbound', status: 'sent', initiated: true, dedupe_key: dedupe,
+    conversation_id: conversationId, member_id: personId, agent_id: caller.memberId, is_direct: true, text,
+  }).select('id').single();
+  let id = data?.id;
+  if (error?.code === '23505') {
+    const previous = await service.from('chat_messages').select('id, text').eq('connection_id', connection.id)
+      .eq('dedupe_key', dedupe).eq('member_id', personId).eq('agent_id', caller.memberId).maybeSingle();
+    if (previous.error) throw previous.error;
+    if (!previous.data) throw error;
+    if (previous.data.text !== text) throw new ApiError(422, 'IDEMPOTENCY_KEY_REUSED', 'Use a new key for a different report.', { reason: 'idempotency_key_reused' });
+    id = previous.data.id;
+  } else if (error) throw error;
+  return {
+    id, status: 'sent', connection_id: connection.id, provider: 'app', conversation_id: conversationId,
+    external_message_id: null, direct: true, to: { person_id: personId, channel_id: null, channel_name: null },
+  };
+}
+
+export async function sendChatMessage(service: SupabaseClient, caller: ChatSendCaller, input: ChatSendInput, key: string | null = null): Promise<ChatSendResult> {
   if (caller.access.role !== 'agent') throw forbidden('Only an agent starts a chat conversation', { reason: 'not_an_agent' });
   const { data: meRow, error: meError } = await service.from('team_members').select('id, name, avatar, delegate_of').eq('id', caller.memberId).maybeSingle();
   if (meError) throw meError;
@@ -237,24 +297,13 @@ export async function sendChatMessage(service: SupabaseClient, caller: ChatSendC
   if (missingColumn(columnError) || missingAssistantSchema(columnError)) throw databasePending();
   if (columnError) throw columnError;
 
+  if (input.provider === 'app') return sendAppReport(service, caller, me, input, key);
   const target = me.delegate_of ? await personalTarget(service, me, input) : await companyTarget(service, caller, input);
   const { connection, adapter } = target;
   const direct = !target.channel;
   const recipient = target.channel ? `channel:${target.channel.channel_id}` : `member:${target.personId}`;
 
-  for (const [subject, limit, which] of [
-    [`out:agent:${caller.memberId}`, CHAT_SEND_AGENT_LIMIT, 'agent'],
-    [`out:to:${recipient}`, CHAT_SEND_RECIPIENT_LIMIT, 'recipient'],
-  ] as const) {
-    const window = await allowed(service, connection.id, subject, limit);
-    if (!window.allowed) {
-      throw new ApiError(429, 'RATE_LIMIT_EXCEEDED', which === 'agent'
-        ? `You started ${limit} chat messages on this connection in the last hour. Try again later.`
-        : `This ${target.channel ? 'channel' : 'person'} got ${limit} started messages in the last hour. Try again later.`, {
-        reason: 'chat_rate_limited', limit: which, per_hour: limit, reset_at: window.reset_at,
-      });
-    }
-  }
+  await checkSendLimits(service, connection.id, caller.memberId, recipient, !direct);
 
   const credentials = openCredentials(connection as { id: string; credentials: string });
   const as = { username: String(me.name ?? 'Agent'), iconUrl: iconUrl(me.avatar) };

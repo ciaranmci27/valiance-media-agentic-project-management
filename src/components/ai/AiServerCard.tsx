@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AlertTriangle, Ban, KeyRound, PauseCircle, Pencil, PlayCircle, Server } from 'lucide-react';
 import { demoBlocked } from '@/components/settings/assistants/demo';
 import { Button } from '@/components/ui/Button';
@@ -15,7 +15,7 @@ import { useDemo } from '@/lib/demo-context';
 import { keyPauseAction } from '@/lib/developers-settings';
 import { hostKeyExpiry, hostRunsLine, nextHostKeyName, workingHostKeys } from '@/lib/host-keys-ui';
 import { invalidateTables, useRead } from '@/lib/query-cache';
-import { assistantSettingsReadFor, hostKeyAgentsRead } from '@/lib/reads';
+import { aiServerReadFor, assistantSettingsReadFor, hostKeyAgentsRead } from '@/lib/reads';
 import { isModuleEnabled } from '@/lib/access-control';
 import { useAuth } from '@/lib/auth-context';
 import { AssistantsConnection } from '@/components/settings/assistants/AssistantsConnection';
@@ -27,49 +27,38 @@ import { formatAgo, formatDay } from '@/lib/time-format';
 import type { ApiKey } from '@/lib/types';
 import { AgentServerDialog } from './AgentServerDialog';
 import { aiServerHealth, AiServerSetup } from './AiServerSetup';
-import { aiServerReadFor } from '@/lib/reads';
-import { AI_SERVER_DOCS_URL, aiServerDownSince, backupAlert, backupLine, modelHoldLine } from '@/lib/ai-server';
+import { type AiServerView, AI_SERVER_DOCS_URL, aiServerDownSince, backupAlert, backupLine, modelHoldLine } from '@/lib/ai-server';
 import { HostAgentsModal } from './HostAgentsModal';
 
-/**
- * The AI server (Owners): the server that runs your agents and assistants,
- * one concept on one card, in AI > Setup (and on Company AI > Agents while
- * company agents have none). This app keeps their work and settings; the AI
- * server runs the AI. Two connections, one status line each, because each
- * is its own key today: company agents (agents.host keys) and assistants
- * (the assistants.provision key, AssistantsConnection).
- *
- * Company agents: the setup wizard's "I have my own" opens
- * AgentServerDialog (a host key for agents connected by hand): tick the agents (or every assistant), Make key, copy
- * the key once. Each working server key is a row: what it runs (PUT
- * /api/workspace/api-keys/{id}/agents, the app's PUT
- * /api/v1/api-keys/{id}/agents), when it was last used and when it expires,
- * Tick agents on a key that runs none, and Edit agents, Pause or Resume, and
- * Revoke. Settings > Developers shows the same on the key.
- */
+/** One standard connection covers both kinds of agent. Keep separate hosts available for older installs. */
 export function AiServerCard() {
   const { apiKeys, team, setApiKeyPaused, revokeApiKey } = useApp();
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
-  const keys = useMemo(() => workingHostKeys(apiKeys, team), [apiKeys, team]);
   const assistantSettings = useRead(assistantSettingsReadFor(isDemoMode)).data;
   const assistantsOn = isModuleEnabled(access, 'agents') && assistantSettings?.enabled === true;
   const [shown, setShown] = useState(SHOW_MORE_STEP);
   // The AI server key and the runtime's heartbeat (the setup wizard and the health line).
   const server = useRead(aiServerReadFor(isDemoMode));
   const [wizard, setWizard] = useState<{ startAt: number; secret?: string } | null>(null);
-  const [replacing, setReplacing] = useState(false);
+  const [replacing, setReplacing] = useState<AiServerView['keys'][number] | null>(null);
   const [serverBusy, setServerBusy] = useState(false);
-  const serverKey = server.data?.keys[0] ?? null;
+  const connections = server.data?.keys ?? [];
+  const keys = useMemo(() => {
+    const standard = new Set(server.data?.keys.map((key) => key.id));
+    return workingHostKeys(apiKeys, team).filter((key) => !standard.has(key.id));
+  }, [apiKeys, team, server.data]);
+  const serverKey = connections.find((key) => key.heartbeat && key.heartbeat.reported_at === server.data?.heartbeat?.reported_at)
+    ?? connections[0];
   const rival = server.data?.keys.find((key) => key.heartbeat?.rival)?.heartbeat?.rival ?? null;
   const rivalKeyId = server.data?.keys.find((key) => key.heartbeat?.rival)?.id ?? null;
 
   // Replace key: a new AI server key, then the old one revoked with every key it collected; the setup shows the new one once.
   const replaceKey = async () => {
-    if (!serverKey) return;
+    if (!replacing || serverBusy) return;
     setServerBusy(true);
     try {
-      const made = await workspaceApi<{ secret: string }>('/api/workspace/ai-server/key', { method: 'POST', body: { replace_key_id: serverKey.id } });
+      const made = await workspaceApi<{ secret: string }>('/api/workspace/ai-server/key', { method: 'POST', body: { replace_key_id: replacing.id } });
       invalidateTables(['api_keys']);
       setWizard({ startAt: 1, secret: made.secret });
       server.reload();
@@ -77,7 +66,7 @@ export function AiServerCard() {
       toast('error', error instanceof Error ? error.message : 'Could not replace the key');
     } finally {
       setServerBusy(false);
-      setReplacing(false);
+      setReplacing(null);
     }
   };
   // Move to this server: the server that was refused on the key takes over.
@@ -94,11 +83,7 @@ export function AiServerCard() {
       setServerBusy(false);
     }
   };
-  const serverKeyed = (server.data?.keys.length ?? 0) > 0;
-  // With no AI server key yet the wizard opens by itself, and stays open once the key it makes lists.
-  const firstRun = !!server.data && !serverKeyed;
-  useEffect(() => { if (firstRun && !isDemoMode) setWizard((open) => open ?? { startAt: 0 }); }, [firstRun, isDemoMode]);
-  const showWizard = !isDemoMode && (wizard !== null || firstRun);
+  const showWizard = !isDemoMode && wizard !== null;
   const health = aiServerHealth(server.data ?? null);
   // Backups: a second sentence on the Runtime line, and the amber warning when late (not while it is down: that says enough).
   const backupWords = backupLine(server.data?.backup);
@@ -158,13 +143,14 @@ export function AiServerCard() {
   // Connected once a working key has been used; a key never used waits for its server.
   const agentsStatus: AiServerStatus = keys.length === 0 ? 'none' : keys.some((k) => k.last_used_at && !k.paused_at) ? 'connected' : 'waiting';
   const agentsLine = keys.length === 0
-    ? 'Agents set to run on the AI server join it once it is set up. A server of your own gets its key from the setup, under "I have my own".'
+    ? 'Only for company agents you connect to a separate host by hand.'
     : `${keys.length} server ${keys.length === 1 ? 'key' : 'keys'}. Each runs the agents ticked on it.`;
 
   const companyAgents = (
     <>
       <div className="px-4 py-3 lg:px-5">
-        <AiServerLine headingId="ai-server-agents" title="Company agents" status={agentsStatus} line={agentsLine} />
+        <AiServerLine headingId="ai-server-agents" title="Custom company hosts" status={agentsStatus} line={agentsLine}
+          action={!isDemoMode && <Button variant="secondary" size="sm" onClick={setUp}>Add host</Button>} />
       </div>
       {keys.length > 0 && (
         <>
@@ -188,20 +174,27 @@ export function AiServerCard() {
         title="AI server"
         icon={<Server />}
         id="ai-server-card"
-        description="The server that runs your agents and assistants. This app keeps their work and settings; your AI server runs the AI."
+        description="Connect once for personal assistants and company agents. You maintain the computer and its AI provider account."
         bodyClassName="pb-1"
       >
-        <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+        <div id={ASSISTANT_SERVICE_ANCHOR} className="scroll-mt-6 divide-y divide-white/[0.06] border-t border-white/[0.06]">
           <div className="px-4 py-4 lg:px-5">
             {showWizard ? (
-              <AiServerSetup key={wizard?.secret ?? 'setup'} view={server.data ?? null} reload={server.reload} startAt={wizard?.startAt ?? 0} initialSecret={wizard?.secret} onHostKey={setUp}
+              <AiServerSetup key={wizard?.secret ? 'replacement' : 'setup'} view={server.data ?? null} reload={server.reload} startAt={wizard?.startAt ?? 0} initialSecret={wizard?.secret} onHostKey={setUp}
                 onDone={() => { setWizard(null); server.reload(); }} />
+            ) : server.data && !serverKey ? (
+              <AiServerLine headingId="ai-server-runtime" title="Standard server" status="none"
+                line="Use a computer with Docker Compose that stays on. A managed server is not available yet."
+                action={!isDemoMode && <Button size="sm" onClick={() => setWizard({ startAt: 0 })}>I have a server</Button>} />
             ) : server.data ? (
-              <AiServerLine headingId="ai-server-runtime" title="Runtime" status={health.status} line={holdLine ? <>{runtimeLine}<span className="mt-0.5 block">{holdLine}</span></> : runtimeLine}
+              <AiServerLine headingId="ai-server-runtime" title="Standard server" status={health.status} line={holdLine ? <>{runtimeLine}<span className="mt-0.5 block">{holdLine}</span></> : runtimeLine}
                 action={isDemoMode ? undefined : <>
                   <a href={docsUrl} target="_blank" rel="noreferrer" className="rounded text-xs font-medium text-zinc-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">How it works</a>
-                  <Button size="sm" variant="secondary" onClick={() => setWizard({ startAt: health.status === 'connected' ? 0 : 4 })}>{health.status === 'connected' ? 'Set up again' : 'Check'}</Button>
-                  {serverKey && <RowActionsMenu label="More for the AI server" actions={[{ label: 'Replace key', icon: <KeyRound size={14} aria-hidden="true" />, onClick: () => setReplacing(true) }]} />}
+                  <Button size="sm" variant="secondary" onClick={() => setWizard({ startAt: 4 })}>Check</Button>
+                  <RowActionsMenu label="More for the AI server" actions={[
+                    { label: 'Set up again', icon: <Server size={14} aria-hidden="true" />, onClick: () => setWizard({ startAt: 0 }) },
+                    { label: 'Replace key', icon: <KeyRound size={14} aria-hidden="true" />, onClick: () => setReplacing(serverKey) },
+                  ]} />
                 </>} />
             ) : server.failed ? (
               <AiServerLine headingId="ai-server-runtime" title="Runtime" status={null} line={<span role="alert">Could not check the AI server.</span>}
@@ -226,10 +219,23 @@ export function AiServerCard() {
               </div>
             )}
           </div>
-          <div>{companyAgents}</div>
-          <div id={ASSISTANT_SERVICE_ANCHOR} className="scroll-mt-6 px-4 py-3 lg:px-5">
-            <AssistantsConnection assistantsOn={assistantsOn} />
-          </div>
+          <details className="text-sm text-zinc-300">
+            <summary className="cursor-pointer px-4 py-3 font-medium lg:px-5">Advanced connections and recovery</summary>
+            <div className="space-y-3 px-4 pb-4 text-xs text-zinc-400 lg:px-5">
+              <p>The standard server already collects assistant credentials. Use separate keys only for older software or a custom host.</p>
+              <p>Moving to a new server? Keep the original backup passphrase and restore your data before starting it. Check the connection, provider and each linked service afterwards.</p>
+              <div className="flex flex-wrap gap-3">
+                <a href={`${AI_SERVER_DOCS_URL}#backups`} target="_blank" rel="noreferrer" className="rounded font-medium text-brand-300 hover:underline">Recovery guide</a>
+                <Button size="sm" variant="secondary" href="/settings/developers#api-keys">Manage keys</Button>
+              </div>
+            </div>
+            {companyAgents}
+            {server.data && !serverKey && (
+              <div className="px-4 py-3 lg:px-5">
+                <AssistantsConnection assistantsOn={assistantsOn} />
+              </div>
+            )}
+          </details>
         </div>
       </Card>
 
@@ -239,11 +245,11 @@ export function AiServerCard() {
       <HostAgentsModal apiKey={editing} onClose={() => setEditing(null)} />
 
       <ConfirmDialog
-        isOpen={replacing}
-        onClose={() => setReplacing(false)}
+        isOpen={!!replacing}
+        onClose={() => setReplacing(null)}
         onConfirm={() => void replaceKey()}
-        title="Replace the AI server key?"
-        message="A new key is made and shown once. The old key stops at once, with every agent key it collected: put the new key in your server's .env and restart it, and it collects new agent keys within a minute."
+        title="Replace server key?"
+        message={`Replacing ${replacing?.name} (${replacing?.prefix}…) immediately stops it and every agent key it collected. Install the new key in your server’s .env file and restart the server to reconnect.`}
         confirmLabel="Replace key"
         variant="danger"
       />

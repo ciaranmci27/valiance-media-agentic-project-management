@@ -529,7 +529,7 @@ export interface AssistantSetupView {
 /** POST /api/workspace/assistants/provision's answer, as the preview reads it. */
 export interface ProvisionPreview {
   dry_run: boolean;
-  agents: { person: { id: string; name: string }; agent_id: string | null; setup_id?: string }[];
+  agents: { person: { id: string; name: string }; agent_id: string | null; setup_id: string; template_key: string }[];
   total_missing: number;
   remaining: number;
   next_after: string | null;

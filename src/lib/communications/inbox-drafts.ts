@@ -137,9 +137,9 @@ export async function draftWriter(service: SupabaseClient, access: AccessContext
     // A personal assistant may remain primary after sorting is turned off.
     // Drafting is independent, but the writer must still be able to read.
     if (handler.delegate_of) {
-      const [owner, granted] = await Promise.all([inboxOwnerOf(service, inboxId), grantedInboxIds(service, handler.id)]);
+      const [owner, granted] = await Promise.all([inboxOwnerOf(service, inboxId), grantedInboxIds(service, handler.id, handler.delegate_of)]);
       if (owner !== handler.delegate_of) return { writer: null, refusal: 'This assistant only handles its own person’s inbox. Choose another handler in inbox settings.' };
-      if (!granted.has(inboxId)) return { writer: null, refusal: 'The assistant needs inbox access. Ask the inbox owner to review sharing or turn on Sort my inbox before requesting a draft.' };
+      if (!granted.has(inboxId)) return { writer: null, refusal: 'The assistant needs inbox access. Ask the owner to share this inbox under Sort my inbox on their Assistant page.' };
     }
     return writerOf(service, handler);
   }
@@ -147,9 +147,9 @@ export async function draftWriter(service: SupabaseClient, access: AccessContext
   if (owner && isModuleEnabled(access, 'agents') && (await readAssistantSettings(service)).enabled) {
     const assistant = await findPersonalAgent(service, owner);
     if (assistant) {
-      const shared = await one<{ inbox_id: string }>(comms(service).from('inbox_access').select('inbox_id').eq('inbox_id', inboxId).eq('member_id', assistant.id as string).maybeSingle());
+      const shared = (await grantedInboxIds(service, assistant.id, owner)).has(inboxId);
       if (!shared) {
-        return { writer: null, refusal: `${assistant.name} cannot read this inbox yet. Its person turns on Sort my inbox on their Assistant page, then asks again.` };
+        return { writer: null, refusal: `${assistant.name} cannot read this inbox yet. Its owner can share this inbox under Sort my inbox on their Assistant page, then ask again.` };
       }
       return writerOf(service, { id: assistant.id as string, name: assistant.name as string, delegate_of: owner });
     }

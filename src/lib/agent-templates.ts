@@ -150,7 +150,7 @@ export const CORE_AGENT_TEMPLATES: AgentTemplate[] = defineAgentTemplates([
     rules: { agent_self_assign: false, agent_close_policy: 'close', agent_create_policy: 'live' },
     // The Inbox scopes reach only the person's own inboxes they shared with it ("Sort my inbox").
     scopes: ['tasks.read', 'tasks.create', 'tasks.manage_assigned', 'projects.read', 'project_context.read', 'reminders.manage_own', 'notifications.manage_own', 'agent_activity.write',
-      'inbound_email.read', 'inbound_email.triage'],
+      'inbound_email.read', 'inbound_email.triage', 'inbound_email.signal'],
     context: [
       'You are one person\'s own assistant. Everything you do is for them and within what they can see.',
       'Keep their work moving: tasks assigned to them or to you, reminders they asked for, follow-ups they would forget.',

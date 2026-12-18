@@ -136,7 +136,7 @@ export function AiHomePage() {
     if (runsOpen) {
       lastRuns.current = Object.fromEntries([...next].filter(([key]) => RUN_PARAMS.includes(key)));
     }
-    for (const key of ['view', ...RUN_PARAMS]) next.delete(key);
+    for (const key of ['view', 'action', ...RUN_PARAMS]) next.delete(key);
     next.set('tab', tab);
     if (nextView && nextView !== 'overview' && nextView !== 'updates') next.set('view', nextView);
     if (tab === 'activity' && nextView === 'runs') {

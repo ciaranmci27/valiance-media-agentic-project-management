@@ -1,16 +1,18 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Clock, Download, KeyRound, Package, RefreshCw, Wrench } from 'lucide-react';
+import { AlertTriangle, Check, Clock, Download, KeyRound, RefreshCw } from 'lucide-react';
 import { CopyButton, SecretOnce } from '@/components/agent/ConnectPanel';
 import { Button } from '@/components/ui/Button';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { ChoiceCard, ChoiceGroup, StepFooter, StepPanel, Stepper, type FlowStep } from '@/components/ui/Stepper';
+import { Checkbox } from '@/components/ui/inputs/Checkbox';
+import { Select } from '@/components/ui/inputs/Select';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { toast } from '@/components/ui/Toast';
 import { workspaceApi } from '@/lib/agent-workspace';
 import {
-  agentRuntimeImage, AI_SERVER_DOCS_URL, BACKUP_PASSPHRASE_NOTE, makeBackupPassphrase, AI_SERVER_KEY_CAN, AI_SERVER_KEY_CANNOT, aiServerDownLine, aiServerDownSince, aiServerWorking, liveChecks, pmUrlFrom, RUNTIME_PROVIDERS,
+  agentRuntimeImage, AI_SERVER_SECRET_PATTERN, AI_SERVER_DOCS_URL, BACKUP_PASSPHRASE_NOTE, makeBackupPassphrase, AI_SERVER_KEY_CAN, AI_SERVER_KEY_CANNOT, aiServerDownLine, aiServerDownSince, aiServerWorking, liveChecks, pmUrlFrom, RUNTIME_PROVIDERS,
   runtimeCommands, runtimeComposeFile, runtimeEnvFile, type AiServerView, type LiveCheck, type RuntimeProvider,
 } from '@/lib/ai-server';
 import { invalidateTables } from '@/lib/query-cache';
@@ -18,16 +20,13 @@ import { invalidateTables } from '@/lib/query-cache';
 type Kind = 'standard' | 'own';
 
 const STANDARD_STEPS: readonly FlowStep[] = [
-  { key: 'runtime', label: 'Runtime' },
-  { key: 'key', label: 'Key' },
+  { key: 'runtime', label: 'Server' },
+  { key: 'key', label: 'Connection' },
   { key: 'provider', label: 'AI provider' },
-  { key: 'download', label: 'Files' },
+  { key: 'download', label: 'Install' },
   { key: 'check', label: 'Check' },
 ];
 const OWN_STEPS: readonly FlowStep[] = [STANDARD_STEPS[0], STANDARD_STEPS[1], STANDARD_STEPS[4]];
-
-/** A placeholder for the key when it was made earlier and is not on screen any more. */
-const KEY_PLACEHOLDER = 'paste-your-ai-server-key-here';
 
 /** Saves a text file from the browser; nothing is sent anywhere. */
 function saveFile(name: string, text: string) {
@@ -39,15 +38,7 @@ function saveFile(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/**
- * Connect the AI server, one thing per screen (DESIGN Rule 18), on the AI
- * server card (Owners): choose the standard runtime or your own, make the
- * AI server key (shown once), choose the AI provider, download compose.yml
- * and .env made here in the browser (the key and this app's address filled
- * in; a model API key and the backup passphrase never leave the browser), then a live check driven by
- * the runtime's heartbeat. "I have my own" skips the provider and files and
- * links the contract.
- */
+/** Owner-only installation. Provider credentials and backups stay in the local file. */
 export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, startAt = 0 }: {
   view: AiServerView | null;
   /** A key just made elsewhere (Replace key), shown once on the key step and filled into .env. */
@@ -64,13 +55,32 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
   const [index, setIndex] = useState(startAt);
   const [reached, setReached] = useState(startAt);
   const [secret, setSecret] = useState<string | null>(initialSecret ?? null);
+  const [madeId, setMadeId] = useState<string | null>(null);
+  const [savedKey, setSavedKey] = useState('');
   const [making, setMaking] = useState(false);
   const [provider, setProvider] = useState<RuntimeProvider>('codex');
+  const [model, setModel] = useState('');
+  const [keyOnServer, setKeyOnServer] = useState(false);
   const [providerKey, setProviderKey] = useState('');
   // Made here and only ever put in the .env file: the app never receives it, so it can never open a backup.
   const [backupPassphrase] = useState(() => makeBackupPassphrase());
-  const step = steps[Math.min(index, steps.length - 1)].key;
-  const hasKey = !!secret || (view?.keys.length ?? 0) > 0;
+  const existing = view?.keys.filter((key) => !key.paused_at) ?? [];
+  const serverKey = secret ?? savedKey;
+  const matched = existing.find((key) => serverKey.startsWith(key.prefix));
+  const hasKey = !!secret || (!!matched && AI_SERVER_SECRET_PATTERN.test(savedKey));
+  // If an existing key disappeared while installing, return to the connection step.
+  const current = !hasKey && index > 1 && index !== 4 ? 1 : index;
+  const step = steps[current].key;
+  const providerInfo = RUNTIME_PROVIDERS[provider];
+
+  const changeProvider = (next: RuntimeProvider) => {
+    if (next === provider) return;
+    setProvider(next);
+    setModel(RUNTIME_PROVIDERS[next].models[0]?.value ?? '');
+    setProviderKey('');
+    setKeyOnServer(false);
+    setReached(current);
+  };
 
   const go = (next: number) => {
     setIndex(next);
@@ -80,8 +90,10 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
   const makeKey = async () => {
     setMaking(true);
     try {
-      const made = await workspaceApi<{ secret: string }>('/api/workspace/ai-server/key', { method: 'POST' });
+      const made = await workspaceApi<{ secret: string; key: { id: string } }>('/api/workspace/ai-server/key', { method: 'POST' });
       setSecret(made.secret);
+      setMadeId(made.key.id);
+      setSavedKey('');
       invalidateTables(['api_keys']);
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not make the key. Try again.');
@@ -100,70 +112,84 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const timeZone = typeof Intl === 'undefined' ? 'UTC' : Intl.DateTimeFormat().resolvedOptions().timeZone;
   const compose = useMemo(() => runtimeComposeFile({ image: agentRuntimeImage(), version: view?.app_version ?? 'latest' }), [view?.app_version]);
-  const env = useMemo(() => runtimeEnvFile({ pmUrl: pmUrlFrom(origin), key: secret ?? KEY_PLACEHOLDER, provider, providerKey, timeZone, backupPassphrase }),
-    [origin, secret, provider, providerKey, timeZone, backupPassphrase]);
-  const envNote = [
-    secret ? null : 'Paste your AI server key where it says so.',
-    BACKUP_PASSPHRASE_NOTE,
-    (view?.keys.length ?? 0) > 0 ? 'If your server already has one, keep that one.' : null,
-  ].filter(Boolean).join(' ');
-  const checks = liveChecks(view, kind === 'standard' ? provider : null);
+  const { env, error } = useMemo(() => {
+    if (!hasKey || kind !== 'standard') return {};
+    try {
+      return { env: runtimeEnvFile({ pmUrl: pmUrlFrom(origin), key: serverKey, provider, model, providerKey, keyOnServer, timeZone, backupPassphrase }) };
+    } catch (issue) {
+      return { error: issue instanceof Error ? issue.message : 'Check your connection settings.' };
+    }
+  }, [hasKey, kind, origin, serverKey, provider, model, providerKey, keyOnServer, timeZone, backupPassphrase]);
+  // A different server reporting in cannot confirm a new installation.
+  const target = madeId ? existing.find((key) => key.id === madeId) : matched;
+  const checks = liveChecks(view && serverKey ? { ...view, heartbeat: target?.heartbeat ?? null } : view,
+    hasKey && kind === 'standard' ? provider : null);
   const working = aiServerWorking(checks);
+  const lastAvailable = !hasKey ? 1 : !env && kind === 'standard' ? 2 : steps.length - 1;
 
   return (
     <div className="space-y-6">
-      <Stepper steps={steps} current={Math.min(index, steps.length - 1)} reached={reached} onJump={go} label="AI server setup progress" />
+      <Stepper steps={steps} current={current} reached={making ? -1 : Math.min(reached, lastAvailable)} onJump={go} label="AI server setup progress" />
 
       {step === 'runtime' && (
-        <StepPanel stepKey="ai-runtime" title="What runs your agents?"
-          description="The AI server is a program on a computer you control. This app keeps the work; the AI server runs the AI for every assistant and agent on it.">
-          <ChoiceGroup label="Runtime" className="grid gap-3 sm:grid-cols-2">
-            <ChoiceCard id="runtime-standard" selected={kind === 'standard'} focusable={kind === 'standard'} onSelect={() => setKind('standard')}
-              icon={<Package size={18} />} title="Standard runtime (recommended)"
-              description="A ready-made program. You download two files and run one command on any server with Docker."
-              meta="About ten minutes" />
-            <ChoiceCard id="runtime-own" selected={kind === 'own'} focusable={kind === 'own'} onSelect={() => setKind('own')}
-              icon={<Wrench size={18} />} title="I have my own"
-              description={<>Your own program that follows <a href={AI_SERVER_DOCS_URL} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="font-medium text-brand-300 underline-offset-2 hover:underline">the runtime contract</a>.</>}
-              meta="For developers" />
-          </ChoiceGroup>
-          <StepFooter onNext={() => go(1)} />
+        <StepPanel stepKey="ai-runtime" title="Connect one server for your team"
+          description="Use a computer you control that stays on and has Docker Compose. One connection runs your personal assistants and company agents.">
+          <p className="text-sm text-zinc-300">You’ll choose an AI provider, save two private files and start the server. Only an owner should handle these files. Never send them to IT or paste them into chat.</p>
+          <details className="mt-4 text-sm text-zinc-300" open={kind === 'own' || undefined}>
+            <summary className="cursor-pointer font-medium">Advanced</summary>
+            <div className="mt-3 space-y-3">
+              <Checkbox label="Use my own software instead of the standard server" checked={kind === 'own'}
+                onChange={(own) => { setKind(own ? 'own' : 'standard'); setReached(0); }} />
+              <a href={AI_SERVER_DOCS_URL} target="_blank" rel="noreferrer" className="font-medium text-brand-300 underline-offset-2 hover:underline">Read the requirements for custom software</a>
+            </div>
+          </details>
+          <StepFooter onNext={() => go(1)} nextLabel={kind === 'own' ? 'Use custom software' : 'Use this server'}
+            extra={!secret && <Button variant="secondary" onClick={onDone}>Finish later</Button>} />
         </StepPanel>
       )}
 
       {step === 'key' && (
-        <StepPanel stepKey="ai-key" title="Make the AI server key"
-          description="One key for the whole AI server. It is shown once, here.">
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className="rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06]">
-              <p className="text-sm font-medium text-white">What it can do</p>
-              <ul className="mt-2 space-y-1.5">
-                {AI_SERVER_KEY_CAN.map((line) => (
-                  <li key={line} className="flex items-start gap-2 text-xs leading-relaxed text-zinc-300"><Check size={13} className="mt-0.5 flex-shrink-0 text-emerald-300" aria-hidden="true" />{line}</li>
-                ))}
-              </ul>
+        <StepPanel stepKey="ai-key" title="Connect to this workspace"
+          description="One private key lets the server pick up work and collect each agent’s credentials. Keep it on a trusted server.">
+          <details className="text-sm text-zinc-300">
+            <summary className="mb-3 cursor-pointer font-medium">Advanced connection details</summary>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06]">
+                <p className="text-sm font-medium text-white">What it can do</p>
+                <ul className="mt-2 space-y-1.5">
+                  {AI_SERVER_KEY_CAN.map((line) => (
+                    <li key={line} className="flex items-start gap-2 text-xs leading-relaxed text-zinc-300"><Check size={13} className="mt-0.5 flex-shrink-0 text-emerald-300" aria-hidden="true" />{line}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06]">
+                <p className="text-sm font-medium text-white">What it never does</p>
+                <ul className="mt-2 space-y-1.5">
+                  {AI_SERVER_KEY_CANNOT.map((line) => (
+                    <li key={line} className="flex items-start gap-2 text-xs leading-relaxed text-zinc-300"><KeyRound size={13} className="mt-0.5 flex-shrink-0 text-zinc-500" aria-hidden="true" />{line}</li>
+                  ))}
+                </ul>
+              </div>
             </div>
-            <div className="rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06]">
-              <p className="text-sm font-medium text-white">What it never does</p>
-              <ul className="mt-2 space-y-1.5">
-                {AI_SERVER_KEY_CANNOT.map((line) => (
-                  <li key={line} className="flex items-start gap-2 text-xs leading-relaxed text-zinc-300"><KeyRound size={13} className="mt-0.5 flex-shrink-0 text-zinc-500" aria-hidden="true" />{line}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
+            {secret && kind === 'standard' && (
+              <div className="mt-4"><CopyButton text={secret} what="AI server key" label="Copy server key" /></div>
+            )}
+          </details>
           <div className="mt-4">
-            {secret ? (
-              <SecretOnce secret={{ secret }} heading="Copy the AI server key now. It is not shown again." what="AI server key" copyLabel="Copy key"
-                hint={kind === 'standard' ? 'The next steps put it in the .env file for you. Keep that file private.' : 'Give it to your program as its AI server key. Keep it private.'} />
-            ) : (view?.keys.length ?? 0) > 0 ? (
-              <p className="text-sm text-zinc-300">
-                You already have one: {view!.keys[0].name} <span className="font-mono text-xs text-zinc-500">{view!.keys[0].prefix}...</span>.
-                {' '}Lost it? <button type="button" onClick={() => void makeKey()} disabled={making}
-                  className="rounded font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Make a new one</button>, then revoke the old one in Settings &gt; Developers.
-              </p>
+            {secret ? kind === 'standard' ? (
+              <p className="text-sm text-zinc-300">Your connection is ready to install. The private file will include your key automatically. Save it before leaving setup.</p>
             ) : (
-              <Button icon={<KeyRound size={14} aria-hidden="true" />} disabled={making} onClick={() => void makeKey()}>{making ? 'Making the key' : 'Make AI server key'}</Button>
+              <SecretOnce secret={{ secret }} heading="Save this key now. It is shown once." what="AI server key" copyLabel="Copy key"
+                hint="Add it to the private settings of your own server software." />
+            ) : existing.length > 0 ? (
+              <div className="space-y-3">
+                <TextInput type="password" label="Saved AI server key" value={savedKey} autoComplete="off" onChange={setSavedKey}
+                  description="Reuse your existing key from the server’s .env file. It stays in this browser."
+                  error={savedKey && !hasKey ? 'Use the full key for an active server in this workspace.' : undefined} />
+                <p className="text-xs text-zinc-400">Lost your key? Use Replace key in the AI server menu to disconnect the old server and create a new key.</p>
+              </div>
+            ) : (
+              <p className="text-sm text-zinc-300">PM will make one key for this server. No separate key is needed for each person.</p>
             )}
           </div>
           {kind === 'own' && onHostKey && (
@@ -173,41 +199,54 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
                 className="rounded font-medium text-brand-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Make a host key for those agents instead</button>.
             </p>
           )}
-          <StepFooter onBack={() => go(0)} onNext={() => go(2)} nextDisabled={!hasKey} />
+          {hasKey || existing.length ? (
+            <StepFooter onBack={() => go(0)} onNext={() => go(2)} nextDisabled={!hasKey} busy={making}
+              extra={!secret && <Button variant="secondary" onClick={onDone}>Close setup</Button>} />
+          ) : (
+            <StepFooter onBack={() => go(0)} onNext={() => void makeKey()} nextLabel="Create connection" busy={making} busyLabel="Connecting" />
+          )}
         </StepPanel>
       )}
 
       {step === 'provider' && (
         <StepPanel stepKey="ai-provider" title="Which AI does it use?"
-          description="Your agents think with this provider. Its sign-in or key stays on your server: this app never sees it.">
+          description="Your assistants and agents use this provider. Sign in on the server or use a paid API account.">
           <ChoiceGroup label="AI provider" className="grid gap-3 sm:grid-cols-3">
             {(Object.keys(RUNTIME_PROVIDERS) as RuntimeProvider[]).map((id) => (
-              <ChoiceCard key={id} id={`provider-${id}`} selected={provider === id} focusable={provider === id} onSelect={() => setProvider(id)}
+              <ChoiceCard key={id} id={`provider-${id}`} selected={provider === id} focusable={provider === id} onSelect={() => changeProvider(id)}
                 icon={<ProviderLogo provider={RUNTIME_PROVIDERS[id].logo} size="sm" decorative />}
                 title={RUNTIME_PROVIDERS[id].title} description={RUNTIME_PROVIDERS[id].line} />
             ))}
           </ChoiceGroup>
-          {RUNTIME_PROVIDERS[provider].envKey && (
-            <div className="mt-5 max-w-md">
-              <TextInput type="password" label={`${RUNTIME_PROVIDERS[provider].title} (optional)`} value={providerKey} onChange={setProviderKey} autoComplete="off"
-                description="Fills it into the .env file in this browser only. It is never sent to or stored by this app. Leave it empty to paste it on your server instead." />
+          {providerInfo.envKey ? (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <Select visibleLabel="Model" value={model} options={providerInfo.models} onChange={setModel} />
+              <div className="space-y-3">
+                {!keyOnServer && <TextInput type="password" label={providerInfo.title} value={providerKey} onChange={setProviderKey} autoComplete="off" required
+                  description="This browser adds it to your private file. PM never receives it." />}
+                <Checkbox label="Add the API key on the server instead" checked={keyOnServer}
+                  onChange={(checked) => { setKeyOnServer(checked); setProviderKey(''); }} />
+              </div>
             </div>
-          )}
-          <StepFooter onBack={() => go(1)} onNext={() => go(3)} />
+          ) : <p className="mt-4 text-sm text-zinc-300">The server automatically selects a model available to your ChatGPT account.</p>}
+          <StepFooter onBack={() => go(1)} onNext={() => go(3)} nextDisabled={!env}
+            error={providerInfo.envKey && !keyOnServer && !providerKey ? undefined : error} />
         </StepPanel>
       )}
 
-      {step === 'download' && (
-        <StepPanel stepKey="ai-download" title="Put two files on your server"
-          description="Any computer with Docker that stays on. Make a folder, save both files in it, then run the commands there.">
+      {step === 'download' && env && (
+        <StepPanel stepKey="ai-download" title="Install on your server"
+          description="Save both files in a private folder on the server. Keep the exact names below. Before replacing an existing .env file, save a private copy. Open a terminal in that folder.">
           <div className="grid gap-4 lg:grid-cols-2">
             <FileBlock name="compose.yml" text={compose} />
-            <FileBlock name=".env" text={env} note={envNote} />
+            <FileBlock name=".env" text={env} note="Contains private keys. Keep this file out of shared folders." />
           </div>
+          <p className="mt-4 text-sm text-zinc-300">{BACKUP_PASSPHRASE_NOTE} If you already have backups, keep the original passphrase in .env.</p>
+          {keyOnServer && <p className="mt-3 text-sm text-zinc-200" role="status">Before starting, open .env on the server. Paste your {providerInfo.title} after <code>{providerInfo.envKey}=</code> and save the file.</p>}
           <div className="mt-5 rounded-2xl bg-white/[0.025] p-4 ring-1 ring-inset ring-white/[0.06]">
             <p className="text-sm font-medium text-white">Then run</p>
             <ol className="mt-2 space-y-2">
-              {runtimeCommands(provider).map((command, i) => (
+              {runtimeCommands(provider, keyOnServer).map((command, i) => (
                 <li key={command} className="flex flex-wrap items-center gap-2">
                   <code className="min-w-0 flex-1 break-all rounded-lg bg-black/30 px-3 py-2 font-mono text-xs text-white">{command}</code>
                   <CopyButton text={command} what="Command" />
@@ -221,12 +260,12 @@ export function AiServerSetup({ view, reload, onDone, onHostKey, initialSecret, 
       )}
 
       {step === 'check' && (
-        <StepPanel stepKey="ai-check" title={working ? 'It works, try it' : 'Checking your AI server'}
-          description={working ? 'Your AI server is running. Message an assistant or agent and it answers.' : 'This updates on its own every few seconds. Each step says what to do if it is stuck.'}>
+        <StepPanel stepKey="ai-check" title={working ? 'Server connected' : 'Checking your AI server'}
+          description={working ? 'The server is ready. Send a message to your own assistant next to check that it replies.' : 'This updates on its own every few seconds. Each step says what to do if it is stuck.'}>
           <ul className="divide-y divide-white/[0.06] rounded-2xl bg-white/[0.025] ring-1 ring-inset ring-white/[0.06]" aria-live="polite">
             {checks.map((check) => <CheckRow key={check.key} check={check} />)}
           </ul>
-          <StepFooter onBack={() => go(kind === 'standard' ? 3 : 1)} onNext={onDone} nextLabel={working ? 'Done' : 'Finish later'}
+          <StepFooter onBack={() => go(kind === 'standard' && env ? 3 : 1)} onNext={onDone} nextLabel={working ? 'Done' : 'Finish later'}
             extra={<Button variant="secondary" icon={<RefreshCw size={14} aria-hidden="true" />} onClick={reload}>Retry</Button>} />
         </StepPanel>
       )}
@@ -240,12 +279,17 @@ function FileBlock({ name, text, note }: { name: string; text: string; note?: st
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-mono text-sm text-white">{name}</p>
         <div className="flex items-center gap-2">
-          <CopyButton text={text} what={name} />
-          <Button size="sm" variant="secondary" icon={<Download size={14} aria-hidden="true" />} onClick={() => saveFile(name, text)}>Download</Button>
+          {name !== '.env' && <CopyButton text={text} what={name} />}
+          <Button size="sm" variant="secondary" aria-label={`Download ${name}`} icon={<Download size={14} aria-hidden="true" />} onClick={() => saveFile(name, text)}>Download</Button>
         </div>
       </div>
       {note && <p className="mt-1 text-xs text-zinc-500">{note}</p>}
-      <pre className="mt-3 max-h-72 flex-1 overflow-auto rounded-lg bg-black/30 p-3 font-mono text-xs leading-relaxed text-zinc-200">{text}</pre>
+      {name !== '.env' && (
+        <details className="mt-3 text-xs text-zinc-300">
+          <summary className="cursor-pointer">Advanced file details</summary>
+          <pre className="mt-3 max-h-72 overflow-auto font-mono text-xs">{text}</pre>
+        </details>
+      )}
     </div>
   );
 }

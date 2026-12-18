@@ -25,7 +25,11 @@ export const dynamic = 'force-dynamic';
  * the inboxes the key's member handles (as itself or through a group).
  */
 export const GET = withApi(async ({ supabase, searchParams, teamMemberId, access, assistantActions }) => {
-  const inboxIds = await narrowToHandled(supabase, teamMemberId, await inboxScope(supabase, teamMemberId, access, searchParams.get('inbox_id')), handledParam(searchParams));
+  const handled = handledParam(searchParams);
+  const granted = await inboxScope(supabase, teamMemberId, access, searchParams.get('inbox_id'));
+  // In draft-only mode the person's pending request assigns that single
+  // reply. There is intentionally no sorting handler on the mailbox.
+  const inboxIds = draftOnly(assistantActions) ? granted : await narrowToHandled(supabase, teamMemberId, granted, handled);
   if (inboxIds.length === 0 || draftOnly(assistantActions)) {
     const requested = await requestedReplyCount(supabase, access, inboxIds);
     return success({ new_count: 0, newest_received_at: null, unsummarized_count: 0, drafts_requested: requested, waiting_count: 0, plans_new_count: 0, plans_newest_received_at: null, plans_newest_queued_at: null, shadow_pending_count: 0 });

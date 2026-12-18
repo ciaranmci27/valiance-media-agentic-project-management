@@ -191,14 +191,14 @@ export function ChatConnectionsSection() {
       <SettingsSectionHeader
         icon={MessagesSquare}
         headingId="chat-connections-heading"
-        title="Chat apps"
-        description="Chat apps let people talk to their assistant and to company AI from where they already chat."
+        title="Chat apps (optional)"
+        description="Chat works in PM without a bot. Connect another app for private assistant messages or a company agent in a shared channel."
         action={showAdd ? <Button size="sm" variant="secondary" onClick={() => startAdding(null)}>Add chat app</Button> : null}
       />
 
       {made?.provider === 'slack' && (
         <div className="mb-5 space-y-3 rounded-lg bg-emerald-500/[0.08] p-4">
-          <p className="text-sm text-zinc-100">Last step: in your Slack app, open Event Subscriptions, turn it on, and paste this Request URL. Subscribe to the bot events {SLACK_EVENTS[made.kind]}. If Slack says the URL didn&apos;t respond, the signing secret is wrong: use Replace token or secret in the row's menu below.</p>
+          <p className="text-sm text-zinc-100">Last step: in your Slack app, open Event Subscriptions, turn it on, and paste this Request URL. Subscribe to the bot events {SLACK_EVENTS[made.kind]}. If Slack says the URL didn&apos;t respond, the signing secret is wrong: use Replace token or secret in the row’s menu below.</p>
           <CopyField label="Request URL" value={made.inbound_url} />
         </div>
       )}

@@ -149,7 +149,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       // What a provider's subscription costs, for the Analytics estimate.
       'provider_plans',
       // Personal agents by role or group.
-      'assistant_setups',
+      'assistant_setups', 'assistant_delegation_defaults', 'assistant_delegations', 'assistant_routine_outcomes',
       // The personal Assistant: a person's settings for theirs, and the chat switchboard.
       'assistant_preferences', 'assistant_key_support', 'ai_setup_sessions', 'chat_connections', 'chat_messages', 'chat_rate_limits', 'chat_answer_tokens',
       // Short-lived writing samples for personal and company profiles.
@@ -169,7 +169,7 @@ export const MODULE_SURFACES: Record<ModuleId, ModuleSurface> = {
       // The workers behind an agent (a pool), and chat conversations its workers lease.
       'agent_instances', 'chat_conversations',
       // An AI server's heartbeats, the key collects in progress, and its encrypted backups.
-      'ai_server_heartbeats', 'ai_server_collects', 'ai_server_backups',
+      'ai_server_heartbeats', 'ai_server_collects', 'ai_server_backups', 'ai_server_handoffs',
       // Chat with agents in the app: each person's timeline per agent, their chat settings,
       // and the queue of chat files to delete.
       'chat_timelines', 'app_chat_settings', 'chat_file_deletions',

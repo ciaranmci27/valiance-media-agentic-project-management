@@ -36,7 +36,9 @@ export const CORE_AGENT_PROFILES: AgentProfileDefinition[] = defineAgentProfiles
   {
     value: 'lean-assistant',
     label: 'Lean assistant',
-    description: "A person's own assistant: tasks, reminders, notifications, their inbox (sorting and reply drafts) and chat. Fewer tools, faster answers.",
+    description: "A person's own assistant. Starts with everyday work and chat. Other tools, including invoice drafts, depend on the person's settings and permissions.",
+    // This is the shared base. Only personal callers get the additional
+    // action tools in assistant-support.ts, filtered again on every request.
     tools: [
       'search_workspace', 'search_tasks', 'get_task', 'create_task', 'update_task', 'add_task_comment',
       'add_subtask', 'update_subtask',

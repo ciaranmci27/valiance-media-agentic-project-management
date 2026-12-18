@@ -12,6 +12,7 @@ export const STEP_NAMES: Record<WizardStepId, string> = {
   email: 'Email',
   team: 'Your team',
   projects: 'First projects',
+  ai: 'AI setup',
   done: 'Done',
 };
 

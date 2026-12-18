@@ -42,7 +42,7 @@ function InboxCheck({ state, onReload, revalidating }: { state: SetupChecks['com
   if (state === 'not_exposed') {
     return (
       <CheckRow icon={Inbox} title="Inbox needs one Supabase setting" tone="warning">
-        <p>The Inbox lives in the app's schema (pm), which Supabase does not share with the app yet. To fix it:</p>
+        <p>The Inbox lives in the app’s schema (pm), which Supabase does not share with the app yet. To fix it:</p>
         <ol className="mt-2 list-decimal space-y-1 pl-4 text-zinc-300">
           {SCHEMA_FIX_STEPS.map((step) => <li key={step}>{step}</li>)}
         </ol>
@@ -94,7 +94,9 @@ export function EmailStep({ onNext, onBack }: WizardStepProps) {
   return (
     <StepFrame
       title="Email"
-      description="Optional. Everything works without it; with it, invites and notifications arrive by email."
+      description={inboxOn && enabled.includes('agents')
+        ? 'Optional. Sending email delivers invites and notifications. Receiving mail for an assistant needs a separate inbox connection.'
+        : 'Optional. Sending email delivers invites and notifications.'}
       onSubmit={onNext}
       onBack={onBack}
     >

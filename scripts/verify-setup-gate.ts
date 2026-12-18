@@ -53,7 +53,14 @@ check('pending: not in the demo workspace', !setupPending({ role: 'owner', setup
 
 // ---- The wizard's steps ----------------------------------------------------
 const all = wizardSteps(MODULE_IDS);
-check('steps: Billing details with Client invoicing on', JSON.stringify(all) === JSON.stringify(['account', 'workspace', 'usage', 'billing', 'email', 'team', 'projects', 'done']), all);
+check('steps: Billing details with Client invoicing on', JSON.stringify(all) === JSON.stringify(['account', 'workspace', 'usage', 'billing', 'email', 'team', 'projects', 'ai', 'done']), all);
+check('steps: AI only with agents', !wizardSteps(['billing']).includes('ai') && wizardSteps(['agents']).includes('ai'));
+const finish = { role: 'owner', pathname: WELCOME_PATH, setupCompleted: true, demo: false, openAi: true };
+check('AI can open only after the Owner finishes setup', setupRedirect(finish) === '/ai?tab=setup'
+  && setupRedirect({ ...finish, setupCompleted: false }) === null
+  && setupRedirect({ ...finish, preview: true }) === null
+  && setupRedirect({ ...finish, role: 'member' }) === AFTER_SETUP_PATH
+  && setupRedirect({ ...finish, demo: true }) === AFTER_SETUP_PATH);
 const noBilling = wizardSteps(['time', 'inbox']);
 check('steps: no Billing details with Client invoicing off', !noBilling.includes('billing') && noBilling.length === 7, noBilling);
 

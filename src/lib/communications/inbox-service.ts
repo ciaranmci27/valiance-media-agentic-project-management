@@ -880,7 +880,7 @@ async function inboxRoles(ctx: InboxContext): Promise<{ reader: InboxReader; tri
     const onlyOwnedBy = actingForOf(ctx.access);
     // Whoever triages or manages acts on every shared inbox they read; only someone without either needs their handler roles.
     const [links, applied] = await Promise.all([
-      inboxLinks(ctx.service, ctx.memberId, { handles: !(manage || triage) }),
+      inboxLinks(ctx.service, ctx.memberId, { handles: !(manage || triage), personId: onlyOwnedBy }),
       manage ? inboxGroupsApplied(ctx.service) : Promise.resolve(true),
     ]);
     return {

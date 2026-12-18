@@ -55,7 +55,7 @@ export function AssistantsSwitchSection({ agentsOn }: { agentsOn: boolean }) {
         title={settings && !settings.enabled ? 'Assistants are off' : 'Assistants'}
         description={settings && !settings.enabled
           ? 'Turn on personal assistants for your workspace. Each person chooses what theirs can do within their own access.'
-          : 'The people you choose below each get their own assistant. In AI Agents, they choose Manage to set what their assistant can do.'}
+          : 'Each person controls their assistant within the permissions you allow. Company agents are managed separately.'}
       />
       {!agentsOn ? (
         <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-300">
@@ -63,7 +63,9 @@ export function AssistantsSwitchSection({ agentsOn }: { agentsOn: boolean }) {
           <Link href="/settings/workspace#features" className="text-brand-300 underline-offset-2 hover:underline">Settings &gt; Workspace</Link> first.
         </p>
       ) : !settings ? (
-        <p className="text-sm text-zinc-400" role="status">{read.failed ? 'Could not load the setting.' : 'Loading'}</p>
+        <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400" role="status">
+          {read.failed ? <>Could not load the setting. <Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button></> : 'Loading'}
+        </div>
       ) : (
         <div className="space-y-5">
           <Toggle
@@ -72,31 +74,34 @@ export function AssistantsSwitchSection({ agentsOn }: { agentsOn: boolean }) {
             onChange={(enabled) => void save({ enabled }, enabled ? 'Assistants are on' : 'Assistants are off')}
             label="Turn on assistants"
             description={settings.enabled
-              ? 'People with an assistant find it in AI. Off: every assistant stops and waits, nobody new gets one, and nobody but Owners sees anything about assistants.'
-              : 'While off, nobody sees anything about assistants and chat messages to them get a short "assistants are off" answer.'}
+              ? 'Turning this off pauses every personal assistant and stops new assignments. Company agents keep running.'
+              : 'Turning this on also resumes existing assignments and eligibility rules.'}
           />
-          {settings.enabled && <form
-            className="max-w-md"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (labelChanged) void save({ label: label.trim() || null }, 'Name saved');
-            }}
-          >
-            <TextInput
-              label="What you call them"
-              description="Sidebar and page name"
-              placeholder={ASSISTANT_DEFAULT_LABEL}
-              value={label}
-              onChange={setLabel}
-              maxLength={ASSISTANT_LABEL_MAX}
-            />
-            {labelChanged && (
-              <div className="mt-2 flex gap-2">
-                <Button type="submit" size="sm" disabled={busy}>Save name</Button>
-                <Button type="button" size="sm" variant="ghost" onClick={() => setLabel(settings.custom_label ?? '')}>Cancel</Button>
-              </div>
-            )}
-          </form>}
+          {settings.enabled && <details className="text-sm text-zinc-300">
+            <summary className="mb-3 cursor-pointer font-medium">Optional display name</summary>
+            <form
+              className="max-w-md"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (labelChanged) void save({ label: label.trim() || null }, 'Name saved');
+              }}
+            >
+              <TextInput
+                label="What you call them"
+                description="Sidebar and page name"
+                placeholder={ASSISTANT_DEFAULT_LABEL}
+                value={label}
+                onChange={setLabel}
+                maxLength={ASSISTANT_LABEL_MAX}
+              />
+              {labelChanged && (
+                <div className="mt-2 flex gap-2">
+                  <Button type="submit" size="sm" disabled={busy}>Save name</Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setLabel(settings.custom_label ?? '')}>Cancel</Button>
+                </div>
+              )}
+            </form>
+          </details>}
         </div>
       )}
     </section>

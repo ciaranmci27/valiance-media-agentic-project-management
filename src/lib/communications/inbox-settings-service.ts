@@ -1,3 +1,5 @@
+import { afterResponseOrNow } from '@/lib/api/after-response';
+import { finishEmailSetupRequests } from './email-setup-request';
 import { inboxSortingReport } from './inbox-sorting-status';
 import { comms } from '@/lib/communications/db';
 import { promises as dns } from 'node:dns';
@@ -798,6 +800,8 @@ export async function setRelayDomain(ctx: InboxContext, domain: string): Promise
   if (!current) throw new InboxError(404, 'Business settings not found');
   const { error } = await ctx.service.from('business_settings').update({ inbound_email_domain: value }).eq('id', current.id as string);
   if (error) friendly(error);
+  // The domain is saved even if a notification fails. Retry pending requests on the next save.
+  await afterResponseOrNow('Email setup notifications', () => finishEmailSetupRequests(ctx.service));
   return { relay_domain: value };
 }
 

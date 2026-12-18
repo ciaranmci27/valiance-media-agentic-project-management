@@ -22,6 +22,7 @@ import { useBoardScope } from '@/components/projects/useBoardScope';
 import { BOARD_SCOPE_PARAM } from '@/lib/board-default';
 import { ProjectSectionsTab } from '@/components/project-sections/ProjectSectionsTab';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
+import { useAskAboutProject } from '@/components/chat/useAskAi';
 import { FileAttachments } from '@/components/ui/FileAttachments';
 import { Button } from '@/components/ui/Button';
 import { toast } from '@/components/ui/Toast';
@@ -79,6 +80,8 @@ export default function ProjectDetailPage() {
   const [visitedViews, setVisitedViews] = useState<Set<ProjectView>>(() => new Set());
 
   const project = getProject(projectId);
+  const askProject = useAskAboutProject(project);
+  const askActions = askProject();
   const preferences = useProjectExperience(project ? projectId : null);
   const experience = preferences.data ?? emptyExperience();
   const created = project?.created_at ?? '';
@@ -375,16 +378,17 @@ export default function ProjectDetailPage() {
         wrapTitle
         actions={
           <>
-            {canManageProject && (
+            {(canManageProject || askActions.length > 0) && (
               <RowActionsMenu
                 label="Project actions"
                 triggerClassName="liquid-glass !p-0 w-9 h-9 flex items-center justify-center !text-zinc-300"
                 // Edit project opens the Settings tab. Delete moves the project
                 // to Trash with everything in it, restorable from Settings, Trash.
                 actions={[
-                  { label: 'Edit project', icon: <Edit size={14} />, onClick: () => openView('settings') },
+                  ...askActions,
+                  ...(canManageProject ? [{ label: 'Edit project', icon: <Edit size={14} />, onClick: () => openView('settings') }] : []),
                   // The home project never goes to Trash (Settings > Workspace > Projects hides it).
-                  ...(project.is_home ? [] : [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, divider: true, onClick: () => trashProject(project.id, project.name) }]),
+                  ...(!canManageProject || project.is_home ? [] : [{ label: 'Move to Trash', icon: <Trash2 size={14} />, variant: 'danger' as const, divider: true, onClick: () => trashProject(project.id, project.name) }]),
                 ]}
               />
             )}

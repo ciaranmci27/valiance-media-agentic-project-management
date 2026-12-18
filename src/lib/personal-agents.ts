@@ -71,6 +71,20 @@ export const provisionAssistantsSchema = z.object({
 }).strict();
 export type ProvisionAssistants = z.infer<typeof provisionAssistantsSchema>;
 
+/** Session-only confirmation of one whole dry-run page. API keys keep their original schema. */
+export const workspaceProvisionSchema = provisionAssistantsSchema.extend({
+  approved: z.object({
+    remaining: z.number().int().positive(),
+    agents: z.array(z.object({
+      person: z.object({ id: z.uuid(), name: z.string() }).strict(),
+      setup_id: z.uuid(),
+      template_key: templateKey,
+      agent_id: z.null(),
+    }).strict()).min(1),
+  }).strict().optional(),
+}).refine((body) => !body.approved || (!body.dry_run && !body.after), 'Confirm only a write page without a cursor');
+export type WorkspaceProvision = z.infer<typeof workspaceProvisionSchema>;
+
 /** POST /api/workspace/assistants/bind: who an agent works for (null: nobody). Owner only. */
 export const bindAssistantSchema = z.object({
   agent_id: z.uuid('agent_id must be a team member id'),

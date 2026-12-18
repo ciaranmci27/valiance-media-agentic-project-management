@@ -10,10 +10,11 @@ import { hiddenSubtaskIds, postgrestList, trashedProjectIds } from '@/lib/supaba
 import { badRequest } from '@/lib/api/errors';
 import { projectSectionsMigrationPending, missingProjectSectionsSchema } from '@/lib/api/project-sections';
 import { hiddenHomeProjectId } from '@/lib/api/home-project';
+import { recordPilotLookup } from '@/lib/api/assistant-pilot';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const GET = withApi(async ({ supabase, searchParams, access, principalPersonal, assistantActions }) => {
+export const GET = withApi(async ({ supabase, searchParams, access, principalPersonal, assistantActions, headers, apiKeyId, principalId }) => {
   const { page, limit, offset } = parsePagination(searchParams);
   const sort = validateSort('tasks', searchParams.get('sort'));
   const order = searchParams.get('order') === 'asc';
@@ -22,6 +23,16 @@ export const GET = withApi(async ({ supabase, searchParams, access, principalPer
   const priority = searchParams.get('priority');
   const projectId = searchParams.get('project_id');
   const assigneeId = searchParams.get('assignee_id');
+  const list = async (rows: unknown[], total: number) => {
+    const response = paginated(rows, { page, limit, total });
+    const message = principalPersonal && headers.get('X-PM-Chat-Message-Id');
+    if (message && assistantActions?.includes('tasks.read')) {
+      // A failed setup receipt must never turn a successful task read into an error.
+      await recordPilotLookup(supabase, access.member_id, principalId, apiKeyId, message)
+        .catch(() => console.error('[assistant] Could not confirm the setup task lookup.'));
+    }
+    return response;
+  };
 
   const dispatch = searchParams.get('dispatch_for');
   if (dispatch !== null && (!UUID.test(dispatch) || searchParams.size !== 1)) {
@@ -29,7 +40,7 @@ export const GET = withApi(async ({ supabase, searchParams, access, principalPer
   }
   const allProjects = accessAllows(access, 'projects.read_all', 'api');
   if (!allProjects && access.project_ids.length === 0) {
-    return dispatch ? success({ in_review: [], in_progress: [], todo: [] }) : paginated([], { page, limit, total: 0 });
+    return dispatch ? success({ in_review: [], in_progress: [], todo: [] }) : list([], 0);
   }
   // Both list forms exclude trashed projects and children of trashed parents.
   // The home project stays hidden in projects-only mode unless explicitly requested.
@@ -132,7 +143,7 @@ export const GET = withApi(async ({ supabase, searchParams, access, principalPer
     task_assignees: undefined,
   }));
 
-  return paginated(tasks, { page, limit, total: count || 0 });
+  return list(tasks, count || 0);
 }, { permission: 'tasks.read' });
 
 // 201 with the new task; 200 with an open task that already held the

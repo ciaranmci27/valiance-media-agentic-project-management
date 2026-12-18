@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { Activity } from 'lucide-react';
 import { SettingsSectionHeader } from '@/components/settings/SettingsSectionHeader';
 import { Button } from '@/components/ui/Button';
+import { Pill, type PillTone } from '@/components/ui/Pill';
+import { ShowMore, SHOW_MORE_STEP } from '@/components/ui/ShowMore';
 import { TextInput } from '@/components/ui/inputs/TextInput';
 import { useDemo } from '@/lib/demo-context';
 import { useRead } from '@/lib/query-cache';
@@ -12,16 +14,13 @@ import { aiHomeHref } from '@/lib/ai-home';
 import { assistantStatusReadFor } from '@/lib/reads';
 import { ASSISTANT_SERVICE_ANCHOR, HOST_DOWN_WORDS, reasonWords, type AssistantState, type AssistantStatusRow } from '@/lib/assistant';
 
-const STATE_PILL: Record<AssistantState, { label: string; className: string }> = {
-  working: { label: 'Working', className: 'bg-emerald-500/[0.14] text-emerald-300' },
-  getting_ready: { label: 'Getting ready', className: 'bg-white/[0.06] text-zinc-300' },
-  paused: { label: 'Paused by them', className: 'bg-white/[0.06] text-zinc-300' },
-  on_hold: { label: 'On hold', className: 'bg-white/[0.06] text-zinc-300' },
-  // A broken assistant is a problem to fix, never "Needs you" (that is what agents wait on a person for).
-  broken: { label: 'Not working', className: 'bg-red-500/[0.12] text-red-300' },
+const STATE_PILL: Record<AssistantState, { label: string; tone: PillTone }> = {
+  working: { label: 'Working', tone: 'good' },
+  getting_ready: { label: 'Getting ready', tone: 'waiting' },
+  paused: { label: 'Paused by them', tone: 'neutral' },
+  on_hold: { label: 'On hold', tone: 'neutral' },
+  broken: { label: 'Not working', tone: 'problem' },
 };
-
-const WINDOW = 24;
 
 /**
  * Where a row's fix lives: the AI server card on this page for one that
@@ -48,7 +47,7 @@ export function AssistantStatusSection() {
   const read = useRead(assistantStatusReadFor(isDemoMode));
   const rows = useMemo(() => read.data ?? [], [read.data]);
   const [search, setSearch] = useState('');
-  const [shown, setShown] = useState(WINDOW);
+  const [shown, setShown] = useState(SHOW_MORE_STEP);
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     return term ? rows.filter((row) => row.person.name.toLowerCase().includes(term) || row.name.toLowerCase().includes(term)) : rows;
@@ -60,9 +59,9 @@ export function AssistantStatusSection() {
       <SettingsSectionHeader
         icon={Activity}
         headingId="assistant-status-heading"
-        title="Status"
+        title="Assistant status"
         description={rows.length
-          ? `${rows.length} ${rows.length === 1 ? 'person has' : 'people have'} an assistant${broken ? `; ${broken} ${broken === 1 ? 'needs' : 'need'} you` : ''}.`
+          ? `${rows.length} ${rows.length === 1 ? 'assistant' : 'assistants'} assigned. ${broken ? `${broken} ${broken === 1 ? 'needs' : 'need'} attention.` : ''}`
           : 'Who has an assistant, and whether each one is working.'}
       />
       {read.loading && !read.data ? (
@@ -73,12 +72,12 @@ export function AssistantStatusSection() {
           <Button variant="secondary" size="sm" onClick={read.reload}>Try again</Button>
         </div>
       ) : rows.length === 0 ? (
-        <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">Nobody has one yet. Pick who gets one above, then give everyone theirs.</p>
+        <p className="rounded-lg bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">No assistants assigned yet. Try your own or review recipients above.</p>
       ) : (
         <>
           {rows.length > 10 && (
             <div className="mb-3 max-w-xs">
-              <TextInput type="search" size="sm" placeholder="Search people" value={search} onChange={(value) => { setSearch(value); setShown(WINDOW); }} aria-label="Search people" />
+              <TextInput type="search" size="sm" placeholder="Search people" value={search} onChange={(value) => { setSearch(value); setShown(SHOW_MORE_STEP); }} aria-label="Search people" />
             </div>
           )}
           <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08]">
@@ -91,7 +90,7 @@ export function AssistantStatusSection() {
                   </p>
                 </div>
                 <div className="flex flex-shrink-0 items-center gap-2">
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${STATE_PILL[row.state].className}`}>{STATE_PILL[row.state].label}</span>
+                  <Pill tone={STATE_PILL[row.state].tone}>{STATE_PILL[row.state].label}</Pill>
                   {(() => {
                     const fix = fixFor(row);
                     if (!fix) return null;
@@ -105,12 +104,7 @@ export function AssistantStatusSection() {
             ))}
             {filtered.length === 0 && <li className="bg-surface-raised px-3 py-3 text-sm text-zinc-400">Nobody matches.</li>}
           </ul>
-          {filtered.length > shown && (
-            <button type="button" onClick={() => setShown((count) => count + WINDOW)}
-              className="mt-2 text-xs text-zinc-400 hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded">
-              Show {Math.min(WINDOW, filtered.length - shown)} more of {filtered.length - shown}
-            </button>
-          )}
+          <ShowMore shown={shown} total={filtered.length} onMore={() => setShown((count) => count + SHOW_MORE_STEP)} noun="assistants" />
         </>
       )}
     </section>

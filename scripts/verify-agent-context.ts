@@ -46,7 +46,7 @@ type Answer = { status: number; body: Loose; text: string; headers: Headers };
 // agents.hire: an Owner's key with team.manage gains it (20261205200000_email_groups.sql).
 const OWNER_SCOPES = ['team.manage', 'agents.hire', 'project_members.manage', 'api_keys.manage_all', 'webhooks.manage', 'tasks.read', 'tasks.create',
   'tasks.manage_assigned', 'projects.read', 'project_context.read', 'notifications.send', 'agent_activity.write', 'files.read',
-  'time.manage_own', 'goals.read', 'inbound_email.read', 'inbound_email.triage', 'reminders.manage_own', 'notifications.manage_own',
+  'time.manage_own', 'goals.read', 'inbound_email.read', 'inbound_email.triage', 'inbound_email.signal', 'reminders.manage_own', 'notifications.manage_own',
   // The External agent template's (20261125001400_external_agents.sql).
   'questions.ask',
   // The Orchestrator template's: it sees its team.
@@ -117,6 +117,7 @@ async function seed(db: PGlite) {
   };
   const keys = {
     owner: await key(owner, OWNER_SCOPES),
+    ownerWithoutSignal: await key(owner, OWNER_SCOPES.filter(scope => scope !== 'inbound_email.signal')),
     ownerNarrow: await key(owner, ['team.manage', 'agents.hire', 'api_keys.manage_all', 'tasks.read']),
     ada: await key(ada, ['team.manage', 'team.read', 'api_keys.manage_all', 'project_members.manage', 'tasks.read', 'projects.read']),
     // Ada reading an agent's setup with webhooks.manage but no api_keys.manage_all.
@@ -359,6 +360,9 @@ async function main() {
     await s.q("UPDATE pm.workspace_modules SET enabled = true WHERE module_id = 'inbox'");
     check('list: agent keys may not list them', (await call(templatesRoute.GET, 'GET', '/api/v1/agent-templates', {}, agentSecret)).status === 403);
 
+    const noSignal = await applyTemplate(s.keys.ownerWithoutSignal, agent, { template: 'personal-assistant' });
+    check('apply personal assistant: no implicit grant of the Inbox signal', noSignal.status === 403
+      && reason(noSignal) === 'scope_escalation' && noSignal.body.error?.details?.beyond_caller?.includes('inbound_email.signal'), noSignal.body);
     for (const template of CORE_AGENT_TEMPLATES) {
       const target = await newAgent(`T${template.key.replace(/-/g, '')}`, 'generic');
       const applied = await applyTemplate(s.keys.owner, target, { template: template.key });

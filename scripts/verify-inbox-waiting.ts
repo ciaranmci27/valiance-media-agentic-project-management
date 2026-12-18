@@ -332,6 +332,7 @@ async function checkVerificationMail() {
     messages: [{ id, thread_id: 'mixed', inbox_id: 'mine', status: 'new' }],
     inboxes: [{ id: 'mine', owner_member_id: 'member' }],
     inbox_access: [{ inbox_id: 'mine' }], group_members: [],
+    assistant_preferences: [{ inbox_ids: ['mine'], inbox_person_id: 'member' }],
   };
   const source = {
     schema: () => source,

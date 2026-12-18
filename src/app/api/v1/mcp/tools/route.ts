@@ -27,7 +27,7 @@ export const GET = withApi(async ({ supabase, access, scopes, permissions, teamM
   const personal = principalPersonal ? await keyAssistantPolicy(supabase, access, {
     id: apiKeyId, scopes, readOnly: permissions === 'read_only',
   }) : null;
-  const catalog = toolCatalog({ assistantActions: personal?.capabilities.actions, access, scopes, readOnly: permissions === 'read_only', profile, profileDefinition });
+  const catalog = toolCatalog({ assistantActions: personal?.capabilities.actions, access: personal?.caller.access ?? access, scopes: personal?.caller.scopes ?? scopes, readOnly: permissions === 'read_only', profile, profileDefinition });
   return NextResponse.json({
     success: true,
     data: { ...catalog, mcp_url: mcpResource(origin), app_version: currentVersion() },
