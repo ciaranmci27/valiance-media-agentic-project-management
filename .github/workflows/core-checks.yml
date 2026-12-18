@@ -2,7 +2,7 @@ name: Core checks
 
 # Type-check, core-file check, lint of the install's own code and tests on every pull request (update
 # pull requests included) and every push to the default branch. Settings >
-# Updates reads these results before Apply. Read-only: the only secret is the
+# Updates reads these results before Apply. The checks are read-only and use the
 # optional PM_UPSTREAM_TOKEN (read-only, for a private release repo), and pull
 # requests from forks run with the same read-only token.
 #
@@ -10,8 +10,9 @@ name: Core checks
 # core-file check and lint in one, and test:core split into 4 parts balanced
 # by scripts/core-durations.json (PM_TEST_SHARD). A private repo's runner has
 # 2 cores, where the whole suite takes over 30 minutes; a part takes about 10.
-# The last job, checks, passes only when every part passed: it keeps the name
-# branch protection and earlier releases knew.
+# The checks job passes only when every part passed: it keeps the name
+# branch protection and earlier releases knew. Only the upstream's own main push
+# may publish its checked SHA, in a separate job with no checkout.
 
 on:
   pull_request:
@@ -23,7 +24,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: core-checks-${{ github.ref }}
+  # Every upstream push can carry a release. Give it its own group. PRs and
+  # installs still cancel obsolete work on the same ref.
+  group: core-checks-${{ github.ref }}${{ github.event_name == 'push' && github.repository == 'ciaranmci27/valiance-media-agentic-project-management' && github.ref == 'refs/heads/main' && github.sha || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -83,6 +86,19 @@ jobs:
             exit 1
           fi
 
+      - name: Replay migrations since the last release before the push
+        if: github.event_name == 'push' && github.repository == env.UPSTREAM_REPO && github.ref == 'refs/heads/main'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Only this disposable checkout changes. With origin/main at HEAD,
+          # the migration comparison would silently replay nothing.
+          [[ "$BEFORE" =~ ^[a-f0-9]{40}$ && "$BEFORE" != "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor "$BEFORE" "$GITHUB_SHA"
+          # Include migrations from earlier pushes that failed checks too.
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$BEFORE")
+          git update-ref refs/remotes/origin/main "$(git rev-parse "$previous^{commit}")"
+
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -98,6 +114,10 @@ jobs:
           # tsc needs about 3 GB; Node caps its heap near 2 GB on a private repo's 7 GB runner (TYPECHECK_HEAP_MB in scripts/upgrade.ts).
           NODE_OPTIONS: --max-old-space-size=6144
         run: npx tsc --noEmit
+
+      - name: Design check
+        if: matrix.part == 'static' && github.event_name == 'push' && github.repository == env.UPSTREAM_REPO && github.ref == 'refs/heads/main'
+        run: npm run -s check:design
 
       - name: Core files
         # The public repo is core itself: only installs are checked.
@@ -136,3 +156,75 @@ jobs:
             exit 1
           fi
           echo "Every part passed."
+
+  # No checkout, dependency installs or test artifacts in the write job.
+  # A later push can finish tests first. Serialize publication and never
+  # publish an older version over a newer one.
+  publish:
+    needs: checks
+    if: >-
+      needs.checks.result == 'success' && github.event_name == 'push' &&
+      github.repository == 'ciaranmci27/valiance-media-agentic-project-management' &&
+      github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
+      github.event.repository.id == 1163023563 && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: publish-pm-release
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the exact version that passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' | jq -er '.version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'No release version.'; exit 0; }
+          tag="v$version"
+          gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > changelog
+          awk -v v="$version" '
+            index($0, "## " v " ") == 1 || $0 == "## " v { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' changelog > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "No notes for $tag."; exit 0; }
+
+          gh api "repos/$GITHUB_REPOSITORY/tags?per_page=100" --paginate --jq '.[] | [.name, .commit.sha] | @tsv' > tags
+          highest=$({ echo "$tag"; cut -f1 tags; } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          [[ "$highest" == "$tag" ]] || { echo "A newer tag already exists."; exit 0; }
+          target=$(awk -v tag="$tag" '$1 == tag {print $2}' tags)
+          if [[ -n "$target" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft == false) | .tag_name' > releases
+            if grep -Fxq "$tag" releases; then echo "$tag already released."; exit 0; fi
+            [[ "$target" == "$GITHUB_SHA" ]] || { echo "::error::$tag points to a different commit."; exit 1; }
+          fi
+
+          # The installer downloads this version. The private build starts
+          # alongside the mirror and can finish later than public checks.
+          image="ghcr.io/ciaranmci27/agent-runtime:$version"
+          for attempt in {1..25}; do
+            if timeout 10 docker manifest inspect "$image" 2>/dev/null | jq -e '
+              [.manifests[] | select(.platform.os == "linux" and (.digest | test("^sha256:[0-9a-f]{64}$"))) | .platform.architecture]
+              | (index("amd64") != null and index("arm64") != null)
+            ' >/dev/null; then
+              break
+            fi
+            if [[ "$attempt" == 25 ]]; then
+              echo "::error::Missing a verified build for $image. Check both architectures and rerun this job."
+              exit 1
+            fi
+            sleep 30
+          done
+
+          relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)
+          [[ "$relation" == identical || "$relation" == ahead ]] || { echo '::error::Commit left main.'; exit 1; }
+          if [[ -z "$target" ]]; then
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$tag" -f message="Release $tag" -f object="$GITHUB_SHA" -f type=commit --jq .sha)
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$object" --silent
+          fi
+          peeled=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
+          [[ "$peeled" == "$GITHUB_SHA" ]] || { echo "::error::Unexpected target for $tag."; exit 1; }
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "$tag" --notes-file notes.md --verify-tag

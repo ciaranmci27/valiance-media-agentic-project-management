@@ -112,7 +112,9 @@ async function main() {
   await db.exec('RESET ROLE');
   const storage = new FakeStorage();
   const s = await seed(db, storage);
-  const server = await startFakePostgrest(db, { handle: storage.handler });
+  // The first approval loads the route modules before reading the key again.
+  // Keep the fixture socket open across that cold import on a busy runner.
+  const server = await startFakePostgrest(db, { handle: storage.handler, keepAliveTimeout: 0 });
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key' });
   const q = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => {
     await db.exec('RESET ROLE');
