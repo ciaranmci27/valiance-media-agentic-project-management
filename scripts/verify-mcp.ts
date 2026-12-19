@@ -203,6 +203,12 @@ async function assistantProfileChecks(db: PGlite, url: string) {
   ].every(change => denied('prepare_invoice_draft', change)));
   check('personal: missing assignment closes the template run', denied('run_task_template',
     { assistantActions: viewer.assistantActions.filter(id => id !== 'tasks.assign') }));
+  const draftTools = toolsFor({ ...viewer, assistantActions: ['inbox.drafts'] }).map(tool => tool.name);
+  check('personal: only the requested message and draft tools remain without sorting',
+    ['get_email', 'list_reply_drafts', 'write_reply_draft'].every(name => draftTools.includes(name))
+    && ['list_inbox', 'list_inbox_questions', 'list_inbox_senders', 'add_sender_rule'].every(name => !draftTools.includes(name)), draftTools);
+  check('personal: a temporary delegation never offers assistant-only writes',
+    ['generic', 'lean-assistant'].every(profile => denied('create_project', { profile, assistantActions: undefined })));
   check('personal: no parent change without subtasks', denied('set_task_parent', { assistantActions: ['tasks.edit'] }));
 
   const { assistantMcpSupport } = await import('../src/lib/mcp/assistant-support');
@@ -235,6 +241,11 @@ async function assistantProfileChecks(db: PGlite, url: string) {
   const changed = await support();
   check('personal: an edited profile is read again', changed.mcp_actions.slice().sort().join() === 'invoices.draft,invoices.notices,invoices.read'
     && changed.mcp_routines.join() === 'invoice-drafts', changed);
+  await db.exec("UPDATE pm.mcp_profile_rows SET tools=ARRAY['get_email','list_reply_drafts','write_reply_draft'] WHERE value='limited'");
+  const drafts = await support();
+  check('personal: requested drafts alone support the inbox routine', drafts.mcp_routines.join() === 'triage', drafts);
+  await db.exec("UPDATE pm.mcp_profile_rows SET tools=ARRAY['get_email','write_reply_draft'] WHERE value='limited'");
+  check('personal: the draft routine requires the waiting list too', !(await support()).mcp_routines.length);
   await db.exec("UPDATE pm.mcp_profile_rows SET archived_at=now() WHERE value='limited'");
   const archived = await support();
   check('personal: an archived profile supplies no support', !archived.mcp_actions.length && !archived.mcp_routines.length, archived);

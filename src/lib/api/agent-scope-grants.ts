@@ -5,6 +5,7 @@ import { resolveMemberAccess } from './access';
 import { newAgentScopes } from './agent-config';
 import type { Granter } from './agent-setup';
 import { ApiError, forbidden } from './errors';
+import { readAll } from './read-all';
 
 /**
  * Powers beyond an agent's role. A key carries only what its member holds,
@@ -69,6 +70,20 @@ export async function addAgentScopeGrants(
   const rows = scopes.filter((scope) => existing.get(scope) !== 'allow')
     .map((scope) => ({ member_id: agentId, permission_key: scope, access_channel: 'api', effect: 'allow', created_by: createdBy }));
   if (rows.length) {
+    // A new member grant also activates that scope on any existing key
+    // that already carries it. In that case the Owner must change the
+    // member's permissions explicitly, outside a single key edit.
+    const keys = await readAll<{ scopes: string[] | null; expires_at: string | null }>((from, to) =>
+      service.from('api_keys').select('scopes, expires_at').eq('team_member_id', agentId)
+        .is('revoked_at', null).order('id').range(from, to));
+    const now = Date.now();
+    const carried = new Set(keys.filter(key => !key.expires_at || new Date(key.expires_at).getTime() > now).flatMap(key => key.scopes ?? []));
+    const shared = rows.map(row => row.permission_key).filter(scope => carried.has(scope));
+    if (shared.length) {
+      throw new ApiError(409, 'CONFLICT', 'This change would also give another key access. Review the agent’s permissions in Team first.', {
+        reason: 'shared_scope_grant', scopes: shared,
+      });
+    }
     // Marked as given with a key (given_with_key), so taking it off the last key takes it away again.
     let { error: upsertError } = await service.from('team_member_permissions')
       .upsert(rows.map((row) => ({ ...row, given_with_key: true })), { onConflict: 'member_id,permission_key,access_channel' });

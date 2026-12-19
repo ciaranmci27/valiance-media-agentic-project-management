@@ -12,6 +12,7 @@ const topics = [
   ['inbox.triage', 'Sort my inbox'],
   ['inbox.drafts', 'Draft email replies'],
   ['projects.read', 'Look up projects'],
+  ['team.read', 'Look up teammates'],
   ['invoices.read', 'Check invoices'],
   ['invoices.draft', 'Prepare invoice drafts'],
   ['reports.read', 'Check billing reports'],

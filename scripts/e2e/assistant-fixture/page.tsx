@@ -1,5 +1,8 @@
 /** Exercise the actual wizard, owner setup, and personal controls in isolation.
  * The outer shell, navigation and synthetic API responses belong to the test. */
+import { QuestionCard } from '@/components/questions/QuestionCard';
+import { startOutbox } from '@/lib/action-outbox';
+import { photoQuestion } from './photo';
 import { createRoot } from 'react-dom/client';
 import { MyInboxSetup } from '@/components/settings/email/MyInboxSetup';
 import { ASSISTANT_SETUP_RETURN } from '@/components/settings/email/email-links';
@@ -24,6 +27,12 @@ const page = () => {
     return <WelcomeWizard />;
   }
   if (url.pathname !== '/ai') return null;
+  if (url.searchParams.get('view') === 'photo') {
+    startOutbox('member');
+    const question = url.searchParams.has('other') ? { ...photoQuestion, asked_to: 'other' } : photoQuestion;
+    return <QuestionCard question={question} />;
+  }
+  if (url.searchParams.get('view') === 'drafts') return <AssistantRoutines assistant={assistant} triageOnly />;
   if (url.searchParams.get('view') === 'receive') return <MyInboxSetup returnTo={ASSISTANT_SETUP_RETURN} />;
   if (url.searchParams.get('tab') === 'setup') return <SetupTab />;
   if (url.searchParams.get('view') === 'settings') return <>

@@ -344,6 +344,22 @@ async function main() {
     check("agent key: resuming it leaves a paused agent paused", result.ok && (await agentPause()).agent_paused_at !== null, await agentPause());
     await s.q('UPDATE pm.team_members SET agent_paused_at = NULL, agent_paused_by = NULL WHERE id = $1', [s.scout]);
 
+    const ownerActor = { ...sessionCaller(s.owner, (await person(s.owner)).access), apiKeyId: null, endpoint: 'test', via: 'app' as const };
+    const oldAgentKey = async (label: string) => (await s.q<Loose>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions)
+      VALUES ('Manual', 'pk_live', $1, $2, $3, $4) RETURNING id`, [randomUUID(), s.scout, ['tasks.read'], label]))[0].id;
+    // Seed exactly one pre-migration key in this isolated database.
+    await s.q('ALTER TABLE pm.api_keys DISABLE TRIGGER guard_agent_key_format');
+    const older = await oldAgentKey('full');
+    await s.q('ALTER TABLE pm.api_keys ENABLE TRIGGER guard_agent_key_format');
+    const stopped = await rotateApiKey(service, ownerActor, older, {}).then(() => null, (e: Loose) => e.details?.reason);
+    check('rotate: no renewal of an outdated agent permission label', stopped === 'legacy_key'
+      && !(await s.q('SELECT id FROM pm.api_keys WHERE rotated_from = $1', [older])).length
+      && (await s.q<Loose>('SELECT expires_at FROM pm.api_keys WHERE id = $1', [older]))[0].expires_at === null);
+    const readOnly = await oldAgentKey('read_only');
+    const renewed = await rotateApiKey(service, ownerActor, readOnly, {});
+    check('rotate: an independent read-only key stays read-only with its original scopes', renewed.key.permissions === 'read_only'
+      && renewed.key.scopes?.join() === 'tasks.read' && renewed.previous.id === readOnly);
+
     // A paused key is not rotated (a working successor would undo the pause): the database
     // refuses it under its row lock, so no check-then-rotate race, and the service says key_paused.
     await pause(s.mia, mias.id, true);

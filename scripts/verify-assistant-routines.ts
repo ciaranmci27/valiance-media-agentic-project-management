@@ -33,6 +33,8 @@ async function verify() {
     const draftOnly = { runtime: 'custom' as const, actions: ['inbox.drafts'], supported_routines: ['triage'], canSignal: true };
     assert.ok(routineAllowed('triage', draftOnly, null));
     assert.ok(!routineAllowed('triage', { ...draftOnly, runtime: 'stock' }, ['triage']));
+    assert.ok(routineAllowed('triage', { ...draftOnly, runtime: 'stock', local_routines: [] }, ['triage']));
+    assert.ok(!routineAllowed('triage', { ...draftOnly, runtime: 'stock', actions: ['inbox.read'] }, ['triage']));
     assert.ok(!routineAllowed('triage', { ...draftOnly, canSignal: false }, null));
     const asks = { runtime: 'custom' as const, actions: ['tasks.read', 'comments.read'], supported_routines: ['open-asks'], canSignal: false };
     assert.ok(routineAllowed('open-asks', asks, null));
@@ -131,6 +133,22 @@ async function verify() {
     const stopped = await change(localPause, custom.version);
     assert.equal((await send(managed.secret, result)).status, 403);
     await resume(stopped.version);
+    const { GET: status } = await import('../src/app/api/v1/agents/me/status/route');
+    const { PUT: register } = await import('../src/app/api/v1/agents/me/assistant-support/route');
+    const { listAiServerAgents } = await import('../src/lib/api/ai-server');
+    const context = { params: Promise.resolve({}) };
+    const previous = async (secret: string) => {
+      const res = await status(new NextRequest('http://localhost/api/v1/agents/me/status', {
+        headers: { 'x-api-key': secret },
+      }), context);
+      const json = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(json));
+      return json.data.assistant_access;
+    };
+    const update = (body: object, secret: string) => register(new NextRequest('http://localhost/api/v1/agents/me/assistant-support', {
+      method: 'PUT', headers: { 'x-api-key': secret, 'content-type': 'application/json' },
+      body: JSON.stringify({ version: 1, actions: ['tasks.read'], ...body }),
+    }), context);
     const peer = await key(host);
     await report(peer.id, asks.actions, 'stock');
     assert.equal((await send(peer.secret, result)).status, 403, 'a stock report cannot borrow custom defaults');
@@ -149,7 +167,25 @@ async function verify() {
     assert.ok(!stock.manual && stock.routines[0].available && !stock.routines[0].setting && !stock.routines[0].next_at);
     assert.equal((await send(managed.secret, result)).status, 403);
     await assert.rejects(change(localPause, stock.version), { statusCode: 403 });
-    const scheduled = await change(setting, stock.version);
+    const stockReport = { runtime: 'stock', actions: [...asks.actions, 'questions.read'], routines: ['open-asks'] };
+    assert.deepEqual((await previous(managed.secret)).local_routines, []);
+    assert.equal((await update({ ...stockReport, local_routines: ['triage'] }, managed.secret)).status, 422);
+    const registered = await update({ ...stockReport, local_routines: ['open-asks'] }, managed.secret);
+    assert.equal(registered.status, 200);
+    assert.deepEqual((await registered.json()).data.local_routines, ['open-asks']);
+    assert.deepEqual((await previous(managed.secret)).local_routines, ['open-asks']);
+    assert.ok((await view()).routines[0].local);
+    assert.equal((await send(managed.secret, result)).status, 200);
+    const stockPaused = await change(localPause, stock.version);
+    assert.equal((await send(managed.secret, result)).status, 403);
+    const restored = await resume(stockPaused.version);
+    assert.equal((await send(managed.secret, result)).status, 200);
+    assert.equal((await update({ ...stockReport, local_routines: [] }, managed.secret)).status, 200);
+    assert.equal((await send(managed.secret, result)).status, 403);
+    assert.equal((await update({ ...stockReport, local_routines: ['open-asks'] }, managed.secret)).status, 200);
+    assert.equal((await update(stockReport, managed.secret)).status, 200, 'older runtime resets the declaration');
+    assert.equal((await send(managed.secret, result)).status, 403);
+    const scheduled = await change(setting, restored.version);
     assert.ok(scheduled.routines[0].next_at);
     assert.equal((await send(managed.secret, result)).status, 200);
     const incomplete = await key(host);
@@ -164,7 +200,12 @@ async function verify() {
     assert.ok(!routineAllowed('open-asks', { ...asks, runtime: 'stock', actions: [...asks.actions, 'questions.read'] }, null));
     assert.ok(routineAllowed('open-asks', asks, []), 'stock tools do not cap a custom runtime');
     assert.equal(stale.manual, false, 'an expired declaration must never imply active local defaults');
-// Exercise the public reads with the pre-onboarding schema. This database
+    await db.exec('ALTER TABLE pm.assistant_key_support RENAME COLUMN local_routines TO pending_local');
+    assert.equal((await previous(managed.secret)).local_routines, undefined);
+    assert.equal((await previous(managed.secret)).reported_runtime, 'stock');
+    assert.equal((await update({ ...stockReport, local_routines: [] }, managed.secret)).status, 503);
+    assert.equal((await update(stockReport, managed.secret)).status, 200);
+    // Exercise the public reads with the pre-onboarding schema. This database
     // is disposable. Keep actual support rows in place, including an empty one.
     await query('UPDATE pm.api_keys SET host_all_assistants=true WHERE id=$1', [host]);
     await query("UPDATE pm.assistant_key_support SET actions='{}' WHERE api_key_id=$1", [incomplete.id]);
@@ -178,31 +219,15 @@ async function verify() {
       ALTER TABLE pm.assistant_delegation_defaults RENAME TO pending_defaults;
       ALTER FUNCTION pm.manual_assistant_ids(uuid[]) RENAME TO pending_manual_ids;
     `);
-    const { GET: status } = await import('../src/app/api/v1/agents/me/status/route');
-    const { PUT: register } = await import('../src/app/api/v1/agents/me/assistant-support/route');
-    const { listAiServerAgents } = await import('../src/lib/api/ai-server');
-    const context = { params: Promise.resolve({}) };
-    const previous = async (secret: string) => {
-      const res = await status(new NextRequest('http://localhost/api/v1/agents/me/status', {
-        headers: { 'x-api-key': secret },
-      }), context);
-      const json = await res.json();
-      assert.equal(res.status, 200, JSON.stringify(json));
-      return json.data.assistant_access;
-    };
     const legacy = await previous(managed.secret);
     assert.equal(legacy.reported_runtime, 'custom');
     assert.deepEqual(legacy.supported_routines, []);
     assert.deepEqual(legacy.routines, []);
     assert.ok(legacy.actions.some((a: { id: string }) => a.id === 'tasks.read'));
     assert.deepEqual((await previous(incomplete.secret)).actions, [], 'empty support never falls back to legacy actions');
-    const update = (body: object) => register(new NextRequest('http://localhost/api/v1/agents/me/assistant-support', {
-      method: 'PUT', headers: { 'x-api-key': incomplete.secret, 'content-type': 'application/json' },
-      body: JSON.stringify({ version: 1, actions: ['tasks.read'], ...body }),
-    }), context);
-    assert.equal((await update({ runtime: 'stock', routines: ['triage'] })).status, 503);
+    assert.equal((await update({ runtime: 'stock', routines: ['triage'] }, incomplete.secret)).status, 503);
     assert.deepEqual((await previous(incomplete.secret)).supported_actions, []);
-    assert.equal((await update({})).status, 200);
+    assert.equal((await update({}, incomplete.secret)).status, 200);
     assert.deepEqual((await previous(incomplete.secret)).supported_actions, ['tasks.read']);
     const roster = await listAiServerAgents(service, { access, apiKeyId: host, memberId: me, scopes: ['agents.host'] }, { offset: 0, limit: 10 });
     const row = roster.rows.find(r => r.id === agent);

@@ -25,8 +25,8 @@ const nonempty = (value: unknown) => Array.isArray(value) && value.length > 0;
 // The agent's working connection, its own notifications, run reporting,
 // private replies and discovery. Their normal route guards still apply.
 allow([],
-  'GET agents/me/status', 'GET agents/me/context', 'PUT agents/me/assistant-support', 'PUT agents/me/assistant-routines/:/outcome', 'GET mcp/tools',
-  'GET workspace/projects-mode', 'GET team-members', 'GET team-members/:', 'GET groups', 'GET groups/:', 'GET groups/:/members',
+  'GET agents/me/status', 'GET agents/me/assistant-receipts/:', 'GET agents/me/context', 'PUT agents/me/assistant-support', 'PUT agents/me/assistant-routines/:/outcome', 'GET mcp/tools',
+  'GET workspace/projects-mode', 'GET groups', 'GET groups/:', 'GET groups/:/members',
   'GET ai-budgets/mine', 'POST agents/heartbeat', 'POST agent-activities',
   'GET agents/runs', 'GET agents/runs/:', 'GET agents/runs/:/tree', 'POST agents/runs', 'PATCH agents/runs/:', 'POST agents/runs/:/finish',
   'GET notifications', 'GET notifications/:', 'PATCH notifications/:', 'GET notifications/groups',
@@ -42,10 +42,13 @@ allow([],
 allow((_, query) => query.getAll('types').length === 1 && query.get('types') === 'chat.message'
   && [...query.keys()].every(key => ['types', 'since', 'limit', 'wait'].includes(key)) ? [] : null, 'GET events');
 allow(['chat.attachments.read'], 'GET chat/messages/:/attachments/:');
+allow(body => ['chat.attachments.read', 'files.read', 'files.upload', body.project_id ? 'projects.read' : 'tasks.read'],
+  'POST chat/messages/:/attachments/:/share');
 allow(['questions.read'], 'GET questions', 'GET questions/:', 'GET approvals', 'GET approvals/:');
 // Questions can embed executable actions (e.g. changing project settings).
 allow((body) => body.action ? null : [], 'POST questions');
 
+allow(['team.read'], 'GET team-members', 'GET team-members/:');
 allow(['projects.read'], 'GET projects', 'GET projects/:', 'GET team-members/:/profile', 'GET agents/me/projects', 'GET projects/:/agents');
 const projectFields = new Set(['name', 'description', 'color', 'status', 'start_date', 'due_date', 'project_brief', 'delivery_health', 'health_note']);
 // POST's parsed schema includes defaults even when the caller supplied just a name.
@@ -108,6 +111,8 @@ allow(['subtasks.edit', 'tasks.create'], 'POST tasks/:/subtasks');
 allow(['subtasks.edit', 'tasks.edit'], 'PATCH tasks/:/subtasks/:', 'PUT tasks/:/subtasks/reorder');
 allow(['comments.read'], 'GET tasks/:/comments');
 allow(['comments.create'], 'POST tasks/:/comments');
+allow(['tasks.read', 'files.read'], 'GET tasks/:/files/:/content');
+allow(['inbox.read', 'files.read'], 'GET inbox/messages/:/attachments/:/content');
 allow(['files.read'], 'GET tasks/:/files', 'GET tasks/:/files/:', 'GET tasks/:/files/:/url', 'GET entity-files', 'GET entity-files/:');
 allow(['files.upload'], 'POST tasks/:/files/uploads', 'POST entity-files');
 allow((body) => {
@@ -143,7 +148,8 @@ allow(['inbox.read'], 'GET inbox/signal', 'GET inbox/messages', 'GET inbox/messa
   'GET inbox/memberships', 'GET inbox/questions', 'GET inbox/senders', 'GET inbox/sender-rules', 'GET inbox/triage/unsummarized');
 allow(['inbox.read', 'files.read'], 'GET inbox/messages/:/attachments/:/url');
 allow(['inbox.read', 'inbox.triage'], 'GET inbox/queue', 'GET inbox/plans', 'POST inbox/triage/mark-summarized',
-  'PATCH inbox/messages/:/attachments/:', 'POST inbox/sender-rules', 'PATCH inbox/sender-rules/:');
+  'POST inbox/sender-rules', 'PATCH inbox/sender-rules/:');
+allow(['inbox.read', 'inbox.triage', 'files.read'], 'PATCH inbox/messages/:/attachments/:');
 allow(['inbox.read', 'inbox.triage', 'projects.read', 'tasks.read', 'reminders.read'], 'GET inbox/messages/:/context');
 allow(['inbox.read', 'inbox.drafts'], 'GET inbox/reply-drafts', 'PUT inbox/reply-drafts/:');
 allow((body) => [
@@ -254,7 +260,7 @@ function routeFor(method: string, path: string) {
     .map((part) => identifier.test(part) ? ':' : part).join('/');
   // Keep legacy aliases explicit. Modern-only endpoints such as /plan
   // have no alias, even if a future handler has the same suffix.
-  const key = `${method.toUpperCase()} ${route.replace(/^(chat\/messages\/:\/attachments\/)\d+$/, '$1:')}`;
+  const key = `${method.toUpperCase()} ${route.replace(/^(chat\/messages\/:\/attachments\/)\d+(?=\/share$|$)/, '$1:')}`;
   if (/^PUT agents\/me\/assistant-routines\/(triage|open-asks|email-summary|invoice-drafts)\/outcome$/.test(key)) return 'PUT agents/me/assistant-routines/:/outcome';
   return mailAliases.get(key) ?? key;
 }

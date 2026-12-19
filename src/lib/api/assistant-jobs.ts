@@ -45,7 +45,7 @@ export function checkAssistantJob(
     if (!personId && !keyId && !await delegateOf(db, agentId)) return null;
     const actions = assistantRouteActions(method, path, body);
     if (!personId || !keyId || !actions?.length) throw denied();
-    const caller = await assistantJobCaller(db, agentId, actions, keyId, personId, isAssistantPlan(method, path));
+    const caller = await assistantJobCaller(db, agentId, actions, keyId, personId, isAssistantPlan(method, path) ? 'plan' : undefined);
     if (!caller || caller.access.principal_id !== personId) throw denied();
     const { access, scopes } = caller;
     if (projectId) {

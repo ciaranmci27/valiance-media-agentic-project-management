@@ -90,7 +90,11 @@ export async function delegatedFor(db: SupabaseClient, agent: AccessContext, per
 /** Use grants only for the named active actions, never on the caller's
  * identity, unrelated routes or generic API keys. */
 export function delegatedCaller(agent: AccessContext, scopes: string[], additions: Addition[], actions: string[]) {
-  const permissions = additions.filter(add => actions.includes(add.id)).map(add => add.permission);
+  // Requested replies need the approved read prerequisite even with sorting
+  // off. Only draft routes project inbox.drafts then. Never add inbox.read
+  // to the enabled actions, which would unlock unrelated mail.
+  const permissions = additions.filter(add => actions.includes(add.id)
+    || (add.id === 'inbox.read' && actions.includes('inbox.drafts'))).map(add => add.permission);
   if (!permissions.length) return { access: agent, scopes };
   return {
     access: { ...agent, api_permissions: [...new Set([...agent.api_permissions, ...permissions])] },

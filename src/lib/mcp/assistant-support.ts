@@ -12,8 +12,9 @@ import { PM_TOOLS } from './tools';
 // is no evidence of support (e.g. get_earned_work cannot read an invoice).
 // Assignment is an optional field on both task writes. Chat bytes are REST.
 const actionTools: Record<string, string[]> = {
+  'team.read': ['list_team'],
   'projects.read': ['list_projects', 'get_project', 'list_my_projects'],
-  'projects.edit': ['update_project'],
+  'projects.edit': ['create_project', 'update_project'],
   'sections.read': ['list_initiatives', 'get_initiative'],
   'sections.edit': ['create_initiative', 'update_initiative'],
   'entries.read': ['list_initiative_entries', 'get_initiative'],
@@ -73,6 +74,8 @@ const personalTools = new Set([
   'get_task_template_schema', 'validate_task_template', 'run_task_template', 'reflow_template_run',
   'draft_template_run', 'get_template_run_draft', 'list_template_run_drafts', 'list_template_runs',
   'pause_schedule', 'resume_schedule', 'get_task_schedule_history',
+  'attach_chat_file', 'get_assistant_receipt', 'list_inbox_questions', 'list_sender_rules', 'list_inbox_senders',
+  'add_sender_rule', 'update_sender_rule', 'label_email_attachment',
   'get_inbox_signal', 'get_triage_queue', 'get_email_triage_context', 'get_email_attachment_link', 'list_reply_drafts',
   'mark_billing_draft_notices_relayed',
 ]);
@@ -82,13 +85,20 @@ const stock = agentProfileDefinition('lean-assistant');
 // Only a standing personal assistant using the built-in profile gets the
 // additional tools. A company key acting for someone keeps its own list.
 export function assistantProfileSeesTool(profile: string, name: string, definition = agentProfileDefinition(profile)) {
+  // The private file reader consumes bytes in the current turn. Do not
+  // offer a reusable download URL to the standard assistant.
+  if (profile === 'lean-assistant' && definition === stock &&
+      (name === 'get_task_file_link' || name === 'get_email_attachment_link')) return false;
   return profileSeesTool(profile, name, definition)
     || (profile === 'lean-assistant' && definition === stock && personalTools.has(name));
 }
 
 export function assistantRoutesAllow(tool: PmTool, actions: string[]) {
+  if (tool.name === 'get_assistant_receipt' && !actions.includes('invoices.draft')
+    && !['files.read', 'files.upload', 'chat.attachments.read'].every(action => actions.includes(action))) return false;
   // This wrapper always supplies parent_task_id. Other task edits may omit it.
-  const body = tool.name === 'set_task_parent' ? { parent_task_id: null } : undefined;
+  const body = tool.name === 'set_task_parent' ? { parent_task_id: null }
+    : tool.name === 'attach_chat_file' && actions.includes('projects.read') ? { project_id: true } : undefined;
   return tool.routes.length > 0 && tool.routes.every(route => {
     const required = assistantRouteActions(route.method, route.path, body, actions);
     return required && required.every(id => actions.includes(id));
@@ -97,6 +107,8 @@ export function assistantRoutesAllow(tool: PmTool, actions: string[]) {
 
 const routines = [
   { id: 'triage', actions: ['inbox.read', 'inbox.triage'], tools: ['get_triage_queue', 'submit_triage_plan'] },
+  // With sorting off the same routine can still fill requested drafts.
+  { id: 'triage', actions: ['inbox.drafts'], tools: ['list_reply_drafts', 'get_email', 'write_reply_draft'] },
   { id: 'email-summary', actions: ['inbox.read'], tools: ['list_inbox_threads'] },
   { id: 'open-asks', actions: ['tasks.read', 'comments.read', 'questions.read'], tools: ['search_tasks', 'list_questions'] },
   { id: 'invoice-drafts', actions: ['invoices.read', 'invoices.notices'], tools: ['list_billing_draft_notices'] },
@@ -121,10 +133,11 @@ function supportFor(definition: AgentProfileDefinition | null) {
     if (next.length === actions.length) break;
     actions = next;
   }
+  const available = routines.filter(routine => routine.actions.every(id => actions.includes(id))
+    && routine.tools.every(installed)).map(routine => routine.id);
   return {
     mcp_actions: actions.sort(),
-    mcp_routines: routines.filter(routine => routine.actions.every(id => actions.includes(id))
-      && routine.tools.every(installed)).map(routine => routine.id).sort(),
+    mcp_routines: [...new Set(available)].sort(),
   };
 }
 

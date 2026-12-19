@@ -10,6 +10,7 @@ import { build } from 'esbuild';
 import type { Page, Route } from 'playwright-core';
 import { DEMO_ASSISTANT_SERVICE, DEMO_ASSISTANT_SETTINGS, DEMO_MY_ASSISTANT, demoAiServerView } from '../../src/lib/assistant-demo';
 import { MODULE_IDS } from '../../src/lib/modules/registry';
+import { photoQuestion } from './assistant-fixture/photo';
 import { findBrowser, launch } from './browser';
 
 const origin = 'http://assistant.test';
@@ -25,6 +26,8 @@ async function assets() {
   const providers = resolve(__dirname, 'assistant-fixture/providers.tsx');
   const alias = Object.fromEntries(['@/lib/auth-context', '@/lib/demo-context', '@/lib/store', '@/lib/brand/context',
     '@/components/layout/TimeZoneSync', 'next/navigation', 'next/link'].map(name => [name, providers]));
+  // Hoisted Next components must use the same React instance as the fixture renderer.
+  for (const name of ['react', 'react-dom']) alias[name] = resolve(require.resolve(name + '/package.json'), '..');
   const js = await build({ entryPoints: [resolve(__dirname, 'assistant-fixture/page.tsx')], tsconfig: 'tsconfig.json',
     bundle: true, write: false, alias, minify: false, loader: { '.css': 'empty' }, define: { 'process.env': JSON.stringify({ NODE_ENV: 'production' }) } });
   return { dir, css, js: js.outputFiles[0].text };
@@ -40,6 +43,14 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
   let shared = false;
   let enabled = true;
   let requested = false;
+  let drafts = false;
+  let draftSetting: unknown = null;
+  const imagePath = '/api/workspace/app-chat/messages/private-message/files/1';
+  let photoBytes: Buffer | undefined;
+  const images: string[] = [];
+  let releaseImage!: () => void;
+  const loading = new Promise<void>(resolve => { releaseImage = resolve; });
+  let imageFails = false;
   const home = '/ai?tab=assistant';
   const link = home + '&view=settings&action=projects.read';
   const request = { id: 'review', agent: 'Sage', person: 'Alex', setting: 'read_work', includes: [] };
@@ -61,6 +72,7 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
       case 'assistant/access': {
         if (body) stage = body.action === 'request' ? 'pending' : 'enabled';
         return { agent_id, version: stage, adoption: false, adopted: false, options: stage === 'enabled' ? [] : [
+          stage === 'team' ? { setting: 'read_team', actions: ['team.read'], includes: [], action: 'enable', reason: 'choice' } :
           { setting: 'read_work', actions: ['projects.read'], includes: [], action: stage, reason: stage === 'request' ? 'request' : 'choice' },
         ] };
       }
@@ -78,7 +90,15 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
         if (body) shared = Array.isArray(body.inbox_ids) && body.inbox_ids.includes('mail');
         return { agent_id, version: 'mail-view', sorting: false, legacy: false, owners_read_personal: false, can_share: true,
           inboxes: [{ id: 'mail', name: 'Work', address: 'work@example.test', enabled: true, shared, received_at: new Date().toISOString(), state: 'ready' }] };
+      case 'questions/share/answer':
+        return { ...photoQuestion, status: 'answered', answered_by: 'member', decision: 'rejected', can_answer: false };
       case 'assistant/routines':
+        if (drafts) {
+          if (body) draftSetting = body.setting;
+          return { agent_id, version: 'drafts', manual: false, routines: [
+            { id: 'triage', available: true, draftOnly: true, local: false, setting: draftSetting },
+          ] };
+        }
         if (body) enabled = (body.setting as { enabled: boolean }).enabled;
         return { agent_id, version: 'schedule', manual: false, routines: [{
           id: 'open-asks', available: true, local: false, setting: { id: 'open-asks', enabled, time: '09:00', weekdays: [1], timezone: 'America/Phoenix' },
@@ -89,6 +109,13 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
   const route = async (intercept: Route) => {
     const req = intercept.request();
     const url = new URL(req.url());
+    if (req.resourceType() === 'image' && page.url().includes('view=photo')) images.push(req.url());
+    if (url.href === origin + imagePath) {
+      await loading;
+      if (imageFails) return intercept.fulfill({ status: 404 });
+      assert(photoBytes);
+      return intercept.fulfill({ contentType: 'image/png', body: photoBytes });
+    }
     if (url.origin !== origin) return intercept.abort();
     if (url.pathname.startsWith('/media/') || url.pathname.startsWith('/_next/static/media/')) {
       const asset = url.pathname.split('/').pop()!;
@@ -193,6 +220,85 @@ async function exercise(page: Page, files: Awaited<ReturnType<typeof assets>>, w
     await button('Check again').waitFor();
     assert.equal(await button('Request email setup').count(), 0);
     await screenshot('receiving');
+
+    stage = 'team';
+    await page.goto(home + '&view=settings&action=team.read&mail');
+    await page.getByText('Look up teammates', { exact: true }).waitFor();
+    await button('Enable').click();
+    assert.deepEqual(writes, [], 'Team lookup requires confirmation');
+    await page.getByRole('dialog').getByRole('button', { name: 'Enable' }).click();
+    await page.getByText('Look up teammates enabled.').waitFor();
+    assert.deepEqual(writes.pop(), { agent_id, version: 'team', action: 'enable', setting: 'read_team' });
+
+    drafts = true;
+    await page.goto(home + '&view=drafts&mail');
+    await page.getByText(/Other mail stays private/).waitFor();
+    await screenshot('drafts');
+    for (const [label, enabled, next] of [['Check drafts every 5 minutes', true, 'Pause'], ['Pause', false, 'Resume']] as const) {
+      assert.doesNotMatch(await page.locator('main').innerText(), /sort/i);
+      await button(label).click();
+      await button(next).waitFor();
+      assert.deepEqual(writes.pop(), { agent_id, version: 'drafts', setting: { id: 'triage', enabled } });
+    }
+    await page.getByText('Paused.').waitFor();
+    assert.doesNotMatch(await page.locator('main').innerText(), /sort/i);
+
+    // A real-size, synthetic screenshot exercises readability as well as loading.
+    photoBytes = await page.screenshot({ animations: 'disabled' });
+    const photo = home + '&view=photo';
+    const hidden = async () => {
+      assert.doesNotMatch(await page.locator('main').innerHTML(), /<img|private-message|Review packaging|Spring launch|Who can see it/);
+      assert.deepEqual(images, []);
+    };
+    // Even a stale payload with can_answer still set must not expose a different recipient's photo.
+    await page.goto(photo + '&other');
+    await button('Review details').click();
+    assert(await button('Approve').isDisabled());
+    await hidden();
+    await page.goto(photo);
+    await button('Review details').waitFor();
+    await hidden();
+    assert.equal(await button('Approve').count(), 0);
+    await button('Review details').click();
+    const image = page.getByRole('img', { name: 'Private chat photo selected for sharing' });
+    assert.equal(await image.evaluate(img => (img as HTMLImageElement).src), origin + imagePath);
+    assert.match(await page.locator('main').textContent() ?? '', /Shared outside this chat.*Review packaging.*Spring launch.*Who can see it.*stays off the client portal/);
+    assert(await button('Approve').isDisabled());
+    releaseImage();
+    await page.getByRole('button', { name: 'Approve', exact: true, disabled: false }).waitFor();
+    const original = await image.evaluate(img => (img as HTMLImageElement).naturalWidth);
+    assert(original >= width - 5);
+    const thumbnail = await image.boundingBox();
+    assert(thumbnail && thumbnail.width < original);
+    await screenshot('photo');
+    const readsBeforeZoom = images.length;
+    assert.equal(await button('Actual size').count(), 1, 'A scaled approval needs a readable view');
+    await button('Actual size').click();
+    assert.equal((await image.boundingBox())?.width, original);
+    await screenshot('actual');
+    const viewport = image.locator('..');
+    await viewport.focus();
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => (document.activeElement?.scrollTop ?? 0) > 0);
+    await button('Fit photo').click();
+    assert.equal((await image.boundingBox())?.width, thumbnail.width);
+    assert.equal(await viewport.evaluate(element => element.scrollTop), 0);
+    assert.equal(images.length, readsBeforeZoom, 'Inspect the existing image without another private download');
+    assert.deepEqual(writes, [], 'Viewing a photo must not approve it');
+
+    imageFails = true;
+    await page.reload();
+    await button('Review details').click();
+    await page.getByRole('alert').filter({ hasText: 'Photo unavailable. Refresh the page to try again, or decline.' }).waitFor();
+    assert(await button('Approve').isDisabled());
+    assert.equal(await button('Actual size').count(), 0);
+    assert(images.length >= 2 && images.every(url => url === origin + imagePath));
+    const declined = page.waitForResponse('**/api/workspace/questions/share/answer');
+    await button('Decline').click();
+    await declined;
+    await page.getByText('You declined').waitFor();
+    assert.deepEqual(writes.pop(), { choice: 'reject' });
+    assert.equal(await image.count(), 0);
     assert.deepEqual(writes, []);
     assert.deepEqual(errors, []);
     console.log('Passed personal and owner controls', width, theme);

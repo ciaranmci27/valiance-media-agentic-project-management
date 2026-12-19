@@ -11,9 +11,9 @@ import { id } from './shared';
 export const AGENT_ACCESS_TOOLS: PmTool[] = [
   routeTool({
     name: 'get_agent_powers',
-    lead: 'Read what a company agent may do, as one list.',
+    lead: 'Read a company agent’s permissions and separate keys.',
     progressLabel: 'Reading agent powers',
-    detail: 'scopes merges what its live keys carry with powers given to it on its own; out_of_step says a live key lacks part of the list. Needs api_keys.manage_all.',
+    detail: 'scopes summarizes all live keys and permissions granted directly to the agent. Use live_keys to see each key’s own scopes. When can_edit is false, do not copy the summary onto a key. Needs api_keys.manage_all.',
     input: z.object({ agent_id: id('agent_id') }).strict(),
     module: 'agents',
     permission: 'api_keys.manage_all',
@@ -23,9 +23,9 @@ export const AGENT_ACCESS_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'set_agent_powers',
-    lead: 'Replace what a company agent may do.',
+    lead: 'Set permissions on a company agent’s sole key.',
     progressLabel: 'Setting agent powers',
-    detail: 'scopes is the whole list: it goes on every live key, and a power given to the agent on its own that the list leaves out is taken away (one an Owner set needs an Owner key). 409 no_live_key until it has a working key. Needs api_keys.manage_all.',
+    detail: 'Replaces the scopes of a single key when can_edit is true. Preserves separate Team permissions. For multiple_live_keys or separate_permissions (409), use update_api_key with the exact key ID and that key’s scopes. With no working key, returns 409 no_live_key. Needs api_keys.manage_all.',
     input: z.object({ agent_id: id('agent_id'), scopes: z.array(z.string().min(1).max(100)).min(1).max(300) }).strict(),
     module: 'agents',
     permission: 'api_keys.manage_all',

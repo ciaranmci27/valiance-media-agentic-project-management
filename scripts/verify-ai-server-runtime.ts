@@ -153,10 +153,10 @@ async function main() {
       VALUES ($1, $2, 'agent', $3, $4, $5, $6) RETURNING id`, [name, `${name.toLowerCase()}@example.com`, extra.delegateOf ?? null, extra.delegateOf ? 'personal-assistant' : null,
       extra.runtime ?? false, extra.template ?? null]))[0].id;
   const keyRows = new Map<string, string>();
-  const key = async (memberId: string, scopes: string[], extra = '', maker: string | null = null) => {
+  const key = async (memberId: string, scopes: string[], extra = '', maker: string | null = null, ageDays = 0) => {
     const secret = `pk_live_${randomUUID().replace(/-/g, '')}`;
-    const id = (await q<{ id: string }>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, created_by_key_id)
-      VALUES ('Key', 'pk_live', $1, $2, $3, 'scoped', $4) RETURNING id`, [sha(secret), memberId, scopes, maker]))[0].id;
+    const id = (await q<{ id: string }>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions, created_by_key_id, created_at)
+      VALUES ('Key', 'pk_live', $1, $2, $3, 'scoped', $4, now() - make_interval(days => $5)) RETURNING id`, [sha(secret), memberId, scopes, maker, ageDays]))[0].id;
     await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
       SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [memberId, scopes]);
     if (extra) await q(`UPDATE pm.api_keys SET ${extra} WHERE id = $1`, [id]);
@@ -272,6 +272,66 @@ async function main() {
     check('rotate: during the overlap, expires_at is the successor\'s, never the replaced key\'s', !!runnerAfter && inOverlap?.expires_at !== null
       && (runnerAfter.expires_at === null ? successor?.expires_at === null : new Date(runnerAfter.expires_at).getTime() === new Date(successor?.expires_at).getTime())
       && new Date(runnerAfter.expires_at ?? 0).getTime() !== new Date(inOverlap?.expires_at).getTime(), { runnerAfter, successor, inOverlap });
+    // A newer independent key must never become the server's renewal target.
+    const pair = await agentRow('Pair', { runtime: true });
+    const issuedId = keyRows.get(await key(pair, ['tasks.read'], "expires_at = now() + interval '5 days'", aiId))!;
+    const separateId = keyRows.get(await key(pair, ['projects.read'], "expires_at = now() + interval '10 days'"))!;
+    const pairRoster = (await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai)).body.data.find((a: Loose) => a.id === pair);
+    const pairExpiry = (await q<Loose>('SELECT expires_at FROM pm.api_keys WHERE id = $1', [issuedId]))[0].expires_at;
+    check('list: expiry belongs to the server connection even with a newer independent key', new Date(pairRoster.expires_at).getTime() === new Date(pairExpiry).getTime());
+    const pairRotate = await collect(pair, { rotate: true });
+    const pairNext = await collect(pair, { rotate: true });
+    check('rotate: the server renews its own connection, following the successor through overlap',
+      pairRotate.status === 201 && pairRotate.body.data.replaced_key_id === issuedId && pairNext.status === 201
+      && pairNext.body.data.replaced_key_id === pairRotate.body.data.key.id && pairNext.body.data.key.scopes.join() === 'tasks.read'
+      && !(await q('SELECT id FROM pm.api_keys WHERE rotated_from = $1', [separateId])).length);
+    await q('UPDATE pm.api_keys SET revoked_at = now() WHERE team_member_id = $1 AND created_by_key_id = $2', [pair, aiId]);
+    const manualTakeover = await collect(pair, { rotate: true });
+    check('rotate: losing the server key never transfers a remaining independent one', manualTakeover.status === 409 && reason(manualTakeover) === 'manual_connection'
+      && !(await q('SELECT id FROM pm.api_keys WHERE rotated_from = $1', [separateId])).length);
+    await key(pair, ['tasks.read'], '', aiId);
+    await key(pair, ['projects.read'], '', aiId);
+    const ambiguous = await collect(pair, { rotate: true });
+    check('rotate: ambiguous server lineages are refused', ambiguous.status === 409 && reason(ambiguous) === 'multiple_live_keys');
+    const reform = await agentRow('Reform', { runtime: true });
+    await q('UPDATE pm.team_members SET runtime_key_scopes = $2 WHERE id = $1', [reform, ['tasks.read', 'projects.read']]);
+    const replacedKey = keyRows.get(await key(reform, ['tasks.read', 'projects.read'], '', aiId))!;
+    const latest = (await collect(reform, { rotate: true })).body.data.key.id;
+    await q('UPDATE pm.api_keys SET scopes = $2 WHERE id = $1', [latest, ['tasks.read']]);
+    await q('UPDATE pm.api_keys SET scopes = $2 WHERE id = $1', [replacedKey, ['projects.read']]);
+    await q("UPDATE pm.api_keys SET expires_at = now() - interval '1 minute' WHERE team_member_id = $1", [reform]);
+    const renewed = await collect(reform);
+    check('collect: once the overlap expires only the successor’s narrowed scopes are collected',
+      renewed.status === 201 && renewed.body.data.key.scopes.join() === 'tasks.read');
+    // Before the scope trigger, runtime_key_scopes could retain an older,
+    // wider set after the current key had been narrowed. Never rely on it alone.
+    const past = async (name: string, issuer: string | null) => {
+      const id = await agentRow(name, { runtime: true });
+      await q('UPDATE pm.team_members SET runtime_key_scopes = $2 WHERE id = $1', [id, ['tasks.read', 'projects.read']]);
+      await key(id, ['tasks.read'], "expires_at = now() - interval '1 day'", issuer, 5);
+      await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
+        VALUES ($1, 'projects.read', 'api', 'allow') ON CONFLICT DO NOTHING`, [id]);
+      return id;
+    };
+    const historical = await past('Historical', aiId);
+    const recovered = await collect(historical);
+    check('collect: an older narrow key bounds the wider stored runtime scopes after expiry', recovered.status === 201
+      && recovered.body.data.key.scopes.join() === 'tasks.read' && recovered.body.data.left_out.includes('projects.read'));
+    await q("UPDATE pm.api_keys SET expires_at = now() - interval '1 second' WHERE team_member_id = $1", [historical]);
+    const repeated = await collect(historical);
+    check('collect: a second expiry still honours the last connection', repeated.status === 201 && repeated.body.data.key.scopes.join() === 'tasks.read');
+    const unbound = await past('Unbound', null);
+    const unadopted = await collect(unbound);
+    check('collect: an unadopted manual key ending does not authorize the server', unadopted.status === 409 && reason(unadopted) === 'manual_connection');
+    const otherServer = keyRows.get(await key(owner, ['agents.host'], 'ai_server = true'))!;
+    const otherHistory = await past('OtherHost', otherServer);
+    const foreign = await collect(otherHistory);
+    check('collect: a competing server cannot claim an expired credential', foreign.status === 409 && reason(foreign) === 'manual_connection');
+    const competing = await past('Competing', aiId);
+    await key(competing, ['projects.read'], "expires_at = now() - interval '1 hour'", otherServer, 2);
+    const ambiguousHistory = await collect(competing);
+    check('collect: overlapping expired server keys require Owner review', ambiguousHistory.status === 409 && reason(ambiguousHistory) === 'multiple_key_histories');
+    await q('UPDATE pm.api_keys SET revoked_at = now() WHERE id = $1', [otherServer]);
     const fixedRunner = await agentRow('Fiona', { runtime: true, template: template.key });
     await q(`INSERT INTO pm.team_member_permissions (member_id, permission_key, access_channel, effect)
       SELECT $1, key, 'api', 'allow' FROM unnest($2::text[]) AS key ON CONFLICT DO NOTHING`, [fixedRunner, template.scopes]);
@@ -493,6 +553,83 @@ async function main() {
     // ── Moving an existing agent onto or off the AI server ─────────────
     const agentRoute = await import('../src/app/api/v1/agents/[id]/route');
     const patch = (id: string, apiKey: string, body: unknown) => call(agentRoute.PATCH, 'PATCH', `/api/v1/agents/${id}`, { id }, apiKey, body);
+    // Revoking a hosted worker ends its secret, not its assignment. The
+    // same server can replace it, even after moving off and back on.
+    const reissue = await agentRow('Reissue', { runtime: true });
+    await q('UPDATE pm.team_members SET runtime_key_scopes = $2 WHERE id = $1', [reissue, ['tasks.read', 'projects.read']]);
+    const oldWorker = keyRows.get(await key(reissue, ['tasks.read'], 'revoked_at = now()', aiId))!;
+    const sameIssuer = await collect(reissue);
+    check('revoke: the same server collects a fresh credential within the original scope', sameIssuer.status === 201
+      && sameIssuer.body.data.key.id !== oldWorker && sameIssuer.body.data.key.scopes.join() === 'tasks.read');
+    const undoAgent = await agentRow('Undo', { runtime: true });
+    await key(undoAgent, ['tasks.read'], '', aiId);
+    const stop = await patch(undoAgent, ownerKey, { runtime_hosted: false });
+    const stopped = await collect(undoAgent);
+    const restart = await patch(undoAgent, ownerKey, { runtime_hosted: true });
+    const restarted = await collect(undoAgent);
+    check('move: Undo lets the same server recollect its last scoped key', stop.status === 200 && stopped.status === 404
+      && restart.status === 200 && restarted.status === 201 && restarted.body.data.key.scopes.join() === 'tasks.read');
+
+    const recoveryGuidance = (answer: Answer) => ['Access', 'scoped key', 'app', 'back on'].every(word => answer.body?.error?.message?.includes(word));
+    check('collect: an unauthorized manual key includes Owner recovery steps', recoveryGuidance(unadopted));
+    for (const ending of ['expired', 'revoked']) {
+      const ended = await agentRow('Hand' + ending, {});
+      await key(ended, ['tasks.read'], ending === 'expired' ? "expires_at = now() - interval '1 day'" : 'revoked_at = now()', null, 2);
+      const profile = await call(agentRoute.GET, 'GET', `/api/v1/agents/${ended}`, { id: ended }, ownerKey);
+      const rejected = await patch(ended, ownerKey, { runtime_hosted: true });
+      check('move: disabled switch explains recovery for ' + ending + ' manual keys', profile.status === 200
+        && !!profile.body.data.host_move_blocked && profile.body.data.host_move_blocked === rejected.body.error?.message);
+      const [kept] = await q<Loose>('SELECT runtime_hosted, runtime_takeover_key_id FROM pm.team_members WHERE id = $1', [ended]);
+      check('move: a ' + ending + ' manual key cannot leave an unusable hosted assignment', rejected.status === 409
+        && reason(rejected) === 'manual_connection' && recoveryGuidance(rejected) && !kept.runtime_hosted && !kept.runtime_takeover_key_id);
+      const fresh = keyRows.get(await key(ended, ['projects.read']))!;
+      const retried = await patch(ended, ownerKey, { runtime_hosted: true });
+      const completed = await collect(ended, { rotate: true });
+      check('move: an Owner can recover from a ' + ending + ' manual key with one new scoped key', retried.status === 200
+        && completed.status === 201 && completed.body.data.replaced_key_id === fresh && completed.body.data.key.scopes.join() === 'projects.read');
+    }
+    for (const state of ['paused', 'disabled', 'full']) {
+      const blocked = await past('Ended' + state, aiId);
+      if (state === 'full') await q('ALTER TABLE pm.api_keys DISABLE TRIGGER guard_agent_key_format');
+      try {
+        await q(`UPDATE pm.api_keys SET ${state === 'full' ? "permissions = 'full'" : state + '_at = now()'} WHERE team_member_id = $1`, [blocked]);
+      } finally {
+        if (state === 'full') await q('ALTER TABLE pm.api_keys ENABLE TRIGGER guard_agent_key_format');
+      }
+      const failed = await collect(blocked);
+      check('collect: ended ' + state + ' key gives actionable Owner recovery steps', failed.status === 409
+        && reason(failed) === 'key_not_transferable' && recoveryGuidance(failed));
+      await patch(blocked, ownerKey, { runtime_hosted: false });
+      const retry = await patch(blocked, ownerKey, { runtime_hosted: true });
+      check('move: ended ' + state + ' key must be resolved before hosting', retry.status === 409
+        && reason(retry) === 'key_not_transferable' && recoveryGuidance(retry));
+    }
+    const multi = await agentRow('Multi', {});
+    await key(multi, ['tasks.read']);
+    await key(multi, ['projects.read']);
+    const attempt = await patch(multi, ownerKey, { runtime_hosted: true });
+    const [stillManual] = await q<Loose>('SELECT runtime_hosted, runtime_key_scopes FROM pm.team_members WHERE id = $1', [multi]);
+    check('move: refuses to guess which independent key to transfer before changing hosting', attempt.status === 409 && reason(attempt) === 'multiple_live_keys'
+      && !stillManual.runtime_hosted && stillManual.runtime_key_scopes === null);
+    const external = await agentRow('External', {});
+    await key(external, ['tasks.read'], '', keyRows.get(ownerKey));
+    const externalMove = await patch(external, ownerKey, { runtime_hosted: true });
+    check('move: a separate issuer gets actionable guidance, never a retry loop', externalMove.status === 409 && reason(externalMove) === 'external_key_issuer'
+      && externalMove.body.error.message.includes('separate connection') && !externalMove.body.error.message.includes('can move'));
+    const bound = await agentRow('Bound', {});
+    await key(bound, ['tasks.read']);
+    const authorized = await patch(bound, ownerKey, { runtime_hosted: true });
+    await q("UPDATE pm.api_keys SET expires_at = now() - interval '1 minute' WHERE team_member_id = $1", [bound]);
+    const handover = await collect(bound);
+    check('collect: an explicit handover still works when the exact key expires before the server arrives', authorized.status === 200
+      && handover.status === 201 && handover.body.data.key.scopes.join() === 'tasks.read');
+    const contested = await agentRow('Contested', {});
+    await key(contested, ['tasks.read'], '', null, 3);
+    await patch(contested, ownerKey, { runtime_hosted: true });
+    await key(contested, ['projects.read'], '', aiId, 2);
+    await q("UPDATE pm.api_keys SET expires_at = now() - interval '1 day' WHERE team_member_id = $1", [contested]);
+    const collision = await collect(contested);
+    check('collect: a bound takeover with an independent server history stops for review', collision.status === 409 && reason(collision) === 'multiple_key_histories');
     const handKey = await key(handHosted, ['tasks.read']);
     const handKeyId = keyRows.get(handKey)!;
     const adminManager = await key(admin, ['team.manage', 'team.read']);
@@ -504,6 +641,13 @@ async function main() {
     const handRow = (movedList.body.data ?? []).find((a: Loose) => a.id === handHosted);
     const handKeyLive = (await q<Loose>('SELECT revoked_at FROM pm.api_keys WHERE id = $1', [handKeyId]))[0];
     check('move: it is listed now, and its hand-made key keeps working until the Owner revokes it', !!handRow && handRow.keys.some((k: Loose) => k.id === handKeyId) && handKeyLive.revoked_at === null, { handRow, handKeyLive });
+    const [recorded] = await q<Loose>('SELECT runtime_takeover_key_id FROM pm.team_members WHERE id = $1', [handHosted]);
+    check('move: an Owner handover binds exactly one existing key', recorded.runtime_takeover_key_id === handKeyId);
+    await q('UPDATE pm.api_keys SET revoked_at = now() WHERE id = $1', [handKeyId]);
+    const unrelated = keyRows.get(await key(handHosted, ['tasks.read']))!;
+    const drifted = await collect(handHosted, { rotate: true });
+    check('move: a replacement manual key cannot inherit the earlier consent', drifted.status === 409 && reason(drifted) === 'manual_connection'
+      && !(await q('SELECT id FROM pm.api_keys WHERE rotated_from = $1', [unrelated])).length);
     // An agent whose live key carries more than the AI server key: moving it widens the AI server key, so the runtime's takeover rotate works.
     const wade = await agentRow('Wade', {});
     const aiScopesBefore = new Set<string>((await q<Loose>('SELECT scopes FROM pm.api_keys WHERE id = $1', [aiId]))[0].scopes);
@@ -783,12 +927,18 @@ async function main() {
       && !(outside as Loose).needs_owner_confirm, { sol, outside: (outside as Loose).needs_owner_confirm });
 
     // ── Replacing the AI server key ─────────────────────────────────────
+    const withdrawn = await past('Withdrawn', aiId);
+    await q('UPDATE pm.api_keys SET revoked_at = now() WHERE team_member_id = $1', [withdrawn]);
     const collectedBefore = await q('SELECT id FROM pm.api_keys WHERE created_by_key_id = $1 AND revoked_at IS NULL', [aiId]);
     const replaced = await makeAiServerKey(service, ownerAccess, owner, { replaceKeyId: aiId });
     const oldRow = (await q<Loose>('SELECT revoked_at FROM pm.api_keys WHERE id = $1', [aiId]))[0];
     const collectedAfter = await q('SELECT id FROM pm.api_keys WHERE created_by_key_id = $1 AND revoked_at IS NULL', [aiId]);
     check('replace: a new AI server key, the old one revoked with every key it collected', !!replaced.secret && replaced.key.id !== aiId && oldRow.revoked_at !== null
       && collectedBefore.length > 0 && collectedAfter.length === 0, { revoked: replaced.revoked_key_ids?.length, collectedBefore: collectedBefore.length });
+    const recovery = await call(keyRoute.POST, 'POST', `/api/v1/ai-server/agents/${reform}/key`, { id: reform }, replaced.secret);
+    check('replace: the replacement server collects the narrowed key after revocation', recovery.status === 201 && recovery.body.data.key.scopes.join() === 'tasks.read');
+    const withdrawnResult = await call(keyRoute.POST, 'POST', `/api/v1/ai-server/agents/${withdrawn}/key`, { id: withdrawn }, replaced.secret);
+    check('replace: credentials revoked separately stay revoked', withdrawnResult.status === 409 && reason(withdrawnResult) === 'manual_connection');
     const oldUse = await call(agentsRoute.GET, 'GET', '/api/v1/ai-server/agents', {}, ai);
     check('replace: the old key stops at once', oldUse.status === 401, oldUse.body);
 

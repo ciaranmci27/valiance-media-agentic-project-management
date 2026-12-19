@@ -345,6 +345,19 @@ async function main() {
     check('a guest assistant sees the shared profile without private details',
       colleague.status === 200 && colleague.body?.data?.member?.name === 'Maya'
       && colleague.body?.data?.member?.email === undefined && colleague.body?.data?.member?.title === undefined, colleague);
+    // This existing assistant already has an owner's scoped team grant. Stock support alone cannot opt Casey in.
+    await s.q(`INSERT INTO pm.assistant_key_support(api_key_id,agent_id,person_id,actions,runtime)
+      SELECT id,team_member_id,$2,'{team.read,projects.read,tasks.read}','stock' FROM pm.api_keys WHERE team_member_id=$1`, [s.assistant, s.casey]);
+    const off = await v1(v1List.GET as never, '/api/v1/team-members', {}, s.keys.assistant);
+    check('v1: team lookup defaults off for the guest assistant', off.status === 403
+      && off.body?.error?.details?.reason === 'assistant_switch_off' && off.body.error.details.switch === 'read_team', off);
+    const offTool = (await runTool(s.keys.assistant, s.assistant, 'list_team', {})).structuredContent;
+    check('mcp: a disabled team lookup returns a refusal, not an empty directory', offTool?.ok === false && offTool.status === 403
+      && offTool.error?.reason === 'assistant_switch_off' && offTool.error.switch === 'read_team' && !offTool.data, offTool);
+    const caseyAccess = (await resolveMemberAccess(service, s.casey))!;
+    const { updateMyAssistant } = await import('../src/lib/api/assistant');
+    await updateMyAssistant(service, s.casey, caseyAccess, { switches: { read_team: true } });
+
     for (const [who, apiKey, actFor] of [['her own assistant', s.keys.assistant, undefined], ['an agent acting for her (X-Act-For)', s.keys.relay, s.token]] as const) {
       const acting = await v1(v1List.GET as never, '/api/v1/team-members', {}, apiKey, actFor);
       const rows: Loose[] = acting.body?.data ?? [];
@@ -359,8 +372,10 @@ async function main() {
       check(`v1 for a guest, ${who}: the company's agents are refused`, actingAgents.status === 403 && actingTree.status === 403, [actingAgents.status, actingTree.status]);
     }
     const assistantTool = await runTool(s.keys.assistant, s.assistant, 'list_team', {});
-    check('mcp list_team for a guest\'s assistant: co-members only', !assistantTool?.isError
-      && !(assistantTool?.structuredContent?.data ?? []).some((row: Loose) => row.id === s.nora), assistantTool);
+    const assistantRows: Loose[] = assistantTool?.structuredContent?.data ?? [];
+    check('mcp: opted-in guest assistant sees co-members without emails', assistantTool?.structuredContent?.ok === true
+      && assistantRows.some(row => row.id === s.maya) && !assistantRows.some(row => row.id === s.nora)
+      && assistantRows.filter(row => row.id !== s.assistant).every(row => row.email === undefined && extraFields(row).length === 0), assistantTool);
 
     // ── A group a guest is in ───────────────────────────────────────────
     const circle = await v1(v1GroupMembers.GET as never, `/api/v1/groups/${s.circle}/members`, { id: s.circle }, s.keys.casey);
@@ -378,7 +393,6 @@ async function main() {
     check('mcp get_member_profile: someone off their projects is not found', JSON.stringify(toolProfile ?? {}).includes('404') || /not found/i.test(JSON.stringify(toolProfile ?? {})), toolProfile);
 
     // ── Chat references ─────────────────────────────────────────────────
-    const caseyAccess = (await resolveMemberAccess(service, s.casey))!;
     const refs = await listAppChatRefs(service, { id: s.casey, access: caseyAccess, channel: 'app' }, { q: 'a' });
     const refPeople = refs.results.filter((r) => r.kind === 'person');
     check('chat refs: a guest finds co-members only, with no title or role', refPeople.some((r) => r.id === s.maya)

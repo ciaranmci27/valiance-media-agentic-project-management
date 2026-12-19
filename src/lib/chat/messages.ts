@@ -335,7 +335,7 @@ type ThreadItem = { id: string; direction: string; text: string; transcript: str
  * what was recorded for the same agent in that conversation and thread
  * (requests and context) and the agent's answers.
  */
-async function threadBefore(service: SupabaseClient, message: Row, kind: ChatConnectionKind): Promise<ThreadItem[]> {
+export async function threadBefore(service: SupabaseClient, message: Row, kind: ChatConnectionKind): Promise<ThreadItem[]> {
   const rows = await selectMessages((columns) => {
     let query = service.from('chat_messages').select(columns)
       .eq('connection_id', message.connection_id).eq('conversation_id', message.conversation_id).lt('created_at', message.created_at);

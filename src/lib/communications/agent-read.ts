@@ -176,6 +176,10 @@ function threadProject(thread: Row | undefined, names: Map<string, string>, addr
   };
 }
 
+function visibleProject(access: AccessContext | undefined, id: unknown) {
+  return !access || !actingForOf(access) || (typeof id === 'string' && accessAllowsProject(access, id, 'api'));
+}
+
 /** How strongly a project is known, as communications.project_source_rank orders it. */
 const SOURCE_RANK: Record<string, number> = { person: 1, address: 2, mapped: 3, inferred: 4, guessed: 5 };
 
@@ -183,12 +187,13 @@ const SOURCE_RANK: Record<string, number> = { person: 1, address: 2, mapped: 3, 
  * Every project each conversation is filed on, strongest first: id, name,
  * source (how it got there) and, for address, the project address.
  */
-async function conversationProjects(supabase: SupabaseClient, conversationIds: string[]): Promise<Map<string, Row[]>> {
+async function conversationProjects(supabase: SupabaseClient, conversationIds: string[], access?: AccessContext): Promise<Map<string, Row[]>> {
   const unique = [...new Set(conversationIds.filter(Boolean))];
   const byConversation = new Map<string, Row[]>();
   if (unique.length === 0) return byConversation;
-  const filed = await rows<Row>(comms(supabase).from('conversation_projects')
-    .select('conversation_id, project_id, source, endpoint_id, created_at').in('conversation_id', unique));
+  const filed = (await rows<Row>(comms(supabase).from('conversation_projects')
+    .select('conversation_id, project_id, source, endpoint_id, created_at').in('conversation_id', unique)))
+    .filter(row => visibleProject(access, row.project_id));
   const [names, addresses] = await Promise.all([
     projectNames(supabase, filed.map((row) => row.project_id as string)),
     projectAddresses(supabase, filed.map((row) => row.endpoint_id)),
@@ -255,6 +260,7 @@ export async function listMessages(
     .neq('status', 'receiving');
   if (filters.status) query = query.eq('status', filters.status);
   if (filters.projectId) {
+    if (!visibleProject(access, filters.projectId)) return { data: [], total: 0 };
     // Conversations filed on the project, whatever else they are filed on.
     const filed = await rows<{ conversation_id: string }>(comms(supabase).from('conversation_projects').select('conversation_id')
       .eq('project_id', filters.projectId));
@@ -268,18 +274,19 @@ export async function listMessages(
   const messages = await filterAssistantMail(supabase, access, (data ?? []) as Row[], m => m.thread_id);
   const ids = messages.map((message) => message.id as string);
   const threadIds = [...new Set(messages.map((message) => message.thread_id as string))];
-  const [senders, threads, attachments, candidates, triage] = await Promise.all([
+  const [senders, threadRows, attachments, candidates, triage] = await Promise.all([
     ids.length ? rows<Row>(comms(supabase).from('participants').select('message_id, address, name').in('message_id', ids).eq('kind', 'from')) : [],
     threadIds.length ? rows<Row>(comms(supabase).from('conversations').select('id, project_id, project_source, project_address_id').in('id', threadIds)) : [],
     ids.length ? rows<Row>(comms(supabase).from('attachments').select('message_id').in('message_id', ids)) : [],
     ids.length ? rows<Row>(comms(supabase).from('message_candidates').select('message_id, project_id').in('message_id', ids)) : [],
     latestTriageByMessage(supabase, ids),
   ]);
+  const threads = threadRows.filter(thread => visibleProject(access, thread.project_id));
   const [names, addresses, forwarders, filed] = await Promise.all([
     projectNames(supabase, threads.map((thread) => thread.project_id as string)),
     projectAddresses(supabase, threads.map((thread) => thread.project_address_id)),
     forwarderNames(supabase, messages),
-    conversationProjects(supabase, threadIds),
+    conversationProjects(supabase, threadIds, access),
   ]);
   const threadById = new Map(threads.map((thread) => [thread.id as string, thread]));
   return {
@@ -308,7 +315,7 @@ export async function listMessages(
         // The strongest of its projects, as older readers know it.
         project: threadProject(thread, names, addresses),
         projects: filed.get(message.thread_id as string) ?? [],
-        candidate_project_ids: [...new Set(candidates.filter((row) => row.message_id === message.id).map((row) => row.project_id))],
+        candidate_project_ids: [...new Set(candidates.filter((row) => row.message_id === message.id && visibleProject(access, row.project_id)).map((row) => row.project_id))],
         attachment_count: attachments.filter((row) => row.message_id === message.id).length,
         latest_triage: latest ? { id: latest.id, outcome: latest.outcome, urgent: latest.urgent, category: latest.category ?? null, created_at: latest.created_at } : null,
       };
@@ -381,7 +388,7 @@ export async function waitingQuestions(supabase: SupabaseClient, inboxIds: strin
     latestTriageByMessage(supabase, ids),
     rows<Row>(comms(supabase).from('participants').select('message_id, address, name').in('message_id', ids).eq('kind', 'from')),
     rows<Row>(comms(supabase).from('conversations').select('id, project_id').in('id', conversationIds)),
-    conversationProjects(supabase, conversationIds),
+    conversationProjects(supabase, conversationIds, access),
     rows<{ id: string; message_id: string }>(comms(supabase).from('plans').select('id, message_id').in('message_id', ids).eq('mode', 'live')),
   ]);
   // Suggestions waiting on a person, read from the plan items themselves (a plan's triage only carries a real question).
@@ -395,7 +402,8 @@ export async function waitingQuestions(supabase: SupabaseClient, inboxIds: strin
     const messageId = messageOfPlan.get(item.plan_id);
     if (messageId) suggestions.set(messageId, (suggestions.get(messageId) ?? 0) + 1);
   }
-  const projectOf = new Map(threads.map((thread) => [thread.id as string, (thread.project_id as string | null) ?? null]));
+  const projectOf = new Map(threads.filter(thread => visibleProject(access, thread.project_id))
+    .map(thread => [thread.id as string, thread.project_id as string | null]));
   const names = await projectNames(supabase, [...projectOf.values()].filter((id): id is string => !!id));
   // A real question, or else how many suggestions wait (older plans stored PROPOSALS_WAITING as their question).
   const questionOf = (message: Row, asked: Row | undefined): string | null => {

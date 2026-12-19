@@ -19,13 +19,9 @@ export const GET = withApi<unknown, { id: string }>(async ({ supabase, params, a
 }, { permission: 'api_keys.manage_all' });
 
 /**
- * Replaces what a company agent may do: the list goes on every live key (by
- * minting's rules: the calling key carries each scope it adds, an Owner's
- * key for an agent's key, never a scope agents never carry), and a power
- * given to it on its own that is left out is taken away (one an Owner set:
- * an Owner's key only, 403 scope_needs_owner). 409 no_live_key with no
- * working key; 422 personal_agent for a personal assistant; 422
- * member_suspended. Audited. Answers the list as GET does.
+ * Replaces scopes on a single key when the summary matches it. Separate
+ * Team permissions stay. For multiple keys or extra Team grants use PATCH
+ * /api-keys/{id}. Minting rules apply to additions.
  *
  * Permission: api_keys.manage_all, with the AI agents module on.
  */
@@ -35,9 +31,7 @@ export const PUT = withApi<SetAgentPowers, { id: string }>(async ({ supabase, pa
     // An AI setup session adds at most the agent's template powers, and never a
     // sensitive one (deep security review finding 8): those are the Owner's to
     // add on the agent's Access.
-    // A scope counts as kept only when every live key already carries it: the
-    // list is written onto each key, so one key's power must never spread to
-    // a key the session made without it (its pending Allow would be skipped).
+    // Check pending approvals first, including on ambiguous key sets.
     const current = await getAgentPowers(supabase, caller, params.id);
     const added = [...new Set(body.scopes)].filter((scope) => current.live_keys.length === 0
       ? !current.scopes.includes(scope)

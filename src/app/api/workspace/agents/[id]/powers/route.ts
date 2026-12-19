@@ -16,9 +16,8 @@ export async function GET(request: Request, { params }: Params) {
 }
 
 /**
- * Saves the list onto every live key and takes away an own power left out,
- * by the key edit's rules (an Owner adds what its role lacks). Answers the
- * list as GET does.
+ * A single matching key can be updated here. Edit independent keys by
+ * ID. Permissions set in Team stay in Team.
  */
 export async function PUT(request: Request, { params }: Params) {
   return workspaceRoute(request, async ({ service, caller }) => {

@@ -122,7 +122,7 @@ export interface DraftWriter {
 /**
  * Who writes a reply draft for an inbox: its primary handler when that is an
  * agent; on a personal inbox, else its person's own assistant (delegate_of
- * them, assistants on), which reads the inbox through Sort my inbox; else a
+ * them, assistants on), when they shared that particular inbox, else a
  * person primary handler, as before. Nobody: the refusal says what to change.
  * A personal assistant whose person switched Draft replies off writes none.
  */
@@ -139,7 +139,7 @@ export async function draftWriter(service: SupabaseClient, access: AccessContext
     if (handler.delegate_of) {
       const [owner, granted] = await Promise.all([inboxOwnerOf(service, inboxId), grantedInboxIds(service, handler.id, handler.delegate_of)]);
       if (owner !== handler.delegate_of) return { writer: null, refusal: 'This assistant only handles its own person’s inbox. Choose another handler in inbox settings.' };
-      if (!granted.has(inboxId)) return { writer: null, refusal: 'The assistant needs inbox access. Ask the owner to share this inbox under Sort my inbox on their Assistant page.' };
+      if (!granted.has(inboxId)) return { writer: null, refusal: 'The assistant needs inbox access. Ask the owner to share this inbox in Assistant settings. Sorting can stay off.' };
     }
     return writerOf(service, handler);
   }
@@ -149,7 +149,7 @@ export async function draftWriter(service: SupabaseClient, access: AccessContext
     if (assistant) {
       const shared = (await grantedInboxIds(service, assistant.id, owner)).has(inboxId);
       if (!shared) {
-        return { writer: null, refusal: `${assistant.name} cannot read this inbox yet. Its owner can share this inbox under Sort my inbox on their Assistant page, then ask again.` };
+        return { writer: null, refusal: `${assistant.name} cannot read this inbox yet. Its owner can share this inbox in Assistant settings, then ask again. Sorting can stay off.` };
       }
       return writerOf(service, { id: assistant.id as string, name: assistant.name as string, delegate_of: owner });
     }

@@ -61,6 +61,10 @@ export const AGENT_CONFIG_VERSION = 1;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field
 type Row = Record<string, any>;
 
+// The document has no legacy label. Match exactly what this row exports
+// so re-import cannot issue a duplicate or rewrite its stored credential.
+const configPermissions = (permissions: string) => permissions === 'full' ? 'scoped' : permissions;
+
 const PLACEHOLDER_ID = '00000000-0000-4000-8000-000000000000';
 
 async function memberName(service: SupabaseClient, id: string | null): Promise<string | null> {
@@ -300,7 +304,10 @@ export async function newAgentScopes(service: SupabaseClient, granter: Granter):
   return new Set(apiScopesFor(access));
 }
 
-const sameScopes = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',');
+function sameScopes(a: string[], b: string[]) {
+  const scopes = new Set(a);
+  return scopes.size === b.length && b.every(scope => scopes.has(scope));
+}
 
 /**
  * Plans an import, then (unless dry_run) applies it. Refusals that would
@@ -462,7 +469,7 @@ export async function importAgentConfig(service: SupabaseClient, granter: Grante
     for (const key of doc.keys ?? []) {
       const scopes = [...new Set(key.scopes)];
       const permissions = key.permissions ?? 'scoped';
-      if (live.some((row) => row.name === key.name && sameScopes(row.scopes ?? [], scopes) && row.permissions === permissions)) {
+      if (live.some((row) => row.name === key.name && sameScopes(row.scopes ?? [], scopes) && configPermissions(row.permissions) === permissions)) {
         keyExisting.push({ name: key.name, scopes });
         continue;
       }

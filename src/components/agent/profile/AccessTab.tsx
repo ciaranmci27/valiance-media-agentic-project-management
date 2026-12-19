@@ -12,7 +12,7 @@ import { invalidateTables, setReadData, useRead } from '@/lib/query-cache';
 import { allGroupsRead } from '@/lib/reads';
 import { agentAccessRead, agentPowersRead, agentTreeRead } from '@/lib/agent-access-reads';
 import {
-  audienceFromLists, audienceLists, orchestratorChoices, pickIncludes, powersCountWords, worksForWords,
+  agentHostMove, audienceFromLists, audienceLists, keyEditMode, orchestratorChoices, pickIncludes, powersCountWords, worksForWords,
 } from '@/lib/agent-access-ui';
 import { groupTargetLabel } from '@/lib/groups';
 import { workspaceApi, type AgentDetail } from '@/lib/agent-workspace';
@@ -45,7 +45,7 @@ import { AccessControlModal } from '@/components/team/AccessControlModal';
  * it), who can use it (Everyone, roles, groups or people, with an Except
  * list, the limit its orchestrators put on it, how many people that is, Ask
  * first, Only through its orchestrator), who manages it, what it may do (its
- * powers and its keys' scopes as ONE list, edited in the side panel) and its
+ * powers and its keys' scopes, edited one key at a time) and its
  * keys. Reads GET /api/workspace/agents/{id}/access and /powers; writes PUT
  * on the same. A personal assistant shows who it works for and its keys only.
  * The main path is plain words; the technical parts (which MCP tools it
@@ -83,7 +83,11 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
   const name = detail.agent.name;
   const access = useRead(agentAccessRead(agentId, isDemoMode));
   const powers = useRead(detail.keys !== undefined && !detail.agent.delegate_of ? agentPowersRead(agentId, isDemoMode) : null);
-  const [editingPowers, setEditingPowers] = useState(false);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const powerKeys = powers.data?.agent_id === agentId && !powers.data.personal
+    ? powers.data.live_keys : [];
+  const editMode = keyEditMode(powerKeys.length, keyPowers.edit, suspended);
+  const selected = editMode !== 'none' && powerKeys.find(key => key.id === editingKey);
   const { team } = useApp();
   const { access: viewer } = useAuth();
   // Exceptions (Deny too) and what every agent gets by default: the Roles & permissions editor for agents, for who manages access (the server's rule).
@@ -92,7 +96,8 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
   const person = detail.agent.delegate_of ? detail.person ?? null : null;
   const ownKeys = keyPowers.edit && canEditOwnAssistantKey(viewer, detail.agent.delegate_of)
     && team.some(member => member.id === agentId && member.role === 'agent');
-  const held = powers.data?.scopes ?? [];
+  const [now] = useState(() => Date.now());
+  const hostMove = agentHostMove(detail.keys ?? [], now);
   // On its own, not inside "What it may do": that card needs its keys, this needs only the right to manage access.
   const permissionsCard = canManageAccess ? (
     <Card
@@ -127,7 +132,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
         )}
         side={(
           <>
-            <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} held={[]} />
+            <AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} />
             {permissionsCard}
           </>
         )}
@@ -155,8 +160,7 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
           )}
 
           <WhereItRunsCard agentId={agentId} name={name} runtimeHosted={detail.agent.runtime_hosted === true} model={detail.agent.runtime_model ?? null} canChange={!isDemoMode && viewer?.role === 'owner'}
-            liveKeys={(detail.keys ?? []).filter((key) => !key.revoked_at && !key.collected_by_ai_server).length}
-            serverKeys={(detail.keys ?? []).filter((key) => !key.revoked_at && key.collected_by_ai_server).length} />
+            {...hostMove} blocked={detail.host_move_blocked || hostMove.blocked} />
 
           <Card title="Managed by" icon={<ShieldCheck />} id="access-managers" description="They change its setup, get its questions and approve what it asks for.">
             {managedBy}
@@ -166,27 +170,27 @@ export function AccessTab({ detail, keyPowers, suspended, managedBy, connect, re
               title="What it may do"
               icon={<KeyRound />}
               id="access-powers"
-              afterTitle={powers.data?.out_of_step ? <Pill tone="waiting" dot>Keys differ</Pill> : undefined}
-              action={powers.data?.can_edit ? <Button size="sm" variant="secondary" onClick={() => setEditingPowers(true)}>Edit</Button> : undefined}
+              afterTitle={powers.data && powers.data.live_keys.length > 1 ? <Pill tone="info" dot>Separate keys</Pill> : undefined}
+              action={editMode === 'single' ? <Button size="sm" variant="secondary" onClick={() => setEditingKey(powerKeys[0].id)}>Edit</Button> : undefined}
             >
               {powers.loading && !powers.data ? (
                 <Skeleton label="Loading what it may do" className="space-y-2"><Bone className="h-4 w-40" /><Bone className="h-4 w-full" /></Skeleton>
               ) : !powers.data ? (
                 <EmptyState variant="error" compact title="Could not load what it may do" onRetry={powers.reload} />
               ) : (
-                <PowersSummary scopes={powers.data.scopes} keys={powers.data.live_keys} outOfStep={powers.data.out_of_step} name={name} />
+                <PowersSummary editEach={editMode === 'each'} scopes={powers.data.scopes} keys={powers.data.live_keys} outOfStep={powers.data.out_of_step} name={name} />
               )}
             </Card>
           )}
           {permissionsCard}
         </>
       )}
-      side={<AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} held={held} />}
+      side={<AgentKeysCard detail={detail} powers={keyPowers} suspended={suspended} onEditAccess={editMode === 'each' ? setEditingKey : undefined} />}
       advanced={connect && <><ToolProfileCard agentId={agentId} name={name} />{connect}{reads}</>}
       advancedOpen={advancedOpen}
     >
-      {editingPowers && powers.data && (
-        <AgentPowersPanel agentId={agentId} agentName={name} powers={powers.data} onClose={() => setEditingPowers(false)} />
+      {selected && powers.data && (
+        <AgentPowersPanel key={selected.id} connection={selected} agentName={name} powers={powers.data} onClose={() => setEditingKey(null)} />
       )}
       {permissionsModal}
     </AccessLayout>
@@ -216,7 +220,7 @@ function AccessLayout({ main, side, advanced, advancedOpen, children }: { main: 
   );
 }
 
-function PowersSummary({ scopes, keys, outOfStep, name }: { scopes: string[]; keys: { scopes: string[] }[]; outOfStep: boolean; name: string }) {
+function PowersSummary({ scopes, keys, outOfStep, name, editEach }: { editEach: boolean; scopes: string[]; keys: { scopes: string[] }[]; outOfStep: boolean; name: string }) {
   const [all, setAll] = useState(false);
   const liveKeys = keys.length;
   if (liveKeys === 0 && scopes.length === 0) {
@@ -231,7 +235,8 @@ function PowersSummary({ scopes, keys, outOfStep, name }: { scopes: string[]; ke
         {liveKeys === 0 && ' It has no working key, so none of it works yet.'}
       </p>
       <InboxPowersNote scopes={scopes} liveKeys={keys} saved />
-      {outOfStep && <p className="text-xs text-amber-300">Its keys and its powers differ. Edit and save to line them up.</p>}
+      {editEach && <p className="text-xs text-zinc-400">Choose Edit access from the menu on the key you want to change.</p>}
+      {outOfStep && <p className="text-xs text-zinc-400">This summary includes permissions that some keys do not have.</p>}
       <p className="text-xs leading-relaxed text-zinc-400">
         {shown.join(', ')}
         {labels.length > shown.length && (
@@ -432,29 +437,23 @@ function WhoCanUseCard({ access }: { access: AgentAccessView }) {
  * server (it collects the agent's key itself) or connected by hand. A
  * workspace Owner switches it (PATCH /api/workspace/agents/{id} runtime_hosted,
  * the app's PATCH /api/v1/agents/{id}); it saves at once with Undo. Moving it
- * onto the AI server with keys made by hand asks first: the runtime replaces the
- * newest one within a minute (collect, 409 key_exists, rotate with no overlap).
+ * onto the AI server asks first when it would replace a hand-made key.
  */
-function WhereItRunsCard({ agentId, name, runtimeHosted, model, canChange, liveKeys, serverKeys }: {
+function WhereItRunsCard({ agentId, name, runtimeHosted, model, canChange, blocked, takesOver, serverKeys }: ReturnType<typeof agentHostMove> & {
   agentId: string; name: string; runtimeHosted: boolean; canChange: boolean;
   /** Its own model on the AI server (runtime_model); null: it follows the AI server's. */
   model: string | null;
-  /** Its live keys made by hand: moving it on replaces the newest within a minute (the runtime rotates it), so that asks first. */
-  liveKeys: number;
-  /** Its live keys the AI server collected: moving it off revokes them, which cannot be undone. */
-  serverKeys: number;
 }) {
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState<boolean | null>(null);
-  const [confirmOff, setConfirmOff] = useState(false);
-  const [confirmOn, setConfirmOn] = useState(false);
+  const [pending, setPending] = useState<{ next: boolean; undo: boolean } | null>(null);
   // Its model: only for an agent the AI server runs.
   const modelForm = useRuntimeModelForm(agentId, model, canChange);
   const save = async (next: boolean, undo = false) => {
     setBusy(true);
     try {
       await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { runtime_hosted: next } });
-      invalidateTables(['team_members']);
+      invalidateTables(['team_members', 'api_keys']);
       setChanged(undo ? null : next);
     } catch (error) {
       toast('error', error instanceof Error ? error.message : 'Could not change where it runs');
@@ -462,15 +461,24 @@ function WhereItRunsCard({ agentId, name, runtimeHosted, model, canChange, liveK
       setBusy(false);
     }
   };
+  const requestMove = (next: boolean, undo = false) => {
+    if (next && blocked) return;
+    if (next ? takesOver : serverKeys > 0) setPending({ next, undo });
+    else void save(next, undo);
+  };
+  const confirmMove = () => {
+    setPending(null);
+    if (pending && (!pending.next || !blocked)) void save(pending.next, pending.undo);
+  };
   const line = runtimeHosted
     ? `Your AI server runs ${name} and gets its key itself.`
-    : `${name} is connected by hand: you gave its key to the program that runs it.`;
+    : blocked || `${name} uses a key you gave to the program that runs it.`;
   return (
     <Card title="Where it runs" icon={<Server />} id="access-runs-on" bodyClassName="px-4 lg:px-5">
       <div className="space-y-4 pb-4 lg:pb-5">
         <div>
           {canChange ? (
-            <Toggle checked={runtimeHosted} onChange={(next) => (!next && serverKeys > 0 ? setConfirmOff(true) : next && liveKeys > 0 ? setConfirmOn(true) : void save(next))} disabled={busy} size="sm"
+            <Toggle checked={runtimeHosted} onChange={requestMove} disabled={busy || (!runtimeHosted && !!blocked)} size="sm"
               label={runtimeHosted ? 'Runs on your AI server' : 'Connected by hand'} description={line} />
           ) : (
             <>
@@ -478,8 +486,8 @@ function WhereItRunsCard({ agentId, name, runtimeHosted, model, canChange, liveK
               <p className="mt-0.5 text-xs text-zinc-400">{line}</p>
             </>
           )}
-          {changed !== null && changed === runtimeHosted && (
-            <UndoLine className="mt-3" busy={busy} onUndo={() => void save(!changed, true)}>
+          {canChange && changed === runtimeHosted && (runtimeHosted || !blocked) && (
+            <UndoLine className="mt-3" busy={busy} onUndo={() => requestMove(!changed, true)}>
               {changed ? 'Moved to your AI server. It picks it up within a minute.' : 'Your AI server no longer runs it.'}
             </UndoLine>
           )}
@@ -488,17 +496,17 @@ function WhereItRunsCard({ agentId, name, runtimeHosted, model, canChange, liveK
       </div>
       {runtimeHosted && modelForm.bar}
       <ConfirmDialog
-        isOpen={confirmOn}
-        onClose={() => setConfirmOn(false)}
-        onConfirm={() => { setConfirmOn(false); void save(true); }}
+        isOpen={pending?.next === true}
+        onClose={() => setPending(null)}
+        onConfirm={confirmMove}
         title="Run it on your AI server?"
-        message={`Your AI server takes over ${name}. Its newest key made by hand stops working within a minute.`}
+        message={`Your AI server takes over ${name}. Its current key stops working when the server replaces it.`}
         confirmLabel="Run it on your AI server"
       />
       <ConfirmDialog
-        isOpen={confirmOff}
-        onClose={() => setConfirmOff(false)}
-        onConfirm={() => { setConfirmOff(false); void save(false); }}
+        isOpen={pending?.next === false}
+        onClose={() => setPending(null)}
+        onConfirm={confirmMove}
         title="Stop running it here?"
         message={`Your AI server stops running ${name}, and the ${serverKeys === 1 ? 'key it collected stops' : `${serverKeys} keys it collected stop`} working at once. Connect it by hand with a new key afterwards.`}
         confirmLabel="Stop running it"

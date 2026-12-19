@@ -316,8 +316,9 @@ export async function editApiKey(
       return { status: 500, body: { error: 'The key changed, but the agent still holds what it was given beyond its role. Take it away in Team > Roles & permissions.' } };
     }
     return { status: 200, body: { data: after, ...(beyondRole.length ? { scopes_given: beyondRole } : {}), ...(revoking.length ? { scopes_revoked: revoking } : {}) } };
-  } catch {
+  } catch (failure) {
     await undoGrants();
+    if (failure instanceof ApiError && failure.statusCode === 409) return { status: 409, body: { error: failure.message } };
     return { status: 500, body: { error: 'Failed to update API key' } };
   }
 }

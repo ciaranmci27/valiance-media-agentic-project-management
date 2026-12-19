@@ -1,6 +1,6 @@
 import { agentLimitsRow, applyNewAgentLimits, loadLimitState, setAgentLimits } from './agent-limits';
 import { insertAuditRows } from './audit';
-import { fitAiServerKeysTo } from './ai-server';
+import { endedCompanyMoveIssue, fitAiServerKeysTo, planAiServerMove } from './ai-server';
 import { currentAuditVia } from './request-context';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { randomBytes } from 'node:crypto';
@@ -483,14 +483,16 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
     audienceSummaries(service, [agentId]),
     agentColors(service, [agentId]),
   ]);
-  // Which of its keys the AI server collected (the rest were made by hand); none before 20261205100000.
-  const collectedByServer = keys?.length ? await aiServerCollectedIds(service, agentId) : new Set<string>();
+  const origins = keys?.length ? await agentKeyOrigins(service, agentId) : null;
   // Its workers (a pool on one key): distinct live instances, and how many work now.
   // What it did, for a workspace Owner deciding whether it can be deleted for good (a personal agent never is).
-  const [pool, copies, history] = await Promise.all([
+  const checkEnded = row.runtime_hosted === false && !delegateId && viewer.access.role === 'owner' && keys
+    && !keys.some(key => !key.expires_at || Date.parse(key.expires_at) > Date.now());
+  const [pool, copies, history, moveIssue] = await Promise.all([
     liveInstances(service, agentId),
     loadCopiesState(service, agentId),
     viewer.access.role === 'owner' && !delegateId ? agentHistory(service, agentId) : Promise.resolve(undefined),
+    checkEnded ? endedCompanyMoveIssue(service, row) : Promise.resolve(undefined),
   ]);
   return {
     agent: { ...agentView(row), avatar_tone: colors.get(agentId) ?? null, delegate_of: delegateId },
@@ -527,12 +529,12 @@ export async function agentDetail(service: SupabaseClient, viewer: AgentCaller, 
         expires_at: key.expires_at ?? null, disabled_at: key.disabled_at ?? null,
         // A paused key keeps its secret and is refused until resumed.
         paused_at: key.paused_at ?? null,
-        // Collected by the AI server (not made by hand).
-        collected_by_ai_server: collectedByServer.has(key.id),
+        ...origins?.get(key.id),
       }))
       : undefined,
     // The scopes a new key for it may carry (what it holds on the api channel); with its keys only.
     key_scopes_available: heldScopes ?? undefined,
+    host_move_blocked: moveIssue,
     webhooks: (webhooks as PublicWebhookEndpoint[] | null) ?? undefined,
     template_key: templateKey,
     can_manage: canManage,
@@ -597,6 +599,7 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
     throw forbidden("Only a workspace Owner sets an agent's limits", { reason: 'owner_only' });
   }
   const rules = await agentRulesColumns(service, { id: agentId, role: 'agent' }, rulesColumnsFrom(body.rules));
+  const move = body.runtime_hosted === true ? await planAiServerMove(service, before) : null;
   const changes: Row = {
     ...(body.name !== undefined ? { name: body.name } : {}),
     ...(body.title !== undefined ? { title: body.title || null } : {}),
@@ -609,7 +612,8 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
     ...(body.paused === false && before.agent_paused_at ? { agent_paused_at: null, agent_paused_by: null } : {}),
     ...(body.max_copies !== undefined ? { agent_max_copies: body.max_copies } : {}),
     ...(body.stream_replies !== undefined ? { agent_stream_replies: body.stream_replies } : {}),
-    // Its hand-made keys stay as they are: the Owner revokes them when the AI server has its own.
+    ...move,
+    ...(body.runtime_hosted === false && 'runtime_takeover_key_id' in before ? { runtime_takeover_key_id: null } : {}),
     ...(body.runtime_hosted !== undefined ? { runtime_hosted: body.runtime_hosted } : {}),
     ...(body.runtime_model !== undefined ? { runtime_model: body.runtime_model } : {}),
   };
@@ -627,9 +631,7 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
   // Moved off the AI server: the keys it collected for this agent stop now (its hand-made keys stay).
   let revokedKeyIds: string[] | undefined;
   if (body.runtime_hosted === false && before.runtime_hosted === true) revokedKeyIds = await revokeAiServerCollected(service, agentId);
-  // On it: the AI server keys can rotate the key it holds now (fitAiServerKeysTo). Every time, not only on the move:
-  // it only adds what is missing, so sending runtime_hosted: true again repairs a move that failed half way.
-  if (body.runtime_hosted === true) await fitAiServerKeysTo(service, caller.access, caller.memberId, agentId);
+  if (move?.runtime_key_scopes) await fitAiServerKeysTo(service, caller.access, caller.memberId, agentId, move.runtime_key_scopes);
   const limitsBefore = body.limits !== undefined ? await agentLimitsRow(service, agentId) : undefined;
   const limits = body.limits !== undefined ? await setAgentLimits(service, agentId, body.limits, caller.memberId) : undefined;
   return {
@@ -645,12 +647,18 @@ export async function patchAgent(service: SupabaseClient, caller: AgentCaller, a
   };
 }
 
-/** The ids of an agent's keys an AI server key collected; empty on a database before the AI server. */
-async function aiServerCollectedIds(service: SupabaseClient, agentId: string): Promise<Set<string>> {
-  const { data: servers, error } = await service.from('api_keys').select('id').eq('ai_server', true);
-  if (error || !servers?.length) return new Set();
-  const { data } = await service.from('api_keys').select('id').eq('team_member_id', agentId).in('created_by_key_id', (servers as Row[]).map((row) => row.id as string));
-  return new Set(((data ?? []) as Row[]).map((row) => row.id as string));
+/** Only the relationship matters for a handoff. Never expose the issuing key's id. */
+async function agentKeyOrigins(service: SupabaseClient, agentId: string) {
+  const [servers, keys] = await Promise.all([
+    service.from('api_keys').select('id').eq('ai_server', true),
+    service.from('api_keys').select('id, rotated_from, created_by_key_id').eq('team_member_id', agentId).is('revoked_at', null),
+  ]);
+  const serverIds = new Set((servers.data ?? []).map(row => row.id));
+  return new Map((keys.data ?? []).map(row => [row.id, {
+    rotated_from: row.rotated_from ?? null,
+    collected_by_ai_server: serverIds.has(row.created_by_key_id),
+    issued_by_other_key: !!row.created_by_key_id && !serverIds.has(row.created_by_key_id),
+  }]));
 }
 
 /** Revokes an agent's live keys that an AI server key collected; answers their ids. */

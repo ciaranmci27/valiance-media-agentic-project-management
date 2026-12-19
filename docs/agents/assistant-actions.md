@@ -12,12 +12,13 @@ The tables give representative core tools. REST paths omit `/api/v1`. Where a to
 
 | Action IDs | Personal setting | Permissions and limits | Route or tool |
 | --- | --- | --- | --- |
-| `projects.read`, `projects.edit` | `read_work`, `edit_work` | projects.read, projects.manage. Plain fields only. Inline contacts also need contacts.edit. | list_projects, get_project, list_my_projects, update_project. POST /projects accepts no member assignments. |
+| `projects.read`, `projects.edit` | `read_work`, `edit_work` | projects.read, projects.manage. Plain fields only. Inline contacts over REST also need contacts.edit. | list_projects, get_project, list_my_projects, create_project, update_project. Creation assigns no members. |
+| `team.read` | `read_team` | team.read on this connection and current member access. **Look up teammates** is a separate opt-in. The default personal template grants no team scope. | Directory search and individual directory entries both require this setting. Project profiles and task assignment keep separate checks. |
 | `sections.read`, `sections.edit` | `read_work`, `edit_work` | projects.read, initiatives.manage. Detail includes the entries and project brief, requiring both reads. | list_initiatives, get_initiative, create_initiative, update_initiative |
 | `entries.read`, `entries.edit` | `read_work`, `edit_work` | initiatives.read, subject to entry ownership and management rules | list_initiative_entries, add_initiative_entry, update_initiative_entry |
 | `goals.read`, `goals.edit` | `read_work`, `edit_work` | goals.read, goals.manage | list_project_goals, create_project_goal, update_project_goal |
 | `project_context.read`, `project_context.write` | `read_work`, `edit_work` | project_context.read, project_context.manage on the project, including initiative scopes | get_project_context, search_project_context, add_project_context, PATCH /projects/{id}/context/{entryId} |
-| `tasks.read`, `tasks.create`, `tasks.edit`, `tasks.assign` | `read_work`, `create_tasks`, `edit_tasks`, `assign_tasks` | tasks.read, tasks.create, tasks.manage_assigned. Assigning others or replacing assignees needs tasks.manage_all. Agent create and close policies still apply. | search_tasks, get_task, create_task, update_task, delegate_task. Task lists omit comments without comments.read. Detail includes comments and the open question. A brief also includes project, section, files and context. |
+| `tasks.read`, `tasks.create`, `tasks.edit`, `tasks.assign` | `read_work`, `create_tasks`, `edit_tasks`, `assign_tasks` | tasks.read, tasks.create, tasks.manage_assigned. Assigning others or replacing assignees needs tasks.manage_all. Agent create and close policies still apply. | search_tasks, get_task, create_task, update_task, delegate_task. The optional tag filter matches one exact, case-sensitive label before pagination, across all statuses unless filtered. Task lists omit comments without comments.read. Detail includes comments and the open question. A brief also includes project, section, files and context. |
 | `subtasks.edit` | `edit_tasks` | tasks.manage_assigned. New child tasks also need tasks.create. Delegation requires assignment and checks the receiving agent. | add_subtask, update_subtask, reorder_subtasks, set_task_parent |
 | `comments.read`, `comments.create` | `read_work`, `post_comments` | tasks.read on the task. Notifying people also needs notifications.send. An occurrence note on a repeated create can add a comment. | list_task_comments, add_task_comment |
 | `files.read`, `files.upload` | `read_work`, `share_files` | files.read, files.upload on the target. Linking an existing file requires read access. A mail attachment also needs inbox.read. | list_task_files, get_task_file_link, add_task_file, list_entity_files, POST /entity-files and /tasks/{id}/files/uploads |
@@ -34,6 +35,10 @@ The tables give representative core tools. REST paths omit `/api/v1`. Where a to
 | `schedules.read`, `schedules.edit` | `read_work`, `manage_schedules` | tasks.read, tasks.create or templates.manage for applicable reads. Writes need tasks.create and authority over the source. Project planning needs tasks.manage_all to change dates. | list_schedules, get_schedule, list_schedule_occurrences, create_template_schedule, update_schedule, plan_project_schedule |
 | `time.read`, `time.edit`, `timers.manage` | `read_time`, `track_time` | Time tracking. time.manage_own for own entries, time.read_all for team reads, time.manage_all for team edits. Existing locks apply. | list_time_entries, update_time_entry, timer. A POST with an end time logs hours. Without one it starts a timer. Changing segments or end time needs both write actions. |
 
+To enable **Look up teammates**, check the setting for this installation. A missing permission requires an approved grant under workspace policy. A restricted installation gains no new access from an upgrade.
+
+The stock personal profile offers `create_project` with a name, optional description, color and dates. It changes no contacts, billing settings or permissions. Use one `idempotency_key` for the request. Keep the returned project ID even if subsequent reads are unavailable. A 202 is pending approval. Never recreate a project to gain access or to check an approval.
+
 Running or drafting a template can create assigned tasks and subtasks. It requires all those actions, plus sections.edit when creating a section. Reflow requires tasks.edit. A generic schedule edit may affect a repeat or a template. Approval, retry and scheduled workers must recheck the current action set before execution. Personal schedules, template drafts and triage plans store the original person and key IDs internally. A worker checks that exact pair again, including the current permissions, project pauses and runtime support. A replacement key cannot resume the old work. Older personal jobs missing the original key must be created again. A person can still reject a pending draft.
 
 ## Communications
@@ -41,10 +46,14 @@ Running or drafting a template can create assigned tasks and subtasks. It requir
 | Action IDs | Personal setting | Permissions and limits | Route or tool |
 | --- | --- | --- | --- |
 | `chat.attachments.read` | `read_attachments` | notifications.manage_own and a chat message routed to this assistant | GET /chat/messages/{id}/attachments/{n}. Binary REST download. |
-| `inbox.read`, `inbox.triage` | `sort_inbox` | Inbox. The person needs inbound_email.personal and a current share. The assistant needs inbound_email.read and, to sort, inbound_email.triage. | list_inbox, get_email, list_inbox_threads, get_inbox_thread, get_triage_queue, record_email_triage, submit_triage_plan, list_unsummarized_triage, mark_triage_summarized |
-| `inbox.drafts` | `draft_replies` | Inbox read and triage scope. A suggested reply in triage needs this too. | list_reply_drafts, write_reply_draft. Fulfil a request without sending. |
+| `inbox.read`, `inbox.triage` | `sort_inbox` | Inbox. The person needs inbound_email.personal and a current share. The assistant needs inbound_email.read and, to sort, inbound_email.triage. | list_inbox, get_email, list_inbox_threads, get_inbox_thread, get_triage_queue, submit_triage_plan, list_inbox_questions, list_inbox_senders, list_sender_rules, add_sender_rule, update_sender_rule, label_email_attachment |
+| `inbox.drafts` | `draft_replies` | Inbox read and triage scope. A suggested reply in triage needs this too. | list_reply_drafts, get_email, write_reply_draft. Fulfil a request without sending. |
 | `communications.read`, `communications.send` | `read_history`, `send_updates` | Inbox. communications.read, communications.manage. Sends require projects.read and contacts.read. **Always** for sends. | list_client_communications, send_client_notification with project_summary only. Only the verified primary contact receives the approved plain text. PM adds no portal links or billing details. |
 | `portal.read`, `portal.publish` | `read_portal`, `publish_portal` | Client portal. portal.read plus files.read for updates with signed attachments. portal.manage and projects.read for publishing. **Always** for publishing. | list_portal_updates, post_portal_update. No settings, welcome links, replacement or attachment writes. |
+
+With **Sort my inbox** off, a person can still share an inbox and request a reply. Draft-only access lists that person's waiting requests and reads the requested message's own words. It excludes other messages in the thread, attachments, general sorting and sender rules. Answer once with draft text or a failure. Answering or withdrawing the share closes access. The inbox signal reports requested drafts only in this mode.
+
+`list_inbox_questions` returns unanswered triage questions and counts of pending suggestions, oldest first. The assistant sees only accessible project references. Use `list_inbox_senders` to establish a pattern and `list_sender_rules` to check existing choices before adding a rule. Supply the specific shared `inbox_id`, one topic and a reason. Money, account risk and security stay with people. Personal assistants cannot change a workspace rule, another mailbox, a person's rule or a rule a person switched off. Attachment labels also require `files.read`. Marking mail handled and accepting or skipping suggestions stay with people.
 
 The same rules cover /inbox/messages and the older /inbound-emails routes, plus /tasks/{id}/messages and /emails. Meeting conversations share Inbox visibility. Creating a task from mail requires inbox.read, inbox.triage and tasks.create. Omitted assignees use eligible Inbox defaults. An empty assignee list opts out. A nonempty `assignee_ids` list or a plan's `suggested_assignee_id` needs `tasks.assign`. Ordinary task creation has no Inbox dependency.
 
@@ -63,6 +72,31 @@ Plan items add the corresponding task, assignment, subtask, reminder, file, comm
 | `invoices.draft` | `draft_invoices` | Client invoicing and Time tracking. The person manages invoices. The assistant needs the narrow invoices.draft permission and invoice read access. **Always**. | POST /projects/{id}/invoice-drafts. Requires a private request. Report saved only with a verified ID and draft status. Never send or substitute a task. |
 | `retainers.read`, `reports.read` | `read_billing`, `read_reports` | Client invoicing and Time tracking. Both require invoices.read. | list_retainers, get_earned_work. The report only covers earned work. |
 
+## Read a file or attach a private photo
+
+Only the person's own assistant can use the private content routes. A company agent with `X-Act-For` cannot use them. Supply the current inbound private request ID in `X-PM-Chat-Message-Id`. The request must be active, under 30 minutes old and from a verified personal connection. PM checks the request, source and current permissions again before releasing bytes.
+
+| Binary GET under `/api/v1` | Required access |
+| --- | --- |
+| `/tasks/{id}/files/{fileId}/content` | `tasks.read` and `files.read` on a live task. An email attachment also needs its original inbox access. External links are excluded. |
+| `/inbox/messages/{id}/attachments/{aid}/content` | `inbox.read` and `files.read`, a selected inbox and an attachment type that inbox allows agents to open. |
+
+The runtime receives uncached JPEG, PNG, WebP, PDF or UTF-8 text up to 8 MiB. No storage URL is returned.
+
+Use `attach_chat_file` to request a single copy. Supply the current `request_id`, source `message_id`, zero-based `index` and exactly one of `task_id` or `project_id`. The source must be the current request or one of the five previous incoming messages from the same person in that private thread within 24 hours. JPEG, PNG and WebP photos up to 8 MiB qualify, including images sent as documents.
+
+Over REST use `POST /api/v1/chat/messages/{message_id}/attachments/{index}/share` with `request_id` and the chosen destination field in the body. Set `X-PM-Chat-Message-Id` to `request_id`. For `Idempotency-Key`, join `request_id:message_id:index:target_id` using the source message ID, decimal index and destination UUID.
+
+The assistant needs `chat.attachments.read`, `files.read`, `files.upload` and the destination read action (`tasks.read` or `projects.read`). The person must review the photo and its audience and approve that transfer in **My Tasks**. Until then, the photo stays private. On approval PM strips metadata and attaches one file. Anyone with file access to the project, including agents and future members with that access, can see the copy. It stays off the client portal.
+
+## Verify a personal approval
+
+For a photo transfer or invoice draft, keep the approval ID and pending write ID from the 202 response alongside the original private request ID. Use `get_assistant_receipt` or `GET /api/v1/agents/me/assistant-receipts/{id}?request_id={request_id}&pending_write_id={pending_write_id}` through the same personal key. PM checks the original action, person, current permissions and live result. A decision alone does not prove completion.
+
+Only `done` with the matching result confirms success. A photo result includes the file ID, `status` of `attached`, project ID and, for a task, task ID. Other states are `pending`, `expired`, `declined` and `failed`. Stop on denied access or an unverifiable result (409). Never resubmit a write to check it.
+
+On a later private turn, `GET /chat/messages/{id}` can include `assistant_receipts`. On `POST /chat/messages/{id}/start` look on `message` when present, otherwise on the response data. PM returns up to five references from the last 20 visible inbound requests in that conversation, newest first. Each contains `id`, `pending_write_id`, `request_id`, `action`, `project_id` and, when relevant, `task_id`. Keep these identifiers out of replies. Use them to check the result. Missing references do not mean a request failed.
+
 ## Enable invoice drafts for one assistant
 
 The person must be able to manage invoices. Billing and its dependencies must be on. The installation must report invoice reading and drafting. These choices belong to signed-in people. Agents cannot approve their own access.
@@ -79,13 +113,15 @@ For advanced manual configuration, an owner can still use **Settings → Advance
 
 If your workspace cannot receive email yet, choose **Request email setup**. PM tells an owner you need a receiving domain. The request includes no mail or email address. When PM notifies you that the domain is saved, return to setup and verify that a forwarded message arrives.
 
-Starting a conversation in PM needs no external account. **Settings** lists your own inboxes. Choosing a specific set stops automatic sharing of future inboxes. Saving an empty set removes sharing. A request for a reply can work without background sorting. Select an inbox, allow sorting, then start the five-minute check under **Routines** if the installation has no schedule. Pausing a routine preserves custom timing. Removing a pause on a local default restores its installed timing. The last reported result can be older than the most recent empty poll.
+Starting a conversation in PM needs no external account. **Settings** lists your own inboxes. Choosing a specific set stops automatic sharing of future inboxes. Saving an empty set removes sharing. Select an inbox and enable the actions you want. Under **Routines**, start the five-minute check if the installation has no schedule. With only draft access, the check handles requested replies. It needs the inbox signal scope. Pausing a routine preserves custom timing. A pause survives disconnection. Restoring a local schedule requires one connection with both the schedule and current access. The last reported result can be older than the most recent empty poll.
 
 ## Registration and upgrades
 
 A personal runtime reports its exact installed action IDs with `PUT /api/v1/agents/me/assistant-support` and a JSON object containing `version` (1) and `actions` (an array of IDs, possibly empty). Send it at startup, when the installed set or key changes and daily. An empty array withdraws support. The declaration belongs to the key and the current person. It never changes a permission or preference.
 
 For standard PM tools, send `runtime` as `stock`, verify the echo and compare `reported_runtime` in status. Omitted runtime means `custom`. The status field is null before the first report. `key_management` on the server roster governs collection and rotation independently. A custom installation can use a server-managed credential. Stock uses `mcp_actions` and `mcp_routines`, independent of current user grants. Declare installed routine IDs in `routines` and refresh when the installation, `supported_routines` or runtime kind changes. Omitting routine IDs clears them.
+
+Send `local_routines` as the subset of `routines` that have a local schedule. Use `[]` when none do. Omitting the field clears a previous declaration. On upgraded schemas, status includes `local_routines` and `local_routines_reported`. Without an explicit declaration, custom installations default to their supported routines and stock installations default to none. Stock draft-only checks require an explicit declaration, even if empty. For the `triage` routine a stock profile needs either queue and plan tools or all three requested-draft tools. The active settings determine which work can run.
 
 Read `data.assistant_access` from `GET /api/v1/agents/me/status` before discovery and each operation. Compare the installed IDs with `supported_actions` and refresh when `support_refresh_due` is true. Use only the current `actions` for direct work. Each entry has an `id` and `approval` of `none`, `policy` or `always`. The handler also checks the target and the operation's arguments. Report a 202 response as pending until the matching approval and result confirm completion.
 
@@ -99,6 +135,6 @@ Before the first declaration the previous set of operations remains subject to c
 
 - **Missing PM operations.** There is no general reply-send route for inbox drafts, separate meeting-only read or general reporting endpoint. Sending a project summary cannot send a reply or invoice.
 - **Tool gaps.** Downloading chat bytes, preparing large file uploads and some individual detail reads use REST. A core MCP tool does not imply that a separate runtime implements it. Unreported new tools stay unavailable.
-- **No separate personal setting.** Heartbeats, own run reporting, status, discovery, team lookup, chat delivery including GET /events?types=chat.message and the assistant's own bell keep their existing guards. Mixed workspace search, audit history, cross-inbox lead home items and bulk setup stay closed.
+- **No separate personal setting.** Heartbeats, own run reporting, status, discovery, chat delivery including GET /events?types=chat.message and the assistant's own bell keep their existing guards. Mixed workspace search, audit history, cross-inbox lead home items and bulk setup stay closed.
 - **Human or administrative control.** Meeting ingestion, inbox decisions, approvals, time reviews, account and membership changes, agent configuration, keys, credentials, webhooks, imports, payroll and Team pay stay outside this policy. The same applies to payments, broad invoice writes, rates, retainer changes, trash, destructive replacements and deletion.
 - **Maintenance.** Add each new personal action to the action rules and route policy, including indirect entry points, and exercise both the concrete path and MCP template in [the isolated route checks](../../scripts/verify-assistant-routes.ts). Never use a setting to grant a key scope or bypass a module.

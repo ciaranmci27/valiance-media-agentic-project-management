@@ -517,6 +517,27 @@ async function main() {
       && update.body.data?.keys?.existing?.length === 1 && update.body.data?.keys?.create?.length === 0
       && updatedHooks.length === 1 && JSON.stringify(updatedHooks[0].events) === JSON.stringify(['task.created']), [update.body, updatedHooks]);
 
+    // Older stored credentials export in the current format. That document
+    // must never mint a second credential on re-import into the same agent.
+    const legacy = await newAgent('Legacy');
+    await s.q('ALTER TABLE pm.api_keys DISABLE TRIGGER guard_agent_key_format');
+    const [original] = await s.q<Loose>(`INSERT INTO pm.api_keys (name, key_prefix, key_hash, team_member_id, scopes, permissions)
+      VALUES ('Existing', 'pk_live', $1, $2, $3, 'full') RETURNING id`, [randomUUID(), legacy, ['tasks.read', 'projects.read']]);
+    await s.q('ALTER TABLE pm.api_keys ENABLE TRIGGER guard_agent_key_format');
+    const legacyDoc = (await exportOf(s.keys.owner, legacy)).body.data;
+    const reimport = (document: Loose, dry_run: boolean) => importDoc(s.keys.owner, { document, agent_id: legacy, create_keys: true, dry_run });
+    const preview = await reimport(legacyDoc, true);
+    const actualReplay = await reimport(legacyDoc, false);
+    const unchanged = await s.q<Loose>('SELECT id, permissions FROM pm.api_keys WHERE team_member_id = $1', [legacy]);
+    check('round trip: a legacy scoped export matches without recreating or rewriting the original', legacyDoc.keys[0].permissions === 'scoped'
+      && [preview, actualReplay].every((result) => result.status === 200 && result.body.data.keys.existing.length === 1
+        && !result.body.data.keys.create.length && !result.body.data.keys.created.length)
+      && unchanged.length === 1 && unchanged[0].id === original.id && unchanged[0].permissions === 'full');
+    const different = await reimport({ ...legacyDoc, keys: [
+      { ...legacyDoc.keys[0], permissions: 'read_only' }, { ...legacyDoc.keys[0], name: 'Other' }, { ...legacyDoc.keys[0], scopes: ['projects.read'] },
+    ] }, true);
+    check('round trip: no match with different read-only mode, name or scopes', different.status === 200 && different.body.data.keys.existing.length === 0 && different.body.data.keys.create.length === 3);
+
     // --- Import: who and what it may change -------------------------------------------------
     const ontoOwner = await importDoc(s.keys.owner, { document: doc, agent_id: s.owner, dry_run: true });
     check('import: never onto an Owner', ontoOwner.status === 403 && reason(ontoOwner) === 'owner_protected', ontoOwner.body);

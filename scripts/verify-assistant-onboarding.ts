@@ -98,6 +98,10 @@ assert.ok(!controls.some(g => g.value === 'projects.read' || g.value === 'tasks.
 const taskRead = { ...narrow, configurable: ['read_work'], enabled: ['read_work'], actions: ['tasks.read'] } satisfies AssistantCapabilities;
 const mixed = personalGoals(person, 'mine', taskRead, { ...offers, options: [{ ...request, actions: ['tasks.read', 'projects.read'] }] });
 assert.deepEqual(mixed.map(g => [g.value, g.action]), [['tasks.read', 'review'], ['projects.read', 'request']]);
+const directory = personalGoals(person, 'mine', taskRead, { ...offers, options: [
+  { ...request, setting: 'read_team', actions: ['team.read'] },
+] });
+assert.deepEqual(directory.map(g => [g.value, g.action]), [['tasks.read', 'review'], ['team.read', 'request']]);
 assert.equal(personalGoals(person, 'mine', { ...narrow, inboxSetup: true })[0]?.href, '/ai?tab=assistant&view=settings#sort-inbox');
 assert.deepEqual(personalGoals({ ...person, modules: ['agents'] }, 'mine', { ...narrow, inboxSetup: true }), []);
 console.log('Personal goals: direct controls and exact requests only, including when no chat prompts are enabled.');

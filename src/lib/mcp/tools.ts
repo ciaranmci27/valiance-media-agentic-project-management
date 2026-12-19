@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { assistantInvoiceDraftSchema } from '@/lib/api/assistant-invoice-draft';
-import { calendarDate } from '@/lib/schemas/shared';
+import { calendarDate, hexColor, longText, nameText, TEXT_MAX } from '@/lib/schemas/shared';
 import {
   AGENT_EVENT_SCHEMAS, AGENT_EVENT_TYPES, AGENT_LABELS_MAX, agentLabelSchema, CUSTOM_EVENT_TYPE_PATTERN, isOpenEventType, isServerEvent, isTelemetryEvent, NOTE_EVENT_TYPE,
   openEventSchema, type AgentEventType,
@@ -385,6 +385,29 @@ export const PM_TOOLS: PmTool[] = [
     present: mapRows(projectSummary),
   }),
   routeTool({
+    name: 'create_project',
+    lead: 'Create a project without assigning anyone.',
+    progressLabel: 'Creating a project',
+    detail: 'Creates an active project without members, contacts or billing setup. Keep the returned project id even if you cannot read it afterward. Never recreate it to get access. If awaiting_approval, keep the approval id and wait for a decision without retrying.',
+    input: z.object({
+      name: nameText(),
+      description: longText().optional(),
+      color: hexColor.optional(),
+      start_date: calendarDate.optional(),
+      due_date: calendarDate.optional(),
+      idempotency_key: idempotencyKeyInput,
+    }).strict(),
+    permission: 'projects.manage',
+    personalOnly: true,
+    method: 'POST',
+    path: '/api/v1/projects',
+    request: body => ({ body }),
+    present: data => {
+      const project = data as Row;
+      return project.status === 'awaiting_approval' ? project : { id: project.id, name: project.name, status: project.status };
+    },
+  }),
+  routeTool({
     name: 'get_project',
     lead: 'Get one project with its settings.',
     progressLabel: 'Reading a project',
@@ -668,11 +691,12 @@ export const PM_TOOLS: PmTool[] = [
   // Tasks
   routeTool({
     name: 'search_tasks',
-    lead: 'Search tasks by project, status, assignee or text.',
+    lead: 'Search tasks by project, status, assignee, tag or text.',
     progressLabel: 'Searching tasks',
     detail: 'Summaries with progress counts; read one task in full (comments, latest review, dependencies) with get_task.',
     input: z.object({
       search: z.string().min(1).max(200).optional(),
+      tag: z.string().trim().min(1).max(TEXT_MAX.tag).optional().describe('One exact tag, case-sensitive. Omit status for all statuses.'),
       project_id: id('project_id').optional(),
       status: TASK_STATUS.optional(),
       priority: PRIORITY.optional(),
@@ -787,7 +811,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'list_task_files',
     lead: "List a task's files and attachments.",
     progressLabel: 'Listing task files',
-    detail: "Uploads, linked email attachments (source.type email, with its subject when you can open its inbox), linked project files and web links (kind link, the address in url), oldest first. Open a file with get_task_file_link; a link's url is the address itself.",
+    detail: "Uploads, linked email attachments (source.type email, with its subject when you can open its inbox), linked project files and web links (kind link, the address in url), oldest first. In private chat, use read_private_file when available. A link's url is the address itself.",
     input: z.object({ task_id: id('task_id') }).strict(),
     permission: 'files.read',
     method: 'GET',
@@ -1807,6 +1831,39 @@ export const PM_TOOLS: PmTool[] = [
     method: 'POST',
     path: '/api/v1/agent-activities',
     request: (body) => ({ body }),
+  }),
+  routeTool({
+    name: 'attach_chat_file',
+    lead: 'Ask to share a private photo with a task or project.',
+    progressLabel: 'Preparing a photo for review',
+    detail: 'Only for an explicit request in the current private chat. Use its PM message ID as request_id. Choose one image from that message or the last five messages from the same person in this thread. Use zero-based index and exactly one task_id or project_id. Confirm which photo when unclear. Keep receipts and other sensitive evidence private. A person must review the image and audience in My Tasks before sharing. A pending approval shares nothing. Check get_assistant_receipt before reporting success. Never retry an uncertain upload.',
+    input: z.object({
+      request_id: id('request_id'), message_id: id('message_id'), index: z.number().int().min(0).max(99),
+      task_id: id('task_id').optional(), project_id: id('project_id').optional(),
+    }).strict().refine(input => Boolean(input.task_id) !== Boolean(input.project_id), 'Choose one task or project.'),
+    permission: 'files.upload',
+    requires: ['files.read', 'notifications.manage_own'],
+    module: 'agents',
+    personalOnly: true,
+    method: 'POST',
+    path: '/api/v1/chat/messages/{id}/attachments/{n}/share',
+    idempotent: true,
+    request: ({ message_id, index, ...body }) => ({
+      params: { id: message_id, n: String(index) }, body, idempotencyKey: [body.request_id, message_id, index, body.task_id ?? body.project_id].join(':'),
+    }),
+  }),
+  routeTool({
+    name: 'get_assistant_receipt',
+    module: 'agents',
+    lead: 'Check the result of a private request.',
+    progressLabel: 'Checking the saved result',
+    detail: 'For an invoice draft or shared chat photo. Use the approval_id as id, the original request_id and its matching pending_write_id. Only done with a verified result confirms success. Never resubmit a write to check.',
+    input: z.object({ id: id('id'), request_id: id('request_id'), pending_write_id: id('pending_write_id') }).strict(),
+    permission: [...API_ENDPOINT_PERMISSIONS],
+    personalOnly: true,
+    method: 'GET',
+    path: '/api/v1/agents/me/assistant-receipts/{id}',
+    request: ({ id, ...query }) => ({ params: { id }, query }),
   }),
   routeTool({
     name: 'prepare_invoice_draft',
@@ -3519,10 +3576,10 @@ export const PM_TOOLS: PmTool[] = [
   }),
   routeTool({
     name: 'get_email',
-    lead: 'Read one email with its whole conversation.',
+    lead: 'Read one email within your current Inbox access.',
     progressLabel: 'Reading an email',
     detail:
-      "The email (text; new_text, its own words without quotes; sender trust, and standing with signals: suspicious means a positive sign of a fake, unverified only that nothing was proved; forward and routing facts; latest triage; linked tasks; attachments, agent_readable for the ones you may open; a person's answers), its inbox, the conversation's projects, project_scope (the projects it may touch) and candidates, and the thread. Bounded: html_text is left out wherever text has the words, long text is cut and flagged (*_truncated), and the thread shows its newest 8 messages by their own words. The server bounds the read too (max_chars, default 60000): the oldest messages are left out first, and payload_truncated, truncation_note and thread.trimmed_messages say what was cut; read one earlier message in full by calling get_email with its id. A trimmed read is not a question for a person: never ask anyone about it. addressing: where the inbox's own person stands on this email (owner_position to, cc or absent; was_in_to_earlier; to_names), null when the inbox has no person. message_id may be a conversation id (an Inbox link's thread=): it reads that conversation's newest email. An email or conversation in an inbox you cannot read answers 404.",
+      "With draft access alone, only the requested email and its own words are available while the request is waiting. With inbox access, the email (text; new_text, its own words without quotes; sender trust, and standing with signals: suspicious means a positive sign of a fake, unverified only that nothing was proved; forward and routing facts; latest triage; linked tasks; attachments, agent_readable for the ones you may open; a person's answers), its inbox, the conversation's projects, project_scope (the projects it may touch) and candidates, and the thread. Bounded: html_text is left out wherever text has the words, long text is cut and flagged (*_truncated), and the thread shows its newest 8 messages by their own words. The server bounds the read too (max_chars, default 60000): the oldest messages are left out first, and payload_truncated, truncation_note and thread.trimmed_messages say what was cut; read one earlier message in full by calling get_email with its id. A trimmed read is not a question for a person: never ask anyone about it. addressing: where the inbox's own person stands on this email (owner_position to, cc or absent; was_in_to_earlier; to_names), null when the inbox has no person. message_id may be a conversation id (an Inbox link's thread=): it reads that conversation's newest email. An email or conversation in an inbox you cannot read answers 404.",
     input: z.object({
       message_id: id('message_id').describe('The email\'s id, or its conversation\'s id (an Inbox link\'s thread=), which reads the conversation\'s newest email'),
       max_chars: z.number().int().min(8000).max(200000).optional().describe('Bound on the server\'s answer, in characters (8000-200000, default 60000)'),
@@ -3659,7 +3716,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'list_reply_drafts',
     lead: 'List reply drafts people asked you to write.',
     progressLabel: 'Listing reply drafts',
-    detail: 'In your inboxes (or inbox_id; handled me: only the ones you handle), up to 50. status requested (default, waiting on you, oldest first), ready or failed (newest first). Each names the email to answer (message_id) and what the person wants said (instructions). Read the email with get_email, then answer with write_reply_draft.',
+    detail: 'With draft access alone, only requested drafts are available. In your inboxes (or inbox_id; handled me: only the ones you handle), up to 50. status requested (default, waiting on you, oldest first), ready or failed (newest first). Each names the email to answer (message_id) and what the person wants said (instructions). Read the email with get_email, then answer with write_reply_draft.',
     input: z.object({ status: z.enum(['requested', 'ready', 'failed']).optional(), inbox_id: id('inbox_id').optional(), handled: z.enum(['me']).optional().describe('me: only the inboxes you handle, as yourself or through a group'), }).strict(),
     permission: 'inbound_email.read',
     method: 'GET',
@@ -3709,7 +3766,7 @@ export const PM_TOOLS: PmTool[] = [
     lead: 'Add a sender rule from a pattern you saw.',
     progressLabel: 'Adding a sender rule',
     detail:
-      "For mail that arrives from now on. Name the one topic it covers, so the sender's other mail still reaches triage, and say in reason what pattern it is based on. Never money, account_risk or security (422). It replaces your own rule for the same sender and topic (in either scope), and never overlaps a person's rule, live or switched off (409 person_rule). scope inbox with inbox_id makes it sort only that inbox's mail; left out, it is for the workspace. Look at list_inbox_senders first.",
+      "For mail that arrives from now on. Name the one topic it covers, so the sender's other mail still reaches triage, and say in reason what pattern it is based on. Never money, account_risk or security (422). It replaces a matching agent rule, and never overlaps a person's rule, live or switched off (409 person_rule). Personal assistants must supply inbox_id and can only sort that inbox. Other agents may leave it out for a workspace rule. Look at list_inbox_senders first.",
     input: z.object({
       match_kind: z.enum(['address', 'domain']),
       match_value: z.string().min(3).max(320).describe('An address such as alerts@tool.com, or a domain such as tool.com'),
@@ -3754,7 +3811,7 @@ export const PM_TOOLS: PmTool[] = [
     name: 'get_inbox_signal',
     lead: 'Check for new mail and inbox work waiting.',
     progressLabel: 'Reading an inbox signal',
-    detail: 'Counts for a cheap poll across your inboxes (or inbox_id; handled me: only the ones you handle): new_count and newest_received_at (for the older triage), plans_new_count and plans_newest_received_at (ready to plan), plans_newest_queued_at (the newest time anything ready joined the queue, an old message sent back or answered included: wake on it), shadow_pending_count, unsummarized_count, drafts_requested and waiting_count (questions waiting on a person). Needs inbound_email.signal.',
+    detail: 'With draft access alone, only drafts_requested is available. Counts for a cheap poll across your inboxes (or inbox_id; handled me: only the ones you handle): new_count and newest_received_at (for the older triage), plans_new_count and plans_newest_received_at (ready to plan), plans_newest_queued_at (the newest time anything ready joined the queue, an old message sent back or answered included: wake on it), shadow_pending_count, unsummarized_count, drafts_requested and waiting_count (questions waiting on a person). Needs inbound_email.signal.',
     input: z.object({ inbox_id: id('inbox_id').optional(), handled: z.enum(['me']).optional().describe('me: only the inboxes you handle, as yourself or through a group'), }).strict(),
     permission: 'inbound_email.signal',
     method: 'GET',

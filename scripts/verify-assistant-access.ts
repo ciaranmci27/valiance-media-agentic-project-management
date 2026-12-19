@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { API_ENDPOINT_PERMISSIONS, type AccessContext } from '../src/lib/access-control';
 import { MODULE_IDS } from '../src/lib/modules/registry';
-import { DEFAULT_SWITCHES, INBOX_PLAN_OPTIONS, SWITCH_GROUPS, ASSISTANT_SWITCHES, readSwitches } from '../src/lib/assistant';
+import { DEFAULT_PREFERENCES, DEFAULT_SWITCHES, INBOX_PLAN_OPTIONS, SWITCH_GROUPS, ASSISTANT_SWITCHES, preferencesToContext, readSwitches } from '../src/lib/assistant';
 import { actionRules, assistantPolicy, type AssistantPolicyInput } from '../src/lib/assistant-actions';
 
 const person: AccessContext = {
@@ -14,6 +14,11 @@ const fixture: AssistantPolicyInput = {
   agent, person, switches: all, hasInbox: true, running: true, scopes: [...API_ENDPOINT_PERMISSIONS], supported: ids, readOnly: false,
 };
 const evaluate = (patch: Partial<AssistantPolicyInput> = {}) => assistantPolicy({ ...fixture, ...patch });
+const tasksOnly = evaluate({ scopes: ['tasks.read'], switches: DEFAULT_SWITCHES });
+assert.doesNotMatch(preferencesToContext(DEFAULT_PREFERENCES, 'Pat', true, tasksOnly).join(' '), /projects?|files?/i);
+assert.ok(!evaluate({ switches: DEFAULT_SWITCHES }).actions.includes('team.read'));
+assert.deepEqual(evaluate({ scopes: ['team.read'], supported: ['team.read'] }).actions, ['team.read']);
+assert.ok(!evaluate({ scopes: ['team.read'], supported: ['projects.read'] }).actions.includes('team.read'));
 const extras = ['comments.create', 'files.upload', 'project_context.write', 'leads.edit'];
 const legacy = readSwitches({ sort_inbox: true, create_tasks: true });
 for (const supported of [null, ids]) {

@@ -735,6 +735,15 @@ export function renderContextPack(pack: ContextPack, as: 'agents' | 'skill' = 'a
     you.push('Check your status before each action. Stop if access is missing or has changed.');
     const actions = pack.assistant_access.actions.map(({ id, approval }) => approval === 'always' ? id + ' (requires approval)' : id);
     if (actions.length) you.push('Available actions include ' + actions.join(', ') + '.');
+    const can = (id: string) => pack.assistant_access?.actions.some(row => row.id === id);
+    if (can('reminders.create')) you.push('If blocked, say what remains undone. Offer a private reminder and wait for permission before creating it.');
+    if (can('invoices.draft')) you.push('Keep receipts private. Ask about unclear amounts. Never send the invoice or create a task in place of a draft.');
+    if (pack.tools?.some(tool => tool.name === 'attach_chat_file')) {
+      you.push('Share a private photo only on an explicit request. Ask which photo and destination if unclear. Explain the audience and wait for in-app approval.');
+    }
+    if (pack.tools?.some(tool => tool.name === 'get_assistant_receipt')) {
+      you.push('A pending approval is unfinished. Use get_assistant_receipt to verify the matching result before reporting success. Never retry an uncertain write.');
+    }
   }
   if (pack.member.agent_role) you.push(`Your role: ${pack.member.agent_role}.`);
   if (pack.member.description) you.push(pack.member.description.replace(/\s+/g, ' ').trim());

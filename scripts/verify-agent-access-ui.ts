@@ -1,12 +1,9 @@
 /**
  * The agent page's Access tab, its keys and key hygiene (AI home H2):
  *
- * - What it may do is ONE list (lib/api/agent-powers.ts): its live keys'
- *   scopes and the powers given to it on its own, merged; saving puts the
- *   list on every live key and takes away an own power left out, so a key
- *   never lacks what the agent was given and the agent never keeps a power
- *   no key shows. An Owner adds a power the role lacks (given to the agent
- *   first); a non-owner key manager cannot, nor take away what an Owner gave.
+ * - The powers summary includes every key and Team grant. Only a single
+ *   matching key is editable through that summary. Individual edits respect
+ *   each connection's limits, including during rotation.
  *   Personal assistants, suspended agents and agents with no key are refused.
  *   Over v1 too, with minting's rules.
  * - Revoke unused keys (lib/api/key-hygiene.ts): the preview lists keys
@@ -29,8 +26,8 @@ import type { PGlite } from '@electric-sql/pglite';
 import { createFullSchemaDatabase } from './full-schema-db';
 import { startFakePostgrest } from './fake-postgrest';
 import {
-  audienceFromLists, audienceLists, COMPANY_HIRE_STEPS, isLivePowerKey, liveKeyOf, mergedPowers, orchestratorChoices, orchestratorSuggestion,
-  keyTabOf, pickIncludes, powersCountWords, powersOutOfStep, powersPlan, REPLACE_OVERLAP_HOURS, unusedKeys, unusedReason, worksForWords,
+  agentHostMove, audienceFromLists, audienceLists, COMPANY_HIRE_STEPS, isLivePowerKey, liveKeyOf, mergedPowers, orchestratorChoices, orchestratorSuggestion,
+  keyEditMode, keyTabOf, pickIncludes, powersCountWords, powersOutOfStep, powersPlan, REPLACE_OVERLAP_HOURS, unusedKeys, unusedReason, worksForWords,
 } from '../src/lib/agent-access-ui';
 import { CORE_AGENT_TEMPLATES } from '../src/lib/agent-templates';
 
@@ -65,8 +62,9 @@ function pureChecks() {
   check('in step: one key, nothing else given', !powersOutOfStep([keyA], ['tasks.read'], NOW));
   const plan = powersPlan([keyA, keyB, ended], ['agents.act_for', 'tasks.read'], ['tasks.read', 'projects.read', 'tasks.read'], NOW);
   check('plan: the list deduplicated and sorted', plan.scopes.join() === 'projects.read,tasks.read', plan);
-  check('plan: only live keys that differ change', plan.keysToChange.join() === 'b', plan);
-  check('plan: an own power left out is taken away', plan.ownToRemove.join() === 'agents.act_for', plan);
+  check('plan: no mass edit, even with identical scopes', !plan.keysToChange.length && !powersPlan([keyA, { ...keyA, id: 'z' }], [], ['tasks.read'], NOW).keysToChange.length);
+  check('plan: no implicit merge of a separate grant', !powersPlan([keyB], ['projects.read'], ['tasks.read', 'projects.read'], NOW).keysToChange.length);
+  check('plan: a single matching key can change', powersPlan([keyA, ended], [], ['tasks.read'], NOW).keysToChange.join() === 'a');
   check('live key: paused counts, ended does not', isLivePowerKey({ id: 'p', scopes: [], paused_at: iso(NOW) } as Loose, NOW) && !isLivePowerKey(ended, NOW));
   check('words: plain count', powersCountWords(0) === 'Can do nothing yet' && powersCountWords(1) === 'Can do 1 thing' && powersCountWords(7) === 'Can do 7 things');
 
@@ -76,6 +74,22 @@ function pureChecks() {
   // Already has a key: Replace instead.
   check('already has a key: the live one is found', liveKeyOf([ended, revoked, keyA], NOW)?.id === 'a');
   check('already has a key: none when every key ended', liveKeyOf([ended, revoked, setup], NOW) === null);
+  check('replace: never guess which live key, or replace a paused key', liveKeyOf([keyA, keyB], NOW) === null && liveKeyOf([{ ...keyA, paused_at: iso(NOW) }], NOW) === null);
+  check('powers: only offer per-key instructions with the action, never during suspension', keyEditMode(2, true, false) === 'each'
+    && keyEditMode(2, true, true) === 'none' && keyEditMode(2, false, false) === 'none' && keyEditMode(1, true, false) === 'single');
+  const scoped = { ...keyA, permissions: 'scoped' };
+  const legacy = { ...keyA, permissions: 'full' };
+  const readOnly = { ...keyA, permissions: 'read_only' };
+  const successor = { ...keyB, permissions: 'scoped', rotated_from: keyA.id };
+  check('replace: no legacy key, read-only replacement preserves its label', liveKeyOf([legacy], NOW) === null && liveKeyOf([readOnly], NOW) === readOnly);
+  check('host: no takeover with no active keys', !agentHostMove([ended, setup], NOW).takesOver && !agentHostMove([ended, setup], NOW).blocked);
+  check('host: an active scoped key needs confirmation', agentHostMove([scoped], NOW).takesOver && !agentHostMove([scoped], NOW).blocked);
+  check('host: a pending rotation has one current key', !agentHostMove([scoped, successor], NOW).blocked && agentHostMove([scoped, successor], NOW).takesOver);
+  check('host: independent keys remain separate', !!agentHostMove([scoped, keyB], NOW).blocked);
+  check('host: a paused, disabled, legacy, read-only or separately issued key cannot move',
+    [{ ...scoped, paused_at: iso(NOW) }, { ...scoped, disabled_at: iso(NOW) }, legacy, readOnly, { ...scoped, issued_by_other_key: true }]
+      .every(key => !!agentHostMove([key], NOW).blocked));
+  check('host: leaving counts every server key during rotation', agentHostMove([scoped, successor].map(key => ({ ...key, collected_by_ai_server: true })), NOW).serverKeys === 2);
   check('replace: a short overlap', REPLACE_OVERLAP_HOURS >= 1 && REPLACE_OVERLAP_HOURS <= 2);
 
   // Unused keys.
@@ -224,33 +238,59 @@ async function serverChecks() {
     const ownerCaller = await caller(s.owner);
     const before = await getAgentPowers(service, ownerCaller, s.alexa);
     check('powers: one list merges both keys and the Team grant', before.scopes.join() === 'agents.act_for,projects.read,tasks.read', before.scopes);
-    check('powers: out of step is reported', before.out_of_step === true && before.can_edit === true && before.can_give_beyond_role === true, before);
-
-    // Saving lines every key up with the list: no key lacks what the agent was given.
-    const saved = await setAgentPowers(service, ownerCaller, s.alexa, { scopes: ['tasks.read', 'projects.read', 'agents.act_for'] });
-    check('save: every live key carries the whole list', (await keyScopes(alexaKey1.id)).join() === 'agents.act_for,projects.read,tasks.read'
-      && (await keyScopes(alexaKey2.id)).join() === 'agents.act_for,projects.read,tasks.read', [await keyScopes(alexaKey1.id), await keyScopes(alexaKey2.id)]);
-    check('save: now in step', saved.out_of_step === false, saved);
-
-    // Taking a power off the list takes it from the keys and from the agent: no power without a key showing it.
-    await setAgentPowers(service, ownerCaller, s.alexa, { scopes: ['tasks.read', 'projects.read'] });
-    check('save: a power left out leaves every key', (await keyScopes(alexaKey1.id)).join() === 'projects.read,tasks.read' && (await keyScopes(alexaKey2.id)).join() === 'projects.read,tasks.read');
-    check('save: and the agent loses the Team grant too', !(await allows(s.alexa)).includes('agents.act_for'), await allows(s.alexa));
-
-    // An Owner adds a power the agent's role lacks: given to the agent and put on its keys.
-    await setAgentPowers(service, ownerCaller, s.alexa, { scopes: ['tasks.read', 'projects.read', 'files.manage'] });
-    check('save: an Owner gives a power beyond the role, on the agent and on its keys', (await allows(s.alexa)).includes('files.manage') && (await keyScopes(alexaKey2.id)).includes('files.manage'));
-
-    // Ada manages every key but is no Owner: she may remove a key's grant, never add beyond the role or take away an Owner's.
+    check('powers: separate keys show a summary only', before.out_of_step && !before.can_edit && before.can_give_beyond_role);
+    const { editApiKey } = await import('../src/lib/api/key-edit');
+    const saveSummary = () => refusal(() => setAgentPowers(service, ownerCaller, s.alexa, { scopes: before.scopes }));
+    check('save: a merged list never overwrites independent keys', (await saveSummary())?.details?.reason === 'multiple_live_keys'
+      && (await keyScopes(alexaKey1.id)).join() === 'projects.read,tasks.read' && (await keyScopes(alexaKey2.id)).join() === 'tasks.read');
+    await s.q('UPDATE pm.api_keys SET paused_at = now() WHERE id = $1', [alexaKey2.id]);
+    check('save: paused keys count', (await saveSummary())?.details?.reason === 'multiple_live_keys');
+    await s.q('UPDATE pm.api_keys SET paused_at = NULL WHERE id = $1', [alexaKey2.id]);
+    const one = await editApiKey(service, ownerCaller, alexaKey2.id, { scopes: ['tasks.read'] });
+    check('save: editing one key keeps its neighbour and Team grants', one.status === 200 && (await keyScopes(alexaKey2.id)).join() === 'tasks.read'
+      && (await keyScopes(alexaKey1.id)).join() === 'projects.read,tasks.read' && (await allows(s.alexa)).join() === 'agents.act_for');
+    await s.q('UPDATE pm.api_keys SET scopes = $1 WHERE id = $2', [['tasks.read', 'files.manage'], alexaKey1.id]);
+    const dormant = await editApiKey(service, ownerCaller, alexaKey2.id, { scopes: ['tasks.read', 'files.manage'] });
+    check('save: an edit cannot activate another key’s dormant scope', dormant.status === 409 && !(await allows(s.alexa)).includes('files.manage')
+      && (await keyScopes(alexaKey2.id)).join() === 'tasks.read');
+    await s.q('UPDATE pm.api_keys SET revoked_at = now() WHERE id = $1', [alexaKey1.id]);
+    check('save: a lone key never inherits a separate Team grant', (await saveSummary())?.details?.reason === 'separate_permissions'
+      && (await keyScopes(alexaKey2.id)).join() === 'tasks.read' && (await allows(s.alexa)).join() === 'agents.act_for');
+    await editApiKey(service, ownerCaller, alexaKey2.id, { scopes: ['tasks.read', 'projects.read', 'agents.act_for'] });
     const adaCaller = await caller(s.admin);
-    const adaAdds = await refusal(() => setAgentPowers(service, adaCaller, s.alexa, { scopes: ['tasks.read', 'projects.read', 'files.manage', 'agents.act_for'] }));
-    check('save: a non-owner cannot give a power beyond the role', adaAdds?.statusCode === 403 || adaAdds?.statusCode === 422, adaAdds?.message);
-    check('save: a refused save changed no key', (await keyScopes(alexaKey1.id)).join() === 'files.manage,projects.read,tasks.read', await keyScopes(alexaKey1.id));
-    await s.grant(s.alexa, 'contacts.read');
-    const adaTakes = await refusal(() => setAgentPowers(service, adaCaller, s.alexa, { scopes: ['tasks.read', 'projects.read', 'files.manage'] }));
-    check('save: a non-owner cannot take away what an Owner gave', adaTakes?.statusCode === 403 && adaTakes?.details?.reason === 'scope_needs_owner', adaTakes?.details);
-    const adaRemoves = await setAgentPowers(service, adaCaller, s.alexa, { scopes: ['tasks.read', 'projects.read', 'contacts.read'] });
-    check('save: a non-owner key manager removes a key\'s grant', !(await allows(s.alexa)).includes('files.manage') && adaRemoves.scopes.join() === 'contacts.read,projects.read,tasks.read', [await allows(s.alexa), adaRemoves.scopes]);
+    const saved = await setAgentPowers(service, adaCaller, s.alexa, { scopes: ['tasks.read', 'projects.read'] });
+    check('save: dropping an allowed scope leaves the Team grant untouched', !saved.can_edit && saved.out_of_step
+      && (await allows(s.alexa)).join() === 'agents.act_for' && (await keyScopes(alexaKey2.id)).join() === 'projects.read,tasks.read');
+
+    check('save: no live key is a 409', (await refusal(() => setAgentPowers(service, ownerCaller, s.nokey, { scopes: ['tasks.read'] })))?.details?.reason === 'no_live_key');
+    const solo = await s.key(s.nokey, ['tasks.read']);
+    const sole = await setAgentPowers(service, ownerCaller, s.nokey, { scopes: ['tasks.read', 'projects.read', 'files.manage'] });
+    check('save: an Owner explicitly grants a power on a single key', sole.can_edit && (await allows(s.nokey)).includes('files.manage') && (await keyScopes(solo.id)).includes('files.manage'));
+    const adaAdds = await refusal(() => setAgentPowers(service, adaCaller, s.nokey, { scopes: [...sole.scopes, 'agents.act_for'] }));
+    check('save: a non-owner cannot give a power beyond the role', adaAdds?.statusCode === 403 || adaAdds?.statusCode === 422);
+    check('save: a refused save changed no key', (await keyScopes(solo.id)).join() === 'files.manage,projects.read,tasks.read');
+    const adaRemoves = await setAgentPowers(service, adaCaller, s.nokey, { scopes: ['tasks.read', 'projects.read'] });
+    check('save: a non-owner key manager can remove a key grant', !(await allows(s.nokey)).includes('files.manage') && adaRemoves.scopes.join() === 'projects.read,tasks.read');
+
+    // A hosted connection can expire before the server rotates it. Only
+    // its current credential controls the scopes on the next collection.
+    const host = await s.key(s.owner, ['agents.host']);
+    await s.q('UPDATE pm.api_keys SET ai_server = true WHERE id = $1', [host.id]);
+    await s.q('UPDATE pm.team_members SET runtime_hosted = true, runtime_key_scopes = $2 WHERE id = $1', [s.alexa, ['tasks.read', 'projects.read']]);
+    const hosted = await s.key(s.alexa, ['tasks.read', 'projects.read'], { madeByKey: host.id });
+    const runtimeScopes = async () => (await s.q('SELECT runtime_key_scopes FROM pm.team_members WHERE id = $1', [s.alexa]))[0].runtime_key_scopes.join();
+    const narrow = await editApiKey(service, ownerCaller, hosted.id, { scopes: ['tasks.read'] });
+    check('company renewal: a scope removed on the server key stays off future connections', narrow.status === 200 && await runtimeScopes() === 'tasks.read');
+    const neighbor = await editApiKey(service, ownerCaller, alexaKey2.id, { scopes: ['projects.read'] });
+    check('company renewal: edits to an independent key cannot change the server key', neighbor.status === 200 && await runtimeScopes() === 'tasks.read');
+
+    const { agentDetail } = await import('../src/lib/api/agent-workspace');
+    const hostedKeys = (await agentDetail(service, ownerCaller, s.alexa)).keys ?? [];
+    check('host: server collection is distinct from a manual key without disclosing the issuer', agentHostMove(hostedKeys, NOW).serverKeys === 1
+      && hostedKeys.every(key => !('created_by_key_id' in key)));
+    const competingServerKey = await s.key(s.alexa, ['tasks.read'], { madeByKey: host.id });
+    await s.q('UPDATE pm.api_keys SET scopes = $2 WHERE id = $1', [competingServerKey.id, ['projects.read']]);
+    check('company renewal: editing one of two independent server keys blocks ambiguous collection', await runtimeScopes() === '');
 
     // Who may not.
     const anaCaller = await caller(s.ana);
@@ -258,7 +298,7 @@ async function serverChecks() {
     check('save: a personal assistant is its person\'s', (await refusal(() => setAgentPowers(service, ownerCaller, s.pip, { scopes: ['tasks.read'] })))?.details?.reason === 'personal_agent');
     await s.key(s.gone, ['tasks.read']);
     check('save: a suspended agent is refused', (await refusal(() => setAgentPowers(service, ownerCaller, s.gone, { scopes: ['tasks.read'] })))?.details?.reason === 'member_suspended');
-    check('save: no live key is a 409', (await refusal(() => setAgentPowers(service, ownerCaller, s.nokey, { scopes: ['tasks.read'] })))?.details?.reason === 'no_live_key');
+
 
     // Over v1, with the Owner's key.
     const ownerKey = await s.key(s.owner, ['api_keys.manage_all', 'tasks.read', 'projects.read', 'contacts.read', 'team.read']);
@@ -269,14 +309,22 @@ async function serverChecks() {
       }), { params: Promise.resolve(params) });
       return { status: response.status, body: await response.json().catch(() => null) as Loose };
     };
-    const got = await call(v1Powers.GET, 'GET', `/api/v1/agents/${s.alexa}/powers`, { id: s.alexa }, ownerKey.value);
-    check('v1: GET answers the one list', got.status === 200 && got.body?.data?.scopes?.join() === 'contacts.read,projects.read,tasks.read', got);
-    const put = await call(v1Powers.PUT, 'PUT', `/api/v1/agents/${s.alexa}/powers`, { id: s.alexa }, ownerKey.value, { scopes: ['tasks.read'] });
-    check('v1: PUT lines the keys up', put.status === 200 && (await keyScopes(alexaKey1.id)).join() === 'tasks.read' && !(await allows(s.alexa)).includes('contacts.read'), put.body);
-    const escalate = await call(v1Powers.PUT, 'PUT', `/api/v1/agents/${s.alexa}/powers`, { id: s.alexa }, ownerKey.value, { scopes: ['tasks.read', 'files.manage'] });
+    const got = await call(v1Powers.GET, 'GET', `/api/v1/agents/${s.nokey}/powers`, { id: s.nokey }, ownerKey.value);
+    check('v1: GET answers the one list', got.status === 200 && got.body?.data?.scopes?.join() === 'projects.read,tasks.read', got);
+    const put = await call(v1Powers.PUT, 'PUT', `/api/v1/agents/${s.nokey}/powers`, { id: s.nokey }, ownerKey.value, { scopes: ['tasks.read'] });
+    check('v1: PUT updates one key', put.status === 200 && (await keyScopes(solo.id)).join() === 'tasks.read' && !(await allows(s.nokey)).includes('contacts.read'), put.body);
+    const escalate = await call(v1Powers.PUT, 'PUT', `/api/v1/agents/${s.nokey}/powers`, { id: s.nokey }, ownerKey.value, { scopes: ['tasks.read', 'files.manage'] });
     check('v1: never beyond what the calling key carries', escalate.status === 403 || escalate.status === 422, escalate.body);
-    const empty = await call(v1Powers.PUT, 'PUT', `/api/v1/agents/${s.alexa}/powers`, { id: s.alexa }, ownerKey.value, { scopes: [] });
+    const empty = await call(v1Powers.PUT, 'PUT', `/api/v1/agents/${s.nokey}/powers`, { id: s.nokey }, ownerKey.value, { scopes: [] });
     check('v1: an empty list is refused', empty.status === 422 || empty.status === 400, empty.body);
+
+    await s.q(`INSERT INTO pm.api_keys (name,key_prefix,key_hash,team_member_id,scopes,permissions,rotated_from)
+      VALUES ('Successor','pk_live',$1,$2,$3,'scoped',$4)`, [randomUUID(), s.nokey, ['tasks.read'], solo.id]);
+    const detail = await agentDetail(service, ownerCaller, s.nokey);
+    check('detail: the Access tab recognises the successor during overlap', !!detail.keys?.some(key => key.rotated_from === solo.id)
+      && !agentHostMove(detail.keys ?? [], Date.now()).blocked);
+    const multi = await call(v1Powers.PUT, 'PUT', `/api/v1/agents/${s.nokey}/powers`, { id: s.nokey }, ownerKey.value, { scopes: ['tasks.read', 'projects.read'] });
+    check('v1: a rotation overlap needs an exact key even with identical scopes', multi.status === 409 && multi.body.error.details.reason === 'multiple_live_keys' && (await keyScopes(solo.id)).join() === 'tasks.read');
 
     // Hire's personal path: one assistant per person, an Owner only, with assistants on.
     const { hirePersonalAssistant } = await import('../src/lib/api/personal-hire');

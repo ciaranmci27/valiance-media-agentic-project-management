@@ -182,9 +182,13 @@ export async function liveRuleFor(supabase: SupabaseClient, kind: string, value:
 }
 
 /** Switches rules off (never deletes them), as `memberId`. */
-export async function switchOffRules(supabase: SupabaseClient, ruleIds: string[], memberId: string): Promise<void> {
-  if (ruleIds.length === 0) return;
-  const { error } = await comms(supabase).from('sender_rules')
+export async function switchOffRules(supabase: SupabaseClient, ruleIds: string[], memberId: string, agentsOnly = false): Promise<boolean> {
+  if (ruleIds.length === 0) return true;
+  let change = comms(supabase).from('sender_rules')
     .update({ disabled_at: new Date().toISOString(), disabled_by: memberId }).in('id', ruleIds).is('disabled_at', null);
+  // A person can take ownership between the overlap check and this write.
+  if (agentsOnly) change = change.eq('source', 'agent');
+  const { data, error } = await change.select('id');
   if (error) throw error;
+  return data?.length === ruleIds.length;
 }

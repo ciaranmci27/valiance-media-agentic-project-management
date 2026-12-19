@@ -18,6 +18,7 @@ import { delegatedCaller } from './assistant-delegation';
 import { assistantRouteActions } from './assistant-routes';
 import { keyAssistantPolicy, requireAssistantRoute } from './assistant-access';
 import { guardAssistantMailWrite } from '@/lib/communications/assistant-mail-write';
+import { preparePhoto, sharePhotoPath } from './assistant-photo';
 import { checkAssistantInvoiceDraft } from './assistant-invoice-draft';
 import { success } from './response';
 import { assertApprovalReplay, autonomyGate, pendingResponse } from './autonomy';
@@ -744,7 +745,8 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         }
       }
       const draft = method === 'POST' && /^\/api\/v1\/projects\/[^/]+\/invoice-drafts\/?$/.test(path);
-      if (draft && (!principal?.personal || actFor !== null)) throw forbidden('A direct personal assistant request is required.');
+      const photo = method === 'POST' && sharePhotoPath.exec(path);
+      if ((draft || photo) && (!principal?.personal || actFor !== null)) throw forbidden('A direct personal assistant request is required.');
       const assistantDecision = principal?.personal ? await requireAssistantRoute(supabase, baseAccess, {
         id: keyRow.id, scopes: keyScopes, readOnly: keyRow.permissions === 'read_only',
       }, {
@@ -752,6 +754,16 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         running: gate.agent && !gate.assistantsOff && !gate.workspacePausedAt && !gate.agentPausedAt,
       }) : null;
       if (principal?.personal && isWrite) await guardAssistantMailWrite(supabase, access, path, body);
+      let approvalText = text;
+      if (photo && principal?.personal && !replay) {
+        const { request_id, task_id, project_id } = body as { request_id: string; task_id?: string; project_id?: string };
+        if (request.nextUrl.search || idempotencyKey !== [request_id, photo[1], photo[2], task_id ?? project_id].join(':')) {
+          throw badRequest('Use request_id:message_id:index:target_id as the Idempotency-Key and omit query parameters.');
+        }
+        const bound = await preparePhoto(supabase, { agent: keyRow.team_member_id, key: keyRow.id, person: principal.id },
+          path, body, messageId);
+        approvalText = JSON.stringify(bound);
+      }
       if (draft && principal?.personal) {
         if (!replay && idempotencyKey !== (body as { request_id: string }).request_id) {
           throw badRequest('Use the private message ID as the Idempotency-Key.');
@@ -788,9 +800,9 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
           method,
           pathname: request.nextUrl.pathname,
           search: request.nextUrl.search,
-          bodyText: () => (parsesBody || idempotencyKey ? Promise.resolve(text) : readBodyText(request.clone(), bodyLimit)),
+          bodyText: () => (parsesBody || idempotencyKey ? Promise.resolve(approvalText) : readBodyText(request.clone(), bodyLimit)),
           permissions: draft ? ['invoices.manage'] : configuredPermissions,
-          requireApproval: assistantDecision?.requireApproval,
+          requireApproval: !!photo || assistantDecision?.requireApproval,
           via: apiRequestContext.getStore()?.via ?? 'rest',
           replay,
           caller: { memberId: keyRow.team_member_id, access, scopes },
@@ -805,7 +817,7 @@ export function withApi<TBody = unknown, TParams = Record<string, string>>(
         }
       }
 
-      if (assistantDecision?.requireApproval && !replay) {
+      if ((photo || assistantDecision?.requireApproval) && !replay) {
         throw forbidden('A verified approval is required.', { reason: 'approval_required' });
       }
 

@@ -5,7 +5,7 @@
  * so what a screen previews is what the server does.
  */
 
-// ── What it may do: one list ────────────────────────────────────────────
+// ── What it may do: summary ────────────────────────────────────────────
 
 export interface PowerKey {
   id: string;
@@ -13,6 +13,11 @@ export interface PowerKey {
   revoked_at?: string | null;
   expires_at?: string | null;
   disabled_at?: string | null;
+  paused_at?: string | null;
+  permissions?: string;
+  rotated_from?: string | null;
+  issued_by_other_key?: boolean;
+  collected_by_ai_server?: boolean;
   key_prefix?: string | null;
   prefix?: string | null;
 }
@@ -25,13 +30,7 @@ export function isLivePowerKey(key: PowerKey, now: number): boolean {
   return !prefix.startsWith('pk_setup_');
 }
 
-/**
- * What an agent may do, as ONE list: everything its live keys carry and
- * every power given to it on its own (a per-member allow on the API
- * channel). Saving this list puts it on every live key and takes away an
- * own power left out, so a key never lacks what the agent was given and the
- * agent never keeps a power no key shows.
- */
+/** Summary only. A connection is edited from its own scopes. */
 export function mergedPowers(keys: readonly PowerKey[], ownAllows: readonly string[], now: number): string[] {
   const set = new Set<string>(ownAllows);
   for (const key of keys) if (isLivePowerKey(key, now)) for (const scope of key.scopes ?? []) set.add(scope);
@@ -50,14 +49,17 @@ export function powersOutOfStep(keys: readonly PowerKey[], ownAllows: readonly s
   return live.some((key) => !sameScopes(key.scopes ?? [], merged));
 }
 
-/** What a save changes: the live keys whose scopes differ from the list, and the own powers it takes away. */
+/** The summary can only stand in for one key whose scopes match it.
+ * Count overlaps and paused keys even when their scope lists are identical. */
 export function powersPlan(keys: readonly PowerKey[], ownAllows: readonly string[], chosen: readonly string[], now: number) {
   const next = [...new Set(chosen)].sort();
   const live = keys.filter((key) => isLivePowerKey(key, now));
+  const reason = !live.length ? 'no_live_key' : live.length > 1 ? 'multiple_live_keys'
+    : powersOutOfStep(live, ownAllows, now) ? 'separate_permissions' : null;
   return {
     scopes: next,
-    keysToChange: live.filter((key) => !sameScopes(key.scopes ?? [], next)).map((key) => key.id),
-    ownToRemove: [...new Set(ownAllows)].filter((scope) => !next.includes(scope)).sort(),
+    reason,
+    keysToChange: !reason && !sameScopes(live[0].scopes ?? [], next) ? [live[0].id] : [],
   };
 }
 
@@ -120,9 +122,30 @@ export function unusedWords(reason: 'never_used' | 'stale', days: number = UNUSE
   return reason === 'never_used' ? 'Never used' : `Unused for ${days}+ days`;
 }
 
-/** Making a key for an agent that already has a live one asks to replace it instead (keys stay hashed: never revealed). */
+export function keyEditMode(count: number, canEdit: boolean, suspended: boolean) {
+  if (!canEdit || suspended || !count) return 'none';
+  return count === 1 ? 'single' : 'each';
+}
+
+/** Offer a replacement only when the host is unambiguous. */
 export function liveKeyOf<K extends PowerKey>(keys: readonly K[], now: number): K | null {
-  return keys.find((key) => isLivePowerKey(key, now)) ?? null;
+  const live = keys.filter(key => isLivePowerKey(key, now));
+  return live.length === 1 && !live[0].paused_at && live[0].permissions !== 'full' ? live[0] : null;
+}
+
+/** Mirror planAiServerMove: an overlap has one successor, but moving
+ * off the server revokes both keys. Disabled keys also block a move. */
+export function agentHostMove(keys: readonly PowerKey[], now: number) {
+  const live = keys.filter(key => key.permissions !== 'connection' && isLivePowerKey({ ...key, disabled_at: null }, now));
+  const replaced = new Set(live.map(key => key.rotated_from));
+  const current = live.filter(key => !replaced.has(key.id));
+  const key = current[0];
+  let blocked = '';
+  if (current.length > 1) blocked = 'The AI server needs a single key to take over. Review the separate connections in Keys.';
+  else if (key?.issued_by_other_key) blocked = 'A separate connection issued this key. The AI server cannot take it over.';
+  else if (key?.paused_at) blocked = 'Resume the paused key before moving to the AI server.';
+  else if (key && (key.disabled_at || key.permissions !== 'scoped')) blocked = 'The AI server can only take over an active scoped key. Review this key in Keys.';
+  return { blocked, takesOver: !!key && !blocked, serverKeys: live.filter(key => key.collected_by_ai_server).length };
 }
 
 // ── Who can use it ──────────────────────────────────────────────────────

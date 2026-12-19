@@ -26,7 +26,11 @@ const changed = () => conflict('Your routines changed. Refresh before saving.');
 const unavailable = () => forbidden('This routine is unavailable. Check your assistant settings.');
 const pending = () => new ApiError(503, 'SERVICE_UNAVAILABLE', 'Routine settings need the latest database update.', { reason: 'migration_pending' });
 
-type KeyView = { runtime: 'stock' | 'custom' | null; actions: string[]; supported_routines: string[]; canSignal: boolean };
+type KeyView = { local_routines?: string[] | null; runtime: 'stock' | 'custom' | null; actions: string[]; supported_routines: string[]; canSignal: boolean };
+
+function hasLocalSchedule(key: KeyView, id: RoutineId) {
+  return key.local_routines?.includes(id) ?? (key.runtime === 'custom');
+}
 
 export function routineAllowed(id: RoutineId, key: KeyView, stock: string[] | null) {
   const custom = key.runtime === 'custom';
@@ -34,7 +38,8 @@ export function routineAllowed(id: RoutineId, key: KeyView, stock: string[] | nu
   if (!key.supported_routines.includes(id)) return false;
   const has = (...actions: string[]) => actions.every(action => key.actions.includes(action));
   switch (id) {
-    case 'triage': return key.canSignal && (has('inbox.read', 'inbox.triage') || (custom && has('inbox.drafts')));
+    case 'triage': return key.canSignal && (has('inbox.read', 'inbox.triage')
+      || ((custom || Array.isArray(key.local_routines)) && has('inbox.drafts')));
     case 'email-summary': return has('inbox.read');
     case 'open-asks': return has('tasks.read', 'comments.read') && (custom || has('questions.read'));
     case 'invoice-drafts': return has('invoices.read', 'invoices.notices');
@@ -85,12 +90,14 @@ async function current(db: SupabaseClient, memberId: string, access: AccessConte
     if (!setting && !supported.length) return [];
     const eligible = supported.filter(key => routineAllowed(id, key, stock));
     const available = eligible.length > 0;
-    // Never advertise a local resume on the strength of a stock key. When
-    // access is lost, a reported local schedule can still be paused.
-    const local = (available ? eligible : supported).some(key => key.runtime === 'custom');
+    // A pause survives a disconnect. Resume requires the same key to have
+    // both the local schedule and the permissions to run it.
+    const local = (available ? eligible : supported).some(key => hasLocalSchedule(key, id));
+    const draftOnly = id === 'triage' && available
+      && eligible.every(key => !(key.actions.includes('inbox.read') && key.actions.includes('inbox.triage')));
     const result = outcomes.data?.find(row => row.routine_id === id);
     const outcome: RoutineOutcome | null = result ? { status: result.status, started_at: result.started_at, finished_at: result.finished_at } : null;
-    return [{ id, setting, available, local, outcome, next_at: available && setting ? nextRoutineAt(setting) : null }];
+    return [{ id, setting, available, local, draftOnly, outcome, next_at: available && setting ? nextRoutineAt(setting) : null }];
   });
   const manual = routines.some(row => row.local);
   return { settings, view: { agent_id: agentId, version, manual, routines } };
@@ -147,7 +154,7 @@ export async function recordRoutineOutcome(db: SupabaseClient, agentId: string, 
   ]);
   const key = views.find(view => view.keyId === keyId);
   if (!key || !routineAllowed(id, key, stock)
-    || !(settings.find(item => item.id === id)?.enabled ?? (key.runtime === 'custom'))) throw unavailable();
+    || !(settings.find(item => item.id === id)?.enabled ?? hasLocalSchedule(key, id))) throw unavailable();
   const { data, error } = await db.rpc('record_assistant_routine_outcome', {
     p_agent_id: agentId, p_person_id: personId, p_key_id: keyId, p_id: id,
     p_status: outcome.status, p_started: outcome.started_at, p_finished: outcome.finished_at,

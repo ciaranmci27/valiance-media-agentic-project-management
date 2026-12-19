@@ -142,7 +142,7 @@ function labelFor(key: string): string {
   return wording.get(key) ?? label[0].toUpperCase() + label.slice(1);
 }
 
-export type WriteReview = { action?: string; rows: { label: string; value: string }[]; hidden: string[]; blocked?: boolean };
+export type WriteReview = { photo?: { message: string; index: number }; action?: string; rows: { label: string; value: string }[]; hidden: string[]; blocked?: boolean };
 
 /** Never include URL credentials, signed parameters or opaque webhook tokens.
  * When the path itself can't be shown, the reviewer cannot verify the target. */

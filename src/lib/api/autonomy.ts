@@ -463,7 +463,9 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
       : action ?? describeTarget(describeWrite(risk.does, { project: projectName }), named).slice(0, 300);
     const invoiceDraft = risk.template === '/api/v1/projects/{id}/invoice-drafts';
     const personalDelivery = input.requireApproval && !invoiceDraft;
-    const preview = personalDelivery ? 'Review the project and exact message in My Tasks before it reaches the client.'
+    const photo = risk.template === '/api/v1/chat/messages/{id}/attachments/{n}/share';
+    const preview = photo ? 'Review the photo, destination and who can see it in My Tasks.'
+      : personalDelivery ? 'Review the project and exact message in My Tasks before it reaches the client.'
       : invoiceDraft ? 'Review the project, amount and invoice lines in My Tasks. Nothing will be sent.'
       : receipt ? RECEIPT_EFFECT : writePreview(body, risk.class >= 4);
     const details = {
@@ -480,12 +482,12 @@ export async function autonomyGate(db: SupabaseClient, input: AutonomyGateInput)
     if (!access) throw notFound('Agent');
     const { requestAppApproval } = await import('./questions');
     let expires = Date.now() + PENDING_WRITE_DAYS * 86_400_000;
-    if (invoiceDraft) {
+    if (invoiceDraft || photo) {
       const { data: request, error } = await db.from('chat_messages').select('created_at')
         .eq('id', (body as { request_id: string }).request_id).maybeSingle();
       if (error) throw error;
       expires = Date.parse(request?.created_at) + 86_400_000;
-      if (!(expires > Date.now())) throw forbidden('Ask for a new private invoice request.');
+      if (!(expires > Date.now())) throw forbidden('Ask for a new private request.');
     }
     const view = await requestAppApproval({ db, access, memberId: agent.id, channel: 'api', scopes: [], connection: false }, {
       action: { type: AGENT_WRITE_ACTION, summary: does.slice(0, 200), details },
@@ -586,7 +588,7 @@ export interface PendingWriteOutcome {
 /**
  * Runs an approved write once, as the agent (question-actions performs it
  * for agent.write). A 2xx is done; a 4xx failed (answered, not reopened);
- * a 5xx or a throw puts the write back and throws, so the approval reopens.
+ * a server error reopens it unless the requested effect already committed.
  */
 export async function performPendingWrite(db: SupabaseClient, pendingWriteId: string, via: 'rest' | 'mcp' = 'rest'): Promise<PendingWriteOutcome> {
   const now = new Date().toISOString();
@@ -597,9 +599,6 @@ export async function performPendingWrite(db: SupabaseClient, pendingWriteId: st
   if (!row) {
     throw new ApiError(409, 'CONFLICT', 'This change is no longer waiting: it was already done, declined, cancelled or expired.', { reason: 'pending_write_gone' });
   }
-  const putBack = async () => {
-    await db.from('agent_pending_writes').update({ status: 'pending', decided_at: null }).eq('id', row.id).eq('status', 'running');
-  };
   const finish = async (status: 'done' | 'failed', result: Record<string, unknown>) => {
     const { error } = await db.from('agent_pending_writes').update({ status, result, performed_at: new Date().toISOString() }).eq('id', row.id);
     if (error) console.error('[autonomy] could not record a run write', row.id, error.code);
@@ -646,7 +645,6 @@ export async function performPendingWrite(db: SupabaseClient, pendingWriteId: st
       envelope = (await response.clone().json().catch(() => null)) as Row | null;
     }
     if (response.status >= 500) {
-      await putBack();
       throw new ApiError(response.status, envelope?.error?.code ?? 'INTERNAL_ERROR', envelope?.error?.message ?? 'The change failed on the server. Try approving again.', {
         reason: 'pending_write_server_error',
       });
@@ -664,7 +662,23 @@ export async function performPendingWrite(db: SupabaseClient, pendingWriteId: st
     await finish('done', { status: response.status, data });
     return { outcome: 'done', status: response.status, data, pending_write_id: row.id };
   } catch (error) {
-    await putBack();
+    const undo = db.from('agent_pending_writes').update({ status: 'pending', decided_at: null }).eq('id', row.id).eq('status', 'running');
+    if (row.origin_personal && row.method === 'POST') {
+      const { sharePhotoPath } = await import('./assistant-photo');
+      const { invoiceDraftPath, savedAssistantResult, uncertain } = await import('./assistant-results');
+      const photo = sharePhotoPath.test(row.path);
+      if (photo || invoiceDraftPath.test(row.path)) {
+        // Wait on the publication transaction's lock. If the reset wins the
+        // race, the save can no longer use this approval. Otherwise reconcile
+        // the durable file or invoice before considering a retry.
+        const reset = await (photo ? undo.is('shared_photo_id', null) : undo).select('id').maybeSingle();
+        const saved = await savedAssistantResult(db, row.agent_id, row.principal_id, row.id, row.path, row.body);
+        if (!saved) throw reset.data ? error : uncertain();
+        await finish('done', { status: 201, data: saved });
+        return { outcome: 'done', status: 201, data: saved, pending_write_id: row.id };
+      }
+    }
+    await undo;
     throw error;
   }
 }

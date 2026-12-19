@@ -110,7 +110,8 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
             <li key={id} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0 flex-1 basis-56 space-y-1">
                 <p className="text-sm font-medium text-zinc-200">{words[id][0]}</p>
-                <p className="text-xs text-zinc-400">{row.local && id === 'open-asks' ? 'Track questions you’re waiting for others to answer.' : words[id][1]}</p>
+                <p className="text-xs text-zinc-400">{row.draftOnly ? 'Check every five minutes for replies you asked me to draft. Other mail stays private.'
+                  : row.local && id === 'open-asks' ? 'Track questions you’re waiting for others to answer.' : words[id][1]}</p>
                 {setting && 'time' in setting && <p className="wrap-anywhere text-xs text-zinc-300">
                   {setting.weekdays.map(day => WEEKDAY_SHORT[day]).join(', ')} · {setting.time} · {zone}
                 </p>}
@@ -124,7 +125,7 @@ function Routines({ assistant, identity, onChanged, triageOnly }: Props & { iden
                   onClick={() => { setError(''); setEditing({ row, version: data.version }); }}>{setting && 'time' in setting ? 'Edit schedule' : 'Set schedule'}</Button>}
                 {toggle && (canStart || pause) && (
                   <Button size="sm" variant={pause ? 'ghost' : 'secondary'} disabled={disabled} onClick={() => void save(toggle)}>
-                    {pause ? local ? 'Pause local schedule' : 'Pause' : local ? 'Resume local schedule' : setting ? 'Resume' : 'Start sorting every 5 minutes'}
+                    {pause ? local ? 'Pause local schedule' : 'Pause' : local ? 'Resume local schedule' : setting ? 'Resume' : row.draftOnly ? 'Check drafts every 5 minutes' : 'Start sorting every 5 minutes'}
                   </Button>
                 )}
               </div>

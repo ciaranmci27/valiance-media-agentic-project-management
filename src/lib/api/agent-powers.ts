@@ -5,7 +5,7 @@ import { isLivePowerKey, mergedPowers, powersOutOfStep, powersPlan } from '@/lib
 import type { ApiKey } from '@/lib/types';
 import { resolveMemberAccess } from './access';
 import { callerHolds, type AgentCaller } from './agent-owners';
-import { mayGiveAgentScopes, missingMarker } from './agent-scope-grants';
+import { mayGiveAgentScopes } from './agent-scope-grants';
 import { memberApiKeys } from './agent-setup';
 import { requireAgentsEnabled } from './agents';
 import { insertAuditRows } from './audit';
@@ -13,30 +13,17 @@ import { ApiError, forbidden, notFound } from './errors';
 import { editApiKey, editApiKeyOverApi } from './key-edit';
 
 /**
- * What a company agent may do, as ONE list (the Access tab's grid,
- * GET/PUT /api/workspace/agents/{id}/powers and /api/v1/agents/{id}/powers).
- *
- * The list is everything its live keys carry plus every power given to it
- * on its own (a per-member allow on the API channel, pm.team_member_permissions).
- * Saving puts exactly the list on every live key, through the key edit's own
- * rules (key-edit.ts: an Owner may give a power the agent's role lacks, which
- * gives it to the agent first; a power a key gave is taken away when no live
- * key carries it), then takes away any own power left out of the list (an
- * Owner only, since an Owner set those). So a key never lacks what the agent
- * was given, and the agent never keeps a power no key shows.
- *
- * Who: whoever manages every API key (api_keys.manage_all) reads and saves;
- * adding a power beyond the agent's role or taking away one an Owner set
- * takes an Owner. A personal assistant's powers are its person's (422
- * personal_agent); a suspended agent's are not changed (422). With no live
- * key there is nothing to save onto (409 no_live_key): make a key first.
+ * A company agent's powers summarize the permissions carried by its live
+ * keys and those given in Team. Only a single matching key can be changed
+ * here. All other edits use an explicit key ID. Key-managed grants follow
+ * key-edit.ts, and separate Team grants remain under Team's control.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows are read field by field
 type Row = Record<string, any>;
 
 export const setAgentPowersSchema = z.object({
-  /** The whole list of what it may do (permission keys); replaces what its keys carry. */
+  /** The replacement scopes of the sole matching key. */
   scopes: z.array(z.string().min(1).max(100)).min(1, 'Choose at least one thing it may do').max(300),
 }).strict();
 export type SetAgentPowers = z.infer<typeof setAgentPowersSchema>;
@@ -52,7 +39,7 @@ export interface AgentPowersView {
   /** Powers given to it on its own, beyond or beside its role. */
   given: string[];
   live_keys: { id: string; name: string; scopes: string[] }[];
-  /** Some live key lacks part of the list: saving lines them up. */
+  /** At least one key has narrower scopes than the summary. */
   out_of_step: boolean;
   /** The caller may save the list. */
   can_edit: boolean;
@@ -69,15 +56,11 @@ async function loadAgent(db: SupabaseClient, agentId: string): Promise<Row> {
   return row;
 }
 
-/** Its own allows on the API channel (scope and whether a key gave it). */
-async function ownAllows(db: SupabaseClient, agentId: string): Promise<{ scope: string; withKey: boolean }[]> {
-  const read = (columns: string) => db.from('team_member_permissions').select(columns)
+async function ownAllows(db: SupabaseClient, agentId: string): Promise<string[]> {
+  const { data, error } = await db.from('team_member_permissions').select('permission_key')
     .eq('member_id', agentId).eq('access_channel', 'api').eq('effect', 'allow');
-  let { data, error } = await read('permission_key, given_with_key');
-  // A database before 20261127001400 cannot tell a key's grant from an Owner's: every allow counts as an Owner's.
-  if (missingMarker(error)) ({ data, error } = await read('permission_key'));
   if (error) throw error;
-  return ((data ?? []) as unknown as Row[]).map((row) => ({ scope: row.permission_key as string, withKey: row.given_with_key === true }));
+  return (data ?? []).map(row => row.permission_key as string);
 }
 
 function liveKeys(keys: ApiKey[], now: number): ApiKey[] {
@@ -94,9 +77,9 @@ export async function getAgentPowers(db: SupabaseClient, caller: AgentCaller, ag
   requireAgentsEnabled(caller.access);
   const agent = await loadAgent(db, agentId);
   mayRead(caller);
-  const [keys, own, access] = await Promise.all([memberApiKeys(db, agentId), ownAllows(db, agentId), resolveMemberAccess(db, agentId)]);
+  const [keys, ownScopes, access] = await Promise.all([memberApiKeys(db, agentId), ownAllows(db, agentId), resolveMemberAccess(db, agentId)]);
   const live = liveKeys(keys, now);
-  const ownScopes = own.map((row) => row.scope);
+  const differs = powersOutOfStep(live, ownScopes, now);
   const personal = !!agent.delegate_of;
   return {
     agent_id: agent.id,
@@ -106,8 +89,8 @@ export async function getAgentPowers(db: SupabaseClient, caller: AgentCaller, ag
     held: access ? (apiScopesFor(access) as string[]) : [],
     given: [...new Set(ownScopes)].sort(),
     live_keys: live.map((key) => ({ id: key.id, name: key.name, scopes: [...(key.scopes ?? [])] })),
-    out_of_step: powersOutOfStep(live, ownScopes, now),
-    can_edit: !personal && agent.status === 'active' && live.length > 0 && caller.memberId !== agentId,
+    out_of_step: differs,
+    can_edit: !personal && agent.status === 'active' && live.length === 1 && !differs && caller.memberId !== agentId,
     can_give_beyond_role: !personal && mayGiveAgentScopes(caller.access),
   };
 }
@@ -131,19 +114,15 @@ export async function setAgentPowers(
     throw new ApiError(422, 'VALIDATION_ERROR', `${agent.name} is suspended: reactivate it to change what it may do`, { reason: 'member_suspended' });
   }
   const [keys, own] = await Promise.all([memberApiKeys(db, agentId), ownAllows(db, agentId)]);
-  const live = liveKeys(keys, now);
-  if (live.length === 0) {
-    throw new ApiError(409, 'CONFLICT', `${agent.name} has no working key: make one first, then choose what it may do`, { reason: 'no_live_key' });
+  const plan = powersPlan(liveKeys(keys, now), own, body.scopes, now);
+  if (plan.reason) {
+    const message = plan.reason === 'no_live_key' ? `${agent.name} has no working key. Make one first.`
+      : plan.reason === 'multiple_live_keys' ? 'This agent has multiple keys. Edit the specific key on its Access tab.'
+        : 'This agent has separate Team permissions. Edit its key directly on the Access tab.';
+    throw new ApiError(409, 'CONFLICT', message, { reason: plan.reason, hint: 'For an existing key, use update_api_key with its ID and its own scopes.' });
   }
-  const plan = powersPlan(live, own.map((row) => row.scope), body.scopes, now);
-  // An own power that a key did not give was set by an Owner: only an Owner takes it away.
-  const ownerSet = own.filter((row) => !row.withKey && plan.ownToRemove.includes(row.scope)).map((row) => row.scope);
-  if (ownerSet.length && !mayGiveAgentScopes(caller.access)) {
-    throw forbidden(`Only an Owner takes away what an Owner gave ${agent.name}: ${ownerSet.join(', ')}`, { reason: 'scope_needs_owner', not_held: ownerSet });
-  }
-
-  // One key at a time, through the key edit's rules: the first carries any refusal before anything else changes.
-  for (const keyId of plan.keysToChange) {
+  const [keyId] = plan.keysToChange;
+  if (keyId) {
     if (via.kind === 'app') {
       const result = await editApiKey(db, { memberId: caller.memberId, access: caller.access }, keyId, { scopes: plan.scopes });
       if (result.status !== 200) {
@@ -153,21 +132,6 @@ export async function setAgentPowers(
     } else {
       await editApiKeyOverApi(db, { memberId: caller.memberId, access: caller.access, scopes: via.scopes, apiKeyId: via.apiKeyId, via: via.via }, keyId, { scopes: plan.scopes });
     }
-  }
-
-  // Whatever own allow is still left out of the list goes (a key's grant may already be gone with its last key).
-  const { data: still, error: stillError } = plan.ownToRemove.length
-    ? await db.from('team_member_permissions').select('permission_key')
-      .eq('member_id', agentId).eq('access_channel', 'api').eq('effect', 'allow').in('permission_key', plan.ownToRemove)
-    : { data: [], error: null };
-  if (stillError) throw stillError;
-  const removing = ((still ?? []) as Row[]).map((row) => row.permission_key as string);
-  if (removing.length) {
-    const { error } = await db.from('team_member_permissions').delete()
-      .eq('member_id', agentId).eq('access_channel', 'api').eq('effect', 'allow').in('permission_key', removing);
-    if (error) throw error;
-  }
-  if (plan.keysToChange.length || removing.length) {
     const { error: auditError } = await insertAuditRows(db, {
       method: 'PUT',
       endpoint: via.kind === 'app' ? `/api/workspace/agents/${agentId}/powers` : `/api/v1/agents/${agentId}/powers`,
@@ -175,7 +139,7 @@ export async function setAgentPowers(
       entity_id: agentId,
       api_key_id: via.kind === 'api' ? via.apiKeyId : null,
       team_member_id: caller.memberId,
-      request_body: { scopes: plan.scopes, keys_changed: plan.keysToChange, powers_taken_away: removing },
+      request_body: { scopes: plan.scopes, keys_changed: plan.keysToChange, powers_taken_away: [] },
       status_code: 200,
       ...(via.kind === 'app' ? { via: 'app' } : via.via !== 'rest' ? { via: via.via } : {}),
     });

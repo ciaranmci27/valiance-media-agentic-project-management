@@ -1161,6 +1161,8 @@ export async function answerQuestion(ctx: QuestionsContext, id: string, input: A
         await closeGoneAsk(ctx, id, answered.answered_by, row.asked_by);
         throw new ApiError(409, 'CONFLICT', 'They are no longer active on the team, so their ask is closed.', { reason: 'asker_gone' });
       }
+      // A lost acknowledgement does not justify performing an action twice.
+      if (performs.type === AGENT_WRITE_ACTION && error instanceof ApiError && (error.details as { reason?: string })?.reason === 'assistant_result_unverified') throw error;
       await reopen();
       throw error;
     }

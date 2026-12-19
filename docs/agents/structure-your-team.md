@@ -28,9 +28,15 @@ The company
 - **Ask first.** Turn it on and the agent's managers approve once before it takes work from someone who does not manage it.
 - **Acting for the person who asked.** A company agent works for the person behind each request, within what that person may do, at every hop of the chain.
 
-## What it may do: one list
+## Permissions by connection
 
-An agent's powers and its key are one list, on its Access tab (`GET`/`PUT /api/v1/agents/{id}/powers`). Saving puts the list on every key it has, so a key never lacks what the agent was given, and the agent never keeps a power no key shows. Replace a key in one click when it leaks or a host moves; revoke keys nobody used in 90 days from Settings > Developers.
+The **Access** tab shows each company agent's connections. Edit the named key using its own permissions. Other keys keep their scopes. Removing a permission from its last key also removes a grant made through a key. Permissions assigned separately in Team stay in place.
+
+`GET /api/v1/agents/{id}/powers` summarizes live keys and direct permissions. Use `PUT` only when `can_edit` is true and the summary matches a single key. For multiple keys or separate permissions, use `PATCH /api/v1/api-keys/{id}` with the selected key's scopes. If a new grant would enable a permission on another key, PM stops the edit. An Owner can review that member's permissions in Team.
+
+If a manual key expires or is revoked before the move, create one scoped key in the app before turning hosting on. See [company connection recovery](runtime.md#2-collect-keys).
+
+A company agent acting for a person keeps its own tools. It cannot use personal-only tools through a temporary delegation. The person's own assistant follows [personal settings and permissions](assistant-actions.md).
 
 ## Setting it up
 

@@ -8,7 +8,6 @@ import {
   type AiServerHeartbeat, type AiServerModelHold, type AiServerView, type ModelHoldReason,
 } from '@/lib/ai-server';
 import { currentVersion } from '@/lib/updates/config';
-import { API_KEY_COLUMNS } from '@/lib/supabase/queries';
 import type { ApiKey } from '@/lib/types';
 import { accessAllows, resolveMemberAccess } from './access';
 import { type AgentCaller } from './agent-owners';
@@ -207,39 +206,50 @@ export async function makeAiServerKey(service: SupabaseClient, access: AccessCon
   return { key: made.key as unknown as Row, secret: made.secret, scopes, ...(revoked ? { revoked_key_ids: revoked } : {}) };
 }
 
-/**
- * An Owner moves a company agent onto the AI server (runtime_hosted): the
- * AI server keys that run company agents learn to grant what the agent's key
- * carries. A key's scopes are fixed when it is made, so without this the
- * runtime's first rotate of the agent's live key is refused (a key grants
- * only scopes it holds) and the agent is left offline. The agent's
- * runtime_key_scopes gain its newest live key's scopes, so a key collected
- * later carries the same. Every live AI server key learns them (a key that
- * runs no company agents today may be switched to later). Each added scope
- * is one the Owner holds on the API and never an admin power
- * (AI_SERVER_KEY_NEVER), as when the key was made. Safe to run again: it
- * only adds what is missing. Answers the agent's scopes and each key widened.
- */
-export async function fitAiServerKeysTo(service: SupabaseClient, access: AccessContext, memberId: string, agentId: string): Promise<{ scopes: string[]; widened: Array<{ key_id: string; added: string[] }> }> {
-  requireOwner(access, 'moves an agent onto the AI server');
-  const { data: agent, error: agentError } = await service.from('team_members').select('runtime_key_scopes').eq('id', agentId).maybeSingle();
-  if (agentError) fail(agentError);
-  const stored = Array.isArray((agent as Row | null)?.runtime_key_scopes) ? (agent as Row).runtime_key_scopes as string[] : null;
-  const { data: keys, error: keysError } = await service.from('api_keys').select('scopes, created_at, expires_at, revoked_at').eq('team_member_id', agentId).is('revoked_at', null)
-    .order('created_at', { ascending: false });
-  if (keysError) fail(keysError);
-  const newest = ((keys ?? []) as Row[]).filter(liveKey)[0];
-  // No live key: nothing to take over; the AI server collects a fresh one with its runtime_key_scopes (else the template's).
-  if (!newest) return { scopes: stored ?? [], widened: [] };
-  const scopes = [...new Set([...(stored ?? []), ...((newest.scopes ?? []) as string[])])].sort();
-  if (JSON.stringify(scopes) !== JSON.stringify([...(stored ?? [])].sort())) {
-    const { error: saveError } = await service.from('team_members').update({ runtime_key_scopes: scopes }).eq('id', agentId);
-    if (saveError) fail(saveError);
+const multipleKeys = () => new ApiError(409, 'CONFLICT', 'This agent has more than one current key. Review the connections on its Access tab.', { reason: 'multiple_live_keys' });
+const recoverCompanyKey = 'On the Access tab, an Owner can turn hosting off if needed, keep or create one active scoped key directly in the app, then turn hosting back on.';
+const manualConnection = () => new ApiError(409, 'CONFLICT', `This server cannot take over that connection. ${recoverCompanyKey}`, { reason: 'manual_connection' });
+
+/** Bind an Owner's move to a specific key before changing any settings. */
+export async function planAiServerMove(service: SupabaseClient, agent: Row) {
+  const live = (await liveKeysOf(service, [agent.id])).get(agent.id) ?? [];
+  const current = live.filter(key => !key.replaced);
+  if (current.length > 1) throw multipleKeys();
+  if (!current.length) {
+    // Catch ended connections before changing hosting. A move cannot
+    // authorize a manual key the Owner cannot see and confirm.
+    await companyRenewalLimit(service, agent, null);
+    return null;
   }
+  const key = current[0];
+  const managed = key.issuer && await isAiServerKey(service, key.issuer);
+  // A repair of the current host cannot silently take over a manual key.
+  // Nor can a move erase a non-server issuer's revocation lineage.
+  if (!managed && key.issuer) {
+    throw new ApiError(409, 'CONFLICT', 'A separate connection issued this key. Keep it connected by hand. To move it, first retire that connection and create a single scoped key directly in the app.', { reason: 'external_key_issuer' });
+  }
+  if (!managed && agent.runtime_hosted && agent.runtime_takeover_key_id !== key.id) throw manualConnection();
+  if (!managed && !('runtime_takeover_key_id' in agent)) {
+    throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Update the database before moving a manual connection.', { reason: 'migration_pending' });
+  }
+  if (key.permissions !== 'scoped' || key.paused_at || key.disabled_at) {
+    throw new ApiError(409, 'CONFLICT', 'An Owner can move an active scoped key. Check its status on the Access tab.', { reason: 'key_not_transferable' });
+  }
+  return {
+    runtime_key_scopes: [...new Set(key.scopes)].sort(),
+    ...('runtime_takeover_key_id' in agent ? { runtime_takeover_key_id: managed ? null : key.id } : {}),
+  };
+}
+
+/** On an Owner's move, the host needs to grant the transferred key's
+ * scopes to rotate it. Only fit servers that run company agents, within
+ * the Owner's permissions and never with admin powers. */
+export async function fitAiServerKeysTo(service: SupabaseClient, access: AccessContext, memberId: string, agentId: string, scopes: string[]) {
+  requireOwner(access, 'moves an agent onto the AI server');
   const never = new Set<string>(AI_SERVER_KEY_NEVER);
   const grantable = scopes.filter((scope) => !never.has(scope) && API_ENDPOINT_PERMISSION_SET.has(scope as PermissionKey) && accessAllows(access, scope as PermissionKey, 'api'));
   const { data: servers, error: serversError } = await service.from('api_keys').select('id, scopes, revoked_at, expires_at')
-    .eq('ai_server', true).is('revoked_at', null);
+    .eq('ai_server', true).eq('host_all_runtime_agents', true).is('revoked_at', null);
   if (serversError) fail(serversError);
   const widened: Array<{ key_id: string; added: string[] }> = [];
   const apiKeyId = currentApiKeyId();
@@ -281,7 +291,7 @@ export interface AiServerAgent {
   retired: boolean;
   /** Active, not retired, with no live key: collect one. */
   needs_key: boolean;
-  /** When its current key (the newest live one no newer key replaced) stops working; null when it never does, or it has none. Rotate before then. */
+  /** When this server’s current key stops working; null when it never does, or it has none. Rotate before then. */
   expires_at: string | null;
   /** Its live keys, never a secret; replaced: a newer key took over and this one ends at its overlap. */
   keys: { id: string; name: string; prefix: string; expires_at: string | null; last_used_at: string | null; created_at: string; replaced: boolean }[];
@@ -345,27 +355,37 @@ async function runtimeAgentRows(service: SupabaseClient, serves: AiServerServes)
   return [...personal, ...company];
 }
 
-/** Live keys per agent, read a chunk at a time so no request carries hundreds of ids. */
-async function liveKeysOf(service: SupabaseClient, ids: string[]): Promise<Map<string, AiServerAgent['keys']>> {
-  const out = new Map<string, AiServerAgent['keys']>();
+type RuntimeKey = AiServerAgent['keys'][number] & {
+  issuer: string | null;
+  scopes: string[];
+  permissions: string;
+  paused_at: string | null;
+  disabled_at: string | null;
+};
+
+/** The roster, moves and rotation must agree about which keys are current.
+ * A paused or disabled key is never replaced with a working one. */
+async function liveKeysOf(service: SupabaseClient, ids: string[]): Promise<Map<string, RuntimeKey[]>> {
+  const out = new Map<string, RuntimeKey[]>();
   for (let i = 0; i < ids.length; i += 100) {
     const chunk = ids.slice(i, i + 100);
-    const keys = await readAll<Row>((from, to) => service.from('api_keys').select('id, name, key_prefix, expires_at, last_used_at, created_at, revoked_at, team_member_id, rotated_from')
-      .in('team_member_id', chunk).is('revoked_at', null).order('created_at').order('id').range(from, to));
-    const live = keys.filter(liveKey);
-    // A key a live successor replaced is in its overlap: it ends, the successor goes on.
-    const replaced = new Set(live.map((key) => key.rotated_from as string | null).filter(Boolean));
+    const keys = await readAll<Row>((from, to) => service.from('api_keys')
+      .select('id, name, key_prefix, scopes, permissions, paused_at, disabled_at, expires_at, last_used_at, created_at, revoked_at, team_member_id, rotated_from, created_by_key_id')
+      .in('team_member_id', chunk).is('revoked_at', null).neq('permissions', 'connection').order('created_at').order('id').range(from, to));
+    const live = keys.filter(key => liveKey(key) && !key.key_prefix.startsWith('pk_setup_'));
+    const replaced = new Set(live.map(key => key.rotated_from).filter(Boolean));
     for (const key of live) {
       const list = out.get(key.team_member_id) ?? [];
       list.push({ id: key.id, name: key.name, prefix: key.key_prefix, expires_at: key.expires_at ?? null, last_used_at: key.last_used_at ?? null, created_at: key.created_at,
-        replaced: replaced.has(key.id) });
+        replaced: replaced.has(key.id), issuer: key.created_by_key_id ?? null, scopes: key.scopes ?? [], permissions: key.permissions,
+        paused_at: key.paused_at, disabled_at: key.disabled_at });
       out.set(key.team_member_id, list);
     }
   }
   return out;
 }
 
-async function presentAgents(service: SupabaseClient, rows: Row[]): Promise<AiServerAgent[]> {
+async function presentAgents(service: SupabaseClient, rows: Row[], serverIds: string[]): Promise<AiServerAgent[]> {
   const personIds = [...new Set(rows.map((row) => row.delegate_of).filter(Boolean) as string[])];
   const [people, keys, pause, preferences, manual] = await Promise.all([
     personIds.length
@@ -387,6 +407,7 @@ async function presentAgents(service: SupabaseClient, rows: Row[]): Promise<AiSe
     const retired = !!row.retired_at;
     const status = row.status === 'suspended' ? 'suspended' : 'active';
     const agentKeys = keys.get(row.id) ?? [];
+    const owned = agentKeys.filter(key => !key.replaced && key.issuer && serverIds.includes(key.issuer));
     const pref = preferences.get(row.id);
     const routines = pref?.routine_person_id === row.delegate_of ? readRoutines(pref?.routines) : [];
     const handInstalled = !!row.delegate_of && manual.has(row.id);
@@ -404,9 +425,9 @@ async function presentAgents(service: SupabaseClient, rows: Row[]): Promise<AiSe
       retired,
       ...(row.delegate_of ? { key_management: handInstalled ? 'manual' as const : 'managed' as const, assistant_routines: routines } : {}),
       needs_key: !handInstalled && status === 'active' && !retired && agentKeys.length === 0,
-      // The newest live key that nothing replaced: the one the runtime holds now.
-      expires_at: agentKeys.filter((key) => !key.replaced).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.expires_at ?? null,
-      keys: agentKeys,
+      expires_at: owned.length === 1 ? owned[0].expires_at : null,
+      keys: agentKeys.map(({ id, name, prefix, expires_at, last_used_at, created_at, replaced }) =>
+        ({ id, name, prefix, expires_at, last_used_at, created_at, replaced })),
       model: (row.runtime_model as string | null | undefined) ?? null,
     };
   });
@@ -429,14 +450,14 @@ export async function listAiServerAgents(
 ): Promise<{ rows: AiServerAgent[]; total: number }> {
   requireAgentsEnabled(caller.access);
   await requireAiServerKey(service, caller.apiKeyId);
-  const agents = await presentAgents(service, await runtimeAgentRows(service, await keyServes(service, [caller.apiKeyId])));
+  const agents = await presentAgents(service, await runtimeAgentRows(service, await keyServes(service, [caller.apiKeyId])), [caller.apiKeyId]);
   const shown = (filters.needsKey ? agents.filter((agent) => agent.needs_key) : agents)
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   return { rows: shown.slice(filters.offset, filters.offset + filters.limit), total: shown.length };
 }
 
 export const aiServerKeySchema = z.object({
-  /** Replace its newest live key instead of collecting a first one. */
+  /** Renew this server’s current connection or complete an Owner’s handover. */
   rotate: z.boolean().optional(),
   /** On rotate: hours the old key keeps working (default 24, at most 168). */
   overlap_hours: z.number().min(0).max(ROTATION_OVERLAP_MAX_HOURS).optional(),
@@ -478,12 +499,22 @@ export async function collectAiServerAgentKey(service: SupabaseClient, caller: A
   const endpoint = `/api/v1/ai-server/agents/${agentId}/key`;
 
   if (input.rotate) {
-    const { data: live, error: liveError } = await service.from('api_keys').select('id, created_at, expires_at, revoked_at').eq('team_member_id', agentId).is('revoked_at', null)
-      .order('created_at', { ascending: false });
-    if (liveError) throw liveError;
-    const newest = ((live ?? []) as Row[]).filter(liveKey)[0];
-    if (!newest) throw new ApiError(409, 'CONFLICT', `${agent.name} has no key to rotate: collect one first`, { reason: 'no_key' });
-    const rotated = await rotateApiKey(service, { caller, granter, apiKeyId: caller.apiKeyId, endpoint, via: 'rest' }, newest.id, { overlap_hours: input.overlap_hours },
+    const live = (await liveKeysOf(service, [agentId])).get(agentId) ?? [];
+    const current = live.filter(key => !key.replaced);
+    const owned = current.filter(key => key.issuer === caller.apiKeyId);
+    if (!current.length) throw new ApiError(409, 'CONFLICT', `${agent.name} has no key to rotate: collect one first`, { reason: 'no_key' });
+    if (owned.length > 1 || (!owned.length && current.length > 1)) throw multipleKeys();
+    const key = owned[0] ?? current[0];
+    if (!owned.length) {
+      if (agent.delegate_of) throw new ApiError(409, 'CONFLICT', 'This installation manages its own connection.', { reason: 'manual_connection' });
+      if (key.issuer) throw manualConnection();
+      const { data: move, error: moveError } = await service.from('team_members').select('runtime_takeover_key_id')
+        .eq('id', agentId).eq('runtime_hosted', true).maybeSingle();
+      if (moveError && !missingRuntimeSchema(moveError)) throw moveError;
+      if (move?.runtime_takeover_key_id !== key.id) throw manualConnection();
+    }
+    if (key.disabled_at) throw new ApiError(409, 'CONFLICT', 'This key is switched off.', { reason: 'key_disabled' });
+    const rotated = await rotateApiKey(service, { caller, granter, apiKeyId: caller.apiKeyId, endpoint, via: 'rest' }, key.id, { overlap_hours: input.overlap_hours },
       { aiServerAgent: true });
     return { key: rotated.key, secret: rotated.secret, left_out: [] as string[], replaced_key_id: rotated.previous.id, old_key_expires_at: rotated.previous.expires_at };
   }
@@ -521,24 +552,86 @@ async function claimCollect(service: SupabaseClient, agentId: string): Promise<v
   throw new ApiError(409, 'CONFLICT', 'This agent\'s key is being collected right now: list it again in a moment', { reason: 'collect_in_progress' });
 }
 
+/**
+ * Before the scope trigger, editing a key could leave wider runtime settings.
+ * Expiry does not widen the last connection or permit taking a different one.
+ * A fresh collection starts a new chain after expiry. Only disjoint chains
+ * have a clear last one. A rotation, including its overlap, is a single chain.
+ * A null serverId checks an Owner's move before a server has been chosen.
+ */
+async function companyRenewalLimit(service: SupabaseClient, agent: Row, serverId: string | null): Promise<Set<string> | null> {
+  const keys = await readAll<Row>((from, to) => service.from('api_keys')
+    .select('id, key_prefix, scopes, permissions, created_at, expires_at, revoked_at, paused_at, disabled_at, rotated_from, created_by_key_id')
+    .eq('team_member_id', agent.id).order('created_at').order('id').range(from, to));
+  const live = keys.filter(liveKey);
+  if (live.length) {
+    throw new ApiError(409, 'CONFLICT', `${agent.name} already has a key: rotate it (send rotate: true) instead`, { reason: 'key_exists', key_ids: live.map(key => key.id) });
+  }
+  const history = keys.filter(key => key.permissions !== 'connection' && !key.key_prefix.startsWith('pk_setup_'));
+  if (!history.length) return null;
+  const starts = new Map<string, number>();
+  const replaced = new Set<string>();
+  for (const key of history) {
+    starts.set(key.id, starts.get(key.rotated_from) ?? Date.parse(key.created_at));
+    if (key.rotated_from) replaced.add(key.rotated_from);
+  }
+  const tips = history.filter(key => !replaced.has(key.id));
+  const previous = tips.pop();
+  const start = previous && starts.get(previous.id);
+  const endedAt = (key: Row) => Math.min(
+    key.expires_at ? Date.parse(key.expires_at) : Infinity,
+    key.revoked_at ? Date.parse(key.revoked_at) : Infinity,
+  );
+  if (!previous || !start || tips.some(key => !(endedAt(key) <= start))) {
+    throw new ApiError(409, 'CONFLICT', `More than one connection could be renewed. ${recoverCompanyKey}`, { reason: 'multiple_key_histories' });
+  }
+  if (previous.permissions !== 'scoped' || previous.paused_at || previous.disabled_at) {
+    throw new ApiError(409, 'CONFLICT', `The last key was paused, switched off or not scoped. ${recoverCompanyKey}`, { reason: 'key_not_transferable' });
+  }
+  if (!previous.created_by_key_id) {
+    if (!agent.runtime_hosted || previous.revoked_at) throw manualConnection();
+    const { data, error } = await service.from('team_members').select('runtime_takeover_key_id').eq('id', agent.id).eq('runtime_hosted', true).maybeSingle();
+    if (error && !missingRuntimeSchema(error)) throw error;
+    if (data?.runtime_takeover_key_id !== previous.id) throw manualConnection();
+  } else if (previous.created_by_key_id !== serverId) {
+    // revoke_api_key_tree stamps the issuer and its workers in one
+    // statement. A worker withdrawn separately stays withdrawn.
+    const { data, error } = await service.from('api_keys').select('ai_server, revoked_at, expires_at, host_all_runtime_agents')
+      .eq('id', previous.created_by_key_id).maybeSingle();
+    if (error) throw error;
+    const sameHost = !serverId && data?.host_all_runtime_agents && liveKey(data);
+    const replacedHost = data?.revoked_at && data.revoked_at === previous.revoked_at;
+    if (!data?.ai_server || (!sameHost && !replacedHost)) throw manualConnection();
+  }
+  // Revoking a worker ends its secret. Its own server may replace it
+  // while the assignment remains hosted, including after Undo.
+  return new Set(previous.scopes ?? []);
+}
+
+/** Match the switch to the move check even when revoked keys are hidden. */
+export async function endedCompanyMoveIssue(service: SupabaseClient, agent: Row) {
+  try {
+    await companyRenewalLimit(service, agent, null);
+    return undefined;
+  } catch (error) {
+    if (error instanceof ApiError && error.statusCode === 409) return error.message;
+    throw error;
+  }
+}
+
 async function collectOnce(service: SupabaseClient, caller: AiServerCaller, granter: Granter, agent: Row, input: AiServerKeyInput, endpoint: string) {
   const agentId = agent.id as string;
   let made: { key: ApiKey & { created_by_key_id: string | null }; secret: string; left_out: string[] };
   if (agent.delegate_of) {
     made = await claimAssistantKey(service, { caller, granter, keyId: caller.apiKeyId }, agentId, { name: input.name, scopes: input.scopes, read_only: input.read_only });
   } else {
-    const { data: liveRows, error: liveError } = await service.from('api_keys').select(API_KEY_COLUMNS).eq('team_member_id', agentId).is('revoked_at', null);
-    if (liveError) throw liveError;
-    const liveKeys = ((liveRows ?? []) as unknown as Row[]).filter(liveKey);
-    if (liveKeys.length > 0) {
-      throw new ApiError(409, 'CONFLICT', `${agent.name} already has a key: rotate it (send rotate: true) instead`, { reason: 'key_exists', key_ids: liveKeys.map((key) => key.id) });
-    }
+    const limit = await companyRenewalLimit(service, agent, caller.apiKeyId);
     // Its runtime_key_scopes (else its template's), bounded by what it holds and the AI server key carries.
     const wanted: string[] = (Array.isArray(agent.runtime_key_scopes) ? agent.runtime_key_scopes as string[] : null)
-      ?? (agent.agent_template_key ? findAgentTemplate(agent.agent_template_key, await agentTemplateRegistry(service))?.scopes ?? [] : []);
+      ?? (agent.agent_template_key ? findAgentTemplate(agent.agent_template_key, await agentTemplateRegistry(service))?.scopes ?? [] : [...(limit ?? [])]);
     const held = new Set<string>(apiScopesFor(await resolveMemberAccess(service, agentId)));
     const grantable = grantableScopes(granter);
-    const scopes = wanted.filter((scope) => held.has(scope) && grantable.has(scope));
+    const scopes = wanted.filter((scope) => (!limit || limit.has(scope)) && held.has(scope) && grantable.has(scope));
     if (scopes.length === 0) {
       throw new ApiError(422, 'VALIDATION_ERROR', 'None of this agent\'s scopes can be granted: an Owner gives it powers on its Access tab', { reason: 'scopes_required', template_scopes: wanted });
     }
@@ -791,7 +884,7 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
     service.from('ai_server_heartbeats').select('*').in('api_key_id', ids),
     // The down alert (pm.ai_server_watch). Before the migration there is none: no outage.
     service.from('watchdog_marks').select('subject_id, since').eq('kind', 'ai_server_down').in('subject_id', ids),
-    keyServes(service, ids).then((serves) => runtimeAgentRows(service, serves)).then((rows) => presentAgents(service, rows)),
+    keyServes(service, ids).then((serves) => runtimeAgentRows(service, serves)).then((rows) => presentAgents(service, rows, ids)),
     readAll<Row>((from, to) => service.from('api_keys').select('team_member_id, expires_at, revoked_at').in('created_by_key_id', ids).is('revoked_at', null).order('id').range(from, to))
       .catch(() => [] as Row[]),
   ]);

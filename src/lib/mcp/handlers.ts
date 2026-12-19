@@ -95,6 +95,8 @@ import * as assistantMessages from '@/app/api/v1/assistant/messages/route';
 import * as assistantMessage from '@/app/api/v1/assistant/messages/[id]/route';
 import * as assistantMessageReply from '@/app/api/v1/assistant/messages/[id]/reply/route';
 import * as assistantMessageHandled from '@/app/api/v1/assistant/messages/[id]/handled/route';
+import * as sharePhoto from '@/app/api/v1/chat/messages/[id]/attachments/[n]/share/route';
+import * as assistantReceipt from '@/app/api/v1/agents/me/assistant-receipts/[id]/route';
 import * as chatMessages from '@/app/api/v1/chat/messages/route';
 import * as chatMessage from '@/app/api/v1/chat/messages/[id]/route';
 import * as chatMessageReply from '@/app/api/v1/chat/messages/[id]/reply/route';
@@ -270,6 +272,8 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   '/api/v1/assistant/messages/{id}': assistantMessage,
   '/api/v1/assistant/messages/{id}/reply': assistantMessageReply,
   '/api/v1/assistant/messages/{id}/handled': assistantMessageHandled,
+  '/api/v1/chat/messages/{id}/attachments/{n}/share': sharePhoto,
+  '/api/v1/agents/me/assistant-receipts/{id}': assistantReceipt,
   '/api/v1/chat/messages': chatMessages,
   '/api/v1/chat/messages/{id}': chatMessage,
   '/api/v1/chat/messages/{id}/reply': chatMessageReply,

@@ -10,12 +10,12 @@ import { AGENT_RULE_FIELDS, type AgentRulesUpdate } from '@/lib/agent-rules';
 import { agentRoleChangeProblem } from '@/lib/team/invite-rules';
 import { guestPeerIds, guestVisibleMember, isGuestReader } from '@/lib/team/guest-reach';
 
-export const GET = withApi(async ({ supabase, params, access, teamMemberId }) => {
+export const GET = withApi(async ({ supabase, params, access, teamMemberId, principalPersonal }) => {
   // A guest (a client) reads only the people on their projects, by name,
   // picture and kind (lib/team/guest-reach); anyone else is not found.
   const guest = isGuestReader(access);
   if (guest && !(await guestPeerIds(supabase, access)).has(params.id)) throw notFound('Team member');
-  const selection = accessAllows(access, 'team.manage', 'api') && !guest
+  const selection = !principalPersonal && !guest && accessAllows(access, 'team.manage', 'api')
     ? '*'
     : 'id, name, email, avatar, role, status, timezone, created_at, updated_at';
   const { data, error } = await supabase

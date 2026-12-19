@@ -29,7 +29,7 @@ What it never does:
 
 What it runs: every assistant (`host_all_assistants`) and every company agent set to run on the AI server (`host_all_runtime_agents`), both on when it is made. For a server that runs company agents only, while assistants run somewhere else, an Owner turns assistants off on it before the runtime starts: `PUT /api/v1/api-keys/{id}/agents` with `{"agent_ids": [], "all_assistants": false}` (MCP `set_host_key_agents`). Then the agent list leaves assistants out, and collecting or rotating an assistant's key is `404`, so the runtime never takes over a key another host holds. The same goes for company agents with `all_runtime_agents: false`. An assistant ticked by name in `agent_ids` is still run. Replace key keeps these settings. Turning assistants off on a key that already collected their keys does not revoke those keys: revoke each on the assistant's Access tab, or let the host that runs it take it over.
 
-Moving a company agent onto the AI server (`runtime_hosted: true`) that already holds a key: the runtime takes that key over with a rotate, and a key grants only scopes it holds. So the move adds the agent's key scopes to every live AI server key (only scopes the Owner holds on the API, never the admin powers above), and adds them to the agent's `runtime_key_scopes`, so a key collected later carries the same. Sending `runtime_hosted: true` again adds anything still missing. The key the runtime takes over (or rotates later) is recorded as the AI server key's, so revoking the AI server key, or moving the agent off, revokes it. A key that carries one of those admin powers cannot be taken over: make the agent a key without them first.
+An Owner can move a company agent with one active, scoped key onto the AI server. PM records the specific connection and its scopes. PM may add missing permissions to the server connections configured to run company agents, bounded by the Owner’s API permissions and the exclusions above. A key issued by a separate API connection cannot be transferred this way. For `409 external_key_issuer`, retire that key and use one active scoped key created directly in PM before moving the agent. A paused, disabled or older full key needs review first.
 
 Revoking it revokes every key it collected. Making it is app only: the key is a secret that never passes through an agent, so there is no MCP tool for it.
 
@@ -52,13 +52,13 @@ Each item:
 | `paused` | `true` while it is paused |
 | `retired` | `true` once it is retired |
 | `needs_key` | `true` while it is active and has no live key; any live key, one made by hand included, makes it `false` |
-| `expires_at` | When its current key stops working: the newest live key no newer key replaced (a key in its rotation overlap is ignored). `null`: it never ends, or it has no key. Rotate before then |
+| `expires_at` | Expiry of this server's sole current key for the agent. Overlap predecessors are excluded. A null value means no unique current key for this server or no expiry. |
 | `keys` | Its live keys (ids and dates, never a secret) |
 | `model` | Its own model, set by an Owner; `null`: run it on the AI server's model. See [Model following](#model-following) |
 
 A hand-hosted company agent is never listed, and its routes here answer `404`. While assistants are off, no assistant is listed or counted, and collecting an assistant's key answers `423 assistants_off`.
 
-An Owner moves an existing company agent onto or off the AI server on its Access tab ("Where it runs"), or with `PATCH /api/v1/agents/{id}` `{ "runtime_hosted": true }` (MCP `update_agent`). Moved on, it is listed. While a key made by hand is live it is listed with `needs_key: false`, so the runtime recovers as below (collect answers `409 key_exists`, then it rotates with `overlap_hours: 0`): the agent's newest key made by hand stops working within a minute, replaced by the runtime's own. Other keys made by hand keep working until the Owner revokes them. The Access tab says so and asks first. Moved off, the keys the AI server collected for it are revoked at once, it is no longer listed, and its key routes here answer `404`.
+An Owner moves a company agent on its Access tab under **Where it runs** or with `PATCH /api/v1/agents/{id}` and `{"runtime_hosted": true}`. A new move with multiple current keys stops with `409 multiple_live_keys`. Moving off the server revokes the keys the server collected, removes the agent from the roster and closes collection. Reapplying a hosted setting cannot take over a separate manual connection.
 
 ### 2. Collect keys
 
@@ -68,13 +68,35 @@ An Owner moves an existing company agent onto or off the AI server on its Access
 { "key": { "id": "k1...", "expires_at": null }, "secret": "pm_...", "left_out": [] }
 ```
 
-`left_out` names scopes the agent is set to run with that this key could not grant. A company agent's key carries exactly the scopes it was set to run with (chosen when hired, else its template's), bounded by what it holds and the AI server key carries: the body takes no `scopes`, `name` or `read_only` for it (`422 company_key_fixed`). A second collect while the agent has a live key is `409 key_exists`; two at once for the same agent: the second is `409 collect_in_progress`, retry in a moment.
+`left_out` names scopes the agent is set to run with that this key could not grant. A new company connection starts from the saved scopes or the template, bounded by the agent’s permissions and what the AI server can grant. After expiry or revocation, the previous connection’s scopes also limit the next key.
 
-Recovery: when collect answers `409 key_exists` (a key made by hand, or one the runtime lost), rotate instead with `overlap_hours: 0`. The runtime gets a key of its own and the old one stops at once.
+Revoking a company worker key ends that secret. The same server can collect a replacement while the agent remains hosted, including after an Owner moves it off and back on. When an Owner replaces the server itself, the replacement can recover workers revoked with the old server. A worker withdrawn separately stays withdrawn from the replacement.
+
+Omit `scopes`, `name` and `read_only` for company agents (`422 company_key_fixed`). If two requests try to collect simultaneously, the second receives `409 collect_in_progress`. Retry it in a moment.
+
+A `409 key_exists` means a connection already exists. A server can renew its own current key or complete a company handover authorized by an Owner for that specific key. It cannot take over an independent personal key or one issued by another server. Stop on `manual_connection`, `multiple_key_histories`, `key_not_transferable`, `multiple_live_keys`, `key_disabled`, `key_paused` or `legacy_key`. An Owner must review the connections before recovery. Never choose the newest key across connections.
+
+**Company connection recovery**
+
+For `409 manual_connection`, the server lacks approval for that connection. For `409 key_not_transferable`, the last connection was paused, switched off or used an unsupported permission label. A move with only a revoked or expired manual key stops before hosting changes. An Owner can recover it in PM.
+
+1. Open the agent’s **Access** tab.
+2. Under **Where it runs**, turn AI server hosting off if it is on. This ends all keys the server collected.
+3. Under **Keys**, review the remaining connections. If another host still needs its key, leave hosting off.
+4. For an ended key, choose **New key** and create one scoped key in the app with the permissions the agent needs.
+5. With only that active key in place, turn hosting back on and confirm the handover.
+
+The server takes over only that key. A key issued by another API connection stays separate. If the history is ambiguous (`409 multiple_key_histories`), follow the same steps to establish a new connection. A personal assistant uses its own setup flow.
 
 To rotate, any time before the key expires: `POST /api/v1/ai-server/agents/{id}/key/rotate` (or the same `key` route with `{ "rotate": true }`), optionally with `overlap_hours`. It makes a new key with the same scopes and answers `201` with `{ key, secret, left_out: [], replaced_key_id, old_key_expires_at }`. The old key keeps working for `overlap_hours` (default 24, at most 168); `0` revokes it at once. Rotating with no live key is `409 no_key`.
 
+Reimporting an agent configuration with a matching key name, scope set and exported permission label reuses that entry. An older full label exports as scoped. A different name can request another key. Import does not convert the existing credential.
+
 Store each agent's key on the runtime's own disk. Never log it.
+
+#### Personal assistant registration
+
+Report installed actions and routines for the exact personal key. Declare local schedules separately, including an explicit empty list if none are installed. Recheck status before each operation and after a permission change. A personal assistant with only draft preparation can poll for requested replies without sorting. The [action inventory](assistant-actions.md) covers support refresh, routine overrides, private file reads and verifying a pending write.
 
 ### 3. Read the host feed
 
@@ -322,7 +344,7 @@ A hosted agent hears voice notes. When a chat message has a voice note or an aud
 - **Kept with the message.** The runtime keeps the words with `POST /api/v1/chat/messages/{id}/transcript` (`{ transcript, instance_id }`, MCP `save_chat_transcript`), while its worker holds the message, so the agent remembers what was said on its next turns and the person sees what was heard under the voice note in the app. Every read of a chat message carries `transcript` (null when none): the message, the thread so far, and each message of the conversation (`start`'s history included). Only the agent the message was routed to, holding it (`409 not_claimed`, `claim_expired`, `claimed_by_other`), and only for a message with a voice note or an audio file (`422 no_audio`); a new transcript replaces the old one. At most 20,000 characters. Chat retention blanks it with the text. An app before this answers `404` (or `503 migration_pending` until its database is updated): the turn goes on without keeping it.
 - **Speed:** a short note adds a few seconds, mostly while the agent's turn is starting anyway. A message without audio is not slowed at all.
 
-Photos, video and documents are not read for the agent: it fetches them with the app's tools when it needs them.
+Personal assistants can read supported task and email files in an active private chat. The [file and photo rules](assistant-actions.md#read-a-file-or-attach-a-private-photo) cover source checks, recent photos and the person’s approval before sharing.
 
 ## Custom agents on the standard runtime
 

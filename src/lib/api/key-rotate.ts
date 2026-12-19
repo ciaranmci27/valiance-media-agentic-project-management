@@ -98,7 +98,7 @@ export async function rotateApiKey(
   const overlapHours = selfAgent
     ? Math.min(input.overlap_hours ?? SELF_ROTATION_OVERLAP_MAX_HOURS, SELF_ROTATION_OVERLAP_MAX_HOURS)
     : input.overlap_hours ?? ROTATION_OVERLAP_DEFAULT_HOURS;
-  const { data: target, error: targetError } = await service.from('team_members').select('delegate_of').eq('id', old.team_member_id).maybeSingle();
+  const { data: target, error: targetError } = await service.from('team_members').select('role, delegate_of').eq('id', old.team_member_id).maybeSingle();
   const delegate = (target as { delegate_of?: string | null } | null)?.delegate_of ?? null;
   if (targetError) throw targetError;
   if (delegate && options.aiServerAgent) await requireManagedConnection(service, old.team_member_id);
@@ -118,6 +118,11 @@ export async function rotateApiKey(
   // A setup key's limit rests on its secret's prefix: a successor would lose it.
   const fixed = setupKeyFixed(old);
   if (fixed) throw fixed;
+  // Never copy an obsolete label to an agent's successor or change it
+  // implicitly. The existing key keeps its scope, lifetime and issuer.
+  if (target?.role === 'agent' && old.permissions === 'full') {
+    throw new ApiError(409, 'CONFLICT', 'This agent uses an older key. Ask an Owner to review its access and set up a scoped key before replacing it.', { reason: 'legacy_key' });
+  }
   // Minting's rules, for the same member and scopes.
   await checkKeyGrant(service, actor.granter, { memberId: old.team_member_id, scopes: old.scopes ?? [], harness });
 

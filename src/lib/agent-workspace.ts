@@ -1,3 +1,4 @@
+import type { ApiKey } from '@/lib/types';
 import type { AgentCopiesState } from '@/lib/api/agent-copies';
 import type { AgentLimits, AgentUsage } from '@/lib/agent-limits';
 import type { AgentRules } from '@/lib/agent-rules';
@@ -82,6 +83,10 @@ export interface AgentKeyView {
   disabled_at?: string | null;
   /** When it was paused: it keeps its secret and is refused until resumed. */
   paused_at?: string | null;
+  permissions?: ApiKey['permissions'];
+  rotated_from?: string | null;
+  /** Made by a key outside the AI server. The server cannot take it over. */
+  issued_by_other_key?: boolean;
   /** The AI server collected it (not made by hand). */
   collected_by_ai_server?: boolean;
 }
@@ -115,6 +120,8 @@ export interface AgentDetail {
   person?: { id: string; name: string; status: 'active' | 'suspended'; paused_at: string | null } | null;
   /** The scopes a new key for it may carry (what it holds); sent with its keys. */
   key_scopes_available?: string[];
+  /** Owner guidance when a former connection blocks a new server assignment. */
+  host_move_blocked?: string;
   rules: AgentRules & { agent_escalate_to_group?: string | null };
   /** Its limits (null: none set); absent or null usage on a database before limits. */
   limits?: AgentLimits | null;

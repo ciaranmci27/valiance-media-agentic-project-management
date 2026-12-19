@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, CornerDownRight, Eye, ExternalLink, MessageCircleQuestion, MoreHorizontal, PanelTopOpen, ShieldCheck } from 'lucide-react';
@@ -135,10 +136,17 @@ export function QuestionCard({ question, variant = 'panel', review = false, dens
   const askedByYou = question.asked_by === teamMemberId;
   const approval = question.kind === 'approval';
   const heldWrite = agentWriteRow(question);
+  const [imageStatus, setImageStatus] = useState<{ id: string; view: 'original' | 'fit' | 'actual' | 'failed' } | null>(null);
+  const privatePhoto = question.write_review?.photo;
+  const photo = privatePhoto && more && question.can_answer && !!teamMemberId && question.asked_to === teamMemberId
+    && heldWrite && !heldWrite.blocked && !heldWrite.unavailable ? privatePhoto : null;
+  const photoId = photo && `${question.id}:${photo.message}:${photo.index}`;
+  const photoView = imageStatus?.id === photoId ? imageStatus.view : null;
+  const photoReady = photoView !== null && photoView !== 'failed';
   // Money and access changes require review on every surface. A short legacy
   // preview is never a substitute for the pending write the app will execute.
   const readyToApprove = heldWrite
-    ? !heldWrite.unavailable && !heldWrite.blocked && (more || (!heldWrite.requiresReview && (variant !== 'hub' || approvalReady(question.action, false))))
+    ? (!privatePhoto || photoReady) && !heldWrite.unavailable && !heldWrite.blocked && (more || (!heldWrite.requiresReview && (variant !== 'hub' || approvalReady(question.action, false))))
     : !approval || approvalReady(question.action, seenAllDetails);
   const choices = approval ? [] : question.choices ?? [];
   const words = textAnswers(question);
@@ -342,11 +350,11 @@ export function QuestionCard({ question, variant = 'panel', review = false, dens
   // in a new tab: only a safe https link is shown.
   const externalHost = approval ? externalLinkHost(question.action) : null;
   // A held write's details are the app's own ids: Open shows what it changes, its risk and the whole preview instead.
-  const heldPreview = heldWrite?.fullPreview && !actWords?.includes(heldWrite.fullPreview) ? heldWrite.fullPreview : null;
-  const changeRows = more && question.write_review?.rows;
+  const heldPreview = !privatePhoto && heldWrite?.fullPreview && !actWords?.includes(heldWrite.fullPreview) ? heldWrite.fullPreview : null;
+  const changeRows = more && (!privatePhoto || photo) && question.write_review?.rows;
   const heldRows = heldWrite && ([
     heldWrite.target && { key: 'Changes', value: heldWrite.target },
-    heldWrite.risk && { key: 'Risk', value: heldWrite.risk },
+    heldWrite.risk && { key: 'Risk', value: photo ? 'Shared outside this chat' : heldWrite.risk },
     !changeRows && heldPreview && { key: 'Preview', value: heldWrite.requiresReview && !more ? heldWrite.preview : heldPreview },
   ].filter(Boolean) as { key: string; value: string }[]);
   const heldWarning = heldWrite?.warning && <p className="mt-1 break-words text-xs text-amber-300">{heldWrite.warning}</p>;
@@ -359,6 +367,30 @@ export function QuestionCard({ question, variant = 'panel', review = false, dens
             <dd className="min-w-0 whitespace-pre-wrap break-words text-zinc-200">{row.value}</dd>
           </div>
         ))}
+        {photo && photoId && (
+          <div className="min-w-0 space-y-1 border-t border-white/[0.06] pt-2">
+            <dt className="flex items-center justify-between gap-2 text-zinc-400">
+              Photo to share
+              {(photoView === 'fit' || photoView === 'actual') && (
+                <Button type="button" size="sm" variant="ghost"
+                  onClick={() => setImageStatus({ id: photoId, view: photoView === 'fit' ? 'actual' : 'fit' })}>
+                  {photoView === 'fit' ? 'Actual size' : 'Fit photo'}
+                </Button>
+              )}
+            </dt>
+            <dd className="min-w-0">
+              <div className="max-h-96 overflow-auto rounded-lg" tabIndex={photoView === 'actual' ? 0 : undefined}>
+                <Image key={photoId} unoptimized width={480} height={280} alt="Private chat photo selected for sharing"
+                  onLoad={({ currentTarget: img }) => setImageStatus({ id: photoId,
+                    view: img.naturalWidth > img.clientWidth || img.naturalHeight > img.clientHeight ? 'fit' : 'original' })}
+                  onError={() => setImageStatus({ id: photoId, view: 'failed' })}
+                  className={photoView === 'actual' ? 'h-auto w-auto max-w-none' : 'max-h-64 w-auto max-w-full rounded-lg object-contain'}
+                  src={`/api/workspace/app-chat/messages/${photo.message}/files/${photo.index}`} />
+              </div>
+              {photoView === 'failed' && <p role="alert" className="mt-1 text-xs text-amber-300">Photo unavailable. Refresh the page to try again, or decline.</p>}
+            </dd>
+          </div>
+        )}
         {changeRows && changeRows.map(({ label, value }, index) => (
           <div key={index} className="min-w-0 border-t border-white/[0.06] pt-1.5">
             <dt className="break-words text-zinc-400">{label}</dt>
@@ -601,7 +633,7 @@ export function QuestionCard({ question, variant = 'panel', review = false, dens
                 {actionText}
                 {choiceButtons}
                 {actionLine}
-                {renderControls(<Button type="button" size="sm" variant="ghost" aria-expanded onClick={() => setMore(false)}>Less</Button>)}
+                {renderControls(<Button type="button" size="sm" variant="ghost" aria-expanded onClick={() => { setImageStatus(null); setMore(false); }}>Less</Button>)}
               </>
             ) : (
               <>

@@ -18,6 +18,7 @@ const approval = (setting: AssistantSwitch, any: PermissionKey[], ...requires: s
 // and approval checks still apply. Empty permission lists are the personal
 // memory exception, where /context accepts any valid scope and checks ownership.
 export const actionRules: Record<string, Rule> = {
+  'team.read': read('read_team', ['team.read']),
   'projects.read': read('read_work', ['projects.read']),
   'projects.edit': write('edit_work', ['projects.manage']),
   'sections.read': read('read_work', ['projects.read']),
@@ -79,6 +80,8 @@ export interface AssistantAccess {
   support_reported: boolean;
   support_refresh_due: boolean;
   supported_actions: string[];
+  local_routines?: string[];
+  local_routines_reported?: boolean;
   supported_routines?: string[];
   reported_runtime?: 'stock' | 'custom' | null;
   inbox_plan_actions?: string[];

@@ -35,8 +35,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
  * no longer holds is named above the picker, with one button to drop it.
  *
  * A workspace agent's key (the server says for_agent) changes its name only:
- * what an agent may do is one list on its Access tab, put on every key it
- * has (lib/api/agent-powers.ts), so a key never drifts from its agent.
+ * its permissions are edited on the agent's Access tab.
  */
 export function EditApiKeyModal({ apiKey, memberName, onClose }: EditApiKeyModalProps) {
   const { updateApiKey } = useApp();
@@ -189,7 +188,7 @@ export function EditApiKeyModal({ apiKey, memberName, onClose }: EditApiKeyModal
 
         {available && forAgent ? (
           <p className="rounded-lg bg-white/[0.03] px-3.5 py-3 text-sm text-zinc-300">
-            What {memberName ?? 'this agent'} may do is one list for all its keys, set on its{' '}
+            Change access for this key on {memberName ?? 'this agent'}&apos;s{' '}
             <Link href={`/agent/${base?.team_member_id ?? apiKey?.team_member_id ?? ''}?tab=access`} className="font-medium text-brand-300 underline-offset-2 hover:underline">Access tab</Link>.
           </p>
         ) : available ? (

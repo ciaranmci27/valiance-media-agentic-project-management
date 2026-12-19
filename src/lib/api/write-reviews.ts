@@ -4,6 +4,7 @@ import type { ReviewReference } from '@/lib/agent-write-targets';
 import { readableInboxIdsFor } from '@/lib/communications/inbox-visibility';
 import type { ApprovalAction } from '@/lib/questions';
 import { callerHolds } from './agent-owners';
+import { reviewPhoto, sharePhotoPath } from './assistant-photo';
 import { writeApproverRefusal } from './autonomy';
 import type { QuestionsContext } from './questions';
 import { connectionNames } from './review-connections';
@@ -120,7 +121,7 @@ export async function pendingReviews(ctx: QuestionsContext, questions: ReviewReq
     const batch = questions.slice(i, i + 40).filter(q => needsWriteReview(q.action));
     if (!batch.length) continue;
     const { data, error } = await ctx.db.from('agent_pending_writes')
-      .select('id, question_id, agent_id, method, path, query, risk_class, body')
+      .select('id, question_id, agent_id, method, path, query, risk_class, body, principal_id, api_key_id, origin_personal')
       .eq('status', 'pending').in('question_id', batch.map(q => q.id));
     if (error) continue;
     const matched: Pending[] = [];
@@ -135,6 +136,14 @@ export async function pendingReviews(ctx: QuestionsContext, questions: ReviewReq
       const agent = write.agent_id;
       if (!allowed.has(agent)) allowed.set(agent, !(await writeApproverRefusal(ctx.db, agent, ctx.memberId, ctx.access)));
       if (!allowed.get(agent)) continue;
+      if (sharePhotoPath.test(write.path)) {
+        if (ctx.channel !== 'app' || !write.origin_personal || write.principal_id !== ctx.memberId
+          || !details.personal_delivery || write.method !== 'POST' || write.risk_class !== 3) continue;
+        const photo = await reviewPhoto(ctx.db, { agent, person: ctx.memberId, key: write.api_key_id }, write.path, write.body)
+          .catch(() => null);
+        if (photo) reviews.set(question.id, photo);
+        continue;
+      }
       matched.push(write);
       // Collect references through the same field rules as the final display.
       reviewWrite(write.body, { method: write.method, path: write.path, query: write.query, resolve(kind, id) {

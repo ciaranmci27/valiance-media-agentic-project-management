@@ -9,14 +9,14 @@ import { canInviteRole } from '@/lib/team/invite-rules';
 import { autoProvisionOnJoin } from '@/lib/api/personal-agents';
 import { guestPeerIds, guestVisibleMember, isGuestReader } from '@/lib/team/guest-reach';
 
-export const GET = withApi(async ({ supabase, searchParams, access, teamMemberId }) => {
+export const GET = withApi(async ({ supabase, searchParams, access, teamMemberId, principalPersonal }) => {
   const { page, limit, offset } = parsePagination(searchParams);
   const search = searchParams.get('search');
   // A guest (a client) lists only the people on their projects, by name,
   // picture and kind (lib/team/guest-reach), whatever their key carries.
   const guest = isGuestReader(access);
 
-  const selection = accessAllows(access, 'team.manage', 'api') && !guest
+  const selection = !principalPersonal && !guest && accessAllows(access, 'team.manage', 'api')
     ? '*'
     : 'id, name, email, avatar, role, status, timezone, created_at, updated_at';
   let query = supabase.from('team_members').select(selection, { count: 'exact' });

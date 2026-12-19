@@ -3,9 +3,9 @@
 import { useMemo, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { useDemo } from '@/lib/demo-context';
-import { apiScopesFor, isModuleEnabled } from '@/lib/access-control';
+import { apiScopesFor, isModuleEnabled, permissionLabel } from '@/lib/access-control';
 import { invalidateTables } from '@/lib/query-cache';
-import { workspaceApi } from '@/lib/agent-workspace';
+import { useApp } from '@/lib/store';
 import type { AgentPowersView } from '@/lib/api/agent-powers';
 import type { GrantLimits } from '@/lib/permission-grid';
 import { InboxPowersNote } from '@/components/agent/InboxPowersNote';
@@ -17,29 +17,26 @@ import { useDiscardGuard } from '@/components/ui/useDiscardGuard';
 import { toast } from '@/components/ui/Toast';
 import { DEMO_NOTICE } from '@/components/agent/profile/LimitsPanel';
 
-/**
- * What an agent may do, edited in the side panel (DESIGN.md Rules 1, 10
- * and 19): the one PermissionGrid, ticked with the agent's one list (its
- * keys and its own powers together). Saving puts the list on every live key
- * and takes away an own power left out (PUT .../powers). A power the agent's
- * role lacks is locked unless you are an Owner (who gives it with the save);
- * what you do not hold yourself is locked too.
- */
-export function AgentPowersPanel({ agentId, agentName, powers, onClose }: {
-  agentId: string;
+// Bind the draft and the save to the same key, even through a rotation.
+export function AgentPowersPanel({ agentName, powers, connection, onClose }: {
+  connection: AgentPowersView['live_keys'][number];
   agentName: string;
   powers: AgentPowersView;
   onClose: () => void;
 }) {
   const { access } = useAuth();
   const { isDemoMode } = useDemo();
-  const [value, setValue] = useState<string[]>(() => [...powers.scopes]);
+  const { updateApiKey } = useApp();
+  const [initial] = useState(connection);
+  const [value, setValue] = useState(initial.scopes);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const changed = value.length !== powers.scopes.length || value.some((scope) => !powers.scopes.includes(scope));
-  // Out of step, Save shows at once (to line the keys up), but only a real edit asks before closing.
-  const dirty = changed || powers.out_of_step;
-  const guard = useDiscardGuard(changed && !saving, onClose, `What ${agentName} may do is not saved. Leaving discards it.`);
+  const changed = value.length !== initial.scopes.length || value.some((scope) => !initial.scopes.includes(scope));
+  const stale = initial.scopes.length !== connection.scopes.length || initial.scopes.some(scope => !connection.scopes.includes(scope));
+  const grants = value.filter(scope => !initial.scopes.includes(scope) && !powers.held.includes(scope));
+  const dropsGrant = initial.scopes.some(scope => !value.includes(scope) && powers.given.includes(scope)
+    && !powers.live_keys.some(other => other.id !== initial.id && other.scopes.includes(scope)));
+  const guard = useDiscardGuard(changed && !saving, () => { if (!saving) onClose(); }, `What ${agentName} may do is not saved. Leaving discards it.`);
   const limits = useMemo<GrantLimits>(() => ({
     channel: 'api',
     holderIsAgent: true,
@@ -50,14 +47,15 @@ export function AgentPowersPanel({ agentId, agentName, powers, onClose }: {
   }), [access, agentName, isDemoMode, powers.can_give_beyond_role, powers.held]);
 
   const save = async () => {
+    if (saving || stale) return;
     if (value.length === 0) { setError(`Choose at least one thing ${agentName} may do.`); return; }
     if (isDemoMode) { toast('info', DEMO_NOTICE); onClose(); return; }
     setSaving(true);
     setError(null);
     try {
-      await workspaceApi(`/api/workspace/agents/${encodeURIComponent(agentId)}/powers`, { method: 'PUT', body: { scopes: value } });
+      await updateApiKey(initial.id, { scopes: value });
       invalidateTables(['api_keys', 'team_member_permissions']);
-      toast('success', powers.live_keys.length > 1 ? `Saved on all ${powers.live_keys.length} keys` : 'Saved');
+      toast('success', `Saved access for ${connection.name}`);
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save');
@@ -75,28 +73,31 @@ export function AgentPowersPanel({ agentId, agentName, powers, onClose }: {
       footer={(
         <SaveBar
           placement="panel"
-          dirty={dirty}
+          dirty={changed}
+          disabled={stale}
           saving={saving}
-          onDiscard={() => { setValue([...powers.scopes]); setError(null); if (!powers.out_of_step) onClose(); }}
+          onDiscard={onClose}
           onSave={() => void save()}
-          message={error ?? (powers.out_of_step ? 'Saving lines up every key' : 'Unsaved changes')}
+          message={error ?? 'Unsaved changes'}
         />
       )}
     >
       <div className="space-y-4 px-5 py-4">
         <p className="text-sm text-zinc-300">
-          One list for {agentName}: every key it has carries exactly this, so nothing it was given hides off its keys.
-          {powers.live_keys.length > 1 ? ` It has ${powers.live_keys.length} working keys; saving updates them all.` : ''}
+          Editing <strong>{connection.name}</strong> only. Other keys keep their own access.
         </p>
-        {powers.out_of_step && (
-          <p role="status" className="rounded-lg bg-amber-500/[0.14] px-3.5 py-2.5 text-sm text-amber-300">
-            Its keys and its powers differ now. This list shows them together; saving puts it on every key.
-          </p>
-        )}
+        {stale && <p role="alert" className="text-sm text-amber-300">This key changed. Close and reopen it to see the latest access.</p>}
+        {grants.length > 0 && <p role="status" className="text-sm text-amber-300">
+          Saving also gives {agentName} access to {grants.map(permissionLabel).join(', ')}.
+        </p>}
+        {dropsGrant && <p role="status" className="text-sm text-amber-300">
+          Removing a permission from its last key also removes any grant made through a key. Permissions set in Team stay in place.
+        </p>}
         {error && <p role="alert" className="rounded-lg bg-red-500/[0.12] px-3.5 py-2.5 text-sm text-red-300">{error}</p>}
         <InboxPowersNote scopes={value} />
         <PermissionGrid
           value={value}
+          readOnly={saving || stale}
           onChange={(next) => { setValue(next); if (error) setError(null); }}
           limits={limits}
           label={`What ${agentName} may do`}

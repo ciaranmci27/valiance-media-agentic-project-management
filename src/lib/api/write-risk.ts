@@ -141,6 +141,7 @@ tag(2, 'change your own settings', 'PATCH /me/assistant', 'POST /me/assistant/me
   'POST /me/assistant/undo', 'PATCH /me/notification-preferences');
 
 // ── 3. Outward ────────────────────────────────────────────────────────────
+tag(3, 'share a private chat photo', 'POST /chat/messages/{id}/attachments/{n}/share');
 tag(3, "email {project}'s client", 'POST /projects/{id}/client-notifications');
 tag(3, "change {project}'s client portal", 'PUT /projects/{id}/portal', 'POST /projects/{id}/portal/updates', 'PATCH /projects/{id}/portal/updates/{updateId}',
   'POST /projects/{id}/portal/updates/{updateId}/attachments');

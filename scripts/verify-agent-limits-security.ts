@@ -426,7 +426,7 @@ async function main() {
     check('8: ... and set_agent_powers never copies one key\'s sensitive power onto it (403 ai_setup_needs_owner)', spread.status === 403 && reason(spread) === 'ai_setup_needs_owner'
       && spread.body.error.details.needs_owner.join() === 'agents.act_for' && !secondAfter?.scopes?.includes('agents.act_for'), { status: spread.status, body: spread.body, secondAfter });
     const keepPowers = await call(powersRoute.PUT, 'PUT', powersPath, { id: s.builder }, setupSecret, { scopes: ['tasks.read'] });
-    check('8: a session may set an agent\'s powers within its template (taking a sensitive one away is fine)', keepPowers.status === 200, keepPowers.body);
+    check('8: a setup session cannot rewrite multiple keys even within its template', keepPowers.status === 409 && reason(keepPowers) === 'multiple_live_keys', keepPowers.body);
     const sensitivePowers = await call(powersRoute.PUT, 'PUT', powersPath, { id: s.builder }, setupSecret, { scopes: ['tasks.read', 'chat.notify'] });
     check('8: ... but never adds a sensitive one (403 ai_setup_needs_owner)', sensitivePowers.status === 403 && reason(sensitivePowers) === 'ai_setup_needs_owner'
       && sensitivePowers.body.error.details.needs_owner.join() === 'chat.notify', sensitivePowers.body);

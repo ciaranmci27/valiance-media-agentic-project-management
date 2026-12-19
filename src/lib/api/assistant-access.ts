@@ -15,25 +15,28 @@ import { successorPaused } from './key-manage';
 import { checkAssistantDelivery } from './assistant-delivery';
 
 type Key = { id: string; scopes: string[]; readOnly: boolean };
-type Report = { runtime: 'custom' | 'stock'; api_key_id: string; person_id: string; reported_at: string; actions: string[]; routines: string[] };
+type Report = { local_routines?: string[] | null; runtime: 'custom' | 'stock'; api_key_id: string; person_id: string; reported_at: string; actions: string[]; routines: string[] };
 const MAX_REPORT_AGE = 48 * 60 * 60 * 1000;
 
-async function reportsFor(db: SupabaseClient, agentId: string): Promise<Report[]> {
-  const { data, error } = await db.from('assistant_key_support')
-    .select('api_key_id, person_id, reported_at, actions, routines, runtime').eq('agent_id', agentId);
-  // A pre-onboarding report still limits the calling key. In particular
-  // an empty or expired declaration cannot turn into legacy permissions.
-  if (missingAssistantColumns(error)) {
-    const previous = await db.from('assistant_key_support').select('api_key_id, person_id, reported_at, actions').eq('agent_id', agentId);
-    if (previous.error) throw previous.error;
-    return (previous.data ?? []).map(row => ({ ...row, runtime: 'custom' as const, routines: [] }));
-  }
-  if (error && ['42P01', 'PGRST205'].includes(error.code)) return [];
-  if (error) throw error;
-  return data ?? [];
+type Reports = { rows: Report[]; hasLocalRoutines: boolean };
+
+async function reportsFor(db: SupabaseClient, agentId: string): Promise<Reports> {
+  const table = db.from('assistant_key_support');
+  const fields = 'api_key_id, person_id, reported_at, actions, routines, runtime';
+  const latest = await table.select(`${fields}, local_routines`).eq('agent_id', agentId);
+  if (!latest.error) return { rows: latest.data, hasLocalRoutines: true };
+  if (['42P01', 'PGRST205'].includes(latest.error.code)) return { rows: [], hasLocalRoutines: false };
+  if (!missingAssistantColumns(latest.error)) throw latest.error;
+  const installed = await table.select(fields).eq('agent_id', agentId);
+  if (!installed.error) return { rows: installed.data, hasLocalRoutines: false };
+  if (!missingAssistantColumns(installed.error)) throw installed.error;
+  // Even before onboarding, an empty or expired declaration limits its key.
+  const previous = await table.select('api_key_id, person_id, reported_at, actions').eq('agent_id', agentId);
+  if (previous.error) throw previous.error;
+  return { rows: previous.data.map(row => ({ ...row, runtime: 'custom', routines: [] })), hasLocalRoutines: false };
 }
 
-function support(reports: Report[], keyId: string, personId: string) {
+function support({ rows: reports }: Reports, keyId: string, personId: string) {
   const report = reports.find(row => row.api_key_id === keyId && row.person_id === personId);
   const age = report ? Date.now() - Date.parse(report.reported_at) : Infinity;
   const reported = !!report && age < MAX_REPORT_AGE;
@@ -41,7 +44,7 @@ function support(reports: Report[], keyId: string, personId: string) {
   // to the original tool set. A fresh declaration is required on the new key.
   return {
     supported: reported ? report.actions : reports.length ? [] : null, reported,
-    reported_runtime: report?.runtime ?? null, supported_actions: report?.actions ?? [], supported_routines: report?.routines ?? [], support_refresh_due: !(age < MAX_REPORT_AGE / 2),
+    local: report?.local_routines ?? null, reported_runtime: report?.runtime ?? null, supported_actions: report?.actions ?? [], supported_routines: report?.routines ?? [], support_refresh_due: !(age < MAX_REPORT_AGE / 2),
   };
 }
 
@@ -102,7 +105,7 @@ export async function assistantViews(db: SupabaseClient, agentId: string, person
   const views = live.map(key => {
     const report = support(reports, key.id, person.member_id);
     return {
-      keyId: key.id as string, runtime: report.reported ? report.reported_runtime : null, support_reported: report.reported, supported_actions: report.supported_actions, supported_routines: report.reported ? report.supported_routines : [],
+      keyId: key.id as string, local_routines: report.reported ? report.local : null, runtime: report.reported ? report.reported_runtime : null, support_reported: report.reported, supported_actions: report.supported_actions, supported_routines: report.reported ? report.supported_routines : [],
       canSignal: key.scopes?.includes('inbound_email.signal') && hasPermission(agent, 'inbound_email.signal', 'api'),
       ...withDelegation({
         person, agent: { ...agent, status: 'active' }, switches, ...reach, running: running && agent.status === 'active',
@@ -135,7 +138,7 @@ export async function keyAssistantPolicy(db: SupabaseClient, agent: AccessContex
     options.running ?? loadAgentStatus(db, agent.member_id, { notify: false }).then(status => status.can_start_work),
   ]);
   if (!person || person.status !== 'active') throw forbidden('Assistant access changed.');
-  const { supported, reported, reported_runtime, supported_actions, supported_routines, support_refresh_due } = support(reports, key.id, person.member_id);
+  const { supported, reported, local, reported_runtime, supported_actions, supported_routines, support_refresh_due } = support(reports, key.id, person.member_id);
   const [reach, forKey] = await Promise.all([
     inboxReach(db, person, agent.member_id, options.checkInbox === false ? [] : undefined),
     delegatedFor(db, agent, person),
@@ -144,6 +147,10 @@ export async function keyAssistantPolicy(db: SupabaseClient, agent: AccessContex
   const capabilities = withDelegation({ agent, person, scopes: key.scopes, readOnly: key.readOnly, switches, ...reach, running, supported }, additions);
   const access: AssistantAccess = {
     version: 1, person_id: person.member_id, support_reported: reported, reported_runtime, supported_actions, supported_routines, support_refresh_due,
+    ...(reports.hasLocalRoutines ? {
+      local_routines: local ?? (reported_runtime === 'custom' ? supported_routines : []),
+      local_routines_reported: local !== null,
+    } : {}),
     ...(capabilities.inboxPlanActions.length ? { inbox_plan_actions: capabilities.inboxPlanActions } : {}),
     actions: capabilities.actions.map(id => ({ id, approval: actionRules[id].approval })),
   };
@@ -153,7 +160,7 @@ export async function keyAssistantPolicy(db: SupabaseClient, agent: AccessContex
 
 /** A job cannot move to a different person or borrow a different live key. */
 export async function assistantJobCaller(db: SupabaseClient, agentId: string, actions: string[],
-  keyId?: string | null, personId?: string | null, plan = false) {
+  keyId?: string | null, personId?: string | null, purpose?: 'plan' | 'share-photo') {
   const agent = await resolveMemberAccess(db, agentId);
   if (agent && !agent.principal_id && !keyId && !personId) return;
   const unavailable = () => forbidden('This assistant can no longer run the job.', { reason: 'assistant_switch_off' });
@@ -166,10 +173,13 @@ export async function assistantJobCaller(db: SupabaseClient, agentId: string, ac
   const workspace = await db.from('business_settings').select('api_enabled').limit(1).maybeSingle();
   if (workspace.error) throw workspace.error;
   if (workspace.data?.api_enabled === false || (key.expires_at && await successorPaused(db, key.id))) throw unavailable();
-  const { capabilities, additions } = await keyAssistantPolicy(db, agent, {
+  const { capabilities, additions, access } = await keyAssistantPolicy(db, agent, {
     id: key.id, scopes: key.scopes ?? [], readOnly: key.permissions === 'read_only',
   }, { checkInbox: actions.some(action => action.startsWith('inbox.')) });
-  const allowed = plan ? [...capabilities.actions, ...capabilities.inboxPlanActions] : capabilities.actions;
+  // A private transfer needs a current installation report even when
+  // an older installation could already read and upload files separately.
+  if (purpose === 'share-photo' && (key.permissions !== 'scoped' || !access.support_reported)) throw unavailable();
+  const allowed = purpose === 'plan' ? [...capabilities.actions, ...capabilities.inboxPlanActions] : capabilities.actions;
   if (!actions.every(action => allowed.includes(action) && actionRules[action].approval !== 'always')) throw unavailable();
   return delegatedCaller(agent, key.scopes, additions, actions);
 }

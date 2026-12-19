@@ -8,7 +8,7 @@ import { demoTeam } from '@/lib/demo-data';
  * An agent's Access tab in demo mode, from the demo team: Scout works for
  * Atlas (the top of the chart), Atlas is for its managers only, so Scout
  * shows the limit it inherits; Scout's key and its powers are out of step,
- * so Save has something to line up. Nothing here is saved.
+ * so the key stays narrower than the summary. Nothing here is saved.
  */
 
 const SARAH = 'a1a1a1a1-0001-4000-8000-000000000001';
@@ -80,7 +80,7 @@ export function demoAgentPowers(agentId: string): AgentPowersView | null {
     given,
     live_keys: live.map((key) => ({ id: key.id, name: key.name, scopes: key.scopes })),
     out_of_step: powersOutOfStep(live, given, now),
-    can_edit: live.length > 0,
+    can_edit: live.length === 1 && !powersOutOfStep(live, given, now),
     can_give_beyond_role: true,
   };
 }

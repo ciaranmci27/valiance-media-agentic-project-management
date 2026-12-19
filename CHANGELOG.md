@@ -9,6 +9,27 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.142 (2026-12-18)
+
+### Added
+
+- A personal assistant can ask to attach a photo from your private chat to a task or project. Open the request in My Tasks to check the image, destination and who can see it. Only your approval shares it. The original stays private.
+- The standard assistant can read supported files in tasks and shared inboxes during your private request, create projects, find teammates and manage inbox rules when you allow it. Team lookup starts off. Each action still needs your own access.
+- Check requested reply drafts without turning on inbox sorting. A runtime can report its existing schedules so you can pause or change them in PM. Update your runtime to use the new tools and draft checks.
+- Assistants can check what happened to an approved photo or invoice draft without repeating the request. Preparing a draft never sends an invoice.
+
+### Changed
+
+- Edit each company connection in Access. Editing one connection preserves the others. An AI server renews its own connection within its saved permissions. Moving a company agent requires an explicit handover of an eligible connection.
+
+### Database
+
+- `20261218203354_native_assistant.sql`
+
+### Breaking
+
+- New and renewed agent connections must use scoped access. Review older connections marked full before updating. PM leaves their current permissions intact and refuses to renew them in that format. Review hand-managed keys before expiry. A server cannot silently take them over.
+
 ## 2.0.141 (2026-12-18)
 
 ### Added

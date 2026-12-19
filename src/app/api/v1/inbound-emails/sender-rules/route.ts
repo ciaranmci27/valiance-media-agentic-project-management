@@ -56,7 +56,7 @@ async function ruleInbox(supabase: Parameters<typeof memberTriageInboxIds>[0], m
 /**
  * The agent's rule, from a pattern it saw: always with a reason and one
  * topic, never money, account_risk or security (422). It replaces the
- * agent's own rule for the same sender and topic (in either scope), and never overlaps a
+ * agent's own rule for the same sender and topic (personal agents only in this inbox), and never overlaps a
  * person's rule, live or switched off by a person (409 person_rule): a
  * person's decision about a sender stands. Rules apply to mail that arrives
  * from now on. scope and inbox_id are optional (ruleInbox): left out, the
@@ -94,13 +94,16 @@ export const POST = withApi<SenderRuleInput>(async ({ supabase, body, teamMember
       rule: { ...presentRule(blocking), label: describeRule(blocking) },
     });
   }
-  // The live rule for the same sender and topic in this scope is replaced; so is this agent's own
-  // rule for them in the other scope (its workspace rule, or its rules for single inboxes).
+  // An assistant may have created a workspace rule before being assigned
+  // to a person. Replacing that rule would also change other inboxes.
   const sameKey = await liveRulesForKey(supabase, body.match_kind, target.value, body.topic);
   const existing = sameKey.find((rule) => ruleInboxOf(rule) === inboxId) ?? null;
-  const ownOtherScope = sameKey.filter((rule) => rule !== existing && rule.source === 'agent' && rule.created_by === teamMemberId
+  const ownOtherScope = actingForOf(access) ? [] : sameKey.filter((rule) => rule !== existing && rule.source === 'agent' && rule.created_by === teamMemberId
     && (inboxId ? ruleInboxOf(rule) === null : ruleInboxOf(rule) !== null));
-  await switchOffRules(supabase, [...(existing ? [existing.id] : []), ...ownOtherScope.map((rule) => rule.id)], teamMemberId);
+  const replace = [...(existing ? [existing.id] : []), ...ownOtherScope.map((rule) => rule.id)];
+  if (!await switchOffRules(supabase, replace, teamMemberId, true)) {
+    throw new ApiError(409, 'CONFLICT', 'A sender rule changed. Check the current rules first.', { reason: 'rule_changed' });
+  }
   const replacedId = existing?.id ?? ownOtherScope[0]?.id ?? null;
   const { data, error } = await comms(supabase).from('sender_rules').insert({
     match_kind: body.match_kind,

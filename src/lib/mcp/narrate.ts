@@ -56,6 +56,7 @@ export const SILENT_WRITE_TOOLS: Readonly<Record<string, string>> = {
   release_chat_conversation: 'chat bookkeeping',
   send_chat_typing: 'typing',
   mark_chat_handled: 'chat bookkeeping',
+  attach_chat_file: 'a private approval request, not a published file',
   // Triage writes email.triaged; summaries are bookkeeping on it.
   submit_triage_plan: 'the triage writes email.triaged',
   record_email_triage: 'the triage writes email.triaged',

@@ -1,6 +1,6 @@
 import { withApi } from '@/lib/api/middleware';
 import { paginated, success } from '@/lib/api/response';
-import { createApiTaskSchema } from '@/lib/schemas';
+import { createApiTaskSchema, TEXT_MAX } from '@/lib/schemas';
 import { parsePagination, sanitizeSearch, validateSort, readPage } from '@/lib/api/pagination';
 import { accessAllows } from '@/lib/api/access';
 import { createTaskWithRules } from '@/lib/api/create-task';
@@ -19,6 +19,10 @@ export const GET = withApi(async ({ supabase, searchParams, access, principalPer
   const sort = validateSort('tasks', searchParams.get('sort'));
   const order = searchParams.get('order') === 'asc';
   const search = searchParams.get('search');
+  const tag = searchParams.get('tag')?.trim();
+  if (tag !== undefined && (!tag || tag.length > TEXT_MAX.tag || tag.includes('\0') || searchParams.getAll('tag').length !== 1)) {
+    throw badRequest(`tag must be a single label of 1 to ${TEXT_MAX.tag} characters`);
+  }
   const status = searchParams.get('status');
   const priority = searchParams.get('priority');
   const projectId = searchParams.get('project_id');
@@ -81,6 +85,9 @@ export const GET = withApi(async ({ supabase, searchParams, access, principalPer
     ? visible(`${fields},comments:task_comments(id, task_id, user_id, text, created_at)`).is('comments.deleted_at', null)
     : visible(fields);
 
+  // Supabase joins array items with commas. Quote this single Postgres
+  // element explicitly so commas, braces, quotes and backslashes stay text.
+  if (tag) query = query.contains('tags', `{"${tag.replace(/["\\]/g, '\\$&')}"}`);
   if (status) query = query.eq('status', status);
   if (priority) query = query.eq('priority', priority);
   if (projectId) query = query.eq('project_id', projectId);

@@ -1,6 +1,7 @@
 import { withApi } from '@/lib/api/middleware';
 import { requireAgentsEnabled } from '@/lib/api/agents';
 import { success } from '@/lib/api/response';
+import { receiptReferences } from '@/lib/api/assistant-receipts';
 import { chatStartSchema, startChatMessage, type ChatStartInput } from '@/lib/chat/stream';
 
 export const dynamic = 'force-dynamic';
@@ -22,10 +23,14 @@ export const dynamic = 'force-dynamic';
  *
  * Permission: notifications.manage_own, with the AI agents module on. Agents only.
  */
-export const POST = withApi<ChatStartInput, { id: string }>(async ({ supabase, params, body, access, teamMemberId, principalId, apiKeyId, scopes }) => {
+export const POST = withApi<ChatStartInput, { id: string }>(async ctx => {
+  const { supabase, params, body, access, teamMemberId, principalId, apiKeyId, scopes } = ctx;
   requireAgentsEnabled(access);
   const started = await startChatMessage(supabase, { memberId: teamMemberId, access, principalId, keyId: apiKeyId, scopes }, params.id, body);
-  const response = success(started);
+  const assistant_receipts = await receiptReferences(ctx, params.id, started.conversation?.messages ?? []).catch(() => undefined);
+  const response = success(started.message
+    ? { ...started, message: { ...started.message, assistant_receipts } }
+    : { ...started, assistant_receipts });
   response.headers.set('Cache-Control', 'no-store');
   return response;
 }, { schema: chatStartSchema, permission: 'notifications.manage_own', returnsSecret: true });

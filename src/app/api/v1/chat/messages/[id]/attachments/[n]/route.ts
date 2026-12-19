@@ -1,5 +1,8 @@
 import { withApi } from '@/lib/api/middleware';
 import { requireAgentsEnabled } from '@/lib/api/agents';
+import { requirePrivateSource } from '@/lib/api/assistant-chat-source';
+import { forbidden } from '@/lib/api/errors';
+import { ACT_FOR_HEADER } from '@/lib/delegation';
 import { fetchChatAttachment } from '@/lib/chat/attachments';
 
 /**
@@ -13,7 +16,12 @@ import { fetchChatAttachment } from '@/lib/chat/attachments';
  *
  * Permission: notifications.manage_own, with the AI agents module on. Agents only.
  */
-export const GET = withApi<unknown, { id: string; n: string }>(async ({ supabase, params, access, teamMemberId, principalId }) => {
+export const GET = withApi<unknown, { id: string; n: string }>(async ({ supabase, params, access, teamMemberId, principalId, principalPersonal, headers }) => {
   requireAgentsEnabled(access);
+  if (principalPersonal && principalId) {
+    if (headers.has(ACT_FOR_HEADER)) throw forbidden('Use a direct private chat.');
+    const request = headers.get('X-PM-Chat-Message-Id') ?? params.id;
+    await requirePrivateSource(supabase, teamMemberId, principalId, request, params.id);
+  }
   return fetchChatAttachment(supabase, { memberId: teamMemberId, access, principalId }, params.id, params.n);
 }, { permission: 'notifications.manage_own' });

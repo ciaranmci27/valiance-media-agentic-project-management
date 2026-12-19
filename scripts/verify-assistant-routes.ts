@@ -19,6 +19,13 @@ function check(route: string, expected: string[] | null, body?: unknown) {
 }
 
 check('GET /projects', ['projects.read']);
+check('GET /team-members', ['team.read']);
+check('GET /team-members/{id}', ['team.read']);
+check('POST /chat/messages/{id}/attachments/0/share', ['chat.attachments.read', 'files.read', 'files.upload', 'tasks.read'], { task_id: id });
+check('POST /chat/messages/{id}/attachments/0/share', ['chat.attachments.read', 'files.read', 'files.upload', 'projects.read'], { project_id: id });
+check('GET /tasks/{id}/files/{fileId}/content', ['tasks.read', 'files.read']);
+check('GET /inbox/messages/{id}/attachments/{aid}/content', ['inbox.read', 'files.read']);
+check('PATCH /inbox/messages/{id}/attachments/{aid}', ['inbox.read', 'inbox.triage', 'files.read']);
 check('GET /team-members/{id}/profile', ['projects.read']);
 check('GET /projects/{id}/initiatives', ['sections.read']);
 check('POST /projects/{id}/initiatives/{initiativeId}/entries', ['entries.edit']);

@@ -812,7 +812,7 @@ async function main() {
     await s.q("UPDATE pm.reply_drafts SET status = 'failed', completed_at = now() WHERE thread_id = $1 AND status = 'requested'", [conversation]);
     await session(assistantRoute.PATCH, 'PATCH', '/api/workspace/assistant', {}, { switches: { sort_inbox: false } });
     const unshared = await session(askDraftRoute.POST, 'POST', `/api/workspace/inbox/threads/${conversation}/draft`, { id: conversation }, {});
-    check('drafts: with Sort my inbox off, it says how to let her assistant in', unshared.status === 409 && /Sort my inbox/.test(JSON.stringify(unshared.body)), unshared.body);
+    check('drafts: with Sort my inbox off, it says how to let her assistant in', unshared.status === 409 && /share this inbox in Assistant settings.*Sorting can stay off/.test(JSON.stringify(unshared.body)), unshared.body);
     await s.q('UPDATE pm.inboxes SET handler_member_id = $1 WHERE id = $2', [s.anaAgent, anaInbox]);
     // Assigning the primary itself grants access, independently of automatic sorting.
     const independent = await session(threadRoute.GET, 'GET', `/api/workspace/inbox/threads/${conversation}`, { id: conversation });

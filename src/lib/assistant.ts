@@ -36,7 +36,7 @@ export const assistantLabel = (label: string | null | undefined): string => labe
 // A setting can only narrow the person's, agent's and key's existing permissions.
 // Keep the original preferences and ordinary reads. New writes require an opt-in.
 export const DEFAULT_SWITCHES = {
-  read_work: true, create_tasks: true, edit_tasks: true, assign_tasks: false,
+  read_work: true, read_team: false, create_tasks: true, edit_tasks: true, assign_tasks: false,
   edit_work: false, manage_schedules: false, post_comments: false, share_files: false,
   remind_me: true, remember: false, read_attachments: true,
   inbox_comments: false, inbox_files: false, inbox_context: false, inbox_leads: false,
@@ -59,7 +59,7 @@ export const INBOX_PLAN_OPTIONS = [
 ] as const;
 
 export const SWITCH_GROUPS: { label: string; switches: AssistantSwitch[] }[] = [
-  { label: 'Projects and tasks', switches: ['read_work', 'create_tasks', 'edit_tasks', 'assign_tasks', 'edit_work', 'manage_schedules', 'post_comments', 'share_files'] },
+  { label: 'Projects and tasks', switches: ['read_work', 'read_team', 'create_tasks', 'edit_tasks', 'assign_tasks', 'edit_work', 'manage_schedules', 'post_comments', 'share_files'] },
   { label: 'Personal assistance', switches: ['remind_me', 'remember', 'read_attachments'] },
   { label: 'Inbox', switches: ['sort_inbox', 'draft_replies', 'inbox_comments', 'inbox_files', 'inbox_context', 'inbox_leads'] },
   { label: 'Client updates', switches: ['read_history', 'send_updates'] },
@@ -80,7 +80,8 @@ export interface AssistantCapabilities {
 
 /** Each switch for people: its label and one line on what it does. */
 export const SWITCH_WORDS: Record<AssistantSwitch, { label: string; help: string }> = {
-  read_work: { label: 'Read project work', help: 'Looks up the projects, tasks and files you can open.' },
+  read_work: { label: 'Read work', help: 'Looks up only the work you and your assistant can both access.' },
+  read_team: { label: 'Look up teammates', help: 'Finds names, email addresses and roles in your team directory. Assigning tasks needs separate access.' },
   edit_tasks: { label: 'Update tasks', help: 'Changes existing tasks and subtasks within your access.' },
   assign_tasks: { label: 'Assign tasks', help: 'Sets who is responsible for a task.' },
   edit_work: { label: 'Organize projects', help: 'Updates projects, sections, notes and goals.' },
@@ -107,7 +108,7 @@ export const SWITCH_WORDS: Record<AssistantSwitch, { label: string; help: string
   inbox_leads: { label: 'Record leads from email', help: 'Adds leads and logs interactions while sorting.' },
   sort_inbox: { label: 'Sort my inbox', help: 'Reads your own inbox and files what arrives.' },
   create_tasks: { label: 'Create tasks for me', help: 'Turns what you ask for into tasks.' },
-  draft_replies: { label: 'Draft replies', help: 'Writes replies for you to check and send.' },
+  draft_replies: { label: 'Draft replies', help: 'Drafts replies for you to review and send. With sorting off, it reads only the emails you request drafts for.' },
   remind_me: { label: 'Remind me', help: 'Sets reminders so nothing slips.' },
   remember: { label: 'Remember things for me', help: 'Keeps notes about how you work. Review or delete them in Memory.' },
 };

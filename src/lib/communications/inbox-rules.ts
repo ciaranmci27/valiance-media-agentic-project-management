@@ -204,6 +204,11 @@ export async function moveToInbox(ctx: InboxContext, threadId: string, messageId
  * (a personal agent) never the workspace's.
  */
 async function assertAgentMayChange(ctx: InboxContext, rule: SenderRuleRow): Promise<void> {
+  const inboxId = ruleInboxOf(rule);
+  if (inboxId && !(await triageableInboxIdsFor(ctx.service, ctx.memberId, ctx.access, 'api')).includes(inboxId)) {
+    throw new InboxError(404, 'Rule not found');
+  }
+  if (!inboxId && actingForOf(ctx.access)) throw new InboxError(403, "An assistant changes rules for its person's own inbox only", 'inbox_rule_only');
   const personRule = (message: string) => new InboxError(409, message, 'person_rule');
   if (rule.source === 'person') throw personRule(`${describeRule(rule)} is a person's decision; only a person changes it`);
   const off = await one<{ disabled_by: string | null }>(comms(ctx.service).from('sender_rules').select('disabled_by').eq('id', rule.id).maybeSingle());
@@ -211,12 +216,6 @@ async function assertAgentMayChange(ctx: InboxContext, rule: SenderRuleRow): Pro
     const switcher = await one<{ role: string }>(ctx.service.from('team_members').select('role').eq('id', off.disabled_by).maybeSingle());
     if (switcher && switcher.role !== 'agent') throw personRule(`A person switched off ${describeRule(rule).replace(/^./, (first) => first.toLowerCase())}; only a person changes it`);
   }
-  const inboxId = ruleInboxOf(rule);
-  if (!inboxId) {
-    if (actingForOf(ctx.access)) throw new InboxError(403, "An assistant changes rules for its person's own inbox only", 'inbox_rule_only');
-    return;
-  }
-  if (!(await triageableInboxIdsFor(ctx.service, ctx.memberId, ctx.access, 'api')).includes(inboxId)) throw new InboxError(404, 'Rule not found');
 }
 
 /**
@@ -249,8 +248,15 @@ export async function updateSenderRule(ctx: InboxContext, ruleId: string, reques
   if (Object.keys(patch).length === 0) return { rule: (await present(ctx, [rule]))[0] };
   // A person who changes what the rule does makes it theirs; switching it off or on does not.
   if (!agent && request.action !== undefined && request.action !== rule.action) patch.source = 'person';
-  const updated = await one<SenderRuleRow & Record<string, unknown>>(comms(ctx.service).from('sender_rules')
-    .update(patch).eq('id', rule.id).select(ruleInboxOf(rule) ? `${RULE_COLUMNS}, scope, inbox_id` : RULE_COLUMNS).single());
+  let change = comms(ctx.service).from('sender_rules').update(patch).eq('id', rule.id);
+  // A person taking over or switching off the rule wins a concurrent edit.
+  if (agent) {
+    change = change.eq('source', 'agent');
+    change = rule.disabled_at ? change.eq('disabled_at', rule.disabled_at) : change.is('disabled_at', null);
+  }
+  const updated = await one<SenderRuleRow & Record<string, unknown>>(change
+    .select(ruleInboxOf(rule) ? `${RULE_COLUMNS}, scope, inbox_id` : RULE_COLUMNS).maybeSingle());
+  if (!updated && agent) throw new InboxError(409, 'A sender rule changed. Check the current rules first.', 'rule_changed');
   if (!updated) throw new InboxError(404, 'Rule not found');
   return { rule: (await present(ctx, [updated]))[0] };
 }
