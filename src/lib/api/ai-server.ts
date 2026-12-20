@@ -685,7 +685,28 @@ const batchedBeat = z.object({
   expected_interval_seconds: z.literal(60),
 }).strict().refine((row) => row.working === !!row.turn_started_at);
 
+const capacityCount = z.number().int().min(0).max(2147483647);
+const capacitySchema = z.object({
+  limit: z.number().int().min(1).max(32),
+  target: capacityCount,
+  running: capacityCount,
+  queued: capacityCount,
+  oldest_wait_seconds: capacityCount,
+  skipped_late: capacityCount,
+  interrupted: capacityCount,
+  pressure: z.enum(['none', 'memory', 'cpu', 'provider']),
+}).strict().refine(({ limit, target, running }) => target <= limit && running <= limit);
+
+// Older app versions leave this column untouched on upsert. Never attach
+// their latest heartbeat or a moved key to an earlier runtime's sample.
+function capacityOf(row: Row) {
+  const sample = row.capacity;
+  if (!sample || sample.instance_id !== row.instance_id || Date.parse(sample.reported_at) !== Date.parse(row.reported_at)) return null;
+  return capacitySchema.safeParse(sample.values).data ?? null;
+}
+
 export const aiServerHeartbeatSchema = z.object({
+  capacity: capacitySchema.optional(),
   agent_beats: z.array(batchedBeat).min(1).max(64).refine((rows) =>
     new Set(rows.map((row) => row.member_id.toLowerCase())).size === rows.length).optional(),
   version: z.string().trim().max(50).optional(),
@@ -780,9 +801,10 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
     throw alreadyConnected(row);
   }
   const takesOver = !!instance && row?.instance_id !== instance;
+  const acceptedInstance = instance ?? row?.instance_id ?? null;
   const beat: Row = {
     api_key_id: caller.apiKeyId,
-    instance_id: instance ?? row?.instance_id ?? null,
+    instance_id: acceptedInstance,
     accepted_at: takesOver ? now : row?.accepted_at ?? null,
     ...(instance && row?.rival_instance_id === instance ? { rival_instance_id: null, rival_seen_at: null } : {}),
     version: input.version ?? null,
@@ -793,6 +815,7 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
     chat_workers: input.chat_workers,
     errors: input.errors ?? [],
     reported_at: now,
+    capacity: input.capacity ? { values: input.capacity, reported_at: now, instance_id: acceptedInstance } : null,
     // null when the runtime does not say (an older runtime).
     backups_enabled: input.backups?.enabled ?? null,
     model: input.model || null,
@@ -801,10 +824,10 @@ export async function recordAiServerHeartbeat(service: SupabaseClient, caller: A
   const write = (values: Row) => service.from('ai_server_heartbeats').upsert(values, { onConflict: 'api_key_id' }).select().single();
   let { data, error } = await write(beat);
   // A column a later migration adds is missing: the beat is kept without it
-  // (backups_enabled before 20261206900000, model and model_hold before 20261212500000).
-  for (let retry = 0; retry < 2 && error && missingRuntimeSchema(error); retry++) {
+  // (backups, model and capacity shipped in three separate migrations).
+  for (let retry = 0; retry < 3 && error && missingRuntimeSchema(error); retry++) {
     const message = error.message ?? '';
-    const missing = /backups_enabled/.test(message) ? ['backups_enabled'] : /model/.test(message) ? ['model', 'model_hold'] : [];
+    const missing = /capacity/.test(message) ? ['capacity'] : /backups_enabled/.test(message) ? ['backups_enabled'] : /model/.test(message) ? ['model', 'model_hold'] : [];
     if (missing.length === 0 || missing.every((column) => !(column in beat))) break;
     for (const column of missing) delete beat[column];
     ({ data, error } = await write(beat));
@@ -870,7 +893,10 @@ export async function moveAiServerRuntime(service: SupabaseClient, access: Acces
   if (!waiting) throw new ApiError(409, 'CONFLICT', 'No other server is waiting on this key', { reason: 'no_other_runtime' });
   const now = new Date().toISOString();
   const { data, error } = await service.from('ai_server_heartbeats')
-    .update({ instance_id: row.rival_instance_id, accepted_at: now, rival_instance_id: row.instance_id, rival_seen_at: null }).eq('api_key_id', keyId).select().single();
+    .update({
+      instance_id: row.rival_instance_id, accepted_at: now, rival_instance_id: row.instance_id, rival_seen_at: null,
+      ...('capacity' in row ? { capacity: null } : {}),
+    }).eq('api_key_id', keyId).select().single();
   if (error) fail(error);
   const { error: auditError } = await insertAuditRows(service, {
     method: 'POST', endpoint: `/api/v1/ai-server/keys/${keyId}/move-runtime`, entity_type: 'api_key', entity_id: keyId, team_member_id: memberId,
@@ -929,7 +955,7 @@ export async function aiServerView(service: SupabaseClient, access: AccessContex
     beats.map((row) => ({ api_key_id: row.api_key_id as string, reported_at: row.reported_at as string, watched: !pausedKeys.has(row.api_key_id) })),
     new Map(((marks ?? []) as Row[]).map((row) => [row.subject_id as string, row.since as string])),
   );
-  const beatBy = new Map(beats.map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), down_since: downBy.get(row.api_key_id) ?? null }]));
+  const beatBy = new Map(beats.map((row) => [row.api_key_id as string, { ...presentHeartbeat(row), capacity: capacityOf(row), down_since: downBy.get(row.api_key_id) ?? null }]));
   const latest = latestId ? beatBy.get(latestId) ?? null : null;
   return {
     app_version: currentVersion(),

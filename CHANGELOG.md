@@ -9,6 +9,21 @@ Each section starts with `## X.Y.Z (YYYY-MM-DD)` and uses these headings, leavin
 - `### Database`: the core migration files in the release, one per line. `npm run db:migrate` applies them.
 - `### Breaking`: what an install must do when it takes this release.
 
+## 2.0.143 (2026-12-20)
+
+### Added
+
+- Owners can see how many jobs are running or waiting, the longest wait and interruptions under AI Agents > Setup > Server health. Update the runtime to report these figures.
+
+### Changed
+
+- The AI server shares one work limit across assistants, gives chats priority and slows down under pressure. New setup downloads include CPU, memory and process limits. Existing installs can copy the limits into their Compose file without replacing their keys or data.
+- After a restart on the same volume, the runtime recovers pending work and checks saved replies. If it cannot tell whether a chat action finished, it tells you to check the result before trying again.
+
+### Database
+
+- `20261220212655_runtime_capacity.sql`
+
 ## 2.0.142 (2026-12-18)
 
 ### Added

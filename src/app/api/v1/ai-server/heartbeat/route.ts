@@ -6,7 +6,7 @@ import { aiServerHeartbeatSchema, recordAiServerHeartbeat, type AiServerHeartbea
 /**
  * The AI server reports its health, about once a minute: { version,
  * provider, provider_ready, feed_connected, agents_hosted, chat_workers,
- * errors?, model?, model_hold? }. The last one is kept per key; the AI
+ * errors?, model?, model_hold?, capacity? }. The last one is kept per key; the AI
  * server card's live check reads it (GET /api/v1/ai-server/status). A new
  * model, or a new hold on a newer one, is told to the workspace Owners once. An agent can include its
  * health with a receipt from its own POST /api/v1/agents/heartbeat.

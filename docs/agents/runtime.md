@@ -178,16 +178,23 @@ Profile samples use an independent request. Each sample uses the configured prov
 
 ```json
 {
-  "version": "2.0.77",
+  "version": "0.2.0",
   "provider": "codex",
   "provider_ready": true,
   "feed_connected": true,
   "agents_hosted": 12,
   "chat_workers": 3,
+  "capacity": {
+    "running": 1, "queued": 2, "oldest_wait_seconds": 5,
+    "target": 2, "limit": 3, "pressure": "none",
+    "skipped_late": 0, "interrupted": 0
+  },
   "errors": [],
   "instance_id": "runtime-7f3a"
 }
 ```
+
+The optional `capacity` report is described under [Server health](#server-health).
 
 `errors` is optional: up to 20 short strings. `backups` (optional, additive) is `{ "enabled": true }` when the runtime has a backup passphrase: see [Backups](#backups). `model` and `model_hold` (optional, additive) say which model it runs and what it holds back from: see [Model following](#model-following). The AI server card in the app turns green from these beats. Each agent's own status stays on its own beat: `POST /api/v1/agents/heartbeat` with that agent's key ([Heartbeat](work-loop.md#heartbeat)).
 
@@ -203,6 +210,8 @@ The runtime sends that beat for every agent it hosts, once a minute, in parallel
 ### One runtime per key
 
 `instance_id` (optional, additive) names this runtime, the same on every beat. One live runtime runs on a key: while the accepted one has beaten in the last 3 minutes, a beat from another instance answers `409 runtime_already_connected` with `last_seen_at`, and the AI server card warns "Another server is using this key". Send the same id as the `X-Runtime-Instance` header on collect and rotate: from another instance they get the same `409`. The other instance takes over on its own once the accepted one has been quiet for 3 minutes, or at once when an Owner chooses **Move to this server** on the card (`POST /api/v1/ai-server/keys/{id}/move-runtime`, MCP `move_ai_server_runtime`). Two runtimes on one key would otherwise take each other's agent keys in turn.
+
+When moving between servers, check for tasks assigned and questions answered during the handover. The new server starts a fresh feed. It checks for pending chats, but it can miss work events from that interval.
 
 ### Down alert
 
@@ -277,19 +286,30 @@ The setup wizard on the AI server card makes the key and both files below in you
 ```yaml
 services:
   runtime:
-    image: ghcr.io/ciaranmci27/agent-runtime:2.0.77
+    image: ghcr.io/ciaranmci27/agent-runtime:2.0.143
     env_file: .env
     volumes:
       - runtime-data:/data
     restart: unless-stopped
+    init: true
+    stop_grace_period: 45s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 3g
+    memswap_limit: 3g
+    cpu_period: 100000
+    cpu_quota: 200000
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
     healthcheck:
       test: ["CMD", "runtime", "health"]
       interval: 30s
       timeout: 10s
       retries: 3
-    # Optional: GET /healthz for an outside monitor.
-    # ports:
-    #   - "8080:8080"
+    # Optional: GET /healthz from the host only.
+    # ports: ["127.0.0.1:8080:8080"]
 
 volumes:
   runtime-data:
@@ -301,6 +321,7 @@ volumes:
 PM_URL=https://pm.example.com
 AI_SERVER_KEY=pm_...
 MODEL_PROVIDER=codex
+MODEL=auto
 REASONING_EFFORT=medium
 CHAT_WORKERS=3
 CONTEXT_REFRESH_MINUTES=15
@@ -319,7 +340,7 @@ TZ=UTC
 | `OPENAI_API_KEY` | Only for `openai` | Your OpenAI API key |
 | `ANTHROPIC_API_KEY` | Only for `anthropic` | Your Anthropic API key |
 | `REASONING_EFFORT` | No | Default `medium` |
-| `CHAT_WORKERS` | No | Chat messages worked on at once. Default 3 |
+| `CHAT_WORKERS` | No | Maximum concurrent jobs across all assistants, including chat, background work and samples. Default 3 |
 | `CONTEXT_REFRESH_MINUTES` | No | How often each context pack is reloaded. Default 15 |
 | `BACKUP_PASSPHRASE` | No | Turns on daily encrypted [backups](#backups); at least 16 characters. The setup wizard makes one in your browser. Keep a copy in your password manager: without it a backup cannot be opened |
 | `TZ` | No | The server's time zone |
@@ -478,9 +499,11 @@ A mistake in a schedule (an unknown field, a bad cron or zone, a file outside th
 - **The turn** has its own session, `cron:<id>:<UTC minute>` (for example `cron:morning-digest:2026-12-07T14:00Z`), and no chat history. Plugins see that session id as `session_id` in their hooks and tool handlers, so a plugin can tell its schedules apart.
 - **Delivery.** With `deliver.person_id`, the reply goes to that person through `POST /api/v1/chat/messages` with the agent's own key, so the chat rules apply: a personal assistant reaches only its own person, and a company agent needs `chat.notify` to message someone unasked. A reply that is empty or exactly `[SILENT]` sends nothing; say so in the prompt when a run may have nothing worth sending.
 
-**Work wakes.** The runtime also listens for `question.answered` and `question.cancelled` (a question the agent asked) and `task.assigned` (a task given to the agent by someone else) on the host feed. Each runs one work turn in the session `work:<task id>`; its prompt names the task (id and title) and, for a question, the question and its answer. Wakes for the same task that arrive while its turn waits or runs are folded into one follow-up turn. Nothing is posted anywhere: the agent works through its tools. A wake is fast, not durable: one queued or running while the runtime restarts is not run again, so an agent that must never miss assigned work also checks for it on a schedule (as chat has its minute sweep).
+**Work wakes.** The runtime also listens for `question.answered` and `question.cancelled` (a question the agent asked) and `task.assigned` (a task given to the agent by someone else) on the host feed. Each runs one work turn in the session `work:<task id>`; its prompt names the task (id and title) and, for a question, the question and its answer. Wakes for the same task that arrive while its turn waits or runs are folded into one follow-up turn. Nothing is posted anywhere: the agent works through its tools.
 
-**Order.** Chat always comes first. Scheduled and work turns count against `CHAT_WORKERS` and always leave one worker free for chat; with `CHAT_WORKERS=1` they wait until no chat is being answered. A chat that arrives while one runs never waits for it. Each agent runs one scheduled or work turn at a time.
+**Order.** Chats take priority. The runtime takes turns between agents, preserves PM conversation order and gives waiting background jobs regular opportunities to run. Each agent runs at most one scheduled or work turn at a time. Profile samples use spare capacity.
+
+**Recovery.** Keep the same data volume when upgrading. It stores queued assignment and question references before the event cursor advances. The runtime checks access again before acting. It saves a private marker before a chat can use tools, then saves the answer before sending it. If interrupted, it can retry delivery without running the tools again. An uncertain result calls for checking the destination before asking the agent to repeat it. After a crash, a claim can take up to 15 minutes to expire. A scheduled run that already started is never automatically replayed.
 
 **Telemetry.** Each turn reports its spend (`usage.recorded`) and a `turn.completed` (outcome `work`, or `idle` for a silent reply) or `turn.failed`, so it shows in the agent's runs and analytics. A scheduled turn is `origin: scheduled`, `trigger: schedule`, `job_name` its id; a work wake is `origin: directed`, `trigger: direct`, `job_name: wake`.
 
@@ -495,6 +518,14 @@ A personal assistant keeps no memory of its own in Hermes, by design: `memory` a
 Follow the steps above. The minimum is: collect keys, read the host feed, claim, reply and send a heartbeat. The rest makes it better for people.
 
 The contract is additive: v1 routes only ever gain fields. Ignore fields you do not know. See [Compatibility](README.md#compatibility).
+
+## Server health
+
+Open **AI Agents > Setup > Server health** as an Owner. A fresh report shows running and waiting jobs, the oldest local wait and the current capacity. Late skips and interruptions count from startup. The report is a snapshot, generally refreshed once a minute. It excludes queued messages still on a user's device or waiting to reach the runtime. An older runtime can keep working without these figures.
+
+The runtime adjusts how much work it starts within the operator's limit. A high CPU or low memory signal means it is protecting the server. A provider rate limit means the model service needs time to accept more work. Check the next reports before increasing capacity.
+
+New downloads limit the whole container to 3 GiB of memory with no additional swap and 256 processes or threads. The CPU quota allows up to two CPUs. On a one-CPU server the runtime uses up to one. To apply these limits to an existing installation, compare the new Compose settings with your own. Keep your existing volume, project name, custom mounts and environment. Update during a quiet period. Leave room for the host and other services. Changing the number of assistants does not reserve extra CPU or memory for each person.
 
 ## Troubleshooting
 

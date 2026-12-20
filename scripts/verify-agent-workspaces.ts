@@ -328,7 +328,8 @@ async function main() {
 
   const db = await createFullSchemaDatabase();
   const s = await seed(db);
-  const server = await startFakePostgrest(db, { handle: authStandIn(db) });
+  // A cold import can outlast the fixture's idle timeout between authenticated calls.
+  const server = await startFakePostgrest(db, { handle: authStandIn(db), keepAliveTimeout: 0 });
   Object.assign(process.env, {
     NEXT_PUBLIC_SUPABASE_URL: server.url, SUPABASE_SERVICE_ROLE_KEY: 'fake-service-key', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fake-anon-key',
     NEXT_PUBLIC_APP_URL: 'https://pm.example.com',

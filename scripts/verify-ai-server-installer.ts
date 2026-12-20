@@ -5,8 +5,21 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { runtimeEnvFile, RUNTIME_PROVIDERS, type RuntimeProvider } from '../src/lib/ai-server';
+import { runtimeComposeFile, runtimeEnvFile, RUNTIME_PROVIDERS, type RuntimeProvider } from '../src/lib/ai-server';
+
+const compose = runtimeComposeFile({ image: 'example.test/runtime', version: 'test-version' });
+const example = readFileSync(resolve('../runtime/compose.example.yml'), 'utf8')
+  .replace(/^#.*\n/, '').replace('ghcr.io/OWNER/agent-runtime:VERSION', 'example.test/runtime:test-version');
+assert.equal(compose.trim(), example.trim(), 'the installer and the checked-in example have the same limits');
+for (const setting of [
+  'init: true', 'stop_grace_period: 45s', 'cap_drop: [ALL]', 'security_opt: ["no-new-privileges:true"]',
+  'mem_limit: 3g', 'memswap_limit: 3g', 'cpu_period: 100000', 'cpu_quota: 200000', 'pids_limit: 256',
+  'driver: json-file', 'options: { max-size: "10m", max-file: "3" }', '# ports: ["127.0.0.1:8080:8080"]',
+]) assert.ok(compose.split('\n').some((line) => line.trim() === setting), setting);
+assert.doesNotMatch(compose, /^\s*ports:/m);
+assert.doesNotMatch(compose, /^\s*cpus:/m, 'Docker rejects a cpus value above the host CPU count');
 
 const base = {
   pmUrl: 'https://pm.example.test', key: 'pk_live_' + 'a'.repeat(48),

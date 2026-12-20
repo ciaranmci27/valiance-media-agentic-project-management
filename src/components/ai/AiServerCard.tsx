@@ -2,7 +2,7 @@
 
 import { Bone, Skeleton } from '@/components/ui/Skeleton';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Ban, KeyRound, PauseCircle, Pencil, PlayCircle, Server } from 'lucide-react';
 import { demoBlocked } from '@/components/settings/assistants/demo';
 import { Button } from '@/components/ui/Button';
@@ -30,6 +30,7 @@ import type { ApiKey } from '@/lib/types';
 import { AgentServerDialog } from './AgentServerDialog';
 import { aiServerHealth, AiServerSetup } from './AiServerSetup';
 import { type AiServerView, AI_SERVER_DOCS_URL, aiServerDownSince, backupAlert, backupLine, modelHoldLine } from '@/lib/ai-server';
+import { ServerHealth } from './ServerHealth';
 import { HostAgentsModal } from './HostAgentsModal';
 
 /** One standard connection covers both kinds of agent. Keep separate hosts available for older installs. */
@@ -88,6 +89,19 @@ export function AiServerCard({ active }: { active: boolean }) {
     }
   };
   const showWizard = !isDemoMode && wizard !== null;
+  const watchServer = active && !showWizard && !isDemoMode && !!serverKey;
+  const { reload } = server;
+  useEffect(() => {
+    if (!watchServer) return;
+    const refresh = () => { if (!document.hidden) reload(); };
+    const timer = window.setInterval(refresh, 30_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [watchServer, reload]);
+
   const health = aiServerHealth(server.data ?? null);
   // Backups: a second sentence on the Runtime line, and the amber warning when late (not while it is down: that says enough).
   const backupWords = backupLine(server.data?.backup);
@@ -225,6 +239,7 @@ export function AiServerCard({ active }: { active: boolean }) {
               </div>
             )}
           </div>
+          {!showWizard && serverKey && <ServerHealth heartbeat={server.data?.heartbeat ?? null} />}
           <details className="text-sm text-zinc-300" onToggle={event => {
             if (event.currentTarget.open) setOpenedAdvanced(true);
           }}>

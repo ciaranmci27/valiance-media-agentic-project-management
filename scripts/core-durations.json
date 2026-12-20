@@ -25,6 +25,7 @@
   "test:ai-home": 1.9,
   "test:ai-server": 33.7,
   "test:ai-server-backups": 18,
+  "test:ai-server-health": 1.5,
   "test:ai-server-runtime": 41.5,
   "test:ai-server-watch": 37.8,
   "test:ai-setup": 40,

@@ -77,14 +77,25 @@ export function runtimeComposeFile(input: { image: string; version: string }): s
     '    volumes:',
     '      - runtime-data:/data',
     '    restart: unless-stopped',
+    '    init: true',
+    '    stop_grace_period: 45s',
+    '    cap_drop: [ALL]',
+    '    security_opt: ["no-new-privileges:true"]',
+    '    mem_limit: 3g',
+    '    memswap_limit: 3g',
+    '    cpu_period: 100000',
+    '    cpu_quota: 200000',
+    '    pids_limit: 256',
+    '    logging:',
+    '      driver: json-file',
+    '      options: { max-size: "10m", max-file: "3" }',
     '    healthcheck:',
     '      test: ["CMD", "runtime", "health"]',
     '      interval: 30s',
     '      timeout: 10s',
     '      retries: 3',
-    '    # Optional: GET /healthz on port 8080 for an outside monitor.',
-    '    # ports:',
-    '    #   - "8080:8080"',
+    '    # Optional: GET /healthz from the host only.',
+    '    # ports: ["127.0.0.1:8080:8080"]',
     '',
     'volumes:',
     '  runtime-data:',
@@ -177,8 +188,21 @@ export function runtimeCommands(provider: RuntimeProvider, keyOnServer = false):
     : ['docker compose up -d'];
 }
 
+export interface AiServerCapacity {
+  limit: number;
+  target: number;
+  running: number;
+  queued: number;
+  oldest_wait_seconds: number;
+  skipped_late: number;
+  interrupted: number;
+  pressure: 'none' | 'memory' | 'cpu' | 'provider';
+}
+
 /** The last heartbeat an AI server key sent (POST /api/v1/ai-server/heartbeat). */
 export interface AiServerHeartbeat {
+  /** Aggregate workload from this heartbeat, available to Owners only. */
+  capacity?: AiServerCapacity | null;
   version: string | null;
   provider: string | null;
   provider_ready: boolean;
@@ -384,7 +408,7 @@ export function liveChecks(view: AiServerView | null, provider: RuntimeProvider 
   const listening: LiveCheck = !fresh || !beat
     ? { key: 'listening', title: 'Listening for messages', state: 'waiting', line: 'Checked once the runtime reaches the app.' }
     : beat.feed_connected
-      ? { key: 'listening', title: 'Listening for messages', state: 'done', line: `${beat.chat_workers} chat ${beat.chat_workers === 1 ? 'worker' : 'workers'} ready.` }
+      ? { key: 'listening', title: 'Listening for messages', state: 'done', line: 'The server is listening for new messages.' }
       : { key: 'listening', title: 'Listening for messages', state: 'problem', line: 'It cannot hear new work. Check PM_URL in .env points at this app.' };
   const agents = view?.agents;
   const keys: LiveCheck = !agents || agents.total === 0

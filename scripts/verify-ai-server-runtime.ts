@@ -498,6 +498,32 @@ async function main() {
     const beatModel = (extra: Record<string, unknown>) => call(heartbeatRoute.POST, 'POST', '/api/v1/ai-server/heartbeat', {}, ai, { ...beat, ...extra });
     const notices = (kind: 'model' | 'hold') => q<Loose>('SELECT user_id, title, message, category, link, is_read FROM pm.team_member_notifications WHERE entity_type = $1 AND entity_id = $2 ORDER BY created_at',
       ['ai_server', `${aiId}:${kind}`]);
+    const capacity = { limit: 4, target: 1, running: 2, queued: 5, oldest_wait_seconds: 17, skipped_late: 7, interrupted: 3, pressure: 'memory' };
+    const readCapacity = async () => (await call(statusRoute.GET, 'GET', '/api/v1/ai-server/status', {}, ownerKey)).body.data.heartbeat.capacity;
+    const withCapacity = await beatModel({ capacity });
+    check('capacity: accepted without echoing to the server key', withCapacity.status === 200 && !('capacity' in withCapacity.body.data), withCapacity.body);
+    for (const invalid of [null, {}, ...[{ limit: 33 }, { limit: 0 }, { target: 5 }, { running: 5 }, { queued: -1 },
+      { oldest_wait_seconds: 1.5 }, { skipped_late: 2147483648 }, { interrupted: '1' }, { pressure: 'unknown' },
+      { payload: 'extra' }].map((patch) => ({ ...capacity, ...patch }))]) {
+      const bad = await beatModel({ capacity: invalid });
+      check('capacity: rejects invalid aggregates', [400, 422].includes(bad.status), invalid);
+    }
+    const saved = await readCapacity();
+    check('capacity: the Owner sees the last valid sample while running exceeds target',
+      !!saved && Object.entries(capacity).every(([key, value]) => saved[key] === value), saved);
+    await q("UPDATE pm.ai_server_heartbeats SET reported_at = reported_at + interval '1 second' WHERE api_key_id = $1", [aiId]);
+    check('capacity: a newer heartbeat from an older app invalidates the previous sample', await readCapacity() === null);
+    await beatModel({ capacity });
+    await beatModel({});
+    check('capacity: older runtimes clear the sample', await readCapacity() === null);
+    await q('ALTER TABLE pm.ai_server_heartbeats RENAME COLUMN capacity TO capacity_pending');
+    try {
+      const prior = await beatModel({ capacity });
+      check('capacity: older schema still accepts a beat', prior.status === 200 && await readCapacity() === null, prior.body);
+    } finally {
+      await q('ALTER TABLE pm.ai_server_heartbeats RENAME COLUMN capacity_pending TO capacity');
+    }
+
     const firstModel = await beatModel({ model: 'gpt-5.4' });
     check('model: the beat stores and answers its model, no hold', firstModel.status === 200 && firstModel.body.data.model === 'gpt-5.4' && firstModel.body.data.model_hold === null, firstModel.body);
     check('model: the first model a server reports tells nobody', (await notices('model')).length === 0, await notices('model'));
@@ -764,7 +790,7 @@ async function main() {
 
     // ── One runtime per key ─────────────────────────────────────────────
     const beatAs = (instance: string) => call(heartbeatRoute.POST, 'POST', '/api/v1/ai-server/heartbeat', {}, ai, { ...beat, instance_id: instance });
-    const firstBeat = await beatAs('server-a');
+    const firstBeat = await beatModel({ instance_id: 'server-a', capacity });
     const secondBeat = await beatAs('server-b');
     check('runtime: a second instance on a live key is 409 runtime_already_connected, naming when the other was seen', firstBeat.status === 200
       && secondBeat.status === 409 && reason(secondBeat) === 'runtime_already_connected' && !!secondBeat.body.error.details.last_seen_at, secondBeat.body);
@@ -779,6 +805,8 @@ async function main() {
     const moveByAi = await call(moveRoute.POST, 'POST', `/api/v1/ai-server/keys/${aiId}/move-runtime`, { id: aiId }, ai);
     check('runtime: the AI server key cannot move itself', moveByAi.status === 403, moveByAi.body);
     const moved = await call(moveRoute.POST, 'POST', `/api/v1/ai-server/keys/${aiId}/move-runtime`, { id: aiId }, ownerKey);
+    const afterMove = (await q<Loose>('SELECT capacity FROM pm.ai_server_heartbeats WHERE api_key_id = $1', [aiId]))[0];
+    check('capacity: moving a key clears the old sample immediately', afterMove.capacity === null && await readCapacity() === null);
     const moveTool = PM_TOOLS.find((t) => t.name === 'move_ai_server_runtime')!;
     const noneWaiting = outcomeResult(await moveTool.run(moveTool.input.parse({ key_id: aiId }) as Record<string, unknown>,
       routeCaller({ key: ownerKey, origin: 'http://localhost' }), { memberId: owner }), moveTool.write).structuredContent as Loose;
