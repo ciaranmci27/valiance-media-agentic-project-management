@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { mergeRefs, labelSizeClass } from './_shared';
 import { useRegion } from '@/lib/region/context';
+import { Select } from './Select';
 import { Tooltip } from '@/components/ui/Tooltip';
 
 /** Accessible, token-based DateInput configuration. */
@@ -29,6 +30,8 @@ export interface DateInputProps {
   size?: 'default' | 'sm' | 'lg';
   minDate?: string; // ISO date string
   maxDate?: string; // ISO date string
+  /** Compact calendar shortcut beside a typed date, with direct month and year selection. */
+  calendarOnly?: boolean;
   clearable?: boolean;
   required?: boolean;
   name?: string;
@@ -113,6 +116,7 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
     size = 'default',
     minDate,
     maxDate,
+    calendarOnly = false,
     clearable = false,
     required,
     name,
@@ -200,6 +204,8 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
 
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // The nested Select owns the first Escape.
+        if (calendarOnly && dropdownRef.current?.querySelector('[role="listbox"]')) return;
         e.preventDefault();
         e.stopPropagation();
         setIsOpen(false);
@@ -213,7 +219,7 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape, true);
     };
-  }, [isOpen, onBlur]);
+  }, [isOpen, onBlur, calendarOnly]);
 
   const openPicker = () => {
     if (disabled || readOnly) return;
@@ -261,7 +267,19 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
     }
   };
 
+  const firstYear = parsedMin?.getFullYear() ?? viewYear - 100;
+  const lastYear = parsedMax?.getFullYear() ?? viewYear + 100;
+  const jumpTo = (year: number, month: number) => {
+    const date = new Date(year, month, 1);
+    date.setDate(Math.min(focusedDate?.getDate() ?? 1, getDaysInMonth(date.getFullYear(), date.getMonth())));
+    const next = parsedMin && date < parsedMin ? parsedMin : parsedMax && date > parsedMax ? parsedMax : date;
+    setViewYear(next.getFullYear());
+    setViewMonth(next.getMonth());
+    setFocusedDate(next);
+  };
+
   const navigateMonth = (direction: -1 | 1) => {
+    if (calendarOnly) return jumpTo(viewYear, viewMonth + direction);
     const next = viewMonth + direction;
     if (next < 0) {
       setViewMonth(11);
@@ -421,13 +439,15 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
           onBlur={() => {
             if (!isOpen) onBlur?.();
           }}
-          className={`w-full ${sizeClasses} outline-none flex items-center justify-between gap-2 text-left ${fieldChrome(error, disabled)} ${inputClassName || ''}`}
+          className={calendarOnly
+            ? 'flex size-7 items-center justify-center rounded-input-sm text-input-text-subtle hover:bg-input-bg-hover focus-visible:outline-2 focus-visible:outline-focus-ring'
+            : `w-full ${sizeClasses} outline-none flex items-center justify-between gap-2 text-left ${fieldChrome(error, disabled)} ${inputClassName || ''}`}
         >
-          <span
+          {!calendarOnly && <span
             className={`truncate ${parsedValue ? 'text-input-text' : 'text-input-text-placeholder'}`}
           >
             {displayLabel}
-          </span>
+          </span>}
           <div className="flex items-center gap-1 flex-shrink-0">
             {showClear && (
               <span
@@ -490,9 +510,37 @@ export const DateInput = forwardRef<HTMLButtonElement, DateInputProps>(function 
               >
                 <ChevronLeft size={navIconSize} />
               </button>
-              <span className={`${monthText} font-semibold text-input-text`}>
-                {new Date(viewYear, viewMonth, 1).toLocaleDateString(locale, { month: 'long', year: 'numeric' })}
-              </span>
+              {calendarOnly ? (
+                <div className="grid w-48 grid-cols-2 gap-1">
+                  <Select
+                    ariaLabel="Month"
+                    size="sm"
+                    value={String(viewMonth)}
+                    onChange={(month) => jumpTo(viewYear, Number(month))}
+                    options={Array.from({ length: 12 }, (_, month) => ({
+                      value: String(month),
+                      label: new Date(viewYear, month, 1).toLocaleDateString(locale, { month: 'short' }),
+                    }))}
+                  />
+                  <Select
+                    ariaLabel="Year"
+                    size="sm"
+                    value={String(viewYear)}
+                    onChange={(year) => jumpTo(Number(year), viewMonth)}
+                    options={Array.from(
+                      { length: lastYear - firstYear + 1 },
+                      (_, i) => {
+                        const year = String(firstYear + i);
+                        return { value: year, label: year };
+                      },
+                    )}
+                  />
+                </div>
+              ) : (
+                <span className={`${monthText} font-semibold text-input-text`}>
+                  {new Date(viewYear, viewMonth, 1).toLocaleDateString(locale, { month: 'long', year: 'numeric' })}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => navigateMonth(1)}
